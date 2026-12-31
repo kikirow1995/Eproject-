@@ -1,38 +1,19 @@
 // One thing cut open, or laid out to scale, with its parts named. The ones that a slide is about are lit, and the rest stand back.
 
-import { createContext, useContext, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { type Cutaway as Kind, CUTAWAYS, type Show } from '../model/shows'
-import { Call, LeadTo, Wire, each } from './draw'
-
-const Lit = createContext<readonly string[] | undefined>(undefined)
-/** The name of a part, with a line to it. */
-function Part({ name, x, y, to, at = 'middle', wide = 84 }: { name: string; x: number; y: number; to?: [number, number]; at?: 'start' | 'middle' | 'end'; wide?: number }) {
-  const lit = useContext(Lit)
-  const on = !!lit?.includes(name)
-  return (
-    <g opacity={lit && !on ? 0.45 : 1}>
-      <Call x={x} y={y} to={to} at={at} wide={wide} on={on}>
-        {name}
-      </Call>
-    </g>
-  )
-}
-/** How far it is from here to there, with a word on it: over the middle of it, or starting at `x`. */
-function Dim({ a, b, text, side = 0, x }: { a: [number, number]; b: [number, number]; text: string; side?: number; x?: number }) {
-  const [mx, my] = [x ?? (a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
-  const up = a[0] === b[0]
-  return (
-    <g>
-      <path d={`M ${a[0]} ${a[1]} L ${b[0]} ${b[1]} ${up ? `M ${a[0] - 4} ${a[1]} h 8 M ${b[0] - 4} ${b[1]} h 8` : `M ${a[0]} ${a[1] - 4} v 8 M ${b[0]} ${b[1] - 4} v 8`}`} className="sh-line" strokeWidth={1.2} />
-      <text x={up ? mx + (side || 6) : mx} y={up ? my + 4 : my + (side || -6)} textAnchor={up ? (side < 0 ? 'end' : 'start') : x === undefined ? 'middle' : 'start'} className="sh-num" style={{ fontSize: 10.5 }}>
-        {text}
-      </text>
-    </g>
-  )
-}
-const METAL = '#aeb7c2'
+import { APPLIANCES } from './Appliances'
+import { BIGGER } from './Bigger'
+import { DEAD } from './Dead'
+import { LeadTo, Wire, each } from './draw'
+import { IN_A_HOUSE } from './InAHouse'
+import { Dim, Lit, METAL, Part } from './part'
 
 const DRAWN: Record<Kind, ReactNode> = {
+  ...APPLIANCES,
+  ...BIGGER,
+  ...DEAD,
+  ...IN_A_HOUSE,
   probe: (
     <>
       <path d="M 232 100 C 290 100, 256 150, 312 150" className="sh-case" strokeWidth={9} />
@@ -70,8 +51,8 @@ const DRAWN: Record<Kind, ReactNode> = {
       <path d="M 152 84 L 176 72 V 86 H 152 Z M 152 116 L 176 128 V 114 H 152 Z" fill="#e2c486" stroke="rgba(0,0,0,.45)" />
       <path d="M 166 56 H 206 V 62 H 214 V 84 H 178 V 70 H 166 Z M 166 144 H 206 V 138 H 214 V 116 H 178 V 130 H 166 Z" fill="var(--brass)" stroke="rgba(0,0,0,.4)" />
       <path d="M 215 44 H 221 V 84 H 215 Z M 215 156 H 221 V 116 H 215 Z" fill={METAL} stroke="var(--edge)" />
-      <rect x={222} y={4} width={9} height={80} fill="var(--case)" opacity={0.75} />
-      <rect x={222} y={116} width={9} height={80} fill="var(--case)" opacity={0.75} />
+      <rect x={222} y={4} width={9} height={80} fill="var(--case)" stroke="var(--edge)" strokeWidth={1.4} opacity={0.75} />
+      <rect x={222} y={116} width={9} height={80} fill="var(--case)" stroke="var(--edge)" strokeWidth={1.4} opacity={0.75} />
       <path d="M 232 62 H 246 V 84 H 232 Z M 232 138 H 246 V 116 H 232 Z" fill="var(--brass)" stroke="rgba(0,0,0,.4)" />
       <path d="M 214 78 H 250 V 85 H 214 Z M 214 122 H 250 V 115 H 214 Z" fill="var(--brass)" stroke="rgba(0,0,0,.35)" />
       <Wire d="M 280 92 C 310 92, 316 70, 354 70" tone="brown" />
@@ -81,6 +62,7 @@ const DRAWN: Record<Kind, ReactNode> = {
       <Part name="Shroud" x={78} y={24} to={[84, 72]} />
       <Part name="Back nut" x={134} y={16} to={[140, 60]} wide={60} />
       <Part name="Body" x={192} y={16} to={[190, 60]} wide={50} />
+      <Part name="Box" x={252} y={16} to={[231, 20]} at="start" />
       <Part name="Locknut" x={272} y={40} to={[242, 66]} at="start" />
       <Part name="Armour" x={60} y={178} to={[118, 112]} />
       <Part name="Cone" x={124} y={180} to={[166, 121]} />
@@ -90,7 +72,7 @@ const DRAWN: Record<Kind, ReactNode> = {
   ),
   joist: (
     <>
-      <path d="M 0 150 H 24 V 196 H 0 Z M 300 150 H 324 V 196 H 300 Z" fill="var(--case)" opacity={0.5} />
+      <path d="M 0 150 H 24 V 196 H 0 Z M 300 150 H 324 V 196 H 300 Z" fill="var(--case)" stroke="var(--edge)" strokeWidth={1.4} opacity={0.75} />
       <path d="M 4 62 H 44 V 73 H 58 V 62 H 268 V 73 H 282 V 62 H 320 V 150 H 4 Z" fill="#c79a5f" stroke="rgba(0,0,0,.45)" strokeWidth={1.4} />
       {each(3, (i) => (
         <path d={`M 8 ${84 + i * 22} C 110 ${80 + i * 22}, 210 ${90 + i * 22}, 316 ${84 + i * 22}`} stroke="rgba(80,45,10,.28)" fill="none" />

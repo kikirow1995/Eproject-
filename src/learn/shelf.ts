@@ -14,7 +14,7 @@ export interface One {
   row?: LessonRow
   /** Its own name, where it comes with the app and is waiting. */
   ready?: string
-  /** It was looked at before, and its words have been changed since. */
+  /** It has been answered before, and its words have been changed since. What was said then stands until it is answered again. */
   changed?: boolean
 }
 export interface Shelves {
@@ -50,10 +50,11 @@ const wordsIn = (l: Lesson): string => {
   return now
 }
 
-/** `ready`: those that come with the app, which only the creator is told of. `who`: whoever is signed in. */
-export function shelves(rows: readonly LessonRow[] | undefined, ready: readonly Lesson[] | undefined, who: ID | undefined): Shelves {
+/** `ready`: those that come with the app, which only the creator is told of. `who`: whoever is signed in. `answered`: what the creator has said yes or no to since the rows were as they are here. */
+export function shelves(rows: readonly LessonRow[] | undefined, ready: readonly Lesson[] | undefined, who: ID | undefined, answered: readonly string[] = []): Shelves {
   const out: Shelves = { wait: [], used: [], away: [], yours: [], not: 0 }
   const copies = new Map<string, Lesson | undefined>()
+  const used = new Set(rows?.flatMap((x) => (x.state === 'used' && x.from_id ? [x.from_id] : [])))
   for (const row of rows ?? []) {
     const lesson = lessonOf(row)
     if (row.ready) copies.set(row.ready, lesson)
@@ -65,10 +66,11 @@ export function shelves(rows: readonly LessonRow[] | undefined, ready: readonly 
     if (row.state === 'used' || row.state === 'away') out[row.state].push(one)
     else {
       if (row.by_id === who) out.yours.push(one)
-      if (row.state === 'sent' && ready) out.wait.push(one)
+      if (row.state === 'sent' && ready) out.wait.push(used.has(row.id) ? { ...one, changed: true } : one)
     }
   }
-  for (const lesson of ready ?? []) {
+  // until it is known what he has answered already, every one of them would seem to be waiting
+  for (const lesson of (rows && ready) ?? []) {
     const copy = copies.get(lesson.id)
     if (!copies.has(lesson.id) || !copy || wordsIn(copy) !== wordsIn(lesson)) out.wait.push({ id: lesson.id, lesson, ready: lesson.id, ...(copies.has(lesson.id) ? { changed: true } : {}) })
   }
@@ -76,5 +78,5 @@ export function shelves(rows: readonly LessonRow[] | undefined, ready: readonly 
     const at = new Map(inOrder(all.map((x) => x.lesson)).map((l, i) => [l, i]))
     return all.sort((a, b) => at.get(a.lesson)! - at.get(b.lesson)!)
   }
-  return { ...out, wait: order(out.wait), used: order(out.used), away: order(out.away), yours: order(out.yours) }
+  return { ...out, wait: order(out.wait.filter((x) => !answered.includes(x.id))), used: order(out.used), away: order(out.away), yours: order(out.yours) }
 }

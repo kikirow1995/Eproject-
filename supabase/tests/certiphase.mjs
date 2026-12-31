@@ -107,6 +107,20 @@ const jo = await (async () => {
   return as(mail('jo'), r.data.id)
 })()
 
+// ── training: whoever works here has the lessons that the creator has approved, and nobody outside has any ──
+{
+  const data = { title: 'Isolate one circuit', about: 'x', sort: 'safety', level: 1, build: 'home', slides: Array.from({ length: 6 }, (_, i) => ({ title: `Slide ${i}`, words: 'Do this.', look: { view: 'plan' } })) }
+  is('an employee cannot approve one', (await sam.rpc('use_lessons', { items: [{ ready: 'for-them', data }], yes: true })).ok, false)
+  is('the creator does', (await boss.rpc('use_lessons', { items: [{ ready: 'for-them', data }], yes: true })).ok)
+  const has = await sam.get('lessons?ready=eq.for-them&select=id,state')
+  is('an employee has it', has.data.map((x) => x.state), ['used'])
+  const lesson = has.data[0]?.id
+  is('and completes it, which is for them and the creator to know', [(await sam.add('lessons_done', { lesson, v: 1 })).ok, (await sam.get('lessons_done?select=v')).rows, (await boss.get(`lessons_done?lesson=eq.${lesson}&select=who`)).data, (await jo.get('lessons_done?select=v')).rows], [true, 1, [{ who: sam.id }], 0])
+  is('not for anybody else', (await jo.add('lessons_done', { lesson, v: 1, who: sam.id })).ok, false)
+  is('nobody outside has it, or can say that they have completed it', [(await outsider.get('lessons?select=id')).rows, (await customer.get('lessons?select=id')).rows, (await outsider.add('lessons_done', { lesson, v: 1 })).ok, (await customer.add('lessons_done', { lesson, v: 1 })).ok], [0, 0, false, false])
+  is('undone, they have it no more', [(await boss.rpc('undo_lessons', { items: [lesson] })).ok, (await sam.get('lessons?ready=eq.for-them&select=id')).rows], [true, 0])
+}
+
 // ── nobody else gets anywhere near it ──
 const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log', 'rates', 'client_notes', 'withheld']
 for (const t of tables) {

@@ -11,6 +11,8 @@ import { Viewer } from '../three/viewer'
 
 /** How long it takes to get from one place to the next from outside, seconds. On foot it is by how far it is. */
 const FLIGHT = 0.9
+/** A view that the device takes away is put up again as many times as this. After that it is asked for. */
+const AGAIN = 3
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export default function Stage({ p, look, on, theme, away, label }: { p: Project; look: Look; on?: Which[]; theme: 'dark' | 'light'; away?: boolean; label: string }) {
@@ -20,6 +22,7 @@ export default function Stage({ p, look, on, theme, away, label }: { p: Project;
   const vw = useRef<Viewer | undefined>(undefined)
   const was = useRef<Aim | undefined>(undefined)
   const [none, setNone] = useState(false)
+  const [lost, setLost] = useState(0)
   const [wide, setWide] = useState(0)
 
   useLayoutEffect(() => {
@@ -35,14 +38,19 @@ export default function Stage({ p, look, on, theme, away, label }: { p: Project;
   // put up once there is something to be seen in it, and taken off the page while a slide has no need of it
   useEffect(() => {
     if (away || none || !box.current) return
+    // a phone takes the 3D away from what has been out of sight for a while, and there is nothing to be seen in that one again
+    if (vw.current?.lost) {
+      vw.current.dispose()
+      vw.current = was.current = undefined
+    }
     try {
       vw.current ??= new Viewer()
     } catch {
       return setNone(true)
     }
-    vw.current.show(box.current, { onPick() {}, onPose() {}, onLevel() {}, onLost: () => setNone(true) })
+    vw.current.show(box.current, { onPick() {}, onPose() {}, onLevel() {}, onLost: () => (lost < AGAIN ? setLost(lost + 1) : setNone(true)) })
     return () => vw.current?.rest()
-  }, [away, none])
+  }, [away, none, lost])
   useEffect(
     () => () => {
       vw.current?.dispose()
@@ -65,7 +73,7 @@ export default function Stage({ p, look, on, theme, away, label }: { p: Project;
     // nothing is taken hold of: a finger only ever moves the view, and a tap on it does nothing
     v.hands = { down: () => false, move() {}, up() {}, drop() {}, hover() {}, tap: () => true, drawn: draw }
     draw()
-  }, [p, aim, theme, away, none])
+  }, [p, aim, theme, away, none, lost])
 
   return (
     <div className={`lesson-stage${away ? ' away' : ''}`} role="img" aria-label={label}>
@@ -86,7 +94,21 @@ export default function Stage({ p, look, on, theme, away, label }: { p: Project;
           ))}
         </svg>
       )}
-      {none && <p className="stage-none">There is no 3D to be had on this device just now. The words say what to do without it.</p>}
+      {none && (
+        <div className="stage-none">
+          <p>There is no 3D to be had on this device just now. The words say what to do without it.</p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setLost(0)
+              setNone(false)
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      )}
     </div>
   )
 }

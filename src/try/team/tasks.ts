@@ -178,6 +178,11 @@ const SAMS: Said[] = [
     worked: () => all([any('quals', (q, was) => !was && q.staff_id === SAM), 'There is no new qualification.']),
   },
   {
+    id: 'training', part: 'The rest', name: 'Complete a training lesson', at: { page: 'training' },
+    say: 'Open one, press Next until the end, and then Done. It is ticked from then on, and Alex can see that you have completed it.',
+    worked: () => all([!!team.world?.completed?.some((x) => x.who === SAM), 'No lesson has been completed.']),
+  },
+  {
     id: 'idea', part: 'The rest', name: 'Say something about the app', at: { page: 'feedback' },
     say: 'Press Give feedback and send an idea. It goes to Alex, and to nobody else.',
     worked: () => all([!!team.world?.feedback.some((x) => x.user_id === SAM && !team.was?.feedback.some((y) => y.id === x.id)), 'Nothing has been sent.'], [told(ALEX, 'feedback'), NOT_TOLD]),
@@ -281,6 +286,7 @@ const ALEXS: Said[] = [
     say: 'Under Pay, press New rate and choose the day that it is from. What was worked before that day stays at the old one.',
     worked: () => all([any('rates', (r, was) => (was ? r.from_on !== was.from_on || r.hour_pence !== was.hour_pence || r.cost_pence !== was.cost_pence : r.hour_pence + r.cost_pence > 0)), 'Nobody’s pay has been changed.']),
   },
+  { id: 'training', part: 'People', name: 'See who has completed which lessons', at: { page: 'training', tab: 'employees' }, press: true, say: 'Press a name to see each lesson, and the day that they completed it. Under Lessons is how many are waiting for approval, and Review takes you to them.' },
   {
     id: 'task', part: 'Tasks and bonuses', name: 'Send somebody a task', at: { page: 'tasks' },
     say: 'Press New task, say what it is, who it is for and when. They are told, and it is on their dashboard.',

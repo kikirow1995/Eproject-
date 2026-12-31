@@ -25,6 +25,7 @@ import { inEProject, onTeam, type Standing, useAccount } from './state'
 import { useFeedback } from './feedback'
 import { countNews, syncNow } from './sync'
 import { setTheirJobs, setTheirs } from './theirs'
+import { keepLearning, trainingFor } from './training'
 
 const now = useStore.getState
 
@@ -120,6 +121,7 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   // instead, as a customer or with another company, and an employee has only this
   ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { ...forBoss, link, own: ownHere } : {}) } } : {}),
   ...(me.role === 'creator' ? { requests: requested } : {}),
+  training: trainingFor(me),
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true, feedback: itsFeedback } : { back: () => setSide('eproject') }),
   // everything that reads one is a good deal to fetch, and is only wanted once there is one to read
   readCertificate: async (pdf) => (await import('./certiphaseCerts')).readCertificate(pdf),
@@ -195,5 +197,6 @@ export default function CertiphaseScreen() {
     return () => goOutBy(undefined)
   }, [])
   useEffect(() => (role === 'creator' ? stayInStep() : undefined), [role])
+  useEffect(keepLearning, [id])
   return <Certiphase host={host} />
 }

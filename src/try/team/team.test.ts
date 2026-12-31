@@ -177,7 +177,7 @@ describe('what there is to try in it', () => {
     }
     expect(TEAM_TASKS.filter((t) => t.run).map((t) => t.id).sort()).toEqual([...CAN].sort())
     // whatever is not told by looking has to be pressed, or says for itself when it goes wrong
-    expect(TEAM_TASKS.filter((t) => !t.worked).map((t) => t.id)).toEqual(['employee/find', 'certiphase/file', 'certiphase/reports', 'certiphase/wages', 'certiphase/find'])
+    expect(TEAM_TASKS.filter((t) => !t.worked).map((t) => t.id)).toEqual(['employee/find', 'certiphase/file', 'certiphase/reports', 'certiphase/wages', 'certiphase/training', 'certiphase/find'])
   })
   it('has not gone through before anybody has been there', () => {
     for (const t of TEAM_TASKS) if (t.worked) expect(t.worked(NONE, NONE), t.id).toMatch(/^[A-Z].*\.$/)

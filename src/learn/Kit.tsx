@@ -1,6 +1,6 @@
 // What is picked up, worn or put up for a job: a picture of each, with its name.
 
-import { Camera, ClipboardList, Construction, Drill, Flashlight, Glasses, HardHat, KeyRound, LockKeyhole, type LucideIcon, Pen, PocketKnife, RulerDimensionLine, Screwdriver, Smartphone, StickyNote, Tag, Torus, Wrench } from 'lucide-react'
+import { BookOpenText, Camera, ClipboardList, Construction, Drill, Flashlight, Glasses, HardHat, KeyRound, LockKeyhole, type LucideIcon, Pen, PocketKnife, RulerDimensionLine, Screwdriver, Smartphone, StickyNote, Tag, Torus, Wrench } from 'lucide-react'
 import { type Show, type Thing, THINGS } from '../model/shows'
 import { W, Words } from './draw'
 
@@ -37,7 +37,7 @@ const OWN: Partial<Record<Thing, string>> = {
   clips: 'M4 19v-7a5 5 0 0 1 10 0v7 M4 19H2 M14 14h5v5h-5 M16.5 14V5.5 M14.5 5.5h4',
   sleeve: 'M3 9h18v6.5H3z M8 9l-3.5 6.5 M13 9l-3.5 6.5 M18 9l-3.5 6.5',
 }
-const READY: Partial<Record<Thing, LucideIcon>> = { lock: LockKeyhole, tag: Tag, key: KeyRound, glasses: Glasses, hat: HardHat, torch: Flashlight, driver: Screwdriver, knife: PocketKnife, spanner: Wrench, drill: Drill, tape: RulerDimensionLine, grommet: Torus, label: StickyNote, camera: Camera, pen: Pen, phone: Smartphone, form: ClipboardList, barrier: Construction }
+const READY: Partial<Record<Thing, LucideIcon>> = { book: BookOpenText, lock: LockKeyhole, tag: Tag, key: KeyRound, glasses: Glasses, hat: HardHat, torch: Flashlight, driver: Screwdriver, knife: PocketKnife, spanner: Wrench, drill: Drill, tape: RulerDimensionLine, grommet: Torus, label: StickyNote, camera: Camera, pen: Pen, phone: Smartphone, form: ClipboardList, barrier: Construction }
 
 export function Kit({ s }: { s: Extract<Show, { t: 'kit' }> }) {
   const n = s.things.length

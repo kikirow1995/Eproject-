@@ -6,6 +6,10 @@
 //   show: { t: 'terminals', of: 'socket', cores: [{ from: 'Leg 1', to: 'L', tone: 'brown' }, …], probes: ['L', 'E'], reads: '0 V', good: true }
 //   show: { t: 'ring', step: 'crossed', circuit: 'Sockets — ground floor' }      its figures are the ones the app works out for that ring
 //   show: { t: 'path', of: 'loop', circuit: 'Cooker' }                          how it is earthed is as the build is
+//   show: { t: 'halve', of: 13, cut: 7, reads: ['Over 999 MΩ', '0.01 MΩ'], bad: 2 }   a fault found by halves: what is on one cable, opened in the middle
+//   show: { t: 'scale', marks: [{ name: 'Read', at: '{read zs: Cooker}', good: true }], most: { name: '0.8 of the limit', at: '{max read: Cooker}' } }
+//   show: { t: 'origin', earth: 'off', reads: '{ze}' }, { t: 'turning', way: 'wrong' }, { t: 'waves', type: 'A' }, { t: 'arc', of: 'loose' }
+//   show: { t: 'phases', amps: [10, 40, 10], fuse: 63 }                         what is left over for the neutral is worked out
 //   show: { t: 'kit', things: ['volts', 'proving-unit', 'lock', 'tag'] }
 //   show: { t: 'parts', of: 'gland', lit: ['Armour', 'Cone'] }
 //   show: { t: 'table', rows: [['Reads', 'What it means'], ['0.38 Ω at each', 'The ring is right']], mark: [2, 2] }
@@ -20,8 +24,11 @@ import { H, LeadTo, Lcd, Mark, Still, Tag, W, Wire, Words, each, ink } from './d
 import { Cutaway } from './Cutaways'
 import { Draw, Press } from './Fingers'
 import { Fitting } from './Fittings'
+import { Halves } from './Halves'
 import { Kit } from './Kit'
+import { Arc, Origin, Scale, Turning, Waves } from './Live'
 import { PathOf, Ring } from './Paths'
+import { Phases } from './Phases'
 import './show.css'
 
 type Of<T extends Said['t']> = Extract<Said, { t: T }>
@@ -30,7 +37,7 @@ export default function Show({ show, sums, still, label }: { show: Said; sums?: 
   return (
     <Still.Provider value={!!still}>
       <svg className={`show${still ? ' still' : ''}`} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label ?? sayShow(show)} preserveAspectRatio="xMidYMid meet">
-        {show.t === 'meter' ? <Meter s={show} /> : show.t === 'terminals' ? <Fitting s={show} /> : show.t === 'ring' ? <Ring s={show} sums={sums} /> : show.t === 'path' ? <PathOf s={show} sums={sums} /> : show.t === 'kit' ? <Kit s={show} /> : show.t === 'parts' ? <Cutaway s={show} /> : show.t === 'table' ? <Table s={show} /> : show.t === 'press' ? <Press s={show} /> : show.t === 'draw' ? <Draw s={show} /> : <Code s={show} />}
+        {show.t === 'meter' ? <Meter s={show} /> : show.t === 'terminals' ? <Fitting s={show} /> : show.t === 'ring' ? <Ring s={show} sums={sums} /> : show.t === 'path' ? <PathOf s={show} sums={sums} /> : show.t === 'halve' ? <Halves s={show} /> : show.t === 'scale' ? <Scale s={show} /> : show.t === 'origin' ? <Origin s={show} /> : show.t === 'turning' ? <Turning s={show} /> : show.t === 'phases' ? <Phases s={show} /> : show.t === 'waves' ? <Waves s={show} /> : show.t === 'arc' ? <Arc s={show} /> : show.t === 'kit' ? <Kit s={show} /> : show.t === 'parts' ? <Cutaway s={show} /> : show.t === 'table' ? <Table s={show} /> : show.t === 'press' ? <Press s={show} /> : show.t === 'draw' ? <Draw s={show} /> : <Code s={show} />}
       </svg>
     </Still.Provider>
   )
@@ -201,13 +208,13 @@ function Clamp({ s, leads }: { s: Of<'meter'>; leads: readonly Lead[] }) {
   const y0 = 50 - ((leads.length - 1) * gap) / 2
   return (
     <>
-      <circle cx={83} cy={50} r={36} fill="none" stroke="var(--case)" strokeWidth={16} />
+      <circle cx={83} cy={50} r={36} fill="none" stroke="var(--edge)" strokeWidth={16} />
       <circle cx={83} cy={50} r={36} fill="none" stroke="var(--body)" strokeWidth={13.4} />
       {leads.map((l, i) => (
         <Wire key={i} d={`M 0 ${y0 + i * gap} H 180 C 214 ${y0 + i * gap}, 214 ${leads.length === 1 ? 50 : 34 + i * 44}, 240 ${leads.length === 1 ? 50 : 34 + i * 44}`} tone={l.tone} thick={6} />
       ))}
       {/* the near side of the jaws is over the wires, and the far side is behind them */}
-      <path d="M 83 14 A 36 36 0 0 0 83 86" fill="none" stroke="var(--case)" strokeWidth={16} />
+      <path d="M 83 14 A 36 36 0 0 0 83 86" fill="none" stroke="var(--edge)" strokeWidth={16} />
       <path d="M 83 14 A 36 36 0 0 0 83 86" fill="none" stroke="var(--body)" strokeWidth={13.4} />
       <path d="M 83 5 V 23" className="sh-line" strokeWidth={2} />
       <rect x={34} y={82} width={98} height={112} rx={16} className="sh-body" />

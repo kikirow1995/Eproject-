@@ -179,6 +179,17 @@ describe('a copy that is kept of one', () => {
     // several of them are made one after another, which takes its time on a busy machine
   }, 60_000)
 
+  it('has numbers of its own on what is made on it, and none of the company’s next ones', async () => {
+    const one = await creator()
+    one.st().setSettings((x) => void ((x.certSeq = 40), (x.trade = { ...tradeOf(x), invoiceSeq: 30 })))
+    await one.openExample('home')
+    await one.keepCopy()
+    const { startCertificate } = await import('../certs/actions')
+    startCertificate('eic')
+    expect(one.st().project!.certificates[0].number).toBe('EIC-0005')
+    expect(one.st().settings).toMatchObject({ certSeq: 40, trade: { invoiceSeq: 30 } })
+  })
+
   it('uses up none of the company’s numbers, however it is copied', async () => {
     const one = await creator()
     const run = () => [one.st().settings.certSeq, tradeOf(one.st().settings).quoteSeq, tradeOf(one.st().settings).invoiceSeq]

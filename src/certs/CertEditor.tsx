@@ -42,7 +42,7 @@ import { followCert } from './both'
 import { dayInFull, frontOf, tellBy } from './front'
 import { saveCertificate } from './bring'
 import { DiffersLine, useDiffers } from './Differs'
-import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel } from './numbering'
+import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel, seqOn } from './numbering'
 import { CompanyBlock, companyDone } from './CompanyBlock'
 import { broughtFor, gist, isFinished, stateOf, WANTED, type At } from './parts'
 import { gapsIn, workedOut } from './quick'
@@ -489,7 +489,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           className="btn sm"
           onClick={() => {
             const s = useStore.getState()
-            const n = nextNumber(form.prefix, p.certificates, s.settings.certSeq)
+            const n = nextNumber(form.prefix, p.certificates, seqOn(p, s.settings))
             setCert((c) => void (c.number = n.number))
             if (!p.example) s.setSettings((x) => void (x.certSeq = n.n + 1))
           }}

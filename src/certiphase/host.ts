@@ -2,6 +2,7 @@
 // demo it is src/demo/main.tsx.
 
 import type { Backend } from './data/backend'
+import type { Training } from './model/training'
 import type { Client, Day, ID, Job } from './model/types'
 
 /** What there is on a job in EProject, to be said on the one here. Only what there is anything of. */
@@ -248,6 +249,8 @@ export interface Host {
     /** Open it there, with a way back here kept in sight. */
     open(id: ID): unknown
   }
+  /** Lessons for the people who work here, where the app around the section has them. Without it there is no Training page, and nothing is said of one. */
+  training?: Training
   /** Go back to EProject, for whoever has it as well: theirs may be a company of its own, with nothing to do with the jobs here. */
   back?: () => void
   /** Both are named along the top of every page there, so no way back is wanted on the pages here. */

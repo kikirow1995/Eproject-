@@ -1,0 +1,13 @@
+/* A lesson over a page of the creator's own company: all of it, but for what a phone's edges need. How much that is at the top depends on what the two
+   parts of the app have along there, which is said where that is (account/team.css). */
+.lesson-over {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  background: var(--bg-2);
+  color: var(--text);
+  outline: none;
+}

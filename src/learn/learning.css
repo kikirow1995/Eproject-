@@ -102,6 +102,15 @@
   color: var(--faint);
   font-size: 12px;
 }
+/* a long name of somebody goes no further than the card does */
+.learn-meta > .chip {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 22px;
+}
 .learn-done {
   display: inline-flex;
   align-items: center;

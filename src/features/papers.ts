@@ -91,12 +91,12 @@ export const setTrade = (fn: (t: Trade) => void) =>
     fn(s.trade)
   })
 
-/** The same, with the next numbers to give out being ones that nothing here has. */
-export function tradeNext(): Trade {
+/** The same, with the next numbers to give out being ones that nothing here has. `own`: it goes on a job of its own, whatever is open. */
+export function tradeNext(own = false): Trade {
   const t = trade()
   const { index, project: p } = st()
   // on an example they follow on from the ones that are on it, and whoever is looking has their own next ones still
-  const on = p?.example ? papersOf(p) : []
+  const on = p?.example && !own ? papersOf(p) : []
   const after = (seq: number, had: (string | undefined)[]) => Math.max(seq, ...had.map((no) => Number(no?.replace(/\D/g, '') || 0) + 1))
   return { ...t, quoteSeq: after(freeSeq(index, 'quote', t.quoteSeq), on.map((q) => q.number)), invoiceSeq: after(freeSeq(index, 'invoice', t.invoiceSeq), on.map((q) => q.invoice?.number)) }
 }
@@ -121,7 +121,10 @@ export async function lookAtPaper(at: PaperAt): Promise<void> {
  */
 export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at?: Place; title?: string; details?: string; lines?: (string | { text: string; qty: number; kind?: string })[]; shown?: readonly ID[] }): Promise<{ job: ID; paper: ID } | undefined> {
   const from = wayBack(st())
-  const t = tradeNext()
+  // the job that it is for first: with an example open, the next number would be the next one there
+  if (o.job && openId() !== o.job) await st().openProject(o.job)
+  if (o.job && openId() !== o.job) return undefined
+  const t = tradeNext(!o.job)
   const title = o.title?.trim() ?? ''
   let id: ID | undefined
   const put = (d: Project) => {
@@ -139,11 +142,8 @@ export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at
     if (o.lines?.length) q.plain = true
     id = paperId(q)
   }
-  if (o.job) {
-    if (openId() !== o.job) await st().openProject(o.job)
-    if (openId() !== o.job) return undefined
-    st().mutate(put)
-  } else {
+  if (o.job) st().mutate(put)
+  else {
     const who = o.who ?? noParty()
     const theirs = forClient(noJob('none'), only(who, BOXES) as Party, clientNamed(allClients(), who.name))
     const own = o.at?.address ? atPlace(theirs, o.at) : theirs
@@ -238,7 +238,7 @@ export async function makeInvoiceOf(at: Pick<PaperAt, 'job' | 'paper'>): Promise
 
 /** A number of its own, where another has the one it was given. */
 export async function newNumber(at: PaperAt, no: string): Promise<void> {
-  const t = tradeNext()
+  const t = tradeNext(openId() !== at.job)
   const next = numberFor(at.kind, at.kind === 'invoice' ? t.invoiceSeq : t.quoteSeq)
   await did(at, `${named(at, no)} is now ${next}`, (q) => {
     if (at.kind === 'invoice') q.invoice!.number = next

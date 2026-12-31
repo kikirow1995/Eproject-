@@ -6,6 +6,7 @@
 
 import { check, sorry } from '../account/api'
 import { lookForBoards } from '../account/boardPhoto'
+import { lookForLessons } from '../account/lessons'
 import { doneAsking, doneSaying, onlyLooks, useAccount } from '../account/state'
 import { blobOf, startWith } from '../account/sync'
 import { putAway } from '../ai/state'
@@ -19,7 +20,7 @@ import type { Made } from './made'
 import { somebody, WHO } from './people'
 import { type PersonId, useTry } from './state'
 import { type Task, TASKS } from './tasks'
-import { asItIs, forget, putBy, since } from './team/now'
+import { asItIs, forget, putBy, since, team } from './team/now'
 
 interface Visit extends Made {
   stand: Stand
@@ -142,6 +143,7 @@ async function lay(v: Visit, who: PersonId): Promise<void> {
     await v.stand.signIn(v.tables, v.files, WHO.boss)
     v.stand.shut()
     useTry.setState({ on: who })
+    team.account = v.tables
     await (await theTeam()).enterTeam(who)
     v.moving = false
     return
@@ -167,6 +169,7 @@ async function lay(v: Visit, who: PersonId): Promise<void> {
   await v.stand.look()
   // one that was still being read when they were last here is waited for again
   if (me.role !== 'customer' && me.may) await lookForBoards()
+  await lookForLessons()
 }
 
 /** Everything as it is before anybody has done anything. */

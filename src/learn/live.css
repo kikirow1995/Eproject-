@@ -1,0 +1,12 @@
+/* The way that three phases turn, as the disc of the tester does. What stops every other drawing (show.css) stops this one too. */
+.lv-turn {
+  animation: lv-turn 2.6s linear infinite;
+}
+.lv-turn.back {
+  animation-direction: reverse;
+}
+@keyframes lv-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}

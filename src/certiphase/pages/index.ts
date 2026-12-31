@@ -5,7 +5,7 @@ import { useMe } from '../data/store'
 import type { Page } from '../ui/nav'
 import { BossHome } from './BossHome'
 import { FeedbackPage } from './Feedback'
-import { AccessPage, ArchivePage, Bills, Board, BonusPage, Calendar, Certs, ClientPage, Clients, CompanyPapers, Costs, JobPage, Jobs, KitPage, LeavePage, MyFile, PersonPage, Reports, SettingsPage, Team, TimesPage } from './later'
+import { AccessPage, ArchivePage, Bills, Board, BonusPage, Calendar, Certs, ClientPage, Clients, CompanyPapers, Costs, JobPage, Jobs, KitPage, LeavePage, MyFile, PersonPage, Reports, SettingsPage, Team, TimesPage, TrainingPage } from './later'
 import { More } from './More'
 import { TasksPage } from './Tasks'
 import { Today } from './Today'
@@ -16,5 +16,5 @@ const boss = (Page: ComponentType) => () => createElement(useMe().boss ? Page : 
 
 export const PAGES: Record<Page, ComponentType> = {
   home: Home, calendar: Calendar, jobs: Jobs, job: JobPage, archive: boss(ArchivePage), clients: boss(Clients), client: boss(ClientPage), team: Team, access: boss(AccessPage), feedback: FeedbackPage, tasks: TasksPage, person: boss(PersonPage), times: TimesPage, leave: LeavePage, bonus: BonusPage,
-  bills: Bills, costs: Costs, papers: CompanyPapers, board: Board, kit: KitPage, certs: Certs, reports: boss(Reports), settings: SettingsPage, me: MyFile, more: More, alerts: Home,
+  bills: Bills, costs: Costs, papers: CompanyPapers, board: Board, kit: KitPage, certs: Certs, reports: boss(Reports), settings: SettingsPage, training: TrainingPage, me: MyFile, more: More, alerts: Home,
 }

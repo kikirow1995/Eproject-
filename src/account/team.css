@@ -137,9 +137,9 @@
   overflow: clip;
 }
 /* the bar has made room for the clock already, or the line that there is a newer version has */
-.sides:not(.one) > .side-page :is(.main, .nav),
+.sides:not(.one) > .side-page :is(.main, .nav, .lesson-over),
 .sides:not(.one) > .side-page .cp,
-.newer + .side-page .cp {
+.newer + .side-page :is(.cp, .lesson-over) {
   --safe-t: 0px;
   --cp-notch: 0px;
 }

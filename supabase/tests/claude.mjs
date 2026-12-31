@@ -6,6 +6,7 @@
 import { createServer } from 'node:http'
 import { boardSaid } from '../../src/tour/aBoard.ts'
 import { CHAIR, CHAIR_RIGHT } from '../../src/tour/aChair.ts'
+import { LESSON, LESSON_RIGHT } from '../../src/tour/aLesson.ts'
 import { EXAMPLE } from '../ai/agents.mjs'
 
 const PORT = Number(process.env.PORT ?? 5198)
@@ -66,6 +67,14 @@ function toDo(words, s) {
   if (/refuse/i.test(said)) return [{ stop: 'refusal', thinks: /think about it/i.test(said) ? 1500 : undefined }]
   if (/very dear/i.test(said)) return [{ calls: [['read_job', { part: 'overview' }]], cents: 900 }, { say: 'That is all of it.' }]
   if (/what were you told/i.test(said)) return [{ say: JSON.stringify({ words, pictures: s.pictures.length, model: s.agent.model, budget: s.budget?.max_list_cost?.amount }) }]
+  if (/\blesson\b/i.test(said))
+    return [
+      { calls: [['lesson', { do: 'list', words: LESSON.title }], ['lesson', { do: 'rules' }], ['lesson', { do: 'rules', build: LESSON.build, floor: 'Ground floor' }]] },
+      { thinks: 900, calls: [['lesson', LESSON]], cents: 22 },
+      { calls: [['lesson', LESSON_RIGHT]], cents: 5 },
+      { calls: [['lesson', { do: 'send', id: LESSON.title }]], cents: 4 },
+      { say: `“${LESSON.title}” is written, and waits under **Learning** for a yes. Nobody learns from it before that.\n\nIt is in ${LESSON.slides.length} slides, on the house at 8 Orchard Road: what the chart is for, how to find out what each switch turns off, and what to write down.\n\nThere is one thing in it to look over: it says to fix the chart **beside** the board. Some would sooner have it inside of the door.` },
+    ]
   if (/\bmake\b.*\bchair\b/i.test(said))
     return [
       { calls: [['make', { do: 'list', words: CHAIR.name }], ['make', { do: 'rules', kind: CHAIR.kind }]] },

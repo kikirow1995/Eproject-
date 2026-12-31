@@ -23,7 +23,7 @@ import { kindName, POINT_KIND } from './catalog'
 import { EXAMPLES, type Example } from './examples'
 import { bag, type Bag, type Reading, readShow, readsRight, type Show, SHOWS, type Sums } from './shows'
 import type { Target } from './store'
-import type { Building, Circuit, Level, Project } from './types'
+import type { Asset, Building, Circuit, Level, Point, Project } from './types'
 
 export const SORTS = ['safety', 'testing', 'installing', 'faults', 'app'] as const
 export type Sort = (typeof SORTS)[number]
@@ -134,6 +134,20 @@ export function coverOf({ cover, slides }: Pick<Written, 'cover' | 'slides'>): n
   return at.find((i) => i >= 0)!
 }
 
+// ───────────────────────── Typed in ─────────────────────────
+
+/** Every word of something, whatever it is in. */
+export const allSaid = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(allSaid) : [])
+const AMOUNT = /\d[\d.,]*\s?(?:MΩ|kΩ|mΩ|Ω|ohms?|kV|V|volts?|kA|mA|A|amps?|kW|W|ms|s|seconds?|min|minutes?|hours?|days?|weeks?|months?|years?|mm²|mm2|mm|m|metres?|%|°C)(?![\p{L}\p{N}²])/gu
+const RULE = /\bBS(?: EN)?(?: IEC)? \d[\d-]*(?::\d+)?|\b(?:Regulation|Table|Section|Appendix|Part|Chapter|Guidance Note) \d[\d.]*[A-Z]?|\bPart [A-Z]\b|\b\d{3}\.\d+(?:\.\d+)*/g
+/** The figures and the numbers of regulations that were typed into one, by the slide that each is on. The app worked out none of them, so they are only as right as whoever typed them. */
+export const typedIn = (slides: readonly Slide[]): { n: number; said: string[] }[] =>
+  slides.flatMap((s, i) => {
+    const words = allSaid({ ...s, look: undefined, on: undefined }).join('\n').replace(BRACES, ' ')
+    const said = [...new Set([...words.matchAll(AMOUNT), ...words.matchAll(RULE)].map((m) => m[0].trim()))]
+    return said.length ? [{ n: i + 1, said }] : []
+  })
+
 // ───────────────────────── Found on the build ─────────────────────────
 
 type At = { b: Building; l: Level }
@@ -230,9 +244,16 @@ const part = (n: number | undefined) => (n === undefined || !isFinite(n) ? undef
 const RING = 'It is not a ring'
 type Figure = { say: string } & (
   | { of: 'circuit'; get(r: CircuitResult, p: Project): string | undefined; not?: string }
+  | { of: 'item'; get(q: Point, r: CircuitResult, p: Project): string | undefined; not?: string }
+  | { of: 'asset'; get(a: Asset): string | undefined; not?: string }
   | { of: 'board'; get(p: Project, id: string): string | undefined }
   | { of: 'build'; get(p: Project): string | undefined }
 )
+/** What is worked out for one thing on a circuit: what a tester ought to read there, and not at the end of it. */
+const there = (p: Project, r: CircuitResult, id: string) => {
+  const x = pointExpectations(p, r).get(`p:${id}`)
+  return x?.connected ? x : undefined
+}
 /** Every figure that words can have in them, in braces: `{r1: Sockets — ground floor}`, `{ze}`. The app works it out, or reads it off the build. */
 export const FIGURES: Record<string, Figure> = {
   r1: { say: 'the line of a ring, end to end', of: 'circuit', not: RING, get: (r) => ohm(r.ring?.r1) },
@@ -257,6 +278,16 @@ export const FIGURES: Record<string, Figure> = {
   'read zs': { say: 'the same', of: 'circuit', not: 'It has not been read', get: (r) => ohm(r.circuit.test.zs) },
   'read ir': { say: 'the same, line to earth', of: 'circuit', not: 'It has not been read', get: (r) => (r.circuit.test.irLE === undefined ? undefined : `${readingText('ir', r.circuit.test.irLE).replace('>', 'Over ')} MΩ`) },
   'read rcd': { say: 'the same', of: 'circuit', not: 'It has not been read', get: (r) => (r.circuit.test.rcdMs === undefined ? undefined : `${r.circuit.test.rcdMs} ms`) },
+  'r1r2 at': { say: 'R1+R2 at one thing on its circuit, as a socket', of: 'item', get: (q, r, p) => ohm(there(p, r, q.id)?.r1r2) },
+  'zs at': { say: 'the Zs to expect at it', of: 'item', get: (q, r, p) => ohm(there(p, r, q.id)?.zs) },
+  'read r1r2 at': { say: 'what was written down at it on the build', of: 'item', not: 'It has not been read there', get: (q) => ohm(q.test?.r1r2) },
+  'read zs at': { say: 'the same', of: 'item', not: 'It has not been read there', get: (q) => ohm(q.test?.zs) },
+  'number of': { say: 'the number on an asset', of: 'asset', not: 'It has none', get: (a) => a.tag || undefined },
+  'watts of': { say: 'what an appliance takes', of: 'asset', not: 'That is not known', get: (a) => (a.elec?.watts ? `${a.elec.watts} W` : undefined) },
+  'amps of': { say: 'the same at 230 V, in amps', of: 'asset', not: 'That is not known', get: (a) => (a.elec?.watts ? `${Number((a.elec.watts / 230).toFixed(a.elec.watts < 230 ? 2 : 1))} A` : undefined) },
+  'fuse of': { say: 'the fuse for its plug', of: 'asset', not: 'That is not known', get: (a) => amps(a.elec?.fuse) },
+  'read earth of': { say: 'its earth, at its last test', of: 'asset', not: 'It has not been read', get: (a) => ohm(a.pat[0]?.earthOhm) },
+  'read ir of': { say: 'its insulation, the same', of: 'asset', not: 'It has not been read', get: (a) => (a.pat[0]?.irMOhm === undefined ? undefined : `${readingText('ir', a.pat[0].irMOhm).replace('>', 'Over ')} MΩ`) },
   zdb: { say: 'the loop at a board', of: 'board', get: (p, id) => ohm(p.boards.find((b) => b.id === id)?.zdb) },
   ipf: { say: 'the fault current at a board', of: 'board', get: (p, id) => ka(p.boards.find((b) => b.id === id)?.ipf) },
   ze: { say: 'the loop outside the building', of: 'build', get: (p) => ohm(zeOf(p).z) },
@@ -273,7 +304,15 @@ function figure(p: Project, said: string): string {
   const of = rest.join(':').trim()
   if (!f) return `!there is no figure called ${name.trim()}. There is ${names(FIGURES).join(', ')}`
   if (f.of === 'build') return f.get(p) ?? `!{${said}}: it is not known on this build`
-  if (!of) return `!{${said}}: say which ${f.of}, as {${name.trim()}: ${(f.of === 'board' ? p.boards : p.circuits)[0]?.name}}`
+  if (!of) return `!{${said}}: say which ${f.of}, as {${name.trim()}: ${f.of === 'item' ? 'Hall socket' : f.of === 'asset' ? 'Kettle' : (f.of === 'board' ? p.boards : p.circuits)[0]?.name}}`
+  if (f.of === 'item' || f.of === 'asset') {
+    const at = findOn(p, { t: f.of, name: of })
+    if (typeof at === 'string') return `!${at}`
+    if (f.of === 'asset') return f.get(p.assets.find((x) => x.id === at.id)!) ?? `!{${said}}: ${(f.not ?? 'it is not known').toLowerCase()}`
+    const q = p.points.find((x) => x.id === at.id)!
+    const c = p.circuits.find((x) => x.id === q.circuitId)
+    return (c && f.get(q, sums(p, c), p)) ?? `!{${said}}: ${(c ? (f.not ?? 'there is nothing to work it out from') : 'It is on no circuit').toLowerCase()}`
+  }
   if (f.of === 'board') {
     const b = called(p.boards, 'board', of)
     return typeof b === 'string' ? `!${b}` : (f.get(p, b.id) ?? `!{${said}}: it has not been read there`)

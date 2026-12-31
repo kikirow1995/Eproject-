@@ -80,7 +80,7 @@ export function FuseBoard({ onFigures }: { onFigures: () => void }) {
                   <section key={b.id} className="col gap8" data-tour="fuse-board">
                     <h2>
                       {b.name}
-                      {at && !b.name.toLowerCase().includes(at.toLowerCase()) && <span className="muted fuse-at"> in the {at.toLowerCase()}</span>}
+                      {at && !b.name.toLowerCase().includes(at.toLowerCase()) && <span className="muted fuse-at"> in {/\b[A-Z\d]$/.test(at) ? at : `the ${at.toLowerCase()}`}</span>}
                     </h2>
                     <div className="fuse-box">
                       <span className="fuse-main" title="The main switch: it turns off all of these">

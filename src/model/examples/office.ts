@@ -542,8 +542,6 @@ function inspected(p: Project, settings: Settings, trade: Trade) {
     lastInspection: DONE_UP,
     extent: 'All three floors, the café, the car park and its lights.',
     agreedLimitations: 'Cables in the walls and over the ceilings were looked at only where a cover or a tile was off.',
-    // so nobody can say of all of them how they run and what guards them
-    ...Object.fromEntries(['6.14.1', '6.14.2', '7.11.1', '7.11.2'].map((n) => [chkKey('inspFull', n), 'LIM'])),
     agreedWith: 'Erin Cole',
     operationalLimitations: 'None',
     generalCondition: 'Good. The boards and the wiring are clean, labelled and looked after. One blank was missing from DB-2, and was put in while we were there.',
@@ -552,7 +550,7 @@ function inspected(p: Project, settings: Settings, trade: Trade) {
     nextReason: 'Offices, well kept',
     [remKey('inspFull', '4.12')]: 'Isolation at every board, 400 V at those on three phases, and “Fire alarm: do not switch off”',
     [askKey('inspFull', '6.21')]: 'The main panel and the three floor boards, at both ends of the cables between them',
-    [askKey('inspFull', '5.21')]: 'Two points on every circuit, on all three floors',
+    [askKey('inspFull', '5.21')]: 'At least one point on every circuit, on all three floors',
     [askKey('inspFull', '8.1.2')]: 'Local',
     [askKey('inspFull', '8.2.2')]: 'Local',
     [askKey('inspFull', '9.6')]: 'All nine in the café, and two in the toilets on each floor',
@@ -624,7 +622,7 @@ function inspected(p: Project, settings: Settings, trade: Trade) {
   noted(p, [
     { ago: END, kind: 'note', client: true, on: { t: 'board', id: board('Main panel').id }, text: 'If a whole floor is off, look here first: each floor has a switch of its own, with its name beside it.' },
     { ago: END, kind: 'note', client: true, on: { t: 'point', id: point('Fire alarm panel').id }, text: 'The key to the panel is at reception, in the top drawer. Turn it before you press anything.' },
-    { ago: END, kind: 'snag', done: true, client: true, on: { t: 'board', id: board('DB-2').id }, text: 'A blank was missing from the front of it. A new one was put in the same day.' },
+    { ago: END, kind: 'snag', done: true, doneAt: thatDay(on), client: true, on: { t: 'board', id: board('DB-2').id }, text: 'A blank was missing from the front of it. A new one was put in the same day.' },
     { ago: 41, kind: 'waiting', who: 'Erin Cole', done: true, on: { t: 'job' }, text: 'When each floor can be off. Before nine, one floor a day, and the café after two.' },
     { ago: END, kind: 'note', on: { t: 'circuit', id: circuit('Server cabinet').id }, text: 'Not to be turned off without a word with their computer people first.' },
   ])

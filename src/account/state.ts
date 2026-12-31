@@ -90,7 +90,7 @@ export interface AccountState {
   written?: number
   /** For the creator, how many things out of somebody's library everybody is to have, if the creator says so. For anybody else, how many of theirs there is an answer about that they have not read. */
   things?: number
-  /** For the creator: lessons that wait for a yes or a no. For anybody else, what has been said to one of theirs that they have not seen. */
+  /** For the creator: lessons that somebody has sent and that wait for a yes or a no. For anybody else, what has been said to one of theirs that they have not seen. */
   lessons?: number
   /** When everything here was last the same as in the account. */
   synced?: number

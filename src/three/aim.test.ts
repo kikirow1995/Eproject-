@@ -51,6 +51,19 @@ describe('where a slide looks from', () => {
     }
   })
 
+  it.each([{ view: 'plan', building: 'Garden' }, { view: '3d', building: 'Garden' }, { view: '3d', building: 'Garden', from: 'top' }] as Look[])('takes in the open ground, which has no rooms, by what is laid on it and the house it goes round: %o', (look) => {
+    for (const wide of SHAPES) {
+      const a = aimOf(p, look, [], wide)!
+      for (const q of (p.ground ?? []).flatMap((x) => x.pts)) {
+        const [x, y, z] = seen(a.from!, a.to!, wide, [q.x, 0, q.y])
+        expect([Math.abs(x) <= 1, Math.abs(y) <= 1, z > 0]).toEqual([true, true, true])
+      }
+      // the garden is seen with the house as it stands, and not with the lid off it
+      expect(a.o).toMatchObject({ whole: true, layers: { outside: true, roof: true } })
+      expect(a.names).toEqual([])
+    }
+  })
+
   it('names the rooms of a floor, and shows it with the lid off', () => {
     const a = aimOf(p, { view: '3d', floor: 'Ground floor' })!
     const l = house().levels.find((x) => x.name === 'Ground floor')!

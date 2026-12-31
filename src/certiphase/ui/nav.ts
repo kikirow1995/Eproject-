@@ -7,7 +7,7 @@ import { Away } from '../data/backend'
 import type { Day, ID } from '../model/types'
 
 export type Page =
-  | 'home' | 'calendar' | 'jobs' | 'job' | 'archive' | 'clients' | 'client' | 'team' | 'access' | 'feedback' | 'tasks' | 'person' | 'times' | 'leave' | 'bonus' | 'bills' | 'costs' | 'papers' | 'board' | 'kit' | 'certs' | 'reports' | 'settings' | 'me' | 'more' | 'alerts'
+  | 'home' | 'calendar' | 'jobs' | 'job' | 'archive' | 'clients' | 'client' | 'team' | 'access' | 'feedback' | 'tasks' | 'person' | 'times' | 'leave' | 'bonus' | 'bills' | 'costs' | 'papers' | 'board' | 'kit' | 'certs' | 'reports' | 'settings' | 'training' | 'me' | 'more' | 'alerts'
 export interface Place {
   page: Page
   id?: ID

@@ -16,6 +16,7 @@ import { MADE_UP } from '../../account/state'
 import { backendFor, type World } from './backend'
 import { company } from './company'
 import { ALEX, asItIs, no, SAM, team } from './now'
+import { trainingIn } from './training'
 
 export { forget } from './now'
 
@@ -107,6 +108,7 @@ export function hostOf(who: Who): Host {
     // on the device it is among the creator's own, by the name that the real one of the same day has: a payroll, or a calendar to be put on a phone
     save: async (blob, name) => void (await sendFile(blob, `Made up - ${name}`, name)),
     signOut: () => void import('../ways').then((w) => w.stop()),
+    training: trainingIn(world, me),
     theme: {
       // the strip along the top goes by the app's own, and so does this: they are never different. The creator's is put by for as long as somebody else is there
       now: () => useStore.getState().settings.theme,

@@ -3,36 +3,37 @@
 // lesson that has anything to be seen in it.
 
 import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleCheck, Compass, TriangleAlert, X } from 'lucide-react'
-import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
 import { filled, isSolid, type Lesson, type Look, type Slide, sumsFor } from '../model/lessons'
 import { useStore } from '../model/store'
-import type { Project } from '../model/types'
-import { twice } from '../ui/lazy'
+import type { Project, Settings } from '../model/types'
 import { dialogOpen, useSize } from '../ui/kit'
 import Ask from './Ask'
 import { idle, useBuild } from './build'
+import { Flat, Quiet, Stage } from './drawn'
 import type { FlatLook } from './Flat'
 import Show from './Show'
 import './learn.css'
 
-const Stage = lazy(() => twice(() => import('./Stage')))
-const Flat = lazy(() => twice(() => import('./Flat')))
-
-export default function Player({ lesson, at, go, shut, finish, try: tryIt, middle, end }: {
+export default function Player({ lesson, theme, at, go, shut, finish, called, try: tryIt, decide, end }: {
   lesson: Lesson
+  /** The colours that the building is shown in, for a page that does not go by the app's own. */
+  theme?: Settings['theme']
   at: number
   go: (at: number) => void
   shut: () => void
-  /** What "Done" does, on the last slide. Left out, there is none. */
+  /** What there is to do at the end of it, in the place of Next, and what that is called where it is not "Done". Left out, there is nothing. */
   finish?: () => void
+  called?: ReactNode
   /** Open the build at what the slide is about. */
   try?: (s: Slide) => void
-  /** Between Back and Next: for the creator, saying yes or no to it. */
-  middle?: ReactNode
+  /** For the creator: say yes or no to it before he has got to the end. */
+  decide?: () => void
   /** Under the words of the last slide. */
   end?: ReactNode
 }) {
-  const p = useBuild(lesson.build)
+  const [asked, ask] = useState(0)
+  const p = useBuild(lesson.build, asked)
   const n = lesson.slides.length
   const i = Math.max(0, Math.min(n - 1, at))
   const s = useMemo(() => (p ? filled(p, lesson.slides[i]) : undefined), [p, lesson, i])
@@ -100,7 +101,7 @@ export default function Player({ lesson, at, go, shut, finish, try: tryIt, middl
   }
   return (
     <section className="lesson" aria-label={lesson.title}>
-      <div className={`lesson-in${s?.look && s.show ? ' both' : ''}`}>
+      <div className={`lesson-in${s?.look && s.show ? ' both' : s?.show || (s?.look && !isSolid(s.look) && s.look.view !== 'certificate') ? ' drawn' : ''}`}>
         <header className="lesson-top">
           <button type="button" className="icon-btn" onClick={shut} aria-label="Close the lesson" title="Close">
             <X size={20} />
@@ -116,11 +117,22 @@ export default function Player({ lesson, at, go, shut, finish, try: tryIt, middl
           ))}
         </ol>
         <div className="lesson-see">
-          <See lesson={lesson} p={p} s={s} i={i} swipe={swipe} />
+          <See lesson={lesson} p={p} s={s} i={i} swipe={swipe} theme={theme} />
         </div>
         <div className="lesson-say" {...swipe} key={i} aria-live="polite">
-          {s ? <Say s={s} /> : p === false ? <p>This one cannot be opened just now. Try again with a signal.</p> : <p className="muted">Loading…</p>}
-          {s?.ask && <Ask ask={s.ask} picked={picked[i]} pick={(k) => setPicked((x) => ({ ...x, [i]: k }))} />}
+          {s ? (
+            <Say s={s} />
+          ) : p === false ? (
+            <>
+              <p>This one cannot be opened just now. It needs a signal the first time.</p>
+              <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => ask((x) => x + 1)}>
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className="muted">Loading…</p>
+          )}
+          {s?.ask && <Ask ask={joined(s.ask)} picked={picked[i]} pick={(k) => setPicked((x) => ({ ...x, [i]: k }))} />}
           {last && end}
           <span ref={foot} className="lesson-end" />
         </div>
@@ -134,7 +146,11 @@ export default function Player({ lesson, at, go, shut, finish, try: tryIt, middl
             <ArrowLeft size={18} /> <span>Back</span>
           </button>
           <span className="lesson-mid">
-            {middle}
+            {decide && !last && (
+              <button type="button" className="btn" onClick={decide}>
+                Yes or no
+              </button>
+            )}
             {tryIt && s && (
               <button type="button" className="btn lesson-try" onClick={() => tryIt(s)} title="Open this build at the same place. There is a way back to the lesson">
                 <Compass size={17} />{' '}
@@ -146,7 +162,11 @@ export default function Player({ lesson, at, go, shut, finish, try: tryIt, middl
           </span>
           {last && finish ? (
             <button type="button" className="btn primary lesson-next" onClick={finish}>
-              <Check size={18} /> Done
+              {called ?? (
+                <>
+                  <Check size={18} /> Done
+                </>
+              )}
             </button>
           ) : (
             <button type="button" className="btn primary lesson-next" disabled={last} onClick={() => to(i + 1)}>
@@ -159,6 +179,10 @@ export default function Player({ lesson, at, go, shut, finish, try: tryIt, middl
   )
 }
 
+/** A figure stays with its unit at the end of a line. */
+const together = (x: string) => x.replace(/(\d) (?=(?:mm²?|km|cm|m²?|[kM]?Ω|[kmM]?[AVW]|kWh|ms|°C)(?![\w²]))/g, '$1\u00a0')
+/** The same for what is asked and what is answered. */
+const joined = (a: NonNullable<Slide['ask']>): NonNullable<Slide['ask']> => ({ ...a, q: together(a.q), answers: a.answers.map((x) => together(x)), why: together(a.why) })
 /** The words of one. A line that begins with a dash is a point, and an empty line starts another paragraph. */
 function Say({ s }: { s: Slide }) {
   const parts: (string | string[])[] = []
@@ -174,25 +198,25 @@ function Say({ s }: { s: Slide }) {
       {s.warn && (
         <p className="lesson-warn" role="note">
           <TriangleAlert size={18} aria-label="Take care" />
-          <span>{s.warn}</span>
+          <span>{together(s.warn)}</span>
         </p>
       )}
-      <h2>{s.title}</h2>
+      <h2>{together(s.title)}</h2>
       {parts.map((x, i) =>
         Array.isArray(x) ? (
           <ul key={i}>
             {x.map((y, k) => (
-              <li key={k}>{y}</li>
+              <li key={k}>{together(y)}</li>
             ))}
           </ul>
         ) : (
-          <p key={i}>{x}</p>
+          <p key={i}>{together(x)}</p>
         ),
       )}
       {s.check && (
         <p className="lesson-check">
           <CircleCheck size={18} aria-label="What you should see" />
-          <span>{s.check}</span>
+          <span>{together(s.check)}</span>
         </p>
       )}
     </>
@@ -200,8 +224,8 @@ function Say({ s }: { s: Slide }) {
 }
 
 /** What is seen: the build, what is in the hands, or the one over the other. */
-function See({ lesson, p, s, i, swipe }: { lesson: Lesson; p: Project | undefined | false; s?: Slide; i: number; swipe: object }) {
-  const theme = useStore((x) => x.settings.theme)
+function See({ lesson, p, s, i, swipe, theme }: { lesson: Lesson; p: Project | undefined | false; s?: Slide; i: number; swipe: object; theme?: Settings['theme'] }) {
+  const own = useStore((x) => x.settings.theme)
   const [box, size] = useSize<HTMLDivElement>()
   const solid = useMemo(() => lesson.slides.some((x) => isSolid(x.look)), [lesson])
   // one is turned about for as long as it is looked at, so the last of them stays as it was while something flat is over it
@@ -215,17 +239,13 @@ function See({ lesson, p, s, i, swipe }: { lesson: Lesson; p: Project | undefine
       <div className="lesson-view" ref={box} hidden={!!s && !s.look}>
         {p && s && solid && held && (
           <Quiet>
-            <Suspense fallback={null}>
-              <Stage p={p} look={held.look} on={held.on} theme={theme} away={!now} label={said(s)} />
-            </Suspense>
+            <Stage p={p} look={held.look} on={held.on} theme={theme ?? own} away={!now} label={said(s)} />
           </Quiet>
         )}
         {p && flat && wide > 0 && (
           <div className="lesson-flat" key={i} {...swipe}>
             <Quiet>
-              <Suspense fallback={null}>
-                <Flat p={p} look={flat} on={s?.on ?? []} wide={wide} />
-              </Suspense>
+              <Flat p={p} look={flat} on={s?.on ?? []} wide={wide} px={size.w - 16} />
             </Quiet>
           </div>
         )}
@@ -237,17 +257,6 @@ function See({ lesson, p, s, i, swipe }: { lesson: Lesson; p: Project | undefine
       )}
     </>
   )
-}
-/** What is seen may not come out on some device or other. The words are there all the same. */
-class Quiet extends Component<{ children: ReactNode }, { bad: boolean }> {
-  state = { bad: false }
-  static getDerivedStateFromError = () => ({ bad: true })
-  componentDidCatch(e: unknown) {
-    console.warn('A slide could not be drawn', e)
-  }
-  render() {
-    return this.state.bad ? <p className="lesson-none">This could not be drawn on this device.</p> : this.props.children
-  }
 }
 
 /** A picture, for whoever cannot see it: what is ringed in it, and where that is. */

@@ -322,9 +322,28 @@ const suggest = tool(
   ['items'],
 )
 const ask_for_job = tool('ask_for_job', 'Fill in the form that asks their electrician for something, ready for them to look over, choose days and send.', { what: text('What they would like, in a line.'), kind: one(['work', 'fault', 'test'], 'fault: something is wrong. test: the electrics checked, with a certificate.'), where: text(), details: text() }, ['what'])
+const lesson = tool(
+  'lesson',
+  'Lessons in the trade for those who work for the company that runs this app: 6 to 12 slides of few words, each shown on one of the example builds. Only for somebody the app says they are for: to anybody else there are none, so do not speak of them. list: which there are, so that none is written twice, and how theirs stand. With id, that one as it is written. rules: how one is written, and which builds there are: read it before the first. With build, what is on that one; with floor as well, everything there by its name. new: the whole of one. What is wrong with it is said slide by slide. When nothing is, it is kept as a draft that only they have, and pictures of its slides come back for you to go through. change: put right what is wrong, sending only what is different. look: pictures of its slides, or with slide, that one large. send: to whoever runs the app, who decides whether it is used. Nobody else sees it before that, and you cannot say yes for them. delete: only when they ask.',
+  {
+    do: one(['list', 'rules', 'new', 'change', 'look', 'send', 'delete']),
+    id: text('Which one: its id, or its title. For new: one to begin from, with only what is different.'),
+    words: text('For list: what it is to be on.'),
+    title: text(),
+    about: text('What they can do after it, in a line.'),
+    sort: one(['safety', 'testing', 'installing', 'faults', 'app']),
+    level: number('1 starting out, 2 some experience, 3 nearly qualified.'),
+    build: text('Which example build it is shown on.'),
+    building: text('For rules, where the build has several.'),
+    floor: text('For rules.'),
+    slides: list({ type: 'object' }, 'As rules has them.'),
+    slide: number('For look: which one, from 1.'),
+  },
+  ['do'],
+)
 
 const PARTS = ['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'materials', 'progress', 'details']
 /** For whoever has jobs of their own: the creator and the engineers. */
-export const TRADE = [read_job(PARTS), build, change, make, look, show, find(true), how, work_out, note, undo, certificate, quote, job(true), open_page, feedback]
+export const TRADE = [read_job(PARTS), build, change, make, look, show, find(true), how, work_out, note, undo, certificate, quote, job(true), open_page, feedback, lesson]
 /** For a customer, who has only the copies they were sent. */
 export const CUSTOMER = [read_job(['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'progress']), look, show, find(false), how, suggest, ask_for_job, job(false), open_page, feedback]

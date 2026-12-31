@@ -10,6 +10,7 @@ import { A, addPicture, type Device, newDevice, page, type Page, signIn } from '
 import { fakeServer, person } from '../account/fakeServer'
 import { onlyLooks } from '../account/state'
 import { STANDING } from '../platform/been'
+import type { Project } from '../model/types'
 import type { Tables } from '../tour/server'
 import { COPIES, FIRMS, JOBS, PEOPLE, somebody, WHO } from './people'
 import type { PersonId } from './state'
@@ -232,6 +233,38 @@ describe('the people, and what there is to try', () => {
     const porch = t.requests.find((r) => r.customer_id === WHO.customer && r.place === 'Porch')!
     expect([porch.job_id, t.copies.find((x) => x.id === porch.copy_id)?.job_id]).toEqual([JOBS.mill, JOBS.mill])
   })
+
+  it('has every job of theirs as it should be: a copy is from no earlier day than what is on it, and the app says nothing against the wiring or a certificate but what is meant', async () => {
+    const { tables: t } = await (await import('./made')).madeWorld()
+    const { checkCertificate } = await import('../certs/check')
+    const { formOf } = await import('../certs/forms')
+    const { siteFaults } = await import('../elec/faults')
+    const { roomForItem } = await import('../geom/geom')
+    const today = new Date().toISOString().slice(0, 10)
+    const out: string[] = []
+    for (const c of t.copies) {
+      const p: Project = c.data
+      const newest = [...p.certificates.map((x) => x.issued), ...p.circuits.map((x) => x.test.date), ...(p.notebook ?? []).map((x) => x.doneAt)].map((x) => x?.slice(0, 10) ?? '').sort().at(-1)!
+      if (newest > c.shared_at.slice(0, 10)) out.push(`${c.name} is from ${c.shared_at.slice(0, 10)}, and has something of ${newest} on it`)
+    }
+    for (const j of t.jobs) {
+      const p: Project = j.data
+      // the tasks speak of it by its name, and here it is a job and no example
+      if (p.example || /^Example/.test(p.name)) out.push(`${p.name} is still called an example`)
+      const meant = p.id === JOBS.half ? /^Kitchen worktop 2/ : p.id === JOBS.una ? /Workbench socket|Garage sockets/ : /^$/
+      if (!p.only) for (const f of siteFaults(p)) if (f.level !== 'info' && !meant.test(f.title)) out.push(`${p.name}: ${f.title}, ${f.text}`)
+      for (const c of p.certificates) if (c.status === 'issued') for (const x of checkCertificate(formOf(c)!, c, p, today)) if (!meant.test(x.text) && !(p.id === JOBS.work && /^Something in the job has changed/.test(x.text))) out.push(`${p.name}: ${c.number} ${x.text}`)
+      // where a note says that a board is, there it is
+      for (const n of p.notebook ?? []) {
+        const [, room] = /board is in the (.*?)\./.exec(n.text) ?? []
+        const b = room && n.on.t === 'board' && p.boards.find((x) => x.id === n.on.id)
+        const l = b && p.buildings.find((x) => x.id === b.buildingId)!.levels.find((x) => x.id === b.levelId)!
+        const its = l && roomForItem(l, b)?.name.toLowerCase()
+        if (b && !(its && room.includes(its))) out.push(`${p.name}: “${n.text}”, and it is in the ${its}`)
+      }
+    }
+    expect(out).toEqual([])
+  }, 120000)
 
   it('has none of it done before anybody has done anything', async () => {
     const { tables } = await (await import('./made')).madeWorld()

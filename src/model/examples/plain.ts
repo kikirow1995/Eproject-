@@ -2,11 +2,14 @@
 // (demo.ts), and are finished here as the others are. In the house one thing is wrong on purpose, for somebody to find.
 
 import { addMonths } from '../../certs/due'
+import { v } from '../../geom/geom'
 import { day } from '../../tour/firm'
 import { placeAuto } from '../auto'
 import { buildSiteDemo } from '../demo'
+import { addGround } from '../ground'
 import { addCircuit, addPoint, setCircuitKind, uid } from '../ops'
 import { defaultShare } from '../share'
+import { addRoad } from '../site'
 import type { Building, ID, Leg, Placed, Project } from '../types'
 import { CHARGER, EMERGENCY } from './answers'
 import { carter } from './carter'
@@ -26,6 +29,8 @@ export function orchardClose(): Made {
   Object.assign(built, { example: 'house', observations: [], notes: 'An example. Look round it, try things on it, and see if you can find the socket that is not right.' } satisfies Partial<Project>)
   Object.assign(built.supply, comesIn(0.21))
   roundTheGarden(built, 15.2)
+  // from the drive, between the house and the garage, and along the front of the house
+  addGround(built, 'gravel', [v(4.9, -1.2), v(12.5, -1.2), v(12.5, 7.4), v(9, 7.4), v(9, 0), v(4.9, 0)], { name: 'Path to the front door' })
   untested(built)
   knownLoads(built, AT_HOME)
   garageDoor(built.buildings[1])
@@ -97,11 +102,11 @@ export function orchardClose(): Made {
     alterationsAge: 'Under 1 year',
     recordsAvailable: 'No',
     lastInspection: 'N/A',
-    extent: 'The whole of the house, the garage and the garden.',
-    agreedLimitations: 'None',
+    extent: 'The whole of the house, the garage and the garden. At least one point on every final circuit was opened to look at its connections.',
+    agreedLimitations: 'Cables in the walls, under the floors and over the ceilings were not seen, as nothing was to be taken up or opened for it.',
     agreedWith: 'Mr A. Sample',
     operationalLimitations: 'None',
-    generalCondition: 'Good, but for one socket in the garage that reads higher than it should.',
+    generalCondition: 'Good, but for one socket in the garage that reads higher than it should. A socket in bedroom 2 with a cracked front was changed for a new one while we were there.',
     overall: 'UNSATISFACTORY',
     nextInspectionDate: addMonths(on, 120),
     nextReason: 'A home that its owners live in, once the socket has been put right',
@@ -193,6 +198,8 @@ function theYard(): Project {
   for (const c of p.circuits) if (c.kind === 'ev') c.rcdType = 'B'
   // the lane is a public one and has its name; this is the way in from it
   p.roads!.find((r) => r.name === 'Mill Lane access road')!.name = 'Access road'
+  // and from the yard road on to the shutter of the other unit
+  addRoad(p, 'parking', [v(17.75, 8), v(29, 8), v(29, 14.9), v(17.75, 14.9)]).name = 'Yard of Unit B'
   // the panel of the fire alarm was on the register, and nothing fed it. It has a supply of its own, in cable that lasts in a fire, and no RCD that could put it off; and what is on its loop is drawn as well
   p.assets = p.assets.filter((a) => a.kind !== 'fire-panel')
   const alarm = addCircuit(p, board('Main switchboard').id, 'smoke', { name: 'Fire alarm', cable: 'fp', csa: 1.5, cpc: 1.5, method: 'C', rcd: false, ocpd: { type: 'MCB', curve: 'B', rating: 6, ka: 10 }, phase: 'L3', notes: ON_THE_LOOP })

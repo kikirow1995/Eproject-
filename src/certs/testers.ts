@@ -1,6 +1,7 @@
 // The testers there are, and which of them whoever has this device carries. A firm has one list and several vans: a new
 // certificate starts with the tester that was used last on this device, and the others are a tap away.
 
+import { useStore } from '../model/store'
 import type { Settings } from '../model/types'
 import { keepSmall, readSmall } from '../platform/small'
 import { remember, saved, TESTERS_KEY } from './phrases'
@@ -21,7 +22,10 @@ export function testerHere(s: Held, pat = false): string {
   const last = readSmall(kept(pat))
   return last && testersKnown(s).includes(last) ? last : pat ? '' : s.instruments.mft
 }
-export const carries = (tester: string, pat = false): void => keepSmall(kept(pat), tester.trim() || undefined)
+/** The next certificate on this device starts with it. What an example was tested with says nothing of the real ones. */
+export const carries = (tester: string, pat = false): void => {
+  if (!useStore.getState().project?.example) keepSmall(kept(pat), tester.trim() || undefined)
+}
 
 const ofKey = (tester: string) => `${TESTERS_KEY}:${tester.trim()}`
 const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x)

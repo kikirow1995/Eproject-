@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { keepCopy, openExample } from '../model/examples/open'
 import { noParty } from '../model/party'
-import { papersOf } from '../model/papers'
+import { paperId, papersOf } from '../model/papers'
+import { defaultTrade } from '../model/quote'
 import { useStore } from '../model/store'
 import type { Party } from '../model/types'
 import { storage } from '../platform/storage'
-import { askingOf, coverOf, startPaper } from './papers'
+import { askingOf, coverOf, newNumber, readPaper, startPaper } from './papers'
 
 const S = () => useStore.getState()
 const PAT: Party = { ...noParty(), name: 'Pat Lowe', email: 'pat@example.com', address: '14 Orchard Road, Westbury, BA13 4XX', postcode: 'BA13 4XX' }
@@ -41,5 +43,37 @@ describe('a quote for somebody there is no job for', () => {
     const named = { ...p, name: 'Cooker circuit' }
     expect(coverOf(named, q, 'quote').title).toBe(`Quote ${q.number} — Cooker circuit`)
     expect(coverOf(named, q, 'quote').text).toContain(`Here is quote ${q.number} for Cooker circuit: £`)
+  })
+})
+
+describe('a real one begun while one of the app’s own examples is open', () => {
+  it('has the next real number, and the numbers on the example are not passed over', async () => {
+    const kv = await storage()
+    for (const k of await kv.keys('')) await kv.del(k)
+    useStore.setState((s) => ({ ready: true, index: [], bin: [], project: null, own: null, past: [], future: [], dirty: false, settings: { ...s.settings, welcomed: true, trade: { ...defaultTrade(), quoteSeq: 5, invoiceSeq: 4 } } }))
+    await S().createProject('12 High Street')
+    const real = S().project!.id
+    await openExample('home')
+    await keepCopy()
+    const copy = S().project!.id
+    // one on the example follows on from those that are on it, and theirs are as they were
+    await startPaper('invoice', { job: copy })
+    expect(papersOf(S().project!).at(-1)!.invoice!.number).toMatch(/^INV001\d$/)
+    expect(S().settings.trade).toMatchObject({ quoteSeq: 5, invoiceSeq: 4 })
+    // for somebody with no job, from there
+    await startPaper('invoice', { who: PAT })
+    expect(papersOf(S().project!).at(-1)!.invoice!.number).toBe('INV0004')
+    expect(S().settings.trade).toMatchObject({ quoteSeq: 5, invoiceSeq: 5 })
+    // and for a job of their own that is chosen there
+    await S().openProject(copy)
+    await startPaper('quote', { job: real })
+    expect(S().project!.id).toBe(real)
+    expect(papersOf(S().project!).at(-1)!.number).toBe('Q0005')
+    expect(S().settings.trade).toMatchObject({ quoteSeq: 6, invoiceSeq: 5 })
+    // or that is given another number from the list of them all, with the example still open behind it
+    const paper = paperId(papersOf(S().project!).at(-1)!)
+    await S().openProject(copy)
+    await newNumber({ job: real, paper, kind: 'quote' }, 'Q0005')
+    expect((await readPaper({ job: real, paper }))!.q.number).toBe('Q0006')
   })
 })

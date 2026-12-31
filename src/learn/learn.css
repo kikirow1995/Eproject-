@@ -27,9 +27,11 @@
 }
 .lesson-in {
   height: 100%;
-  display: grid;
-  grid-template: auto auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
-  grid-template-areas: 'top' 'bar' 'see' 'say' 'foot';
+  display: flex;
+  flex-direction: column;
+}
+.lesson-in > * {
+  flex: none;
 }
 .lesson-top {
   grid-area: top;
@@ -79,12 +81,21 @@
   overflow: hidden;
   overflow: clip;
 }
-/* a drawing by itself takes what it needs for its shape, and leaves the rest for the words */
-.lesson-see:has(> .lesson-view[hidden]) {
-  height: min(43cqh, 55.6cqw + 12px);
-}
 .both > .lesson-see {
   height: 56cqh;
+  grid-template-rows: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+/* what is drawn gives way to the words where they have need of the room, for as long as it can be read. The building in 3D does not: it is the one view from
+   slide to slide, and it is not to change its shape under the finger that turns it */
+.drawn > .lesson-see {
+  flex: 999 0 min(184px, 43cqh);
+  min-height: 0;
+  height: auto;
+  max-height: 43cqh;
+}
+/* a drawing by itself takes what it needs for its shape, and leaves the rest for the words */
+.lesson-see:has(> .lesson-view[hidden]) {
+  max-height: min(43cqh, 55.6cqw);
 }
 .lesson-view {
   position: relative;
@@ -100,7 +111,7 @@
 .lesson-flat {
   position: absolute;
   inset: 0;
-  padding: 6px 8px;
+  padding: 3px 8px;
   touch-action: pan-y;
   animation: lesson-in 0.28s ease-out;
 }
@@ -117,7 +128,7 @@
 .lesson-show {
   min-height: 0;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 4px 10px;
   touch-action: pan-y;
   animation: lesson-in 0.28s ease-out;
 }
@@ -145,6 +156,14 @@
   color: var(--muted);
   text-align: center;
   text-wrap: balance;
+}
+.lesson-none,
+.stage-none {
+  place-content: center;
+  gap: 10px;
+}
+.lesson-in > .lesson-say {
+  flex: 1 1 auto;
 }
 .lesson-say {
   grid-area: say;
@@ -221,6 +240,7 @@
   place-items: center;
   width: 44px;
   height: 44px;
+  margin-top: -44px;
   padding: 0;
   border: 0;
   background: none;
@@ -431,6 +451,7 @@
    words have all of it but for the buttons, and those are along the bottom, with Back under one thumb and Next under the other ── */
 @container lesson (min-width: 560px) and (min-aspect-ratio: 13 / 11) {
   .lesson-in {
+    display: grid;
     grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1.12fr) minmax(0, 1fr);
     grid-template-areas: 'top say' 'bar say' 'see say' 'foot foot';
   }
@@ -441,10 +462,10 @@
     border-right: 1px solid var(--line);
     padding-bottom: 7px;
   }
-  .lesson-see,
-  .lesson-see:has(> .lesson-view[hidden]),
-  .both > .lesson-see {
+  .lesson-in > .lesson-see,
+  .lesson-see:has(> .lesson-view[hidden]) {
     height: 100%;
+    max-height: none;
     border-bottom: 0;
     border-right: 1px solid var(--line);
   }
@@ -492,6 +513,7 @@
 }
 @container lesson (min-width: 900px) and (min-height: 560px) {
   .lesson-in {
+    display: grid;
     grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1.6fr) minmax(410px, 1fr);
     grid-template-areas: 'see top' 'see bar' 'see say' 'see foot';
   }
@@ -499,8 +521,12 @@
   .lesson-bar {
     border-right: 0;
   }
-  .lesson-see {
-    border-top: 0;
+  .lesson-in > .lesson-see,
+  .lesson-see:has(> .lesson-view[hidden]) {
+    height: 100%;
+    max-height: none;
+    border-block: 0;
+    border-right: 1px solid var(--line);
   }
   .lesson-top {
     font-size: 15px;

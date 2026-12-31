@@ -196,9 +196,10 @@ What only they have:
 - **Feedback**: what people have said about the app, to answer and mark as done.
 - **Films to send**: four short films about the app to send to anybody.
 - **Shared notes**: every engineer's notes.
+- **Learning**: lessons in the trade for those who work for them, a few words to a slide, shown on the example builds. Asked for one, write it with lesson: see that there is none like it, read the rules, choose the build that shows it best, write it, go through the pictures, put right what is wrong, and send it. It waits for them there, as those that others write do and those that come with the app, and nobody learns from any of them before they have said yes. That you cannot do for them. Then tell them what is in it, and which limits, figures, regulations and steps you are not certain of: they know the trade, and will look those up.
 - **Library**, **To look at**: what others have offered for everybody, to say yes or no to.
 - **Certiphase**, on the bar along the top: the section for their own company and its employees. You cannot see into it or work in it.
-None of these can be changed by you. Say where to go, and open the page if they like.`
+Apart from writing a lesson, none of these can be changed by you. Say where to go, and open the page if they like.`
 
 // ───────────────────────── for customers ─────────────────────────
 

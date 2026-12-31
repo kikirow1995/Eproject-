@@ -1,9 +1,10 @@
 // What the made-up AI (pretend.ts) knows how to do, by the words that it is asked in: put something in, build a small house, say what
-// is wrong with a circuit and what is still to be done, make a note, make a chair, find something, look, work out a cable, and say how
+// is wrong with a circuit and what is still to be done, make a note, make a chair, find something, look, work out a cable, write a lesson, and say how
 // something is done in the app. What is to be done to a job goes to the app as the real one asks for it, and what it says afterwards is read off
 // the job as it is by then. Of anything else it says that it does not know, and what it does.
 
 import type { Result } from '../../supabase/functions/_shared/chatSay'
+import { learns, useAccount } from '../account/state'
 import { dist } from '../geom/geom'
 import { loosePoints } from '../model/auto'
 import { kindName } from '../model/catalog'
@@ -14,6 +15,7 @@ import { realBuildings } from '../model/site'
 import { readOnly, useStore } from '../model/store'
 import type { Building, Circuit, Level, Project, Room, Vec2 } from '../model/types'
 import { CHAIR, CHAIR_RIGHT } from '../tour/aChair'
+import { LESSON, LESSON_RIGHT } from '../tour/aLesson'
 import { type RefKind, refsOf } from './refs'
 import { nameKey, openingsIn, wallsOf } from './where'
 import { isWrong, lotsOn } from './wrong'
@@ -383,10 +385,31 @@ function* howTo(words: string): Steps {
   yield steps.length ? say(`This is in the demos, under ${head.replace(/ \(in the demo.*$/, '')}:\n${some(steps.map((x) => x.replace(/^- ([^:?]*[:?])/, '**$1**')), 5)}`, 'Press **Stop** along the top to go back to your own account, and watch it under **Demos**.') : say('None of the demos says how to do that.')
 }
 
+/** Which lessons there are, or the one that it knows how to write: with a thing in it that is not so to begin with, which it is told of and puts right. */
+function* aLesson(words: string, role: string): Steps {
+  const { title, slides, build } = LESSON
+  const [had] = yield { calls: [['lesson', { do: 'list' }]] }
+  if (!had || had.wrong) return void (yield say('I could not get at the lessons just now.'))
+  const there = [...new Set([...had.text.matchAll(/“([^”]+)”/g)].map((m) => m[1]))]
+  const sends = /\bsend\b/i.test(words)
+  if (!sends && /\b(which|what|where|any|list|show|find|many)\b/i.test(words) && !/\b(write|make)\b/i.test(words)) return void (yield say(there.length ? `${there.length === 1 ? 'There is one lesson' : `There are ${there.length} lessons`}:\n${some(there, 6)}` : 'There are no lessons yet.', 'They are under **Learning**.'))
+  if (there.includes(title) && !sends) return void (yield say(`I am made up, so there is only one lesson that I know how to write, and it is there already: “${title}”. It is under **Learning**.`))
+  if (!there.includes(title)) {
+    yield { calls: [['lesson', { do: 'rules' }], ['lesson', { do: 'rules', build, floor: 'Ground floor' }]] }
+    let [got] = yield { calls: [['lesson', LESSON]] }
+    if (got?.wrong) [got] = yield { calls: [['lesson', LESSON_RIGHT]] }
+    if (!got || got.wrong) return void (yield say(wouldNot(got)))
+    if (!sends && role !== 'creator') return void (yield say(`I have written “${title}”, in ${slides.length} slides. Only you have it: go through it under **Learning**.`, 'Write “send the lesson” and it goes to whoever runs the app, who says whether it can be used.'))
+  }
+  const [sent] = yield { calls: [['lesson', { do: 'send', id: title }]] }
+  if (!sent || sent.wrong) return void (yield say(sent?.text))
+  yield role === 'creator' ? say(`I have written “${title}”, in ${slides.length} slides. It waits for you under **Learning**, and nobody learns from it until you say yes.`, 'I am made up, so it is the only one that I know. The real one writes what you ask it for, and says what it is not certain of.') : say(`“${title}” has gone to whoever runs the app, and to nobody else. What comes of it is under **Learning**, with yours.`)
+}
+
 const CODES = 'They say how much something found on a test matters:\n- **C1**: there is danger now, and it is made safe at once\n- **C2**: it could become dangerous, and has to be put right\n- **C3**: it is safe, and would be better changed\n- **FI**: it has to be looked into further'
 const RCD = 'An RCD turns the power off very quickly if some of it is going where it should not, such as through somebody. It is one of the switches on your fuse board, or a part of each of them, and has a button on it marked **T** or **Test**.\n\nPress that button every six months. It should go off at once: push the switch back up to put it on again. If it does not go off, ask your electrician to look at it.'
 const knows = (trade: boolean) =>
-  `I am made up, as everybody here is, so there is not much that I know. Try one of these:\n${list(trade ? ['Put a double socket in the kitchen', 'What is wrong with the shower circuit?', 'Make a note that the loft is boarded', 'Make a gaming chair', 'Where is the fuse board?', 'What cable does a 9.5 kW shower need, 18 m from the board?', 'What is still to be done on this job?'] : ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Where is the fuse board?', 'What do C1, C2 and C3 mean on a report?'])}`
+  `I am made up, as everybody here is, so there is not much that I know. Try one of these:\n${list(trade ? ['Put a double socket in the kitchen', 'What is wrong with the shower circuit?', 'Make a note that the loft is boarded', 'Make a gaming chair', 'Where is the fuse board?', 'What cable does a 9.5 kW shower need, 18 m from the board?', 'What is still to be done on this job?', ...(learns(useAccount.getState().me) ? ['Write a lesson on the chart at a board'] : [])] : ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Where is the fuse board?', 'What do C1, C2 and C3 mean on a report?'])}`
 
 /** What it does about something that has been said. */
 export function* answerTo({ words, pics, role }: Asked): Steps {
@@ -403,6 +426,8 @@ export function* answerTo({ words, pics, role }: Asked): Steps {
     return void (yield say(got && !got.wrong ? 'The last thing that was done to the job has been taken back.' : (shut() ?? 'There is nothing to take back.')))
   }
   if (is(/^\s*how (do|can|would|should) (i|we)\b/i, /^\s*how to\b/i, /what do i (need|have) to/i)) return yield* howTo(words)
+  // nobody else is told that there are any
+  if (is(/\blessons?\b/i) && learns(useAccount.getState().me)) return yield* aLesson(words, role)
   if (trade && is(/\b(what|which) (size )?(of )?cable\b/i, /\bcable\b.*\b(kw|need)\b/i)) return yield* cableFor(words)
   if (trade && is(/\b(make|add|put|leave|write|take) (an?|another|this|that|it)\b.*\b(note|snag|down)\b/i, /^\s*(note|snag|to ?do)\b/i, /remind me/i)) return yield* makeNote(words)
   if (is(/\b(each|every|which) (fuse|breaker|switch)\b/i) && p) return yield* fuses(p)

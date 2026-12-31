@@ -10,7 +10,7 @@ import { today } from '../model/ops'
 import { paperId } from '../model/papers'
 import { readOnly, useStore } from '../model/store'
 import { templateFile } from '../model/templates'
-import type { Certificate, CertTemplate, ID, Project, Quote } from '../model/types'
+import type { Certificate, CertTemplate, ID, Project, Quote, Settings } from '../model/types'
 import { calendarFile } from '../platform/calendar'
 import { heldPdf } from './again'
 import { canSend, sendFile, writeEmail } from '../platform/send'
@@ -25,7 +25,7 @@ import { amendCert, amendmentOf, changeForm, copyCert, dropCert, issuer, type Ca
 import { goesAlong } from './looked'
 import { foundOn, landOn, liftOff, onto, putBack } from './moving'
 import { called, certShort, certTitle, nameAndNo } from './names'
-import { certNo, parseNumber } from './numbering'
+import { certNo, parseNumber, seqOn } from './numbering'
 import { dueEvents, remedialsFor, type RegisterRow } from './register'
 import { rows, str } from './schema'
 import { said } from './said'
@@ -151,6 +151,9 @@ export async function deleteCertificate(c: Certificate): Promise<boolean> {
   return true
 }
 
+/** What a new one is begun with: on an example it has the number after those that are there, as the next one of this device's own is for a real one. */
+const numberedOn = (p: Project, s: Settings): Settings => ({ ...s, certSeq: seqOn(p, s) })
+
 /** Put a certificate at the top of the list, move this device's count past its number, and open it. */
 function take(cert: Certificate) {
   const { mutate, project, setSettings, setUi } = useStore.getState()
@@ -168,7 +171,7 @@ function take(cert: Certificate) {
 /** `pick`: which form, and in which cut where it has more than one, as in "eicr:full". */
 export function startCertificate(pick: string, start: Start = {}): void {
   const { project: p, settings } = useStore.getState()
-  if (p && pickOf(pick)) take(newCertificate(pick, p, settings, start))
+  if (p && pickOf(pick)) take(newCertificate(pick, p, numberedOn(p, settings), start))
 }
 
 /** This should have been another form: make it one, keeping what the two have in common. */
@@ -177,7 +180,7 @@ export function putOnForm(cert: Certificate, pick: string): void {
   const [was, form] = [formOf(cert), pickOf(pick)]
   if (!p || !was || !form || pickId(was) === pick) return
   const same = was.id === form.id
-  const fresh = newCertificate(pick, p, settings, { ...(cert.covers ? { scope: cert.covers } : {}), of: equipmentAt(p, form.id, str(cert.data.of) || undefined)?.id })
+  const fresh = newCertificate(pick, p, numberedOn(p, settings), { ...(cert.covers ? { scope: cert.covers } : {}), of: equipmentAt(p, form.id, str(cert.data.of) || undefined)?.id })
   // the same form in another cut is still the same certificate, and so is one numbered in the one run with it
   const kept = same || was.prefix === form.prefix
   if (kept) fresh.number = cert.number
@@ -289,6 +292,6 @@ export function startFrom(src: Certificate, carry: Carry, pick = pickOn(src)): v
   if (!p || !form) return
   // a Minor Works is for one circuit
   const scope = form.id === 'meiwc' && src.covers?.length !== 1 ? undefined : src.whole ? undefined : src.covers
-  const fresh = form.id === src.formId ? undefined : newCertificate(pick, p, settings, { scope, afresh: !carry.results })
-  take(copyCert(src, form, carry, p, settings, fresh, formOf(src)))
+  const fresh = form.id === src.formId ? undefined : newCertificate(pick, p, numberedOn(p, settings), { scope, afresh: !carry.results })
+  take(copyCert(src, form, carry, p, numberedOn(p, settings), fresh, formOf(src)))
 }

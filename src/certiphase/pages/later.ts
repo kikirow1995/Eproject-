@@ -77,6 +77,8 @@ const bonus = piece(() => import('./Bonus'))
 export const AddReview = sheet(bonus, (m) => m.AddReview)
 export const BonusPage = page(bonus, (m) => m.BonusPage)
 export const GiveAward = sheet(bonus, (m) => m.GiveAward)
+const training = piece(() => import('./Training'))
+export const TrainingPage = page(training, (m) => m.TrainingPage)
 
 // ── only for the creator, and fetched for nobody else ──
 

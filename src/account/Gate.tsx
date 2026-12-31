@@ -86,8 +86,8 @@ function usePage(): ReactNode {
   useEffect(() => {
     if (wanted) void fetchTheRest()
   }, [wanted])
-  // somebody made up for a demo has nowhere of their own on the device
-  if (inside && me && !me.madeUp && space !== me.id && !isAside()) {
+  // somebody made up for a demo has nowhere of their own on the device. Whoever only works for the creator has a little there as well: what they have learned
+  if ((inside || (phase === 'in' && onTeam(me))) && me && !me.madeUp && space !== me.id && !isAside()) {
     // before the app reads anything: whose it is decides where it looks
     space = me.id
     setSpaceOf(me.id)

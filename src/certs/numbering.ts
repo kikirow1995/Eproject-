@@ -2,7 +2,7 @@
 // copying and duplicating never hand out one that is already in use.
 // Nothing here loads the forms: the store uses it too.
 
-import type { Certificate } from '../model/types'
+import type { Certificate, Project, Settings } from '../model/types'
 
 type Numbered = Pick<Certificate, 'number' | 'file' | 'from'>
 
@@ -44,6 +44,9 @@ export function highestAny(certs: readonly Numbered[]): number {
   for (const c of certs) if (!c.file && !c.from) top = Math.max(top, parseNumber(c.number)?.n ?? 0)
   return top
 }
+
+/** The next count for a certificate on this job. On an example it follows on from those that are on it: this device's own next one is for a real one. */
+export const seqOn = (p: Pick<Project, 'example' | 'certificates'>, s: Pick<Settings, 'certSeq'>): number => (p.example ? highestAny(p.certificates) + 1 : s.certSeq)
 
 /** 1 → "A", 2 → "B" … 26 → "Z", then the count itself. */
 export const revLabel = (rev: number | undefined): string => (!rev || rev < 1 ? '' : rev <= 26 ? String.fromCharCode(64 + rev) : String(rev))

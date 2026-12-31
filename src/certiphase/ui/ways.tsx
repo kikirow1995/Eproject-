@@ -1,6 +1,6 @@
 // Where everything is: the pages there are for the creator, and for everybody else.
 
-import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FolderOpen, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
+import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import { useWaiting } from '../data/feedback'
 import { stop, theHost, useCp } from '../data/store'
 import { naming, toGo } from '../data/waiting'
@@ -17,6 +17,8 @@ export interface Way {
   count?: keyof Counts
   /** Pages that are part of this one. */
   has?: Page[]
+  /** What else it is looked for by. */
+  also?: string
 }
 export interface Group {
   name: string
@@ -43,6 +45,7 @@ const BOSS: Group[] = [
       { page: 'times', name: 'Timesheets', icon: Clock, count: 'times' },
       { page: 'leave', name: 'Leave', icon: CalendarOff, count: 'leave' },
       { page: 'bonus', name: 'Bonuses', icon: Target, count: 'bonus' },
+      { page: 'training', name: 'Training', icon: GraduationCap, count: 'training', also: 'lessons courses learning' },
     ],
   },
   {
@@ -74,6 +77,7 @@ const REST: Group[] = [
       { page: 'tasks', name: 'Tasks', icon: ListTodo, count: 'tasks' },
       { page: 'times', name: 'Timesheet', icon: Clock, count: 'times' },
       { page: 'certs', name: 'Certificates', icon: FileBadge },
+      { page: 'training', name: 'Training', icon: GraduationCap, also: 'lessons courses learning' },
     ],
   },
   {
@@ -95,7 +99,10 @@ const REST: Group[] = [
     ],
   },
 ]
-export const waysFor = (boss: boolean): Group[] => (boss ? BOSS : REST)
+/** Where the app around the section has no lessons there is no page for them, and it is named nowhere. */
+const without = (all: Group[]) => all.map((g) => ({ ...g, ways: g.ways.filter((w) => w.page !== 'training') }))
+const [BARE_BOSS, BARE_REST] = [without(BOSS), without(REST)]
+export const waysFor = (boss: boolean): Group[] => (theHost()?.training ? (boss ? BOSS : REST) : boss ? BARE_BOSS : BARE_REST)
 /** Along the bottom of a phone, with the button for adding things in the middle. */
 export const phoneWays = (boss: boolean): (Way | null)[] => {
   const w = waysFor(boss)[0].ways

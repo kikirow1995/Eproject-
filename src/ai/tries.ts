@@ -42,6 +42,8 @@ const as = (who: ID, fn: () => Promise<void>) => async () => {
   if (!isAside() || !me?.madeUp || me.id !== who) throw new Error('The one who does that is not there.')
   await fn()
 }
+/** The one that Robin had it write. */
+const theirLesson = (t: Tables): Row | undefined => t.lessons.find((x) => x.by_id === WHO.trade)
 const sockets = (p: Project | null) => p?.points.filter((x) => x.kind === 'socket2' && x.circuitId).length ?? 0
 
 export const AI_TASKS: Task[] = [
@@ -101,6 +103,16 @@ export const AI_TASKS: Task[] = [
       const after = await tell('Check the circuits on this job against BS 7671')
       ;(await store()).undo()
       if (after === before || !after.includes(`**${c.name}**`)) throw new Error('It did not say what is wrong with it.')
+    }),
+  },
+  {
+    id: 'trade/ai', who: 'trade', part: 'The AI', name: 'Have the AI write a lesson, and send it', go: beside(JOBS.half),
+    say: 'Write: a lesson on the chart at a board, and send it. Then press the arrow. Here it only knows the one, whatever it is asked for. It is under Learning, with yours, and it has gone to Alex and to nobody else. Be Alex to say yes or no to it.',
+    worked: (now) => (theirLesson(now) ? (theirLesson(now)!.state === 'draft' ? 'The lesson is written. It has not been sent yet.' : undefined) : 'It has not written a lesson yet.'),
+    run: as(WHO.trade, async () => {
+      await open(JOBS.half)
+      const said = await tell('Write a lesson on the chart at a board, and send it')
+      if (!said.includes('to nobody else')) throw new Error(`It has not gone. ${said}`)
     }),
   },
 ]

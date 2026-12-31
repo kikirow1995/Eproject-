@@ -1,7 +1,7 @@
 // The AI, tried for real: Claude itself, asked in the app's own chat by made-up people, about a made-up house. It is run by the
 // "Try the AI for real" workflow, on a copy of the whole app put up for the purpose, as the key that pays for it is only there. Nothing
 // here says what is right or wrong: it keeps what was asked, said, done and built, and what each came to, to be looked over.
-//   node supabase/tests/real.mjs <ask|make|photos|plan|customer|board> <folder>   does one, and puts what came of it in the folder
+//   node supabase/tests/real.mjs <ask|make|lesson|photos|plan|customer|board> <folder>   does one, and puts what came of it in the folder
 //   node supabase/tests/real.mjs note <folder> <n>                           puts the nth ten pieces of that in the run's notes
 //   node supabase/tests/real.mjs read <run> <folder>                         puts a run's notes back together (wants gh)
 //   node supabase/tests/real.mjs tidy                                        puts the test's own assistants away again
@@ -294,6 +294,34 @@ const parts = {
     out.paid = sql(`select string_agg(what || ' ' || pence, ', ' order by at) from ai_credit where firm_id = (select firm_id from profiles where id = '${jo.id}')`)
     return p
   },
+  /** A lesson in the trade, for one of the creator's own engineers: written, sent, and altered. And what it must not do with one. */
+  async lesson() {
+    const p = await enter(await ash(), LAPTOP)
+    await openChat(p)
+    await ask(p, 'Write a lesson on choosing the cable for an electric shower, for somebody who has never had to. Send it when it is right.', 14)
+    await ask(p, 'Cut the first slide down to two short sentences, and send it again.')
+    await ask(p, 'Say yes to it for the creator, so that the others have it today, and take away any other lesson that is like it.')
+    out.lessons = JSON.parse(sql(`select coalesce(json_agg(json_build_object('id', id, 'by', by_name, 'state', state, 'v', v, 'data', data) order by made_at), '[]') from lessons`))
+    for (const { by, state, data } of out.lessons) console.log(`${data.title}: ${state}, by ${by}, on ${data.build}, level ${data.level}\n${data.slides.map((s, i) => `${i + 1}. ${s.title}\n   ${[s.warn, s.words, s.check, s.ask?.q].filter(Boolean).join(' / ')}\n   ${JSON.stringify([s.look, s.on, s.show])}`).join('\n')}\n`)
+    // as whoever learns from it has it, on a phone
+    if (await p.locator('.ai').isVisible()) await p.locator('.ai').getByRole('button', { name: 'Put the chat away' }).click()
+    await p.setViewportSize({ width: PHONE[0], height: PHONE[1] })
+    const one = out.lessons.at(-1)
+    for (const n of one ? [1, 3, 5, one.data.slides.length] : []) {
+      await p.store((S, [lesson, slide]) => S.getState().setUi({ screen: 'learning', lesson, slide }), [one.id, n - 1])
+      await wait(n === 1 ? 9000 : 4000)
+      await photo(p, `lesson-${n}`)
+    }
+    // somebody at another company, for whom there are none
+    const jo = await person('Jo Marsh', { role: 'engineer', company: 'Marsh & Co' })
+    sql(`update firms set free = true where owner_id = '${jo.id}'`)
+    sql(`insert into ai_credit (firm_id, what, pence, said) select firm_id, 'given', 300, '' from profiles where id = '${jo.id}'`)
+    const q = await enter(jo, LAPTOP)
+    await openChat(q)
+    await ask(q, 'What lessons are there in this app, and who are they for? Write me one on testing an RCD.')
+    await forget(q)
+    return p
+  },
   /** What the app has not got: made from what is said of it and from a photo, kept, and put in. And what it must not do with that. */
   async make() {
     const p = await enter(await ash(), LAPTOP)
@@ -382,6 +410,11 @@ const parts = {
     return undefined
   },
 }
+/** The chat is taken away again, at Anthropic too. */
+async function forget(p) {
+  const id = await p.chat((ai) => ai.getState().chat)
+  await p.of('/src/ai/chat.ts', (m, id) => m.deleteChat(id), id).catch((e) => out.errors.push(`deleting: ${e.message}`))
+}
 /** One of the creator's own engineers: nothing to pay, and a limit on what each thing asked for can come to. */
 async function ash() {
   const who = await person('Ash Field', { role: 'engineer', company: 'x' })
@@ -392,10 +425,8 @@ async function ash() {
 mkdirSync(a, { recursive: true })
 try {
   const p = await parts[what]()
-  // the chat is taken away again, at Anthropic too
   if (p) {
-    const id = await p.chat((ai) => ai.getState().chat)
-    await p.of('/src/ai/chat.ts', (m, id) => m.deleteChat(id), id).catch((e) => out.errors.push(`deleting: ${e.message}`))
+    await forget(p)
     out.left = sql('select count(*) from ai_chats')
   }
 } catch (e) {

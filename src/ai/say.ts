@@ -2,7 +2,7 @@
 // them, and the job that is open, in outline. Nobody is asked where they are or what they mean by "this one". Who they are, and who
 // the job is for, is left out: it is no use in answering.
 
-import { useAccount } from '../account/state'
+import { learns, useAccount } from '../account/state'
 import { placeName } from '../features/feedback'
 import { openCount } from '../model/notes'
 import { kindName, ROOM_TYPE } from '../model/catalog'
@@ -71,6 +71,8 @@ export function appSays(now = new Date()): string {
   const out: string[] = []
   out.push(`It is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`)
   if (me) out.push(`They are signed in as ${WHO[me.role]}.`)
+  // the same assistant answers every electrician, and only some of them are to be told that there are any
+  if (learns(me)) out.push('Lessons in the trade are for them: they are under Learning, and lesson finds one, or writes one.')
   const phone = window.matchMedia('(pointer: coarse)').matches
   out.push(`They are on a ${phone ? (Math.min(window.innerWidth, window.innerHeight) < 600 ? 'phone' : 'tablet') : 'laptop or computer'}.`)
   const place = placeName(ui, !!p)

@@ -6,7 +6,7 @@ import type { Fault } from '../elec/faults'
 import { startJob } from '../features/jobs'
 import { pageCalled, pagesFound } from '../features/pages'
 import { MOST_PICS, useTelling, type FeedbackKind, KINDS } from '../features/feedback'
-import { useAccount } from '../account/state'
+import { learns, useAccount } from '../account/state'
 import { askFor } from '../account/requests'
 import { kindName } from '../model/catalog'
 import { noJob } from '../model/jobstart'
@@ -357,9 +357,20 @@ const job: Run = async (x, p) => {
   return no('do is list, open or new.')
 }
 
-const open_page: Run = (x, p) => {
+const open_page: Run = async (x, p) => {
   if (!text(x.page)) return no('Say which page.')
-  const role = useAccount.getState().me?.role
+  const { me } = useAccount.getState()
+  const role = me?.role
+  // one of the lessons, as the tool that writes them says that it is asked for
+  const lesson = /^learning\/(.+)$/i.exec(text(x.page)!)?.[1]
+  if (lesson && learns(me)) {
+    const [{ lessonCalled }, { desk }] = await Promise.all([import('./lessons'), import('./lessonDesk')])
+    const one = await lessonCalled(desk, lesson)
+    if (!one) return no(`There is no lesson called ${lesson.slice(0, 80)} that they can see. lesson { do: "list" } has them.`)
+    if (useAccount.getState().me?.id !== me?.id) return no('NOT done: whoever asked for it has gone.')
+    st().jump({ screen: 'learning', lesson: one.id, slide: 0 })
+    return { text: `“${one.lesson.title}” is on their screen now, at its first slide.`, did: `Opened “${one.lesson.title}”` }
+  }
   const f = pageCalled(text(x.page)!, role, p ?? undefined) ?? find(pagesFound(role, p ?? undefined), text(x.page)!, { limit: 1 })[0]
   if (!f?.run) return no(`There is no page called "${text(x.page)}" that they can open${p ? '' : ' with no job open'}.`)
   f.run()
@@ -418,6 +429,14 @@ const ask_for_job: Run = (x) => {
   return { text: 'The form for asking their electrician is on their screen, filled in with that. They can put days on it that suit them, and it is not sent until they press Send.', did: 'Filled in the form for you to send' }
 }
 
+// ───────────────────────── Lessons in the trade ─────────────────────────
+
+/** One written, looked at, and sent to whoever says yes to it. It has hold of the lessons of whoever is asking and of nothing else: the job that is open is not told of it. */
+const lessons: Run = async (x) => {
+  const [{ lesson }, { desk }] = await Promise.all([import('./lessons'), import('./lessonDesk')])
+  return lesson(x, desk, (...of) => import('./lessonPics').then((m) => m.draw(...of)))
+}
+
 // ───────────────────────── The library ─────────────────────────
 
 /** What the app has not got, made and kept in their library. It has hold of that and of nothing else: the job that is open is only looked at, for whether it has the thing as it was before. */
@@ -437,10 +456,10 @@ const making: Run = async (x, p) => {
 
 // ───────────────────────── All of them ─────────────────────────
 
-export const TOOLS: Record<string, Run> = { read_job, find: seek, how, work_out, look: see, show: display, build, change, make: making, note, undo, certificate: cert, quote: price, job, open_page, feedback, suggest, ask_for_job }
+export const TOOLS: Record<string, Run> = { read_job, find: seek, how, work_out, look: see, show: display, build, change, make: making, note, undo, certificate: cert, quote: price, job, open_page, feedback, suggest, ask_for_job, lesson: lessons }
 
 /** What only somebody with jobs of their own has. A customer's copy cannot be changed in any case: this is so that it is said plainly. */
-const OWNERS = new Set(['build', 'change', 'make', 'note', 'undo', 'certificate', 'quote'])
+const OWNERS = new Set(['build', 'change', 'make', 'note', 'undo', 'certificate', 'quote', 'lesson'])
 
 /** What the chat says while one is under way. */
 export const DOING: Record<string, string> = {
@@ -462,6 +481,7 @@ export const DOING: Record<string, string> = {
   feedback: 'Writing it down',
   suggest: 'Putting it on your build',
   ask_for_job: 'Filling in the form',
+  lesson: 'On the lesson',
 }
 
 /** One thing asked for, done. Whatever goes wrong with it is said in words, so that the AI can put it right or say so. */

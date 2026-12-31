@@ -78,7 +78,7 @@ function look(all: All, boss: boolean, what: string) {
     clients: boss ? listOf(all, 'clients').filter((c) => matches(t, c.name, c.contact, c.phone, c.phone2, c.email, c.address, c.postcode)).slice(0, 5) : [],
     staff: listOf(all, 'staff').filter((s) => matches(t, s.name, s.title)).slice(0, 5),
     certs: listOf(all, 'certs').filter((x) => certMatches(t, x, all.jobs[x.job_id ?? ''], whose(all, x))).sort((a, b) => ((a.issued_on ?? '') < (b.issued_on ?? '') ? 1 : -1)).slice(0, 5),
-    ways: waysFor(boss).flatMap((g) => g.ways).filter((w) => matches(t, w.name)).slice(0, 4),
+    ways: waysFor(boss).flatMap((g) => g.ways).filter((w) => matches(t, w.name, w.also)).slice(0, 4),
   }
 }
 /** One place to look for anything: a job, a client, a person, a certificate or a page. */

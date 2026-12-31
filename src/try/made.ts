@@ -1,12 +1,15 @@
 // The made-up companies and everybody round them, as they all are before anything has been tried: the people and the jobs of the
 // demos (tour/account.ts), and those that are only here. Each of the clients from the films has the finished build of that film.
 
+import { readingsMark } from '../certs/covers'
 import { addMonths } from '../certs/due'
 import { rectPoly, v } from '../geom/geom'
+import { startAgain } from '../model/again'
 import { placeAuto } from '../model/auto'
 import { SIGNED } from '../model/examples/carter'
-import { issued, pricesOf, tested, workday } from '../model/examples/finish'
+import { AT_HOME, issued, knownLoads, pricesOf, tested, workday } from '../model/examples/finish'
 import { exampleOf } from '../model/examples'
+import { NOTHING_WRONG, reported, WORKSHOP } from '../model/examples/places'
 import { fileJobs, makeFolder, pinJobs } from '../model/filing'
 import { withJob } from '../model/job'
 import { addNote } from '../model/notes'
@@ -14,11 +17,12 @@ import { addBoard, addOpening, addRoom, newProject } from '../model/ops'
 import { addPaper, papersOf, quoteStep, setQuoteStep } from '../model/papers'
 import { defaultTrade, newLine, priceUp } from '../model/quote'
 import { defaultSettings } from '../model/store'
-import type { Engineer, ID, Party, Placed, Project, RoomType, Settings, Trade } from '../model/types'
+import type { Certificate, Circuit, Engineer, ID, Party, Placed, Project, RoomType, Settings, Trade } from '../model/types'
 import { wantOf, wantTitle } from '../model/wishes'
 import { ago, linesOf, madeAccount, weekday } from '../tour/account'
 import { ALI, day, DEE, madeFirm, madeHouse, MORGAN, PAT, pricesFor } from '../tour/firm'
 import type { Files, Row, Tables } from '../tour/server'
+import { madeLessons } from './lessons'
 import { COPIES, FIRMS, JOBS, WHO } from './people'
 
 export interface Made {
@@ -28,7 +32,7 @@ export interface Made {
 
 const { carter: CARTER, marsh: MARSH, reed: REED, spark: SPARK } = FIRMS
 const party = (name: string, email: string, phone: string, address: string, postcode: string): Party => ({ name, email, phone, address, postcode })
-const UNA = party('Una Field', 'una.field@example.com', '01632 960 271', '14 Orchard Close\nWestbury', 'BA13 4XZ')
+const UNA = party('Una Field', 'una.field@example.com', '01632 960 271', '14 Orchard Close\nWestbury', 'BA13 4XX')
 const WEIR = party('Kim Weir', 'kim.weir@example.com', '01632 960 284', '12 Weir Road\nWestbury', 'BA13 4XW')
 const CHURCHILL = party('Jan Moss', 'jan.moss@example.com', '01632 960 285', '4 Church Walk\nWestbury', 'BA13 3XW')
 const TENANT = party('Lee Marsh', 'lee.marsh@example.com', '01632 960 286', '9 Station Road\nWestbury', 'BA13 3XV')
@@ -56,7 +60,7 @@ interface Built {
   prices: Trade['prices']
 }
 /** One of the finished builds, as a job like any other: here it is somebody's, and what is on it does count. */
-async function build(of: 'home' | 'trade' | 'site' | 'work' | 'house', as: ID): Promise<Built> {
+async function build(of: 'home' | 'trade' | 'site' | 'work' | 'house' | 'plots', as: ID): Promise<Built> {
   const { p, pics, more = [] } = await exampleOf(of).make()
   for (const x of [p, ...more]) delete x.example
   p.id = as
@@ -64,10 +68,10 @@ async function build(of: 'home' | 'trade' | 'site' | 'work' | 'house', as: ID): 
   return { p, pics, more, prices: pricesOf(p) }
 }
 let drawn: { on: string; builds: Promise<Built[]> } | undefined
-/** All five. They take a while to draw and are dated from today, so they are drawn once in a day, and what is given out each time is a copy. */
+/** All six. They take a while to draw and are dated from today, so they are drawn once in a day, and what is given out each time is a copy. */
 async function builds(): Promise<Built[]> {
   const on = day(0)
-  if (drawn?.on !== on) drawn = { on, builds: Promise.all([build('home', JOBS.home), build('trade', JOBS.half), build('site', JOBS.site), build('work', JOBS.work), build('house', JOBS.una)]) }
+  if (drawn?.on !== on) drawn = { on, builds: Promise.all([build('home', JOBS.home), build('trade', JOBS.half), build('site', JOBS.site), build('work', JOBS.work), build('house', JOBS.una), build('plots', JOBS.park)]) }
   try {
     return structuredClone(await drawn.builds)
   } catch (e) {
@@ -121,8 +125,20 @@ function drawnCafe(was: Project, s: Settings): Project {
   ]
   for (const [kind, x, y, h, angle] of things) placeAuto(p, kind, at(x, y, h, angle))
   const on = workday(1810)
+  // where people come in to eat, the cable to the alarms is one that goes on working in a fire
+  for (const c of p.circuits) if (c.kind === 'fire') Object.assign(c, { cable: 'fp', cpc: c.csa, method: 'C' } satisfies Partial<Circuit>)
   tested(p, on)
-  issued(p, s, 'eicr', on, { reason: 'For the insurance.', inspDateFrom: on, inspDateTo: on, extent: 'The whole of the café.', agreedLimitations: 'None', operationalLimitations: 'None', generalCondition: 'Good. The board and the wiring are clean, labelled and looked after.', overall: 'SATISFACTORY', nextInspectionDate: addMonths(on, 60) })
+  // from before all the others, and so with a number from before them
+  issued(p, { ...s, certSeq: 1 }, 'eicr', on, { ...NOTHING_WRONG, occupier: ALI.name, reason: 'For the insurance.', inspDateFrom: on, wiringAge: '9', recordsAvailable: 'No', lastInspection: 'N/A', agreedWith: ALI.name, nextInspectionDate: addMonths(on, 60) })
+  return p
+}
+/** The workshop, with the whole of its report, which is nearly due again. In the demos there is only as much of it as is looked at there. */
+function reportedWorkshop(was: Project, s: Settings): Project {
+  const p = structuredClone(was)
+  const [{ issued: on, data }] = p.certificates
+  p.certificates = []
+  const says = { occupier: PAT.name, reason: 'The last report was due.', wiringAge: '10', recordsAvailable: 'Yes', lastInspection: addMonths(on!, -60), agreedWith: PAT.name, nextInspectionDate: data.nextInspectionDate }
+  reported(p, { ...s, certSeq: 2 }, on!, WORKSHOP, says, 3, 0.8)
   return p
 }
 /** A photo of theirs. It comes with the app, and is only fetched when somebody looks at it. */
@@ -139,7 +155,7 @@ export async function madeWorld(): Promise<Made> {
   const settings = structuredClone(madeFirm().settings) as Settings
   const { jobs } = madeFirm()
   const { line, firm, person, paying, kept, copy, paper, ask } = linesOf(settings, files, 500)
-  const [home, half, site, work, close] = await builds()
+  const [home, half, site, work, close, park] = await builds()
   half.p.name = '8 Orchard Road, half way'
   // whatever is asked for or put on one of these has its price, as what was quoted for it before had
   settings.trade!.prices = Object.assign({ 'item:socket-out': { cost: 14.5, mins: 40 } }, ...[home, half, site, work].map((x) => x.prices), settings.trade!.prices)
@@ -175,16 +191,29 @@ export async function madeWorld(): Promise<Made> {
   const yard = addPaper(cafe, 'quote', { ...settings.trade!, quoteSeq: 20 }, 'Lights in the yard')
   Object.assign(yard, { plain: true, intro: 'Put two lights in the yard behind the café, that come on by themselves.', lines: [{ ...newLine(), text: 'Two lights, their cable and a sensor', price: 280 }] })
   setQuoteStep(cafe, yard, 'sent', priceUp(cafe, yard, settings.trade!.prices), settings.trade!, day(-50))
-  const drawings = [mill, cafe]
+  const workshop = reportedWorkshop(jobs.workshop, settings)
+  const drawings = [mill, cafe, workshop]
   const others = t.jobs
     .filter((j) => j.firm_id === CARTER && j.id !== jobs.orchard.id)
     .map((j) => {
       const p = drawings.find((x) => x.id === j.id)
       return p ? kept(CARTER, p, 2) : j
     })
-  const elsewhere = t.jobs.filter((j) => j.firm_id !== CARTER)
+  // the business park is the finished one, with nothing on it of how the first company got on there
+  const elsewhere = t.jobs
+    .filter((j) => j.firm_id !== CARTER)
+    .map((j) => {
+      if (j.id !== JOBS.park) return j
+      const { name, client, siteAddress, sitePostcode } = j.data as Project
+      startAgain(park.p, {})
+      for (const k of ['explains', 'wishes', 'status'] as const) delete park.p[k]
+      return kept(REED, Object.assign(park.p, { name, client, siteAddress, sitePostcode }), 2)
+    })
   Object.assign(close.p, { name: '14 Orchard Close', client: { ...UNA }, siteAddress: UNA.address, sitePostcode: UNA.postcode } satisfies Partial<Project>)
-  addNote(close.p, { text: 'The fuse board is in the cupboard under the stairs. The main switch is the one on the left.', on: { t: 'board', id: close.p.boards[0].id }, by: alex.name, client: true })
+  // and it is hers on its certificates as well
+  close.p.certificates = JSON.parse(JSON.stringify(close.p.certificates).replace(/Mr (& Mrs )?A\. Sample/g, UNA.name)) as Certificate[]
+  for (const c of close.p.certificates) if (c.pulled?.mark) c.pulled.mark = readingsMark(close.p, c.covers, c.formId)
+  addNote(close.p, { text: 'The fuse board is in the utility room. The main switch is the one on the left.', on: { t: 'board', id: close.p.boards[0].id }, by: alex.name, client: true })
   const annexe = madeHouse(JOBS.unas, '2 Field Row', { ...UNA, address: '2 Field Row\nWestbury', postcode: 'BA13 4XT' })
   const q = addPaper(close.p, 'quote', settings.trade!, 'A circuit for the new shower')
   Object.assign(q, { plain: true, intro: 'Put in a circuit of its own for the new shower, with an isolator outside the door.', lines: [['Cable, breaker and isolator', 145], ['Fitting and testing', 190]].map(([text, price]) => ({ ...newLine(), text: String(text), price: Number(price) })) })
@@ -192,9 +221,18 @@ export async function madeWorld(): Promise<Made> {
   setQuoteStep(close.p, q, 'sent', priceUp(close.p, q, settings.trade!.prices), settings.trade!, day(-4))
   t.jobs = [...[home.p, half.p].map((p, i) => kept(CARTER, p, i)), ...others, ...[site.p, work.p, ...work.more, close.p, annexe].map((p, i) => kept(CARTER, p, 8 + i)), ...elsewhere, kept(REED, weir, 1), kept(MARSH, walk, 3), kept(SPARK, station, 2), kept(SPARK, studio, 3)]
 
+  // the houses are all the one from the demos: what is really on each circuit is what is on the finished one, and nothing on any of them is overdue
+  const same: readonly ID[] = [JOBS.mill, JOBS.unas, JOBS.weir, JOBS.walk, JOBS.flat, JOBS.nina, JOBS.ninas]
+  for (const { data: p } of t.jobs as { data: Project }[]) {
+    if (!same.includes(p.id)) continue
+    knownLoads(p, AT_HOME)
+    for (const a of p.assets) if (a.nextDue && a.nextDue < day(30)) a.nextDue = day(240)
+  }
+
   // ───────── what customers have in their accounts ─────────
   const first = (id: ID, x: Row): Row => ({ ...x, id })
-  t.copies.push(first(COPIES.home, copy(home.p, PAT, 12)), first(COPIES.site, copy(site.p, { ...PAT, email: rowan.email }, 30)), first(COPIES.work, copy(work.p, { ...PAT, email: erin.email }, 40)), ...work.more.map((p, i) => copy(p, { ...PAT, email: erin.email }, 41 + i)), copy(close.p, UNA, 4), copy(annexe, UNA, 3), copy(mill, DEE, 22))
+  t.copies = t.copies.map((c) => (c.job_id === workshop.id ? { ...c, data: copy(workshop, PAT, 0).data } : c))
+  t.copies.push(first(COPIES.home, copy(home.p, PAT, 7)), first(COPIES.site, copy(site.p, { ...PAT, email: rowan.email }, 5)), first(COPIES.work, copy(work.p, { ...PAT, email: erin.email }, 3)), ...work.more.map((p, i) => copy(p, { ...PAT, email: erin.email }, 41 + i)), copy(close.p, UNA, 4), copy(annexe, UNA, 3), copy(mill, DEE, 12))
   t.papers = t.papers.filter((x) => x.job_id !== jobs.orchard.id)
   t.papers.push(
     ...papersOf(home.p).filter((x) => quoteStep(x) === 'sent' && !x.invoice).map((x) => paper(home.p, x.title, 'quote', PAT, 3, { seen_at: null })),
@@ -218,7 +256,7 @@ export async function madeWorld(): Promise<Made> {
   )
 
   // ───────── between the companies ─────────
-  t.handed.push(line({ from_firm: CARTER, job_id: jobs.workshop.id, to_email: jo.email, to_name: jo.name, name: jobs.workshop.name, by_name: alex.name, by_email: alex.email, by_firm: 'Carter Electrical', data: jobs.workshop, ready: true, status: 'waiting', sent_at: ago(1), answered_at: null }))
+  t.handed.push(line({ from_firm: CARTER, job_id: jobs.workshop.id, to_email: jo.email, to_name: jo.name, name: jobs.workshop.name, by_name: alex.name, by_email: alex.email, by_firm: 'Carter Electrical', data: workshop, ready: true, status: 'waiting', sent_at: ago(1), answered_at: null }))
 
   // ───────── the AI ─────────
   // switched on for every company that pays for what it uses, so that it can be seen from both sides
@@ -238,6 +276,10 @@ export async function madeWorld(): Promise<Made> {
       files.set(`jobs/${CARTER}/${pic}`, fetched(file))
       for (const c of t.copies) if (c.job_id === p.id) files.set(`copies/${c.id}/${pic}`, fetched(file))
     }
+
+  // ───────── lessons ─────────
+  t.lessons = await madeLessons()
+  t.lessons_done = [{ who: robin.id, lesson: t.lessons[0].id, v: 1, at: ago(12) }]
 
   t.did = []
   return { tables: t, files }

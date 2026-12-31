@@ -118,6 +118,11 @@ const DOES: Record<string, () => unknown> = {
   'employee/fault': () => set('kit', the(rows('kit').find((k) => k.staff_id === SAM && k.kind === 'van'), 'van').id, { fault: 'The side door does not lock', fault_by: SAM, fault_at: new Date().toISOString() }),
   'employee/details': () => set('people', SAM, { kin_phone: '01632 960 325', sizes: { ...all().people[SAM].sizes, Boots: '10' } }),
   'employee/card': () => add('quals', { staff_id: SAM, name: 'First aid at work', number: 'FA-2207', got_on: today(), until_on: addMonths(today(), 36), file_id: null }),
+  async 'employee/training'() {
+    const training = the(theHost().training, 'training')
+    await training.look()
+    await training.complete(the(training.now().list.find((x) => !x.done), 'lesson that is still to be completed').id)
+  },
   async 'employee/idea'() {
     const device = typeof window === 'undefined' ? '' : deviceNow()
     if (!(await sendFeedback({ kind: 'idea', words: 'Could the timesheet be sent from the dashboard as well?', place: placed('Timesheet'), device, trouble: '' }, []))) throw new Error('It was written, but it has not gone.')

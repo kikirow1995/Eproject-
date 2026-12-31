@@ -25,6 +25,7 @@ import { openServer, shutServer, type Ways } from '../tour/server'
 import { type PersonId, useTry } from '../try/state'
 import * as chat from './chat'
 import { openAi, pace } from './pretend'
+import { answerTo } from './pretendDoes'
 import { canAsk, useAi } from './state'
 import { openingsIn, wallsOf } from './where'
 
@@ -271,6 +272,42 @@ describe('what needs no job', () => {
     await say('Build this property for me.\n\n- Just the building, with nothing electrical in it.')
     expect(job().points).toEqual([])
   })
+  it('is a lesson, which waits for the creator and is seen by nobody else', async () => {
+    const theirs = () => made.tables.lessons.map((x) => [x.by_name, x.state, x.data.title])
+    const robin = made.tables.profiles.find((p) => p.name === 'Robin Shaw')!.id as string
+    await be(robin, 'trade')
+    open(buildDemo())
+    const was = job()
+    expect(await say('Which lessons are there?')).toContain('no lessons yet')
+    const said = await say('Write a lesson on the chart at a board')
+    expect(said).toContain('9 slides. Only you have it')
+    // it is told what is not right in the first go, and puts that right
+    expect(did().slice(1)).toEqual(Array.from({ length: 5 }, () => 'lesson'))
+    expect(A().said.filter((m) => m.who === 'did').map((m) => m.words).filter(Boolean)).toEqual(['Wrote “A chart for the board”'])
+    expect(theirs()).toEqual([['Robin Shaw', 'draft', 'A chart for the board']])
+    expect(await say('Write me a lesson about something else')).toContain('there already')
+    expect(await say('Which lessons are there?')).toContain('There is one lesson')
+    expect(await say('Send the lesson')).toContain('to nobody else')
+    expect(theirs()).toEqual([['Robin Shaw', 'sent', 'A chart for the board']])
+    expect(await say('Send the lesson')).toContain('sent already')
+    // nothing was done to the job for it, so there is nothing to take back
+    expect(job()).toBe(was)
+    expect(chat.canUndo()).toBe(false)
+    // of the creator’s own it is sent at once, as it is theirs to say yes to
+    made.tables.lessons = []
+    await be(made.me, 'boss')
+    expect(await say('a lesson on the chart at a board, and send it')).toContain('waits for you under **Learning**')
+    expect(theirs()).toEqual([['Alex Carter', 'sent', 'A chart for the board']])
+    // and nobody else is told that there are any
+    made.tables.lessons = []
+    for (const [name, on] of [['Sam Reed', 'owner'], ['Dee Walsh', 'customer']] as const) {
+      await be(made.tables.profiles.find((p) => p.name === name)!.id as string, on)
+      const answer = JSON.stringify(answerTo({ words: 'Write a lesson on the chart at a board', pics: 0, role: useAccount.getState().me!.role }).next().value)
+      expect(answer).toContain('there is not much that I know')
+      expect(answer).not.toMatch(/lesson|learning/i)
+    }
+    expect(theirs()).toEqual([])
+  }, 60_000)
   it('is anything that the page offers to ask', async () => {
     const { readFileSync } = await import('node:fs')
     const page = readFileSync(new URL('./Chat.tsx', import.meta.url), 'utf8')

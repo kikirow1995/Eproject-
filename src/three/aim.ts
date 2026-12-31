@@ -79,6 +79,17 @@ function closeTo(b: Building, l: Level, r: Room, its: Placed[], wide: number): {
   }
 }
 
+/** The outside of a wall is further out than the room is. */
+const out = (pts: Vec2[]) => pts.flatMap((q) => [-0.35, 0.35].flatMap((x) => [-0.35, 0.35].map((y) => v(q.x + x, q.y + y))))
+/** The whole of a building, from the ground to the top of its roof. */
+const allOf = (b: Building): V3[] => high(b.levels.flatMap((x) => out(levelPoints(x))), b, [0, Math.max(roofForm(b)?.top ?? 0, ...b.levels.map((x) => x.elevation + x.height))])
+/** The open ground, which has no rooms and no walls of its own: what is laid and stands on it, what has been put out there, and the buildings that it goes round. */
+const groundOf = (p: Project, g: Building): V3[] => [
+  ...(p.ground ?? []).flatMap((x) => x.pts.map((q): V3 => [q.x, 0, q.y])),
+  ...[...p.points, ...p.boards, ...p.assets].filter((x) => x.buildingId === g.id).map((x): V3 => [toSite(g, x).x, x.h, toSite(g, x).y]),
+  ...p.buildings.filter((b) => !b.grounds).flatMap(allOf),
+]
+
 /** One look of a lesson. What cannot be found is not ringed, and there is always somewhere to look from. */
 export function aimOf(p: Project, look: Look | undefined, on: Which[] = [], wide = 1.5): Aim | undefined {
   if (!isSolid(look)) return undefined
@@ -107,22 +118,21 @@ export function aimOf(p: Project, look: Look | undefined, on: Which[] = [], wide
     const first = rings.find((t) => t.t !== 'room')
     return { mode: 'walk', ...(near ?? { at: first ?? { t: 'room', id: r.id } }), o: { ...o, layers, whole: false }, names: [], rings: rings.filter((t) => t.t !== 'room' || t.id !== r.id) }
   }
-  const whole = look.view === '3d' && !!look.whole
+  // out of doors there is no floor to take the lid off, and what is there is only seen with everything else that is
+  const whole = !!b.grounds || (look.view === '3d' && !!look.whole)
   const layers = { ...defaultLayers, plain: true, allLevels: whole, roof: whole, outside: whole, ceilings: whole, obs: false }
   const turn = (b.rotation * Math.PI) / 180
-  // the outside of a wall is further out than the room is, and it goes up nearly to the top of the floor
-  const out = (pts: Vec2[]) => pts.flatMap((q) => [-0.35, 0.35].flatMap((x) => [-0.35, 0.35].map((y) => v(q.x + x, q.y + y))))
+  // and it goes up nearly to the top of the floor
   const tops = l.elevation + l.height * 0.9
   if (look.view === 'plan') {
-    const pts = high(out(r ? r.poly : levelPoints(l)), b, [l.elevation, tops])
+    const pts = b.grounds ? groundOf(p, b) : high(out(r ? r.poly : levelPoints(l)), b, [l.elevation, tops])
     // a hair off the upright, or there is no telling which way up the page is
     return { mode: '3d', ...nearestTo(pts, [-Math.cos(turn + Math.PI / 2) * 0.015, -1, -Math.sin(turn + Math.PI / 2) * 0.015], wide), o: { ...o, layers, whole }, names: named(r ? [r] : l.rooms), rings }
   }
   const from = look.view === '3d' ? (look.from ?? 'bottom') : 'bottom'
   const a = WAY[from] + turn + 0.4
   const up = whole ? 0.55 : 1.35
-  const top = whole ? Math.max(roofForm(b)?.top ?? 0, ...b.levels.map((x) => x.elevation + x.height)) : tops
-  const pts = whole ? high(b.levels.flatMap((x) => out(levelPoints(x))), b, [0, top]) : high(out(levelPoints(l)), b, [l.elevation, top])
+  const pts = b.grounds ? groundOf(p, b) : whole ? allOf(b) : high(out(levelPoints(l)), b, [l.elevation, tops])
   return { mode: '3d', ...nearestTo(pts, [-Math.cos(a), -up, -Math.sin(a)], wide), o: { ...o, layers, whole }, names: whole ? [] : named(l.rooms, l.height * 0.8), rings }
 }
 const flat = (q: Vec2) => ({ x: q.x, z: q.y })

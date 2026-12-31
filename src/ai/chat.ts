@@ -463,7 +463,7 @@ async function putBack(r: Run, made: boolean): Promise<void> {
 // ───────────────────────── one thing done ─────────────────────────
 
 /** What can be done whatever job is open, or with none. */
-const ANY = new Set(['job', 'find', 'how', 'work_out', 'make', 'open_page', 'feedback', 'ask_for_job'])
+const ANY = new Set(['job', 'find', 'how', 'work_out', 'make', 'lesson', 'open_page', 'feedback', 'ask_for_job'])
 /** What is done on the screen, in front of whoever is looking. */
 const SEEN = new Set(['look', 'show', 'build', 'open_page', 'suggest', 'ask_for_job', 'feedback'])
 /** What takes somebody somewhere on purpose. */

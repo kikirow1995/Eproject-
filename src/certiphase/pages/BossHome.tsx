@@ -1,6 +1,6 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave, wayOf } from '../data/acts'
 import { listOf, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
@@ -23,6 +23,7 @@ import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, use
 import { useLinked } from '../ui/linked'
 import { go, open, say } from '../ui/nav'
 import { accept, isAsking, RequestSheet, suitName, useRequested } from '../ui/requested'
+import { useTraining } from '../ui/training'
 import { AddPerson, BookIn, KitSheet, LeaveSheet, NewJob, StuckSheet } from './later'
 import { DailyMeasures, MeasureSheet } from './Measures'
 import { BonusCard } from './Today'
@@ -91,6 +92,7 @@ function Waiting() {
   const day = today()
   const requested = useRequested()
   const stuck = useLinked()?.stuck
+  const lessons = useTraining().waits
   const list = useMemo(() => {
     const out: Thing[] = []
     const jobs = listOf(all, 'jobs')
@@ -168,8 +170,9 @@ function Waiting() {
       const d = daysBetween(day, c.on)
       out.push({ key: c.key, icon: CalendarClock, look: d < 0 ? 'var(--bad)' : undefined, words: d < 0 ? `${c.what} expired` : `${c.what} due ${d < 2 ? saying(c.on) : `in ${d} days`}`, under: c.whose, act: () => (c.page === 'kit' ? open(<KitSheet id={c.id!} />) : go(c.page, { id: c.page === 'person' ? c.id : undefined, tab: c.page === 'person' ? 'cards' : undefined })) })
     }
+    if (lessons) out.push({ key: 'training', icon: GraduationCap, words: `${n(lessons, 'training lesson', 'training lessons')} awaiting approval`, under: 'Employees can see a lesson once it has been approved', act: () => go('training') })
     return out
-  }, [all, day, me, requested, stuck])
+  }, [all, day, me, requested, stuck, lessons])
   const [shown, more] = useSome(list, 7)
   return (
     <Card className="none" title="Requires attention" more={list.length > 0 && <span className="cp-count">{list.length}</span>}>

@@ -89,7 +89,7 @@ const PLATES: Record<Kind, Plate> = {
   },
   spur: doublePole(
     <>
-      <rect x={112} y={26} width={26} height={12} rx={3} fill="var(--case)" />
+      <rect x={112} y={26} width={26} height={12} rx={3} fill="var(--case)" stroke="var(--edge)" strokeWidth={1.4} />
       <Name x={125} y={52} size={9}>
         fuse
       </Name>
@@ -184,15 +184,15 @@ const PLATES: Record<Kind, Plate> = {
     ),
   },
   rcbo: {
-    at: { 'L out': [110, 58, 'above'], 'N out': [140, 58, 'above'], 'L in': [125, 142], 'N lead': [46, 128], 'FE lead': [204, 128] },
+    at: { 'L out': [110, 82, 'above'], 'N out': [140, 82, 'above'], 'L in': [125, 144], 'N lead': [46, 134], 'FE lead': [204, 134] },
     lead: { 'N lead': 'blue', 'FE lead': 'cream' },
     body: (
       <>
-        <Plate x={90} y={44} w={70} h={112} r={6} />
-        <rect x={116} y={82} width={18} height={30} rx={3} fill="var(--dim)" />
-        <rect x={138} y={86} width={14} height={10} rx={2} fill="var(--lit)" />
-        <Wire d="M 92 118 C 70 118, 46 100, 46 120" tone="blue" thick={3.6} />
-        <Wire d="M 158 118 C 180 118, 204 100, 204 120" tone="cream" thick={3.6} />
+        <Plate x={90} y={68} w={70} h={90} r={6} />
+        <rect x={116} y={100} width={18} height={26} rx={3} fill="var(--dim)" />
+        <rect x={138} y={104} width={14} height={10} rx={2} fill="var(--lit)" />
+        <Wire d="M 92 124 C 70 124, 46 106, 46 126" tone="blue" thick={3.6} />
+        <Wire d="M 158 124 C 180 124, 204 106, 204 126" tone="cream" thick={3.6} />
       </>
     ),
   },
@@ -201,7 +201,7 @@ const PLATES: Record<Kind, Plate> = {
     body: (
       <>
         <path d="M 78 8 H 172 Q 186 8 186 24 V 92 Q 186 108 166 118 L 146 132 H 104 L 84 118 Q 64 108 64 92 V 24 Q 64 8 78 8 Z" className="sh-body" />
-        <rect x={151} y={30} width={18} height={36} rx={5} fill="var(--case)" />
+        <rect x={151} y={30} width={18} height={36} rx={5} fill="var(--case)" stroke="var(--edge)" strokeWidth={1.4} />
         <Name x={160} y={26} size={9}>
           fuse
         </Name>
@@ -346,7 +346,8 @@ export function Fitting({ s }: { s: Extract<Show, { t: 'terminals' }> }) {
           <g key={f.name}>
             {f.mine.map((c, i) => {
               const x0 = f.x + (i - (f.mine.length - 1) / 2) * spread
-              const [x1, y1] = [placed.get(c)!, at[c.to][1] + k * (c.off ? 34 : 8)]
+              // one that is out from above stops short of its own cable
+              const [x1, y1] = [placed.get(c)!, at[c.to][1] + k * (c.off ? (f.above ? Math.min(34, at[c.to][1] - 46) : 34) : 8)]
               const near = y1 + k * (c.off ? 0 : 17)
               // one that is out of its terminal is bent away from it, with its end made safe
               const end = c.off ? x1 + (x1 < f.x ? -9 : 9) : x1
@@ -405,9 +406,11 @@ function Read({ s, at }: { s: Extract<Show, { t: 'terminals' }>; at: Record<stri
         const lean = (left ? -1 : 1) * (26 - i * 5)
         const up = Math.min(40, y - 6)
         const [hx, hy] = [x + lean * 1.1, y - up * 1.1]
+        // its lead goes over the top of the thing, and stays in the picture there: the first one highest
+        const over = (3 + i * 7 - (36 + i * 10 + hy) / 8) / 0.75
         return (
           <g key={i}>
-            <LeadTo d={left ? `M 260 ${36 + i * 10} C 214 ${i * 10 - 24}, ${hx - 6} ${i * 8 - 30}, ${hx} ${hy}` : `M ${274 + i * 26} 92 C ${274 + i * 26} ${128 + i * 8}, ${hx + 34} ${hy + 6}, ${hx} ${hy}`} tone={PROBE[i]} />
+            <LeadTo d={left ? `M 260 ${36 + i * 10} C 214 ${over}, ${hx - 6} ${over}, ${hx} ${hy}` : `M ${274 + i * 26} 92 C ${274 + i * 26} ${128 + i * 8}, ${hx + 34} ${hy + 6}, ${hx} ${hy}`} tone={PROBE[i]} />
             <Probe x={x} y={y - 3} lean={lean} up={up} tone={PROBE[i]} />
           </g>
         )

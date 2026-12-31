@@ -3,6 +3,7 @@
 
 import { MADE_UP } from '../../account/state'
 import type { ID } from '../../certiphase/model/types'
+import type { Tables } from '../../tour/server'
 import type { World } from './backend'
 
 /** Everything in it is numbered as whatever is made up is, so that the account itself would have none of it. */
@@ -18,6 +19,8 @@ export const team: {
   no?: string
   /** When the page was put on the screen, for as long as it is there. */
   shown?: number
+  /** The lists of the made-up account, for what the two have in common, which is the lessons. */
+  account?: Tables
 } = {}
 
 /** As it is at this moment. What is in it is only ever put in place of what was there, so this stays as it is. */
@@ -35,7 +38,7 @@ export function since<T>(was: typeof team.was, told: () => T): T {
 
 /** All of it as it was at first, the next time that anybody goes in. */
 export function forget(): void {
-  team.world = team.was = team.no = undefined
+  team.world = team.was = team.no = team.account = undefined
 }
 /** The same, but the one that there is now can be gone back to: for as long as everything there is to try is gone through by itself. Not while anybody is in it. */
 export function putBy(): () => void {

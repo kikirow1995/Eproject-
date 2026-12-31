@@ -3,15 +3,14 @@
 // the device until the next version of the app.
 
 import { AppWindow, Hammer, Search, ShieldCheck, Zap } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { coverOf, filled, isSolid, type Lesson, type Slide, type Sort, sumsFor } from '../model/lessons'
 import { storage } from '../platform/storage'
-import { twice } from '../ui/lazy'
-import { buildOf, idle, useBuild } from './build'
+import { buildOf, idle, useBuild, useSignal } from './build'
+import { Flat, Quiet } from './drawn'
 import type { FlatLook } from './Flat'
 import Show from './Show'
 
-const Flat = lazy(() => twice(() => import('./Flat')))
 export const SORT_ICON: Record<Sort, (size: number) => ReactNode> = {
   safety: (n) => <ShieldCheck size={n} />,
   testing: (n) => <Zap size={n} />,
@@ -56,21 +55,23 @@ function Figured({ lesson, s }: { lesson: Lesson; s: Slide }) {
 }
 function OnPaper({ lesson, s }: { lesson: Lesson; s: Slide }) {
   const p = useBuild(lesson.build)
+  const bare = <Bare sort={lesson.sort} />
   return p ? (
-    <Suspense fallback={<Bare sort={lesson.sort} />}>
-      <Flat p={p} look={s.look as FlatLook} on={s.on ?? []} wide={1.6} />
-    </Suspense>
+    <Quiet none={bare}>
+      <Flat p={p} look={s.look as FlatLook} on={s.on ?? []} wide={1.6} wait={bare} />
+    </Quiet>
   ) : (
-    <Bare sort={lesson.sort} />
+    bare
   )
 }
 function Place({ lesson, s }: { lesson: Lesson; s: Slide }) {
   const [src, set] = useState<string>()
+  const signal = useSignal()
   useEffect(() => {
     let live = true
     void photo(lesson.build, s, () => live).then((x) => live && set(x))
     return () => void (live = false)
-  }, [lesson.build, s])
+  }, [lesson.build, s, signal])
   return src ? <img src={src} alt="" /> : <Bare sort={lesson.sort} />
 }
 

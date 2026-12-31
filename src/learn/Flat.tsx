@@ -1,7 +1,7 @@
 // What a slide looks at that is not a place to stand: a wall from the front, the front of a board, one circuit drawn out, a page of a
 // certificate. Each is drawn from the build, to the shape of the room that there is for it, so that it is as large as it can be.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { orderedNodes } from '../elec/network'
 import { routeOf } from '../elec/routes'
 import { calcCircuit } from '../elec/calc'
@@ -13,6 +13,7 @@ import { circuitOf, findOn, floorsOf, type Look, type Which } from '../model/les
 import type { ID, Point, Project, Vec2 } from '../model/types'
 import { isBlank, mainWords, waysOf, wayRef } from '../model/ways'
 import { BoardSymbol, PointSymbol } from '../plan/symbols'
+import { useSignal } from './build'
 import { Words, lines } from './draw'
 
 type Of<V extends Look['view']> = Extract<Look, { view: V }>
@@ -23,17 +24,19 @@ interface Drawn<V extends Look['view']> {
   on: Which[]
   /** How many times as wide as it is high the room for it is. */
   wide: number
+  /** How many pixels wide that is, where somebody is to read it: what would be too small for that is seen in part. Left out, it is seen whole. */
+  px?: number
 }
 
-export default function Flat({ p, look, on, wide }: { p: Project; look: FlatLook; on: Which[]; wide: number }) {
-  if (look.view === 'board') return <BoardView p={p} look={look} on={on} wide={wide} />
+export default function Flat({ p, look, on, wide, px }: { p: Project; look: FlatLook; on: Which[]; wide: number; px?: number }) {
+  if (look.view === 'board') return <BoardView p={p} look={look} on={on} wide={wide} px={px} />
   if (look.view === 'wall') return <WallView p={p} look={look} on={on} wide={wide} />
   if (look.view === 'diagram') return <DiagramView p={p} look={look} on={on} wide={wide} />
   return <PaperView p={p} look={look} on={on} wide={wide} />
 }
 
-const Sheet = ({ w, h, label, children }: { w: number; h: number; label: string; children: ReactNode }) => (
-  <svg className="flat show" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
+const Sheet = ({ x = 0, w, h, label, children }: { x?: number; w: number; h: number; label: string; children: ReactNode }) => (
+  <svg className="flat show" viewBox={`${x} 0 ${w} ${h}`} role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
     {children}
   </svg>
 )
@@ -44,8 +47,30 @@ const ringed = (p: Project, on: Which[], t: string): Set<ID> => new Set(on.flatM
 const MOD = 26
 const NAME = 104
 const ROW = NAME + 108
+/** How large the names on it are, the least that one can be read at, in pixels, and what it is brought up to where it would have been less. */
+const SAID = 10.5
+const [LEAST, GOOD] = [7, 8]
+/** The front of a board from one place on it to another, with an end that is not the end of the board fading away. */
+const Stretch = ({ from, to, all, children }: { from: number; to: number; all: number; children: ReactNode }) => {
+  const id = useId()
+  const [a, b] = [14 + from * MOD, 14 + to * MOD]
+  return (
+    <>
+      <linearGradient id={`${id}g`} gradientUnits="userSpaceOnUse" x1={a} x2={b}>
+        <stop offset={0} stopColor={from > 0 ? '#000' : '#fff'} />
+        <stop offset={MOD / (b - a)} stopColor="#fff" />
+        <stop offset={1 - MOD / (b - a)} stopColor="#fff" />
+        <stop offset={1} stopColor={to < all ? '#000' : '#fff'} />
+      </linearGradient>
+      <mask id={id} maskUnits="userSpaceOnUse" x={from > 0 ? a : 0} y={0} width={(to < all ? b : b + 14) - (from > 0 ? a : 0)} height={ROW + 16}>
+        <rect x={0} y={0} width={all * MOD + 28} height={ROW + 16} fill={`url(#${id}g)`} />
+      </mask>
+      <g mask={`url(#${id})`}>{children}</g>
+    </>
+  )
+}
 
-function BoardView({ p, look, on, wide }: Drawn<'board'>) {
+function BoardView({ p, look, on, wide, px }: Drawn<'board'>) {
   const k = (look.board ?? '').toLowerCase()
   const b = p.boards.find((x) => x.name.toLowerCase() === k) ?? p.boards.find((x) => k && x.name.toLowerCase().includes(k)) ?? p.boards[0]
   if (!b) return null
@@ -56,27 +81,32 @@ function BoardView({ p, look, on, wide }: Drawn<'board'>) {
   const boards = ringed(p, on, 'board')
   // the main switch takes two places, and a device on all three phases takes three
   const parts = [{ w: 2, main: true as const }, ...waysOf(p, b).map((x) => ({ w: x.phase === '3P' ? 3 : 1, ...x, main: false as const }))]
-  const all = parts.reduce((n, x) => n + x.w, 0)
-  const fit = (rows: number) => {
-    const each = Math.ceil(all / rows)
-    const [w, h] = [each * MOD + 28, rows * ROW + 16]
-    return { each, w, h, k: Math.min(wide / w, 1 / h) }
+  const places = (some: typeof parts) => some.reduce((n, x) => n + x.w, 0)
+  const all = places(parts)
+  // in so many rows, with as even a number in each as can be: a device is all in one of them
+  const fit = (n: number) => {
+    for (let each = Math.ceil(all / n); ; each++) {
+      const rows: (typeof parts)[] = [[]]
+      for (const x of parts) {
+        if (places(rows[rows.length - 1]) + x.w > each) rows.push([])
+        rows[rows.length - 1].push(x)
+      }
+      if (rows.length > n) continue
+      const [w, h] = [Math.max(...rows.map(places)) * MOD + 28, rows.length * ROW + 16]
+      return { rows, w, h, k: Math.min(wide / w, 1 / h) }
+    }
   }
   const best = [1, 2, 3, 4].map(fit).reduce((a, c) => (c.k > a.k * 1.02 ? c : a))
-  const rows: (typeof parts)[] = [[]]
-  let used = 0
-  for (const x of parts) {
-    if (used + x.w > best.each && rows.length < 4) {
-      rows.push([])
-      used = 0
-    }
-    rows[rows.length - 1].push(x)
-    used += x.w
-  }
-  const w = Math.max(best.w, ...rows.map((r) => r.reduce((n, x) => n + x.w, 0) * MOD + 28))
-  return (
-    <Sheet w={w} h={rows.length * ROW + 16} label={`The front of ${b.name}`}>
-      <rect x={3} y={3} width={w - 6} height={rows.length * ROW + 10} rx={12} className="sh-body" />
+  // all of a large board at once is too small to be read on a phone: then it is what the slide is about, with as much of what is beside it as there is room for
+  const small = !!px && best.k * (px / wide) * SAID < LEAST
+  const { rows, w, h } = small ? fit(1) : best
+  const about = parts.flatMap((x, i) => ((x.main ? mainOff || boards.has(b.id) : x.c && (rings.has(x.c.id) || off.has(x.c.id))) ? [places(parts.slice(0, i)), places(parts.slice(0, i + 1))] : []))
+  const [first, last] = about.length ? [Math.min(...about), Math.max(...about)] : [0, 0]
+  const seen = small ? Math.min(all, Math.max(last - first + 2, (px * SAID) / GOOD / MOD - 1)) : all
+  const from = Math.max(0, Math.min(all, last + 1) - seen)
+  const board = (
+    <>
+      <rect x={3} y={3} width={w - 6} height={h - 6} rx={12} className="sh-body" />
       {rows.map((row, i) => {
         let x = 14
         return (
@@ -86,11 +116,21 @@ function BoardView({ p, look, on, wide }: Drawn<'board'>) {
               const at = x
               x += q.w * MOD
               const last = q.main ? 'main' : `${q.way}${q.phase ?? ''}${j}`
-              return q.main ? <Device key={last} x={at} w={2 * MOD} name={mainWords(b).replace(/^[\d.]+ A /, '').replace(/^\w/, (c) => c.toUpperCase()) || 'Main switch'} rating={b.mainRating ? `${b.mainRating} A` : ''} under="" off={mainOff} locked={mainOff && look.locked} ring={boards.has(b.id)} main /> : <Device key={last} x={at} w={q.w * MOD} name={q.c && !isBlank(p, q.c) ? q.c.name : ''} rating={q.c && !isBlank(p, q.c) ? deviceShort(q.c.ocpd).replace(/^\D+ (?=\S*\d)/, '') : ''} rcd={!!q.c?.rcd} under={wayRef(b, q)} blank={!q.c || isBlank(p, q.c)} off={mainOff || (!!q.c && off.has(q.c.id))} dead={mainOff} locked={!!q.c && off.has(q.c.id) && look.locked} ring={!!q.c && rings.has(q.c.id)} />
+              return q.main ? <Device key={last} x={at} w={2 * MOD} name={mainWords(b).replace(/^[\d.]+ A /, '').replace(/^\w/, (c) => c.toUpperCase()) || 'Main switch'} rating={b.mainRating ? `${b.mainRating} A` : ''} under="" off={mainOff} locked={mainOff && look.locked} ring={boards.has(b.id)} main /> : <Device key={last} x={at} w={q.w * MOD} name={q.c && !isBlank(p, q.c) ? q.c.name : ''} rating={q.c && !isBlank(p, q.c) ? deviceShort(q.c.ocpd).replace(/^\D+ (?=\S*\d)/, '') : ''} rcd={!!q.c?.rcd} under={wayRef(b, q)} blank={!q.c || isBlank(p, q.c)} off={mainOff || (!!q.c && off.has(q.c.id))} dead={mainOff && !(q.c && off.has(q.c.id))} locked={!mainOff && !!q.c && off.has(q.c.id) && look.locked} ring={!!q.c && rings.has(q.c.id)} />
             })}
           </g>
         )
       })}
+    </>
+  )
+  const label = `The front of ${b.name}`
+  if (seen >= all) return <Sheet w={w} h={h} label={label}>{board}</Sheet>
+  const [left, right] = [from > 0 ? 14 + from * MOD : 0, from + seen < all ? 14 + (from + seen) * MOD : w]
+  return (
+    <Sheet x={left} w={right - left} h={h} label={`${label}, in part`}>
+      <Stretch from={from} to={from + seen} all={all}>
+        {board}
+      </Stretch>
     </Sheet>
   )
 }
@@ -190,6 +230,25 @@ function WallView({ p, look, on, wide }: Drawn<'wall'>) {
   })
   const size = (kind: string) => (/socket2|twin/.test(kind) ? 0.146 : 0.086)
   const band = here.filter((q) => q.board || pointKind((q.x as Point).kind).mount === 'wall')
+  const inTheWay: { a: number; b: number; top: number; low: number; of?: ID }[] = [
+    ...faceOpenings(l, f).map(({ o, s }) => ({ a: X(across(s) - o.width / 2), b: X(across(s) + o.width / 2), top: Y(o.sill + o.height), low: Y(o.sill) })),
+    ...here.map((q) => ({ a: X(q.s) - 18, b: X(q.s) + 18, top: Y(q.z) - 18, low: Y(q.z) + 18, of: q.x.id })),
+  ]
+  // how high something is, written to one side of it: as near as there is room for that, and not over a door or what else is there
+  const heights = lit.slice(0, 3).map((q) => {
+    const words = cm(q.z)
+    const long = words.length * 10.4 + 10
+    const spot = [34, -34, 54, -54, 80, -80, 110, -110]
+      .map((d) => {
+        const x = X(q.s) + d
+        const [a, b] = d > 0 ? [x - 6, x + long] : [x - long, x + 6]
+        const over = inTheWay.filter((w) => w.of !== q.x.id && w.a < b && w.b > a && w.top < Y(0) && w.low > Y(q.z)).length
+        return { x, d, a, b, bad: over + (a < 2 || b > seen * M - 2 ? 5 : 0) + Math.abs(d) / 1000 }
+      })
+      .reduce((m, c) => (c.bad < m.bad ? c : m))
+    inTheWay.push({ a: spot.a, b: spot.b, top: Y(q.z), low: Y(0) })
+    return { q, words, ...spot }
+  })
   return (
     <Sheet w={seen * M} h={tall * M} label={`The ${look.towards} wall of the ${look.room}`}>
       <rect x={X(0)} y={Y(H)} width={f.L * M} height={H * M} fill="var(--body)" stroke="var(--edge)" strokeWidth={3} />
@@ -244,19 +303,17 @@ function WallView({ p, look, on, wide }: Drawn<'wall'>) {
           </g>
         )
       })}
-      {lit.slice(0, 3).map((q) => {
-        const x = X(q.s) + (X(q.s) > seen * M - 70 ? -34 : 34)
-        return (
-          <g key={q.x.id}>
-            <path d={`M ${x} ${Y(q.z)} V ${Y(0)} M ${x - 6} ${Y(q.z)} h 12 M ${x - 6} ${Y(0)} h 12`} stroke="var(--ink)" strokeWidth={2} />
-            <text x={x + (x > X(q.s) ? 8 : -8)} y={Y(q.z / 2) + 6} textAnchor={x > X(q.s) ? 'start' : 'end'} className="sh-num" style={{ fontSize: 17 }}>
-              {cm(q.z)}
-            </text>
-          </g>
-        )
-      })}
+      {heights.map(({ q, words, x, d }) => (
+        <g key={q.x.id}>
+          {Math.abs(d) > 40 && <path d={`M ${X(q.s) + Math.sign(d) * 24} ${Y(q.z)} H ${x}`} stroke="var(--ink)" strokeWidth={1.4} strokeDasharray="4 4" />}
+          <path d={`M ${x} ${Y(q.z)} V ${Y(0)} M ${x - 6} ${Y(q.z)} h 12 M ${x - 6} ${Y(0)} h 12`} stroke="var(--ink)" strokeWidth={2} />
+          <text x={x + (d > 0 ? 8 : -8)} y={Y(q.z / 2) + 6} textAnchor={d > 0 ? 'start' : 'end'} className="sh-num over-line" style={{ fontSize: 17 }}>
+            {words}
+          </text>
+        </g>
+      ))}
       {look.zones && (
-        <text x={Math.max(X(0) + 20, 20)} y={Y(H) - 5} style={{ fontSize: 15 }}>
+        <text x={Math.max(X(0) + 24, 20)} y={Y(H) + 29} className="over-line" style={{ fontSize: 15 }}>
           150 mm at the top and in the corners
         </text>
       )}
@@ -280,7 +337,7 @@ function DiagramView({ p, look, on, wide }: Drawn<'diagram'>) {
   // a ring is drawn as one: all that is on the way round it, and what is off it on the inside
   const close = closing.map((i) => g.edges[i]).find((e) => up.has(e.a) && up.has(e.b))
   const round = close ? [...back(close.a).reverse(), ...back(close.b).filter((n) => n !== order[0].node)] : []
-  const spots = round.length > 2 ? aRing(round, order, up, wide) : aRow(order.map((o) => o.node), wide)
+  const spots = round.length > 2 ? aRing(round, order, up, wide) : aRow(order, wide)
   const { at, w, h } = spots
   const joined = [...order.filter((o) => o.parent >= 0).map((o): [number, number] => [o.parent, o.node]), ...(close ? [[close.a, close.b] as [number, number]] : [])]
   return (
@@ -296,6 +353,9 @@ function DiagramView({ p, look, on, wide }: Drawn<'diagram'>) {
         const pt = board ? undefined : p.points.find((x) => x.id === ref.id)
         const name = board ? (p.boards.find((x) => x.id === ref.id)?.name ?? '') : (pt?.label ?? kindName(pt?.kind ?? ''))
         const ring = lit.has(ref.id)
+        const size = ring ? 12 : 11
+        // the third line of a long name goes under the other two, and not up over what it is the name of
+        const low = lines(name, spots.cell - 3, size, spots.most).length > 2 ? 7 : 0
         return (
           <g key={node}>
             {ring && <circle cx={q.x} cy={q.y} r={19} fill="var(--lit)" opacity={0.25} />}
@@ -303,7 +363,7 @@ function DiagramView({ p, look, on, wide }: Drawn<'diagram'>) {
             <g transform={`translate(${q.x} ${q.y}) scale(${board ? 9 : 9.5})`} style={{ ['--plan-bg' as string]: 'var(--back)' }}>
               {board ? <BoardSymbol /> : <PointSymbol kind={pt?.kind ?? 'socket1'} color={ring ? 'var(--lit)' : c.color} />}
             </g>
-            <Words x={q.x} y={q.y + (q.over ? -28 : 28)} wide={spots.cell - 3} size={ring ? 12 : 11} most={2} cls="over-line">
+            <Words x={q.x} y={q.y + (q.over ? -28 : 28 + low)} wide={spots.cell - 3} size={size} most={spots.most} cls="over-line">
               {name}
             </Words>
           </g>
@@ -317,22 +377,37 @@ interface Spots {
   w: number
   h: number
   cell: number
+  /** How many lines there is room for in the name of each. */
+  most: number
   way(a: number, b: number): string
 }
 /** One after another, back and forth, in as many rows as are seen best in the room there is. */
-function aRow(nodes: number[], wide: number): Spots {
+function aRow(order: { node: number; parent: number }[], wide: number): Spots {
+  const nodes = order.map((o) => o.node)
   const [cw, ch] = [78, 74]
-  const cols = Array.from({ length: Math.min(nodes.length, 12) }, (_, i) => i + 1).reduce((a, n) => (Math.min(wide / (n * cw), 1 / (Math.ceil(nodes.length / n) * ch)) > Math.min(wide / (a * cw), 1 / (Math.ceil(nodes.length / a) * ch)) * 1.001 ? n : a), 1)
-  const at = new Map(nodes.map((n, i) => {
+  const spot = (i: number, cols: number): [number, number] => {
     const row = Math.floor(i / cols)
-    const col = row % 2 ? cols - 1 - (i % cols) : i % cols
+    return [row % 2 ? cols - 1 - (i % cols) : i % cols, row]
+  }
+  // one that is fed from further back, and is not right under it or beside it: the line to it goes over the names of others
+  const crosses = (o: { parent: number }, i: number, cols: number) => {
+    const from = nodes.indexOf(o.parent)
+    if (from < 0 || from === i - 1) return false
+    const [[x, y], [u, v]] = [spot(i, cols), spot(from, cols)]
+    return Math.abs(x - u) + Math.abs(y - v) !== 1
+  }
+  const seen = (cols: number) => Math.min(wide / (cols * cw), 1 / (Math.ceil(nodes.length / cols) * ch)) * 0.96 ** order.filter((o, i) => crosses(o, i, cols)).length
+  const cols = Array.from({ length: Math.min(nodes.length, 12) }, (_, i) => i + 1).reduce((a, n) => (seen(n) > seen(a) * 1.001 ? n : a), 1)
+  const at = new Map(nodes.map((n, i) => {
+    const [col, row] = spot(i, cols)
     return [n, { x: (col + 0.5) * cw, y: row * ch + 26 }]
   }))
   return {
     at,
     w: cols * cw,
-    h: Math.ceil(nodes.length / cols) * ch,
+    h: Math.ceil(nodes.length / cols) * ch + 4,
     cell: cw,
+    most: 3,
     way(a, b) {
       const [q, r] = [at.get(a)!, at.get(b)!]
       const near = Math.abs(nodes.indexOf(a) - nodes.indexOf(b)) === 1
@@ -379,6 +454,7 @@ function aRing(round: number[], order: { node: number; parent: number }[], up: M
     w,
     h,
     cell,
+    most: 2,
     way(a, b) {
       const [q, r] = [at.get(a), at.get(b)]
       if (!q || !r) return ''
@@ -426,7 +502,7 @@ export const pageOf = (p: Project, { form, find, read = [] }: Omit<Drawn<'certif
     const pdf = await openPdf(await once(p, form, async () => (await pdfFile(cert, def, p, defaultSettings())).blob))
     try {
       const plain = (x: string) => x.toLowerCase().replace(/\s+/g, ' ')
-      const number = (x: string) => /\d+(\.\d+)?/.exec(x)?.[0]
+      const number = (x: string) => Number(/\d+(\.\d+)?/.exec(x)?.[0] ?? NaN)
       const key = find && plain(find).trim()
       let [at, hits]: [number, Spot[]] = [key ? pdf.pages : 1, []]
       for (let n = 1; key && n <= pdf.pages; n++) {
@@ -459,6 +535,7 @@ function partOf({ size, hits }: Page, wide: number): Spot {
 
 function PaperView({ p, look, wide }: Drawn<'certificate'>) {
   const [page, setPage] = useState<Page | 'none'>()
+  const signal = useSignal()
   const { find } = look
   useEffect(() => {
     let gone = false
@@ -467,7 +544,7 @@ function PaperView({ p, look, wide }: Drawn<'certificate'>) {
       () => !gone && setPage('none'),
     )
     return () => void (gone = true)
-  }, [p, look])
+  }, [p, look, signal])
   if (!page) return <div className="flat-wait" />
   if (page === 'none') return <div className="flat-wait">The certificate could not be drawn here.</div>
   return <PageAt page={page} box={partOf(page, wide)} label={`A page of the certificate${find ? `, at ${find}` : ''}`} />
@@ -478,7 +555,7 @@ const PageAt = ({ page: { src, size, hits }, box, label }: { page: Page; box: Sp
   <svg className="flat paper show" viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`} role="img" aria-label={label} preserveAspectRatio="xMidYMin slice">
     <image href={src} x={0} y={0} width={size.w} height={size.h} />
     {hits.map((m, i) => (
-      <rect key={i} x={m.x - 5} y={m.y - 4} width={m.w + 10} height={m.h + 8} rx={4} fill="rgba(255,178,36,.2)" stroke="#e08a00" strokeWidth={1.8} />
+      <rect key={i} x={m.x - 5} y={m.y - 2} width={m.w + 10} height={m.h + 4} rx={4} fill="rgba(255,178,36,.2)" stroke="#e08a00" strokeWidth={1.8} />
     ))}
   </svg>
 )

@@ -13,7 +13,7 @@ import { intakeIssues } from '../../elec/intake'
 import { siteFaults } from '../../elec/faults'
 import { boardLeft, testSteps } from '../../elec/readings'
 import { routeOf } from '../../elec/routes'
-import { fromSite, pointInPoly, roomForItem, v } from '../../geom/geom'
+import { fromSite, pointInPoly, roomAt as roomIn, roomForItem, toSite, v } from '../../geom/geom'
 import { ALEX, madeFirm, ROBIN } from '../../tour/firm'
 import { hasBath, pointKind } from '../catalog'
 import { circuitRef, sameWay, waysUsed } from '../ops'
@@ -21,8 +21,10 @@ import { papersOf } from '../papers'
 import { pictureIds } from '../photos'
 import { overall } from '../progress'
 import { addDays } from '../quote'
+import { groundAt } from '../ground'
 import { type ModelSpec, onRegister, shelfNow } from '../library'
 import { isGarageDoor } from '../openstyles'
+import { onRoad } from '../site'
 import { migrate } from '../store'
 import type { Asset, Building, Certificate, ID, Level, Project } from '../types'
 import { CARTER, carter } from './carter'
@@ -75,6 +77,10 @@ function certified(p: Project): string[] {
     const its = c.formId === 'ev' && p.circuits.find((k) => k.id === p.points.find((x) => x.id === d.of || x.id === p.assets.find((a) => a.id === d.of)?.pointId)?.circuitId)
     if (c.formId === 'ev') say(its && d.circuitRef === `${p.boards.length > 1 ? `${p.boards.find((b) => b.id === its.boardId)!.name} · ` : ''}${circuitRef(p, its)}. ${its.name}`, `${c.number} is for ${d.circuitRef}, and its charger is not on that`)
     for (const k of p.circuits) say(!`${d.agreedLimitations} ${d.operationalLimitations}`.includes(k.name), `${c.number} says that something was left out of the test of ${k.name}, which has every reading`)
+    // what was found on the days of a report and put right there and then is told of on it, though it has no code any more
+    if (c.formId === 'eicr') for (const o of p.observations) say(!o.resolved || o.created.slice(0, 10) < String(d.inspDateFrom) || /while we were there/.test(String(d.generalCondition)), `${c.number} says nothing of what was put right on the day: ${o.text}`)
+    // nor can two points have been opened where there is only one
+    if (/two points on every circuit/i.test(JSON.stringify(d))) for (const k of p.circuits) say(p.points.filter((x) => x.circuitId === k.id).length !== 1, `${c.number} says that two points were opened on every circuit, and ${k.name} has one`)
     // another certificate that it speaks of is one of those on the job
     for (const [no] of JSON.stringify(d).matchAll(/\b[A-Z]{2,4}-\d{4}\b/g)) say(p.certificates.some((o) => o.number === no), `${c.number} speaks of ${no}, and there is none of that number`)
     // no tick stands beside what there is none of here, and what an item asks for is there with its tick. The rooms for generators are asked after in one breath with those for plant and for boards
@@ -189,6 +195,7 @@ function wrong(p: Project, id: Example['id'], today: string): string[] {
   const notes = p.notebook ?? []
   say(notes.length >= 3 && notes.some((n) => n.client) && notes.every((n) => n.text.trim() && n.created.slice(0, 10) <= today), 'fewer than three notes, or none for the client')
   for (const n of notes) for (const on of [n.created, n.doneAt]) say(!on || weekday(on), `“${n.text}” is of ${on}, a weekend`)
+  for (const n of notes) say(!/\bthe same day\b/.test(n.text) || n.doneAt?.slice(0, 10) === n.created.slice(0, 10), `“${n.text}” was done on ${n.doneAt}, and written on ${n.created}`)
   if (done) say(!notes.some((n) => (n.kind === 'snag' || n.kind === 'waiting' || n.kind === 'todo') && !n.done), 'something noted is still to be done')
   say((p.photos ?? []).length >= 3 && p.photos!.every((x) => x.caption), 'fewer than three photos, or one with nothing said of it')
   say(p.explains?.length && p.explains.every((e) => e.steps.length > 1 && e.steps.every((s) => s.words && s.marks.length)), 'nothing explained in steps')
@@ -234,6 +241,13 @@ function amiss(p: Project, today: string, meant: (text: string) => boolean = () 
     for (const at of [...boards(c.data).map(({ f }) => f.location), ...('mainLocation' in c.data ? [String(c.data.mainLocation)] : [])]) say(!/^((ground|first|second) floor|site grounds)$/i.test(at), `${c.number} says no more of where a board is than “${at}”`)
     // a report is signed by whoever tested, and by whoever lets it out
     if (c.formId === 'eicr') for (const sec of partsOn(form, c.data)) if (sec.kind === 'signatures') for (const r of rolesOn(sec, c.data)) say(hasSigned(r, c.data), `${c.number}: nobody has signed for “${r.label}”`)
+    // nobody can tick how a cable runs that they never saw: nothing was opened up, and the form itself says that what is hidden was not looked at
+    const lines = partsOn(form, c.data).flatMap((sec) => (sec.kind === 'checklist' ? allItems(sec, c.data).filter((i) => !i.head).map((i) => ({ at: `${sec.id}:${i.no}`, text: i.text })) : []))
+    for (const { at, text } of lines) say(!/see extent and limitations/.test(text) || c.data[`chk:${at}`] !== '✓', `${c.number} has a tick for “${text}”, which nobody saw`)
+    // how many connections were looked at is asked for on the list, and is said under the extent
+    if (partsOn(form, c.data).some((sec) => sec.kind === 'checklist' && allItems(sec, c.data).some((i) => /sampling as stated in the extent/.test(i.text)))) say(/was opened to look at/.test(String(c.data.extent)), `${c.number} does not say how much of it was opened to look at the connections`)
+    // what is put down by hand is on a line that is there: the number that one is printed with is not always the one that it is kept by
+    for (const [k, v] of Object.entries(c.data)) if (/^(chk|ask|rem):/.test(k)) say(lines.some((x) => x.at === k.slice(4)), `${c.number} has “${String(v)}” down for ${k.slice(4)}, and there is no such line on it`)
     // no box is left open, but for how to reach somebody who is on a copy that anybody can have, and what was done about something that has nothing wrong with it
     for (const sec of partsOn(form, c.data)) {
       if (sec.kind === 'fields') for (const f of askedFor(sec.fields, c.data)) if ((f.type === 'check' ? c.data[f.id] === undefined : blank(c.data[f.id])) && !/^client(Phone|Email)$/.test(f.id)) out.push(`${c.number}: nothing under “${f.label}”`)
@@ -357,6 +371,21 @@ describe('the company whose work they are', () => {
     expect(ours.settings.engineers).toEqual(settings.engineers)
     expect(ours.settings.instruments).toEqual(settings.instruments)
     expect(ours.trade).toEqual({ ...settings.trade, prices: {} })
+  })
+})
+
+describe('the ground round them', () => {
+  it.each(EXAMPLES.map((x) => x.id))('of %s is laid outside every door, so that nobody comes out on to bare earth', async (id) => {
+    const { p } = await exampleOf(id).make()
+    const bare: string[] = []
+    for (const b of p.buildings.filter((x) => !x.grounds))
+      for (const o of b.levels[0].openings) {
+        const out = [0.6, -0.6].map((d) => v(o.x - Math.sin(o.angle) * d, o.y + Math.cos(o.angle) * d)).filter((q) => !roomIn(b.levels[0], q))
+        if (o.kind === 'window' || out.length !== 1) continue
+        const at = toSite(b, out[0])
+        if (!/paving|patio|gravel|decking|steps/.test(groundAt(p, at)?.g.kind ?? '') && !p.roads?.some((r) => onRoad(r, at))) bare.push(`${b.name}: the door at ${o.x}, ${o.y}`)
+      }
+    expect(bare).toEqual([])
   })
 })
 

@@ -7,6 +7,7 @@ import { handedOf } from '../model/handed'
 import { isPressing, tasksOf, toSignOff } from '../model/todos'
 import type { All, Day, ID } from '../model/types'
 import { dayOf, monday, today } from '../model/when'
+import { useTraining } from './training'
 
 export interface Counts {
   alerts: number
@@ -21,6 +22,7 @@ export interface Counts {
   bonus: number
   feedback: number
   tasks: number
+  training: number
 }
 const sentBack = (all: All, me: ID) =>
   listOf(all, 'ticks').filter((t) => !t.passed && t.staff_id === me && all.bonuses[t.bonus_id]?.active && !listOf(all, 'answers').some((a) => a.bonus_id === t.bonus_id && a.check_id === t.check_id && a.staff_id === me && a.from_on === t.from_on && a.said_at > t.ticked_at)).length
@@ -50,8 +52,14 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     // for the creator, what there is to sign off as well as their own
     tasks: (boss ? toSignOff(all).length : 0) + tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
     feedback: listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).length,
+    // lessons for the creator to approve are kept by the app around the section, and are put in below
+    training: 0,
   }
   last = { all, who: me, day, are }
   return are
 }
-export const useCounts = (): Counts => useCp((s) => countsIn(s.all, s.me.id, s.me.boss))
+export function useCounts(): Counts {
+  const are = useCp((s) => countsIn(s.all, s.me.id, s.me.boss))
+  const { waits } = useTraining()
+  return waits ? { ...are, training: waits } : are
+}

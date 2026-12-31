@@ -129,6 +129,16 @@ const pics = await talk(boss, say('two things'))
 await talk(boss, did(pics.chat, pics.calls, { pics: [PHOTO], wrong: true, text: 'It could not be done.' }))
 is('a picture and a refusal get there too', (await at(pics.chat)).told.map((t) => [t.pictures, t.wrong, t.words]), [[1, true, 'It could not be done.'], [1, true, 'It could not be done.']])
 
+// ── it writes a lesson ──
+const chart = await talk(boss, say('Write a lesson on the chart at a board'))
+is('it sees which there are, and how one is written, before it writes one', chart.calls.map((c) => [c.name, c.input.do]), [['lesson', 'list'], ['lesson', 'rules'], ['lesson', 'rules']])
+const lesson1 = await talk(boss, did(chart.chat, chart.calls))
+is('it writes all of it down', lesson1.calls.map((c) => [c.name, c.input.do, c.input.slides.length > 5]), [['lesson', 'new', true]])
+const lesson2 = await talk(boss, did(chart.chat, lesson1.calls, { wrong: true, text: 'Not kept yet. This is to be put right:\n- Slide 4: there is no Boiler spur in the Utility.' }))
+const lesson3 = await talk(boss, did(chart.chat, lesson2.calls, { pics: [PHOTO, PHOTO] }))
+const lesson4 = await talk(boss, did(chart.chat, lesson3.calls))
+is('it puts right what it was told of, sees it, and sends it', [lesson2.calls.map((c) => [c.input.do, c.input.slides.length]), lesson3.calls.map((c) => c.input.do), (await at(chart.chat)).told.map((t) => [t.wrong, t.pictures]), lesson4.last.why], [[['change', 1]], ['send'], [[false, 0], [false, 0], [false, 0], [true, 0], [false, 2], [false, 0]], 'done'])
+
 // ── it makes something for the library ──
 const chair = await talk(boss, say('Make me a chair'))
 is('it sees what there is, and asks how it is done, before it makes anything', chair.calls.map((c) => [c.name, c.input.do]), [['make', 'list'], ['make', 'rules']])

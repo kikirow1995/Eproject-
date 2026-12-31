@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { newProject } from '../model/ops'
-import { defaultSettings } from '../model/store'
+import { defaultSettings, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { pretendSmall } from '../platform/small'
 import { goesTo } from './actions'
@@ -149,6 +149,17 @@ describe('appliances, one after another', () => {
     expect(d).toEqual({ instMft: 'PAT 42', instMake: '', instCal: '' })
     pickTester(s, d, 'PAT 41', true)
     expect(d).toEqual({ instMft: 'PAT 41', instMake: 'Example PAT 4', instCal: '2026-03-02' })
+    pretendSmall(false)
+  })
+
+  it('goes on with it still after one has gone out on an example, whose tester is made up', () => {
+    pretendSmall(true)
+    const s = defaultSettings()
+    patTesterUsed(s, { instMft: 'PAT 41' })
+    useStore.setState({ project: Object.assign(place(), { example: 'work' }) })
+    patTesterUsed(s, { instMft: 'PAT 99' })
+    useStore.setState({ project: null })
+    expect(newCertificate('pat', place(), s).data.instMft).toBe('PAT 41')
     pretendSmall(false)
   })
 })

@@ -36,7 +36,7 @@ describe('what the AI is told it can do, and what the app can', () => {
   })
   it('a customer is told of nothing that changes a job', () => {
     const names = said.CUSTOMER.map((t) => t.name)
-    for (const n of ['build', 'change', 'make', 'note', 'undo', 'certificate', 'quote', 'work_out']) expect(names).not.toContain(n)
+    for (const n of ['build', 'change', 'make', 'note', 'undo', 'certificate', 'quote', 'work_out', 'lesson']) expect(names).not.toContain(n)
     expect(JSON.stringify(said.CUSTOMER)).not.toMatch(/materials|price|invoice/i)
   })
   it('names only things that there are', async () => {

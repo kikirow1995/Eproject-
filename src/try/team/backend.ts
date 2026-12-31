@@ -25,6 +25,8 @@ export interface World {
   files: Map<string, Blob>
   /** What has been said about the app, the newest first. */
   feedback: Feedback[]
+  /** The lessons that have been gone through since it was made. */
+  completed?: { who: ID; lesson: string; v: number; at: string }[]
 }
 
 /** It leads nowhere, and says so to anybody who is sent it. */

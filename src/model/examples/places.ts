@@ -41,7 +41,7 @@ const STORES: Run[] = [
   ['radial20', 'Roller shutter', 15, 1, 8],
   ['motor', 'Heaters', 24, 2],
 ]
-const WORKSHOP: Run[] = [
+export const WORKSHOP: Run[] = [
   ['lights', 'Lights, workshop', 40, 10, 2.2],
   ['lights', 'Lights, office', 17, 3, 0.6],
   ['ring', 'Sockets, benches', 58, 10],
@@ -77,6 +77,23 @@ const PLACES: [name: string, address: string, postcode: string, years: number, d
   ['Training rooms, Station Road', '15 Station Road\nWestbury', 'BA13 3XW', 5, 1588, ROOMS],
 ]
 
+/** What every report on a place of business says that has nothing wrong with it. */
+export const NOTHING_WRONG = {
+  inspDateTo: 'N/A',
+  alterations: 'Not apparent',
+  extent: 'The whole of the building. At least one point on every final circuit was opened to look at its connections.',
+  agreedLimitations: 'Cables in the walls and over the ceilings were not seen, as nothing was to be opened up while the building was in use.',
+  operationalLimitations: 'None',
+  generalCondition: 'Good. The board and the wiring are clean, labelled and looked after.',
+  overall: 'SATISFACTORY',
+  nextReason: 'Well kept',
+}
+
+/** The report on a place that nothing is drawn of. `i`: which of them it is, as no two read alike. */
+export function reported(p: Project, settings: Settings, on: string, has: readonly Run[], says: Record<string, unknown>, i: number, more = 1): void {
+  issued(p, settings, 'eicr', on, { inspDateFrom: on, ...NOTHING_WRONG, ...says }, { from: asItWas(p, has, more, i, on), stands: { [BOARD]: `${boardIn(has)}, Ground floor` } })
+}
+
 /** A job for each, there for its certificate and nothing else. */
 export function otherPlaces(settings: Settings): Project[] {
   return PLACES.map(([name, address, postcode, years, due, has, more = 1], i) => {
@@ -84,32 +101,18 @@ export function otherPlaces(settings: Settings): Project[] {
     Object.assign(p, { premises: 'commercial', only: 'certs', client: { ...HARBOUR }, siteAddress: address, sitePostcode: postcode, example: 'work' } satisfies Partial<Project>)
     const lasts = Math.round(years * 365.25)
     const on = workday(lasts - due)
-    issued(
-      p,
-      settings,
-      'eicr',
-      on,
-      {
-        occupier: HARBOUR.name,
-        reason: 'The last report had run out.',
-        inspDateFrom: on,
-        inspDateTo: 'N/A',
-        wiringAge: String(6 + ((i * 5) % 14)),
-        alterations: 'Not apparent',
-        recordsAvailable: 'Yes',
-        // up a few days before, whatever day of the week that was
-        lastInspection: workday(2 * lasts - due + 5),
-        extent: 'The whole of the building.',
-        agreedLimitations: 'None',
-        agreedWith: 'Erin Cole',
-        operationalLimitations: 'None',
-        generalCondition: 'Good. The board and the wiring are clean, labelled and looked after.',
-        overall: 'SATISFACTORY',
-        nextInspectionDate: addMonths(on, 12 * years),
-        nextReason: years < 5 ? 'Hard use' : 'Well kept',
-      },
-      { from: asItWas(p, has, more, i, on), stands: { [BOARD]: `${boardIn(has)}, Ground floor` } },
-    )
+    const says = {
+      occupier: HARBOUR.name,
+      reason: 'The last report had run out.',
+      wiringAge: String(6 + ((i * 5) % 14)),
+      recordsAvailable: 'Yes',
+      // up a few days before, whatever day of the week that was
+      lastInspection: workday(2 * lasts - due + 5),
+      agreedWith: 'Erin Cole',
+      nextInspectionDate: addMonths(on, 12 * years),
+      ...(years < 5 ? { nextReason: 'Hard use' } : {}),
+    }
+    reported(p, settings, on, has, says, i, more)
     return p
   })
 }

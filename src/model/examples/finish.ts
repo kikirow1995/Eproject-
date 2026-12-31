@@ -197,7 +197,9 @@ function gone(c: Certificate, form: FormDef, sec: Extract<SectionDef, { kind: 'c
   }
   // it is asked which labels those are
   if (c.formId === 'eicr') d[remKey(sec.id, '4.12')] ??= 'Isolation, at the main switch'
-  for (const i of allItems(sec, d)) if (!i.head && !i.note) d[chkKey(sec.id, i.no)] ??= here.has(i.no) ? '✓' : none.has(i.no) ? 'N/A' : (i.usual ?? '✓')
+  // where nothing was opened up to see how the cables run, that is not for anybody to tick
+  const hidden = /\bcables\b/i.test(String(d.agreedLimitations ?? ''))
+  for (const i of allItems(sec, d)) if (!i.head && !i.note) d[chkKey(sec.id, i.no)] ??= here.has(i.no) ? '✓' : none.has(i.no) ? 'N/A' : hidden && /see extent and limitations/.test(i.text) ? 'LIM' : (i.usual ?? '✓')
 }
 
 /** Where a light is that hangs over a door on the outside. It is in no room, so the job can say no more of it than which building. */

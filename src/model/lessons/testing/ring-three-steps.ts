@@ -15,7 +15,7 @@ export default {
     {
       title: 'What this is for',
       words: 'A ring leaves the board, goes round every socket, and comes back. If a wire is broken every socket still works, and one cable is left to carry what two should. Only a test finds that.',
-      warn: 'This is a dead test. Isolate the circuit and prove it dead first.',
+      warn: 'The cover of the board comes off for this. Isolate the whole board first, and prove it dead.',
       look: { view: 'plan', building: 'House', floor: 'Ground floor' },
       on: [{ t: 'circuit', name: RING }],
     },
@@ -33,7 +33,7 @@ export default {
     {
       title: 'Find both ends of it',
       words: 'At the board there are two cables for this ring. Take all six wires out of their terminals: two lines, two neutrals, two earths. Mark one cable leg 1 and the other leg 2.',
-      look: { view: 'board', board: 'Consumer unit', off: [RING], locked: true },
+      look: { view: 'board', board: 'Consumer unit', off: ['main'], locked: true },
       on: [{ t: 'circuit', name: RING }],
     },
     {
@@ -84,7 +84,7 @@ export default {
     {
       title: 'Before you finish',
       words: '- Both lines are back in the breaker, both neutrals in its neutral, and both earths in the bar\n- Every screw is tight, and every wire has had a pull\n- All that was unplugged or taken off is back\n- Insulation resistance is next, before any of it is switched on',
-      look: { view: 'board', board: 'Consumer unit', off: [RING], locked: true },
+      look: { view: 'board', board: 'Consumer unit', off: ['main'], locked: true },
       on: [{ t: 'circuit', name: RING }],
     },
   ],

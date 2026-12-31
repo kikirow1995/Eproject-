@@ -55,7 +55,9 @@ export function atSocket(f: number, a: number, b: number, across: boolean, broke
 export function Ring({ s, sums }: { s: Extract<Show, { t: 'ring' }>; sums?: Sums }) {
   const ends = s.step === 'ends'
   const one = s.of ?? 'line'
-  const second: Conductor = s.step === 'cpc' ? 'cpc' : 'neutral'
+  // with one leg joined, what is broken is what is looked for
+  const oneLeg = s.step === 'leg'
+  const second: Conductor = s.step === 'cpc' || (oneLeg && s.broken === 'cpc') ? 'cpc' : 'neutral'
   const used: Conductor[] = ends ? [one] : ['line', second]
   const y = (c: Conductor, leg: 1 | 2) => (leg === 1 ? 40 : 160) + (leg === 1 ? 14 : -14) * ORDER.indexOf(c)
   const x = (c: Conductor) => 348 - 14 * ORDER.indexOf(c)
@@ -64,13 +66,13 @@ export function Ring({ s, sums }: { s: Extract<Show, { t: 'ring' }>; sums?: Sums
   const R = { line: sums?.r1, neutral: sums?.rn, cpc: sums?.r2 }
   const [a, b] = [R.line, R[second]]
   const hurt = s.broken && used.includes(s.broken) ? (s.broken === 'line' ? 'a' : 'b') : undefined
-  const read = (f: number) => (a === undefined || b === undefined ? undefined : atSocket(f, a, b, s.step !== 'straight', hurt))
+  const read = (f: number) => (a === undefined || b === undefined ? undefined : oneLeg ? (hurt && f > BROKEN ? Infinity : f * (a + b)) : atSocket(f, a, b, s.step !== 'straight', hurt))
   const says = ends ? (s.broken === one ? 'Open' : ohm(R[one])) : ohm(read(0.5))
   // both ways round at once, unless one of them is broken
-  const ways: [Conductor, 1 | 2][][] = s.step === 'straight' ? [[['line', 1], [second, 1]], [['line', 2], [second, 2]]] : [[['line', 1], [second, 2]], [['line', 2], [second, 1]]]
+  const ways: [Conductor, 1 | 2][][] = oneLeg ? [[['line', 1], [second, 1]]] : s.step === 'straight' ? [[['line', 1], [second, 1]], [['line', 2], [second, 2]]] : [[['line', 1], [second, 2]], [['line', 2], [second, 1]]]
   const live = ways.filter((w) => !w.some(([c, leg]) => c === s.broken && leg === 2))
   // which end is joined to which
-  const joins: [Conductor, 1 | 2, Conductor, 1 | 2][] = ends ? [] : s.step === 'straight' ? [['line', 1, second, 1], ['line', 2, second, 2]] : [['line', 1, second, 2], [second, 1, 'line', 2]]
+  const joins: [Conductor, 1 | 2, Conductor, 1 | 2][] = ends ? [] : oneLeg ? [['line', 1, second, 1]] : s.step === 'straight' ? [['line', 1, second, 1], ['line', 2, second, 2]] : [['line', 1, second, 2], [second, 1, 'line', 2]]
   return (
     <>
       <rect x={4} y={6} width={94} height={188} rx={12} className="sh-body" />
@@ -91,7 +93,7 @@ export function Ring({ s, sums }: { s: Extract<Show, { t: 'ring' }>; sums?: Sums
         })}
       {joins.map(([c, leg, d, to], i) => {
         const [y0, y1] = [y(c, leg), y(d, to)]
-        const out = s.step === 'straight' ? 46 : i ? 44 : 24
+        const out = oneLeg || s.step === 'straight' ? 46 : i ? 44 : 24
         const path = `M 70 ${y0} C ${out} ${y0}, ${out} ${y1}, 70 ${y1}`
         return (
           <g key={i}>
@@ -136,11 +138,11 @@ export function Ring({ s, sums }: { s: Extract<Show, { t: 'ring' }>; sums?: Sums
       {!ends && (
         <>
           <LeadTo d="M 256 94 C 280 94, 290 95, 312 95" tone="red" />
-          <LeadTo d="M 256 108 C 280 108, 290 107, 312 107" tone={s.step === 'cpc' ? 'green' : 'black'} />
+          <LeadTo d="M 256 108 C 280 108, 290 107, 312 107" tone={second === 'cpc' ? 'green' : 'black'} />
         </>
       )}
       <rect x={128} y={79} width={130} height={43} rx={9} className="sh-body" />
-      <Lcd x={133} y={84} w={120} h={33} reads={says} good={hurt || (ends && s.broken === one) ? false : undefined} />
+      <Lcd x={133} y={84} w={120} h={33} reads={says} good={(hurt && !oneLeg) || (ends && s.broken === one) ? false : undefined} />
       {s.step === 'straight' && <Mark x={26} y={100} good={false} r={11} />}
     </>
   )
