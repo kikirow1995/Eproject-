@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { whoWhere } from '../model/party'
 import { BIN_DAYS, useStore } from '../model/store'
 import { confirmDialog, fmtDate, Fold } from '../ui/kit'
+import { whatWentWrong } from './feedback'
 
 export function Deleted() {
   const bin = useStore((s) => s.bin)
@@ -13,7 +14,7 @@ export function Deleted() {
   const { unbin, emptyBin, toastWith, openProject, toast } = useStore.getState()
   const back = async (key: string, name: string) => {
     setBusy(key)
-    const id = await unbin(key).catch(() => undefined)
+    const id = await unbin(key).catch((e: unknown) => void toast(whatWentWrong(e), 6000))
     setBusy('')
     if (id) toastWith(`${name} is back`, { label: 'Open it', run: () => void openProject(id) })
   }

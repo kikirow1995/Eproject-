@@ -67,9 +67,26 @@ function about(f: RoofFace, q: Vec2): boolean {
   return q.x > b.minX - 1e-6 && q.x < b.maxX + 1e-6 && q.y > b.minY - 1e-6 && q.y < b.maxY + 1e-6
 }
 
+interface Over {
+  face: number
+  plane: Plane
+  h: number
+}
+/** How far to either side to look from the very line where two slopes meet. */
+const HAIR = 1e-4
 /** The slope over a place, the highest where there is more than one: an overhang only where no roof has its own walls under there. */
-export function slopeOver(faces: RoofFace[], over: ID, q: Vec2): { face: number; plane: Plane; h: number } | null {
-  let best: { face: number; plane: Plane; h: number; own: boolean } | null = null
+export function slopeOver(faces: RoofFace[], over: ID, q: Vec2): Over | null {
+  const on = slopeAt(faces, over, q)
+  if (on || !faces.some((f) => f.kind === 'slope' && f.levelId === over && about(f, q))) return on
+  // right under a ridge or a hip, which is where a light goes, it may be a hair outside the slopes on both sides of it, and there is a roof there for all that
+  for (const [x, y] of [[HAIR, 0], [0, HAIR]]) {
+    const [one, other] = [slopeAt(faces, over, v(q.x - x, q.y - y)), slopeAt(faces, over, v(q.x + x, q.y + y))]
+    if (one && other) return one
+  }
+  return null
+}
+function slopeAt(faces: RoofFace[], over: ID, q: Vec2): Over | null {
+  let best: (Over & { own: boolean }) | null = null
   for (let face = 0; face < faces.length; face++) {
     const f = faces[face]
     if (f.kind !== 'slope' || f.levelId !== over || !about(f, q) || !pointInPoly(q, f.pts) || (f.cover && !inRegions(q, f.cover))) continue

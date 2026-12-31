@@ -12,6 +12,7 @@ import { useProject, useStore } from '../model/store'
 import type { ID, Project, ProjectMeta, ShareOpts } from '../model/types'
 import { APP_URL } from '../platform/install'
 import { canSend, sendFile } from '../platform/send'
+import { whoAsked } from '../try/state'
 import { FindBox, Some } from '../ui/Arrange'
 import { JobIcon } from '../ui/Kind'
 import { Fold, Modal, Seg, Toggle } from '../ui/kit'
@@ -55,9 +56,13 @@ export function ShareView() {
     )
   return (
     <>
-      <Suspense>
-        <ShareWith />
-      </Suspense>
+      {p.example ? (
+        <p className="small muted">This is an example, so it goes into nobody’s account. You can look at it as a customer would, or give it to somebody as a file.</p>
+      ) : (
+        <Suspense>
+          <ShareWith />
+        </Suspense>
+      )}
       <div className="row wrap" style={{ gap: 8 }}>
         <button className="btn" onClick={() => void useStore.getState().viewAsClient(true, shareFor(p))} data-tour="share-preview">
           <Eye size={16} /> See it as a customer will
@@ -89,10 +94,12 @@ function AsFile({ p }: { p: Project }) {
   const phone = canSend('application/json', 'copy.json')
   const send = async () => {
     const { toast } = useStore.getState()
+    const still = whoAsked()
     setBusy(true)
     keepShare(o)
     try {
       const { blob, builds, missed } = await clientFile([p.id, ...also], o)
+      if (!still()) return
       const how = await sendFile(blob, `${safeName(p.client.name || p.name)}-for-the-client.eproject.json`, `${p.name} — your copy`, words)
       if (how === 'cancelled') return
       const left = missed ? ` ${missed === 1 ? 'One of the jobs you ticked' : `${missed} of the jobs you ticked`} could not be read, so it is not in the file.` : ''
@@ -210,7 +217,8 @@ export function AlsoJobs({ p, client, value, onChange }: { p: Project; client: {
   const index = useStore((s) => s.index)
   const [q, setQ] = useState('')
   const [all, setAll] = useState(false)
-  const others = useMemo(() => index.filter((m) => m.id !== p.id && !m.sharedBy && !m.from && !onlyPaper(m)), [index, p.id])
+  // what is on an example is made up, and is sent to nobody
+  const others = useMemo(() => index.filter((m) => m.id !== p.id && !m.sharedBy && !m.from && !m.example && !onlyPaper(m)), [index, p.id])
   const theirs = useMemo(() => others.filter((m) => isFor(m, client)), [others, client])
   if (!others.length) return null
   const rest = others.filter((m) => !theirs.includes(m) && hasWords(q, `${m.name} ${m.clientName} ${m.siteAddress} ${m.postcode ?? ''}`))

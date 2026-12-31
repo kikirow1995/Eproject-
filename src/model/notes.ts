@@ -10,11 +10,11 @@ import { certShort, certTitle } from '../certs/names'
 import { kindName, pointKind } from './catalog'
 import { GROUND_KIND, groundHeight } from './ground'
 import { findRoofWindow } from './attic'
+import { openingWord } from './inwall'
 import { addObservation, circuitRef, findOpening, findRoom, findStair, findWall, nowIso, severalBuildings as several, uid } from './ops'
 import { ROAD_KIND } from './site'
 import type { Target } from './store'
-import { knownHere, whoIsHere } from '../platform/me'
-import type { About, Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Observation, Project, Settings, Vec2, Vec3 } from './types'
+import type { About, Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Observation, Project, Vec2, Vec3 } from './types'
 
 export const NOTE_KINDS: { id: NoteKind; label: string; plural: string; color: string; hint: string }[] = [
   { id: 'note', label: 'Note', plural: 'Notes', color: '#38bdf8', hint: 'Kept for reference' },
@@ -31,7 +31,7 @@ export const WAITING_ON = ['Plumber', 'Builder', 'Plasterer', 'Joiner', 'Tiler',
 /** "Kitchen · Ground floor · House": the building only where there is more than one. */
 export function placeWords(p: Project, b: Building | undefined, l: Level | undefined, room?: string): string {
   // a garage with one room in it is not said twice
-  return [...new Set([room, b?.grounds ? b.name : l?.name, b && !b.grounds && several(p) ? b.name : ''].filter(Boolean))].join(' · ')
+  return [...new Set([room, b?.grounds ? b.name : l?.name, b && !b.grounds && several(p) ? b.name : ''].map((x) => x?.trim()).filter(Boolean))].join(' · ')
 }
 
 export interface Subject {
@@ -55,6 +55,9 @@ function eitherSide(l: Level, a: Vec2, b: Vec2, from = 0.5): [string[], string[]
 
 const andList = (by: string[]) => (by.length < 2 ? (by[0] ?? '') : `${by.slice(0, -1).join(', ')} and ${by[by.length - 1]}`)
 
+/** "Workshop garage door", but the one in a garage is the garage door and not the garage garage door. */
+const ofRoom = (room: string, what: string) => `${room} ${/garage$/i.test(room) ? what.replace(/^garage /, '') : what}`
+
 /**
  * What something in the walls is called, by the rooms it is between: "Wall between Kitchen and Hall", "Kitchen window", and
  * where there is nothing on the far side of it, "Kitchen outside wall". Put down on one face of a wall — so with a height, which
@@ -62,7 +65,7 @@ const andList = (by: string[]) => (by.length < 2 ? (by[0] ?? '') : `${by.slice(0
  */
 function builtName(what: string, l: Level, a: Vec2, b: Vec2, at?: Pick<NonNullable<Note['at']>, 'x' | 'y' | 'h'>): string {
   const own = at?.h !== undefined && roomsAt(l, at)[0]?.name
-  if (own) return `${own} ${what}`
+  if (own) return ofRoom(own, what)
   const long = sub(b, a)
   const from = at && (long.x || long.y) ? Math.min(0.98, Math.max(0.02, ((at.x - a.x) * long.x + (at.y - a.y) * long.y) / (long.x ** 2 + long.y ** 2))) : 0.5
   const [one, other] = eitherSide(l, a, b, from)
@@ -70,11 +73,9 @@ function builtName(what: string, l: Level, a: Vec2, b: Vec2, at?: Pick<NonNullab
   const said = what[0].toUpperCase() + what.slice(1)
   if (!by.length) return said
   if (what === 'wall' && !(one.length && other.length)) return at || by.length === 1 ? `${by[0]} outside wall` : `Outside wall of ${andList(by)}`
-  if (by.length === 1) return `${by[0]} ${what}`
+  if (by.length === 1) return ofRoom(by[0], what)
   return `${said} ${by.length > 2 ? 'along' : 'between'} ${andList(by)}`
 }
-
-export const OPENING_WORD = { door: 'door', window: 'window', gap: 'archway' } as const
 
 /** What a note is pinned to: its name, where it is, and how to get there. Undefined: it has gone. `at`: where the note was put down, which says which side of a wall it is about. */
 export function subjectOf(p: Project, on: About, at?: Note['at']): Subject | undefined {
@@ -112,11 +113,11 @@ export function subjectOf(p: Project, on: About, at?: Note['at']): Subject | und
       const f = findOpening(p, on.id ?? '')
       if (!f) return undefined
       const half = v((Math.cos(f.o.angle) * f.o.width) / 2, (Math.sin(f.o.angle) * f.o.width) / 2)
-      return { name: builtName(OPENING_WORD[f.o.kind], f.l, v(f.o.x - half.x, f.o.y - half.y), v(f.o.x + half.x, f.o.y + half.y)), where: placeWords(p, f.b, f.l), target: { t: 'opening', id: f.o.id } }
+      return { name: builtName(openingWord(f.o), f.l, v(f.o.x - half.x, f.o.y - half.y), v(f.o.x + half.x, f.o.y + half.y)), where: placeWords(p, f.b, f.l), target: { t: 'opening', id: f.o.id } }
     }
     case 'roof': {
       const b = p.buildings.find((x) => x.id === on.id)
-      const part = b?.roof && roofForm(b)?.parts[on.part ?? 0]
+      const part = b && roofForm(b)?.parts[on.part ?? 0]
       return b && part ? { name: part.title, where: several(p) ? b.name : '', target: { t: 'roof', id: b.id, part: on.part ?? 0 } } : undefined
     }
     case 'roofwin': {
@@ -498,8 +499,7 @@ export function noteToObs(p: Project, id: ID) {
 
 // ───────────────────────── Changing them ─────────────────────────
 
-/** Whose note it is, where that is known. On a phone that nobody in the firm has said is theirs, nobody is guessed at. */
-export const writer = (s: Pick<Settings, 'engineers'>): string | undefined => (knownHere(s) ? whoIsHere(s)?.name : undefined)
+export { writer } from '../platform/me'
 
 export function addNote(p: Project, n: Partial<Note> & { text: string }): Note {
   p.notebook ??= []
@@ -527,6 +527,9 @@ export function setDone(p: Project, id: ID, done: boolean) {
 export function removeNote(p: Project, id: ID) {
   if (p.notebook) p.notebook = p.notebook.filter((x) => x.id !== id)
 }
+
+/** Where an observation that is only on a certificate is, on it: the box of its form. */
+export const boxOnCert = (v: Pick<NoteView, 'source' | 'key'>): string | undefined => (v.source === 'cert' ? `obs:${v.key.slice(v.key.lastIndexOf(':') + 1)}` : undefined)
 
 /** A note is outstanding while it asks for something and that has not been done. A plain note never is. */
 export const isOpen = (n: Pick<Note, 'kind' | 'done'>): boolean => n.kind !== 'note' && !n.done

@@ -2,7 +2,8 @@
 // only when something about that one has changed.
 
 import { memo } from 'react'
-import { ASSET_CATEGORY, FAN_SWEEP, pointKind } from '../model/catalog'
+import { catOf } from '../model/assets'
+import { FAN_SWEEP, pointKind } from '../model/catalog'
 import { isCeilingFan, type Way } from '../model/lighting'
 import type { Asset, Board, Cable, ID, Point, Vec2, Wish } from '../model/types'
 import { OTHER, WISH_COLOR } from '../model/wishes'
@@ -203,10 +204,14 @@ export const BoardItem = memo(function BoardItem({ b, k, out, selected, from, na
 /** Something on the asset register that is not drawn as anything else: the ground it takes up, and its letter. */
 export const AssetItem = memo(function AssetItem({ a, k, selected, named, side }: { a: Asset; k: number; selected: boolean; named: boolean; side?: number }) {
   const sym = symSize(k)
-  const cat = ASSET_CATEGORY[a.category]
+  const cat = catOf(a)
+  const inset = Math.min(0.06, a.d * 0.2)
   return (
     <g data-hit={`asset:${a.id}`} transform={`translate(${a.x} ${a.y})`} style={{ cursor: 'pointer' }}>
-      <rect x={-a.w / 2} y={-a.d / 2} width={a.w} height={a.d} fill={cat.color} fillOpacity={0.18} stroke={cat.color} strokeWidth={1} vectorEffect="non-scaling-stroke" rx={0.03} />
+      {/* as it stands, with its front to the room; its letter is upright whichever way that is */}
+      <rect x={-a.w / 2} y={-a.d / 2} width={a.w} height={a.d} transform={`rotate(${deg(a.angle)})`} fill={cat.color} fillOpacity={0.18} stroke={cat.color} strokeWidth={1} vectorEffect="non-scaling-stroke" rx={0.03} />
+      {/* the line along its front: it is all that says which way round a square one is */}
+      {a.front && <path d={`M ${-a.w / 2 + inset} 0 H ${a.w / 2 - inset}`} transform={`rotate(${deg(a.angle)}) translate(0 ${a.d / 2 - inset})`} stroke={cat.color} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />}
       <g transform={`scale(${sym * 0.95})`}>
         <AssetSymbol color={cat.color} selected={selected} letter={cat.label[0]} />
       </g>

@@ -4,19 +4,17 @@
 import { create } from 'zustand'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
-import { startAgain, type Bring } from '../model/again'
-import { backupSome, exportProject } from '../model/backup'
+import type { Bring } from '../model/again'
+import { today, tradeOf } from '../model/basics'
 import { bookedWord } from '../model/dates'
 import { archiveJobs, fileJobs, filingOf, makeFolder, pathName, pinJobs } from '../model/filing'
+import { paperId, papersOf, putBack, setDone, setStage, startAgain } from '../model/job'
 import { book, fillJob, startName, type JobStart } from '../model/jobstart'
-import { setDone } from '../model/notes'
-import { today } from '../model/ops'
-import { paperId, papersOf, putBack, setStage } from '../model/papers'
 import { JOB_STATUS, moveOn } from '../model/progress'
-import { tradeOf } from '../model/quote'
 import { BIN_DAYS, readOnly, useStore, wayBack, type UI } from '../model/store'
 import type { Booked, Filing, ID, JobStatus, Party, Project, ProjectMeta, Quote, Settings } from '../model/types'
 import { confirmDialog } from '../ui/kit'
+import { fetched } from '../ui/lazy'
 import { whatWentWrong } from './feedback'
 
 const st = () => useStore.getState()
@@ -226,7 +224,7 @@ export async function setStatus(list: readonly ProjectMeta[], to: JobStatus | un
     )
 }
 
-export const backUp = (list: readonly ProjectMeta[]) => run(list.length === 1 ? exportProject(list[0].id) : backupSome(list.map((m) => m.id)))
+export const backUp = (list: readonly ProjectMeta[]) => run(fetched(() => import('../model/backup')).then((m) => (list.length === 1 ? m.exportProject(list[0].id) : m.backupSome(list.map((x) => x.id)))))
 
 /** A new job from what was filled in for it, opened. `into`: the folder it goes in. Gives back which it is, once it is there. */
 export async function startJob(v: JobStart, into?: ID): Promise<{ id: ID; name: string } | undefined> {
@@ -242,7 +240,8 @@ export async function startJob(v: JobStart, into?: ID): Promise<{ id: ID; name: 
 
 /** The same job again at another place, with only what was asked for of what belongs to the first one. */
 export async function copyJob(m: ProjectMeta, v: JobStart, bring: Bring): Promise<void> {
-  const name = v.name.trim() || startName(v) || `${m.name} (copy)`
+  // a real job that is begun from an example is not called one
+  const name = v.name.trim() || startName(v) || (m.example ? 'Untitled job' : `${m.name} (copy)`)
   const id = await st().duplicateProject(m.id, (p) => {
     startAgain(p, bring)
     fillJob(p, v)

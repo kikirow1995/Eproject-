@@ -9,8 +9,9 @@ import { Chips, Some } from '../ui/Arrange'
 import { confirmDialog, Toggle } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
-import { ask, db } from './api'
+import { ask, db, whichAccount } from './api'
 import { toCertiphase } from './Sides'
+import { useAccount } from './state'
 import { everything } from './sync'
 
 interface Has extends Somebody {
@@ -21,8 +22,8 @@ interface Has extends Somebody {
 /** The account system is from before this could be asked of it. */
 class Old extends Error {}
 
-/** What there was the last time, to be shown while it is fetched again. */
-let last: Has[] | undefined
+/** What there was the last time, to be shown while it is fetched again. It is of the one account: the people of a demo, or of the made-up one, are not to be seen in another. */
+let last: { of: number; list: Has[] } | undefined
 
 const WHICH: { id: string; label: string; under?: string; has: (p: Has) => boolean }[] = [
   { id: 'all', label: 'Everyone', has: () => true },
@@ -33,17 +34,20 @@ const WHICH: { id: string; label: string; under?: string; has: (p: Has) => boole
 ]
 
 export function AccessList({ q, onChange }: { q: string; onChange: () => unknown }) {
-  const [list, setList] = useState(last)
+  const [list, setList] = useState(() => (last?.of === whichAccount() ? last.list : undefined))
+  const made = useAccount((s) => !!s.me?.madeUp)
   const [wrong, setWrong] = useState<string>()
   const [which, setWhich] = useState('all')
   const load = useCallback(async () => {
     try {
+      const of = whichAccount()
       const got = await everything<Has>(async (a, b) => {
         const r = await db.rpc('access_list').range(a, b)
         if (r.error?.code === 'PGRST202') throw new Old()
         return r
       })
-      setList((last = got))
+      last = { of, list: got }
+      setList(got)
       setWrong(undefined)
     } catch (e) {
       setWrong(e instanceof Old ? 'Your account system needs one update before access can be changed here. On GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and press “Run workflow”.' : 'There is no connection just now, so this cannot be brought up to date or changed.')
@@ -91,21 +95,24 @@ export function AccessList({ q, onChange }: { q: string; onChange: () => unknown
         </div>
       )}
       {list && !found.length && <p className="small muted">{q.trim() ? `Nobody matches “${q.trim()}”.` : list.length ? 'Nobody here.' : 'Nobody has been added yet.'}</p>}
-      <div className="card row wrap between" style={{ gap: 10 }}>
-        <p className="small muted" style={{ flex: '1 1 260px' }}>
-          <b>Add someone</b> above gives EProject only. Employees are added in Certiphase, and get EProject only if you say so.
-        </p>
-        <button
-          className="btn sm"
-          onClick={async () => {
-            const { arriveAt } = await import('../certiphase')
-            arriveAt({ page: 'team' })
-            toCertiphase()
-          }}
-        >
-          Add an employee <ArrowRight size={15} />
-        </button>
-      </div>
+      {/* there is no way across for somebody made up: that part has a made-up company of its own */}
+      {!made && (
+        <div className="card row wrap between" style={{ gap: 10 }}>
+          <p className="small muted" style={{ flex: '1 1 260px' }}>
+            <b>Add someone</b> above gives EProject only. Employees are added in Certiphase, and get EProject only if you say so.
+          </p>
+          <button
+            className="btn sm"
+            onClick={async () => {
+              const { arriveAt } = await import('../certiphase')
+              arriveAt({ page: 'team' })
+              toCertiphase()
+            }}
+          >
+            Add an employee <ArrowRight size={15} />
+          </button>
+        </div>
+      )}
     </>
   )
 }

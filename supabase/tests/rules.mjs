@@ -83,7 +83,7 @@ is('cannot change the prices', (await anna.set('prices?only_row=eq.true', { cust
 is('sees only their own firm', (await anna.get('firms?select=id')).data, [{ id: firmA }])
 is('sees only their own people', (await anna.get('profiles?select=id')).rows, 1)
 is('somebody signed out sees the prices', (await call('/rest/v1/prices?select=customer')).data, [{ customer: 1000 }])
-for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'shown', 'links', 'feedback', 'feedback_key']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
+for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'shown', 'links', 'feedback', 'feedback_key', 'lessons', 'lessons_done']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
 is('nor can they ask where they stand', (await call('/rest/v1/rpc/standing', { method: 'POST', body: {} })).ok, false)
 
 // ── an engineer pays ──
@@ -503,6 +503,51 @@ is('switched off, it stops at once', [(await boss.rpc('stop_feedback_key')).ok, 
 for (let i = 0; i < 40; i++) await fay.add('feedback', say(`again ${i}`))
 is('a flood of them is held back', (await fay.add('feedback', say('and again'))).ok, false)
 
+// ── the library: what a company makes is its own, and everybody has what the creator has said yes to ──
+{
+  const [ria, lou, tom, nia, uma] = await Promise.all([join('ria', { role: 'engineer', company: 'Ria Ltd' }), join('lou', { role: 'engineer', company: 'x' }), join('tom', { role: 'engineer', company: 'Tom Ltd' }), join('nia', { role: 'engineer', company: 'Nia Ltd' }), join('uma', { role: 'customer' })])
+  sql(`update firms set free = true where owner_id in ('${ria.id}', '${tom.id}')`)
+  sql(`update profiles set firm_id = (select firm_id from profiles where id = '${ria.id}') where id = '${lou.id}'`)
+  const seat = (tone = '#33415c') => ({ s: 'box', size: [0.4, 0.05, 0.4], at: [0, 0.65, 0], tone })
+  const made = (more = {}, parts = [seat()]) => ({ id: crypto.randomUUID(), kind: 'item', name: 'Stool', words: 'a tall one', filed: 'Seating', spec: { t: 'model', w: 0.4, d: 0.4, ht: 0.7, stands: 'floor', code: 'STL', parts }, ...more })
+  const see = async (who) => (await who.get('library?select=name,state&order=made_at')).data
+  const when = async (id) => (await boss.get(`library?id=eq.${id}&select=changed_at`)).data[0]?.changed_at
+  const yes = async (who, id, seen) => who.rpc('decide_library', { item: id, seen: seen ?? (await when(id)), yes: true })
+  const one = made()
+  const at = `library?id=eq.${one.id}`
+  is('an engineer keeps one of their own', (await ria.add('library', one)).data.map((x) => [x.state, x.v, x.by_id === ria.id]), [['mine', 1, true]])
+  is('a colleague has it, and nobody else: not the creator, another company or a customer', [await see(lou), await see(boss), await see(tom), await see(uma)], [[{ name: 'Stool', state: 'mine' }], [], [], []])
+  is('somebody signed out has nothing to look at, or to ask for', [(await call('/rest/v1/library?select=*')).ok, (await call('/rest/v1/rpc/offer_library', { method: 'POST', body: { item: one.id } })).ok], [false, false])
+  is('a customer cannot make one, nor a company that has not paid', [(await uma.add('library', made())).ok, (await nia.add('library', made())).ok], [false, false])
+  is('it cannot be put in as one that everybody has, in another company, or in somebody else’s name', [(await ria.add('library', made({ state: 'shared' }))).ok, (await ria.add('library', made({ firm_id: firmB }))).ok, (await ria.add('library', made({ by_id: lou.id }))).ok, (await ria.set(at, { state: 'shared' })).ok], [false, false, false, false])
+  const wrong = [made({ name: 'see https://example.com' }), made({ words: '<img src=x>' }), made({ name: ' ' }), made({ spec: {} }), made({}, []), made({}, Array.from({ length: 81 }, () => seat())), made({}, [seat('url(x)')]), made({ kind: 'texture', spec: { t: 'texture', base: '#aabbcc', look: { kind: 'picture', pic: 'x' } } })]
+  const taken = []
+  for (const x of wrong) if ((await ria.add('library', x)).ok) taken.push(x)
+  is('there is no link in one, nothing that could be run, and no more to it than a phone can draw', taken, [])
+  is('a colleague changes it, on top of the one that they have, and another company cannot', [(await lou.set(`${at}&v=eq.1`, { name: 'Bar stool', v: 2 })).rows, (await ria.set(`${at}&v=eq.1`, { name: 'Old', v: 2 })).rows, (await tom.set(at, { name: 'x' })).rows, (await tom.del(at)).rows], [1, 0, 0, 0])
+  is('nobody has asked the creator yet', (await yes(boss, one.id, '2026-01-01')).ok, false)
+  is('only its own company can offer it', [(await tom.rpc('offer_library', { item: one.id })).ok, (await uma.rpc('offer_library', { item: one.id })).ok, (await ria.rpc('offer_library', { item: one.id })).ok], [false, false, true])
+  is('then the creator sees it, and still nobody else', [await see(boss), await see(tom)], [[{ name: 'Bar stool', state: 'offered' }], []])
+  const looked = await when(one.id)
+  is('changed after that, it has to be offered again', [(await ria.set(at, { words: 'a taller one' })).data[0]?.state, (await yes(boss, one.id, looked)).ok, (await lou.rpc('offer_library', { item: one.id })).ok], ['mine', false, true])
+  is('the creator says yes to nothing but what was looked at, and nobody else says it', [(await yes(boss, one.id, looked)).ok, (await yes(ria, one.id, await when(one.id))).ok, (await yes(tom, one.id, await when(one.id))).ok], [false, false, false])
+  const copy = (await yes(boss, one.id)).data
+  is('then every company has it, and no customer', [await see(tom), await see(uma)], [[{ name: 'Bar stool', state: 'shared' }], []])
+  is('its maker is told, and nobody is told whose it was', [(await ria.get(`${at}&select=state,new_to_them`)).data, (await tom.get(`library?id=eq.${copy}&select=by_id`)).data], [[{ state: 'taken', new_to_them: true }], [{ by_id: boss.id }]])
+  is('it has been read', [(await ria.rpc('seen_library')).ok, (await ria.get(`${at}&select=new_to_them`)).data], [true, [{ new_to_them: false }]])
+  is('nobody but the creator changes what everybody has, or takes it away', [(await ria.set(`library?id=eq.${copy}`, { name: 'x' })).rows, (await ria.del(`library?id=eq.${copy}`)).rows, (await ria.rpc('unshare_library', { item: copy })).ok, (await tom.rpc('unshare_library', { item: copy })).ok], [0, 0, false, false])
+  is('the creator takes it away again, and its maker is told why', [(await boss.rpc('unshare_library', { item: copy, said: 'It is not steady' })).ok, await see(tom), (await ria.get(`${at}&select=state,answer`)).data], [true, [], [{ state: 'no', answer: 'It is not steady' }]])
+  await ria.rpc('offer_library', { item: one.id })
+  await yes(boss, one.id)
+  is('what its maker does with theirs is nothing to what everybody has', [(await ria.set(at, { name: 'Something else' })).data[0]?.state, await see(tom), (await ria.del(at)).rows, await see(tom)], ['mine', [{ name: 'Bar stool', state: 'shared' }], 1, [{ name: 'Bar stool', state: 'shared' }]])
+  const bench = made({ kind: 'asset', name: 'Long bench' })
+  await boss.add('library', bench)
+  is('the creator’s own goes to everybody without being asked, and is gone when it is thrown away', [(await boss.rpc('offer_library', { item: bench.id })).ok, (await see(tom)).map((x) => x.name), (await boss.del(`library?id=eq.${bench.id}`)).rows, (await see(tom)).map((x) => x.name)], [true, ['Bar stool', 'Long bench'], 1, ['Bar stool']])
+  for (let i = 0; i < 60; i++) await tom.add('library', made())
+  is('a flood of them is held back', (await tom.add('library', made())).ok, false)
+  sql(`delete from library where by_id in ('${boss.id}', '${ria.id}', '${lou.id}', '${tom.id}')`)
+}
+
 // ── changing things afterwards ──
 const change = (body) => boss.fn('people', { do: 'change', ...body })
 const oops = mail('typo'), right = mail('typed-right')
@@ -778,6 +823,37 @@ is('until they are let back', (await as(carol.email)).signedIn, true)
 await boss.fn('people', { do: 'remove', firm: firmA })
 is('a whole firm is removed', [(await anna.get('jobs?select=id')).rows, (await anna.stand()).status, sql(`select status from memberships where firm_id='${firmA}'`)], [0, 'removed', 'canceled'])
 is('the creator still has its jobs', (await boss.get(`jobs?firm_id=eq.${firmA}&select=id`)).rows, 1)
+// ── lessons: whoever learns with the creator has those that he has said yes to, and nobody else has any ──
+{
+  const [robin, ivor, pat] = await Promise.all([join('robin', { role: 'engineer', company: 'x' }), join('ivor', { role: 'engineer', company: 'Ivor Ltd' }), join('pat', { role: 'customer' })])
+  sql(`update profiles set firm_id = (select firm_id from profiles where id = '${boss.id}') where id = '${robin.id}'`)
+  sql(`update firms set free = true where owner_id = '${ivor.id}'`)
+  const words = (title, more = {}) => ({ title, about: 'x', sort: 'safety', level: 1, build: 'home', slides: Array.from({ length: 6 }, (_, i) => ({ title: `Slide ${i}`, words: 'Do this.', look: { view: 'plan' } })), ...more })
+  const see = async (who) => (await who.get('lessons?select=title:data->>title,state&order=made_at')).data
+  const id = crypto.randomUUID()
+  is('one of the creator’s own people writes a lesson', (await robin.add('lessons', { id, data: words('Change a light') })).data[0]?.state, 'draft')
+  is('nobody else sees it before it is sent, the creator too', [await see(boss), await see(ivor), await see(pat)], [[], [], []])
+  is('somebody in another company cannot write one, nor can a customer', [(await ivor.add('lessons', { id: crypto.randomUUID(), data: words('x') })).ok, (await pat.add('lessons', { id: crypto.randomUUID(), data: words('x') })).ok], [false, false])
+  is('it cannot be put in as one that is learned from', (await robin.add('lessons', { id: crypto.randomUUID(), data: words('x'), state: 'used' })).ok, false)
+  is('nor changed into one', (await robin.set(`lessons?id=eq.${id}`, { state: 'used' })).ok, false)
+  is('there is no link in one, and nothing that could be run', [(await robin.set(`lessons?id=eq.${id}`, { data: words('x', { about: 'see https://example.com' }) })).ok, (await robin.set(`lessons?id=eq.${id}`, { data: words('<b>x</b>') })).ok], [false, false])
+  is('sent, the creator has it', [(await robin.rpc('send_lesson', { item: id })).ok, await see(boss)], [true, [{ title: 'Change a light', state: 'sent' }]])
+  is('only he can say yes', [(await robin.rpc('decide_lesson', { item: id, seen: 1, yes: true })).ok, (await ivor.rpc('decide_lesson', { item: id, seen: 1, yes: true })).ok], [false, false])
+  is('and to nothing but what he looked at', (await boss.rpc('decide_lesson', { item: id, seen: 2, yes: true })).ok, false)
+  is('he says yes', (await boss.rpc('decide_lesson', { item: id, seen: 1, yes: true })).ok)
+  const copy = sql(`select id from lessons where from_id = '${id}'`)
+  is('what is learned from is as it was then', [(await robin.set(`lessons?id=eq.${id}`, { data: words('Something else') })).data[0]?.state, sql(`select data ->> 'title' from lessons where id = '${copy}'`)], ['draft', 'Change a light'])
+  is('and nobody can change that', [(await robin.set(`lessons?id=eq.${copy}`, { data: words('x') })).rows, (await robin.del(`lessons?id=eq.${copy}`)).rows], [0, 0])
+  is('nobody outside has it', [await see(ivor), await see(pat)], [[], []])
+  is('it is done, and only they and the creator know', [(await robin.add('lessons_done', { lesson: copy, v: 1 })).ok, (await robin.get('lessons_done?select=v')).rows, (await boss.get('lessons_done?select=v')).rows, (await ivor.get('lessons_done?select=v')).rows], [true, 1, 1, 0])
+  is('nobody else can put down that they have', [(await ivor.add('lessons_done', { lesson: copy, v: 1 })).ok, (await robin.add('lessons_done', { lesson: copy, v: 1, who: ivor.id })).ok], [false, false])
+  is('those that come with the app are the creator’s to say yes to', [(await robin.rpc('use_lessons', { items: [{ ready: 'one-of-them', data: words('One of them') }], yes: true })).ok, (await boss.rpc('use_lessons', { items: [{ ready: 'one-of-them', data: words('One of them') }], yes: true })).ok], [false, true])
+  is('then his people have both', (await see(robin)).filter((x) => x.state === 'used').map((x) => x.title), ['Change a light', 'One of them'])
+  is('undone, it is gone again', [(await boss.rpc('undo_lessons', { items: [sql(`select id from lessons where ready = 'one-of-them'`)] })).ok, (await see(robin)).filter((x) => x.state === 'used').length], [true, 1])
+  is('one is taken away from everybody', [(await boss.rpc('turn_lesson', { item: copy, yes: false })).ok, (await see(robin)).filter((x) => x.state === 'used').length], [true, 0])
+  sql(`delete from lessons where by_id in ('${robin.id}', '${boss.id}')`)
+}
+
 // ───────────────────────── under the films, for anybody at all ─────────────────────────
 {
   const opened = async () => (await call('/rest/v1/rpc/under_films', { method: 'POST', body: {} })).data

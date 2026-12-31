@@ -12,6 +12,7 @@ import { isAside, useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { keep, kept } from '../platform/kept'
 import { getPicture, putPicture } from '../platform/pictures'
+import { useTry } from '../try/state'
 import { confirmDialog, Modal, Text, Toggle } from '../ui/kit'
 import { Zoom } from '../ui/Zoom'
 import { useAi } from '../ai/state'
@@ -82,6 +83,7 @@ function Take({ cert, data, can, onRead, onClose }: Props) {
   const job = useStore((s) => s.project)
   const offline = useAccount((s) => s.offline)
   const ai = useAi((s) => s.can)
+  const trying = useTry((s) => !!s.on)
   const all = useRef(shots)
   all.current = shots
   useEffect(() => () => all.current.forEach((x) => URL.revokeObjectURL(x.url)), [])
@@ -190,7 +192,7 @@ function Take({ cert, data, can, onRead, onClose }: Props) {
         <Text label="Anything it should know (you can leave this empty)" value={words} onChange={setWords} area rows={2} placeholder="Ways 1 to 5 are behind the left-hand RCD" />
         {offline && <div className="small warn-text">There is no connection just now. It can be read when you have signal.</div>}
         {can?.left === 0 && <div className="small warn-text">You have had as many boards read as you can this month.</div>}
-        {ai?.pays && (
+        {ai?.pays && !trying && (
           <p className="small">
             It comes off your AI credit, which has {inPence(ai.pence ?? 0)} left.{' '}
             <button
@@ -205,7 +207,7 @@ function Take({ cert, data, can, onRead, onClose }: Props) {
             </button>
           </p>
         )}
-        <p className="tiny muted">The photos go to Anthropic, who make Claude, and they may keep them for up to 30 days. A copy stays with this job. Leave people, and anything private, out of the picture.</p>
+        <p className="tiny muted">{trying ? 'This is made up. The photos go to nobody and nothing is paid for. Whatever they are of, it is the same made-up board that is read.' : 'The photos go to Anthropic, who make Claude, and they may keep them for up to 30 days. A copy stays with this job. Leave people, and anything private, out of the picture.'}</p>
       </div>
     </Modal>
   )

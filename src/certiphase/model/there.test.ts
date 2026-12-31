@@ -15,8 +15,8 @@ const lines = (...x: Parameters<typeof told>) => told(...x).map((t) => [t.words,
 
 describe('what there is on the project of a job', () => {
   it('is said in a few words, with the year only where it is not this one', () => {
-    expect(onItSaid({ certs: [{ kind: 'Condition Report (EICR)', on: '2027-01-03' }], paper: { kind: 'quote', number: 'Q0031', step: 'accepted' }, open: 4 }, NOW)).toBe('EICR issued 3 Jan. Quote Q0031 accepted. 4 notes and faults to deal with.')
-    expect(onItSaid({ certs: [{ kind: 'Fire alarm certificate', on: '2026-12-03' }, { kind: 'Condition Report (EICR)', on: null }], drafts: 1, progress: 60, open: 1 }, NOW)).toBe('Fire alarm certificate issued 3 Dec 2026, with 1 more certificate. 1 certificate not issued yet. Work 60% complete. 1 note or fault to deal with.')
+    expect(onItSaid({ certs: [{ kind: 'Condition Report (EICR)', on: '2027-01-03' }], paper: { kind: 'quote', number: 'Q0031', step: 'accepted' }, open: 4 }, NOW)).toBe('EICR issued 3 Jan. Quote Q0031 accepted. 4 notes and observations to deal with.')
+    expect(onItSaid({ certs: [{ kind: 'Fire alarm certificate', on: '2026-12-03' }, { kind: 'Condition Report (EICR)', on: null }], drafts: 1, progress: 60, open: 1 }, NOW)).toBe('Fire alarm certificate issued 3 Dec 2026, with 1 more certificate. 1 certificate not issued yet. Work 60% complete. 1 note or observation to deal with.')
   })
   it('is nothing at all where there is nothing on it', () => {
     expect([onItSaid(undefined), onItSaid({})]).toEqual(['', ''])

@@ -5,11 +5,10 @@ import { CalendarCheck, CalendarClock, CalendarPlus, CalendarX, ChevronRight, Cl
 import { lazy, Suspense, useMemo, type ComponentType, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { kindOfForm } from '../certs/kinds'
-import { downloadText } from '../model/actions'
+import { pounds } from '../model/basics'
 import { bookedDates } from '../model/dates'
-import { owing, paperRows } from '../model/papers'
+import { owing, paperRows } from '../model/paperrows'
 import { localToday } from '../model/progress'
-import { pounds } from '../model/quote'
 import { useStore } from '../model/store'
 import { putAwayToo, toDo, type DayLine, type Next } from '../model/today'
 import type { ProjectMeta } from '../model/types'
@@ -17,10 +16,10 @@ import { calendarFile } from '../platform/calendar'
 import { Some } from '../ui/Arrange'
 import { KindMark } from '../ui/Kind'
 import { useIsPhone } from '../ui/kit'
-import { twice } from '../ui/lazy'
+import { fetched, twice } from '../ui/lazy'
 import '../ui/arrange.css'
 import { archive, jobSheet, logToday, noteDone, openAt, openCert, run, useFiling } from './jobs'
-import { openPaper, sendPaper } from './papers'
+import { openPaper, sendPaper } from './sending'
 
 /** Do the next thing on a job. `line`: where it was asked for from the list of what there is to do. */
 export function doNext(m: ProjectMeta, x: Next, line?: string): void {
@@ -85,7 +84,7 @@ export function TodayList({ lines, quiet }: { lines: DayLine[]; quiet?: boolean 
         <h2>Today</h2>
         <span className="small muted grow">{new Date(`${today}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
         {days.length > 0 && (
-          <button className="icon-btn" onClick={() => void downloadText(calendarFile(days), 'jobs-booked-in.ics', 'text/calendar')} title="Put the days that are booked in your calendar" aria-label="Put the days that are booked in your calendar">
+          <button className="icon-btn" onClick={() => run(fetched(() => import('../model/actions')).then((m) => m.downloadText(calendarFile(days), 'jobs-booked-in.ics', 'text/calendar')))} title="Put the days that are booked in your calendar" aria-label="Put the days that are booked in your calendar">
             <CalendarPlus size={18} />
           </button>
         )}

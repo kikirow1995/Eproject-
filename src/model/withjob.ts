@@ -1,0 +1,27 @@
+// What is only needed once there is a job to work on: one that is open, or is being made, copied, brought in or changed. It is
+// a good part of the whole app, and the first page does without it. Nobody brings this file in but job.ts, which fetches it.
+// Nothing in here may lead back to the store: the store goes on from it.
+
+export { draftsFollow } from '../certs/both'
+export { draftsForCopy, keepIssued } from '../certs/life'
+export { certLines } from '../certs/lines'
+export { shortList } from '../certs/schedules'
+export { stairCount, stairLayout, stairRise } from '../geom/geom'
+export { roofForm } from '../geom/roof'
+export { startAgain } from './again'
+export { equipmentOf, typeName } from './assets'
+export { findRoofWindow, settleAttics } from './attic'
+export { settleTicks } from './checked'
+export { stillTheirs } from './explain'
+export { followFacings } from './facings'
+export { finishPictures, loadShelf, sweepLib, usesOf } from './library'
+export { deriveSwitching } from './lighting'
+export { allNotes, followNotes, isOpen, keepNotes, noteAt, openCount, setDone, subjectOf } from './notes'
+export { addBuilding, addLevel, findOpening, findWall, newProject, upgradeStair } from './ops'
+export { copyPaper, keepPrices, linesOf, paperId, papersOf, putBack, setStage } from './papers'
+export { keepPhotos, pictureIds } from './photos'
+export { overall } from './progress'
+export { clientCopy, emptyPages, sharedBy } from './share'
+export { placeOfNote } from './shown'
+export { ensureGrounds, groundsOf, keepRegister, ROAD_KIND, withFurniture } from './site'
+export { offersOf, OTHER, stillWished, wishesOf } from './wishes'

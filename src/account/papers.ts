@@ -8,7 +8,7 @@ import { sharedBy } from '../model/share'
 import { putIn, useStore } from '../model/store'
 import type { ID, Project, Quote } from '../model/types'
 import { addDays } from '../model/quote'
-import { showPdf } from '../ui/pdf'
+import { showPdfSoon } from '../ui/pdf'
 import { db } from './api'
 import type { PaperAt } from '../features/papers'
 import { tidy } from './contacts'
@@ -92,8 +92,9 @@ export async function paperPdf(x: Pick<PaperSent, 'id' | 'kind'>): Promise<Blob>
 
 /** Open one in the app to be read, by whoever it was sent to. */
 export async function lookAt(x: PaperSent): Promise<void> {
+  const show = showPdfSoon()
   const name = `${x.kind === 'invoice' ? 'Invoice' : 'Quote'} ${x.number}`.trim()
-  showPdf({ blob: await paperPdf(x), name: `${name.replace(/[^\w-]+/g, '-')}.pdf`, title: `${name} — ${x.title}` })
+  show({ blob: await paperPdf(x), name: `${name.replace(/[^\w-]+/g, '-')}.pdf`, title: `${name} — ${x.title}` })
   await seePaper(x)
 }
 /** The quote that something on their build is on. */

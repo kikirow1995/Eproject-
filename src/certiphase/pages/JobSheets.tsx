@@ -100,6 +100,7 @@ function useUsedBefore(): Material[] {
 }
 
 export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Material }) {
+  const sees = useSees()
   const before = useUsedBefore()
   const bills = useRows('bills').filter((b) => b.job_id === job)
   const me = useMe()
@@ -110,12 +111,13 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
   const [code, setCode] = useState(was?.code ?? '')
   const [qty, setQty] = useState(Number(was?.qty ?? 1))
   const [unit, setUnit] = useState(was?.unit ?? '')
-  // what somebody else put it down at is kept, and only said to be there
-  const mine = !was || seesCost(me, was.by_id)
+  // what somebody else put it down at is kept, and only said to be there. An account that has been brought up to date does not even tell the device
+  const mine = !was || sees(was.by_id)
   const [pence, setPence] = useState<number | null>(mine ? (was?.pence ?? null) : null)
   const [unsaid, setUnsaid] = useState<number | null>(mine ? null : was.pence)
+  const kept = pence === null && (unsaid !== null || !!was?.untold)
   const like_ = (m: Material) => {
-    const said = seesCost(me, m.by_id)
+    const said = sees(m.by_id)
     setName(m.name)
     setCode(m.code)
     setUnit(m.unit)
@@ -178,7 +180,7 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
         </div>
       </div>
       <div className="cp-two half">
-        <Pounds label="Unit price" optional value={pence} set={setPence} hint={unsaid !== null && pence === null ? 'A price is on record already. Enter one here only to change it.' : `${pence && qty !== 1 ? `${pounds(costOf({ pence, qty }))} in total. ` : ''}${hourly && m!.vat_rate === null ? 'What it cost, including any VAT' : hourly ? 'What it cost, excluding VAT' : 'Excluding VAT'}`} />
+        <Pounds label="Unit price" optional value={pence} set={setPence} placeholder={kept ? '' : undefined} hint={kept ? `${KEPT}. Enter one here only to change it.` : `${pence && qty !== 1 ? `${pounds(costOf({ pence, qty }))} in total. ` : ''}${hourly && m!.vat_rate === null ? 'What it cost, including any VAT' : hourly ? 'What it cost, excluding VAT' : 'Excluding VAT'}`} />
         <Text label="Product code" optional value={code} set={setCode} />
       </div>
       <div className="cp-field">
@@ -251,7 +253,7 @@ export function BillForm({ was }: { was: Bill }) {
   }
   const lines = useRows('materials').filter((m) => m.bill_id === b.id)
   const mine = me.boss || (b.by_id === me.id && b.state === 'new')
-  const sees = seesCost(me, b.by_id)
+  const sees = useSees()
   const tax = own ? vat : net === null ? null : net === b.net_pence ? b.vat_pence : Math.round(net / 5)
   const save = () => {
     const to = onlyChanged({ supplier: supplier.trim(), number: number.trim(), dated: dated || null, net_pence: net, vat_pence: tax, job_id: on || null, card, note: note.trim(), ...scansOf(b, ids, (id) => !!files[id], unseen), ...(me.boss ? { state } : {}) }, was)
@@ -294,20 +296,20 @@ export function BillForm({ was }: { was: Bill }) {
           </Field>
         )}
       </div>}
-      {sees && net !== null && <p className="cp-b">{pounds(inFull({ net_pence: net, vat_pence: tax }))} including VAT</p>}
+      {sees(b.by_id) ? net !== null && <p className="cp-b">{pounds(inFull({ net_pence: net, vat_pence: tax }))} including VAT</p> : (b.untold || net !== null) && <p className="cp-2">{KEPT}</p>}
       {mine ? <Choose label="Job" value={on} set={setOn} options={[['', 'Not allocated to a job'], ...toPick(jobs, on)]} /> : <Named label="Job"><p>{toPick(jobs, on).find(([id]) => id === on)?.[1] ?? 'Not allocated to a job'}</p></Named>}
       {me.boss && <div className="cp-field"><span className="cp-label">Status</span><Seg full label="Status" value={state} set={setState} options={(Object.keys(BILL_STATE) as Bill['state'][]).filter((k) => !card || k !== 'checked').map((k) => [k, BILL_STATE[k][0]])} /></div>}
       <Area label="Note" optional rows={2} value={note} set={setNote} disabled={!mine} />
       {(b.job_id || lines.length > 0) && (
         <div className="cp-field">
-          <span className="cp-label">Materials on this invoice{sees && sum > 0 && <span className="cp-3">{pounds(sum)}{b.net_pence !== null && sum !== Number(b.net_pence) ? ` of ${pounds(b.net_pence)}` : ''}</span>}</span>
+          <span className="cp-label">Materials on this invoice{sees(b.by_id) && sum > 0 && <span className="cp-3">{pounds(sum)}{b.net_pence !== null && sum !== Number(b.net_pence) ? ` of ${pounds(b.net_pence)}` : ''}</span>}</span>
           <div className="cp-card none">
             <div className="cp-list">
               {lines.map((m) => (
                 <Item key={m.id} press={() => open(<AddMaterial job={m.job_id} was={m} />)}>
                   <span className="cp-grow">{m.name}</span>
                   <span className="cp-2 cp-num">{howMany(m)}</span>
-                  <span className="cp-b cp-num">{m.pence !== null && seesCost(me, m.by_id) && pounds(costOf(m))}</span>
+                  <span className="cp-b cp-num">{m.pence !== null && sees(m.by_id) && pounds(costOf(m))}</span>
                 </Item>
               ))}
               {b.job_id && (
@@ -329,10 +331,17 @@ export function BillForm({ was }: { was: Bill }) {
     </Sheet>
   )
 }
-/** What something cost is for the creator, and for whoever put it in. */
-export const seesCost = (me: { id: ID; boss: boolean }, by: ID | null): boolean => me.boss || by === me.id
+/** What something cost is for the creator and for whoever put it in, and for everybody on the job where the creator has said so. */
+export function useSees(): (by: ID | null) => boolean {
+  const me = useMe()
+  const { costs_seen } = useChoices()
+  return (by) => me.boss || !!costs_seen || by === me.id
+}
+/** Said to anybody else where it would look as if nobody had put one in. */
+const KEPT = 'Price kept by the office'
 export function BillRow({ bill, where, plain }: { bill: Bill; where?: boolean; /** They are all the same as each other, so it need not say. */ plain?: boolean }) {
   const me = useMe()
+  const sees = useSees()
   const job = useRow('jobs', bill.job_id)
   const f = useRow('files', bill.file_id)
   return (
@@ -347,7 +356,7 @@ export function BillRow({ bill, where, plain }: { bill: Bill; where?: boolean; /
       </span>
       {!plain && <Pill look={BILL_STATE[bill.state][1]}>{BILL_STATE[bill.state][0]}</Pill>}
       </span>
-      {seesCost(me, bill.by_id) && <span className="cp-b cp-num" style={{ minWidth: 62, textAlign: 'right' }}>{pounds(inFull(bill))}</span>}
+      {sees(bill.by_id) && !bill.untold && <span className="cp-b cp-num" style={{ minWidth: 62, textAlign: 'right' }}>{pounds(inFull(bill))}</span>}
     </Item>
   )
 }

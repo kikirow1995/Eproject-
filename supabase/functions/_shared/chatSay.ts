@@ -31,6 +31,13 @@ export interface Sent {
 const KINDS: Record<Pic['kind'], string> = { photo: 'Photo', plan: 'Floor plan', sketch: 'A sketch they drew', page: 'Page', view: 'A view from the app' }
 /** The most pictures with one message. */
 export const MOST_FILES = 40
+/** How much of a line there is room for where it is kept, in letters, and some to spare. */
+const ROOM = 540000
+/** What goes with a line as it will fit there. All that Claude is told of each picture is kept; of the small ones that are only for showing it in the chat, as many as there is the room for. */
+function fitting(files: Pic[]): Pic[] {
+  let left = ROOM - files.reduce((n, f) => n + JSON.stringify({ ...f, thumb: '' }).length, 0)
+  return files.map((f) => ((left -= f.thumb.length) < 0 ? { ...f, thumb: '' } : f))
+}
 
 export function tidySent(raw: unknown): Sent {
   const x = row(raw)
@@ -38,15 +45,17 @@ export function tidySent(raw: unknown): Sent {
   return {
     words: words(x.words, 20000),
     app: words(x.app, 60000),
-    files: list(x.files)
-      .map((f) => {
-        const y = row(f)
-        const kind = (Object.keys(KINDS) as Pic['kind'][]).find((k) => k === y.kind) ?? 'photo'
-        const thumb = typeof y.thumb === 'string' && y.thumb.length < 16000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(y.thumb) ? y.thumb : ''
-        return { id: words(y.id, 200), name: words(y.name, 120), label: words(y.label, 80), note: words(y.note, 2000), kind, read: words(y.read, 6000), thumb }
-      })
-      .filter((f) => /^[\w-]{4,200}$/.test(f.id))
-      .slice(0, MOST_FILES),
+    files: fitting(
+      list(x.files)
+        .map((f) => {
+          const y = row(f)
+          const kind = (Object.keys(KINDS) as Pic['kind'][]).find((k) => k === y.kind) ?? 'photo'
+          const thumb = typeof y.thumb === 'string' && y.thumb.length < 16000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(y.thumb) ? y.thumb : ''
+          return { id: words(y.id, 200), name: words(y.name, 120), label: words(y.label, 80), note: words(y.note, 2000), kind, read: words(y.read, 6000), thumb }
+        })
+        .filter((f) => /^[\w-]{4,200}$/.test(f.id))
+        .slice(0, MOST_FILES),
+    ),
     ...(typeof job.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(job.id) ? { job: { id: job.id, name: words(job.name, 300) } } : {}),
   }
 }
@@ -110,6 +119,8 @@ export interface Result {
   wrong: boolean
   /** What was done, in a line, for whoever reads the chat. */
   did: string
+  /** Which one in their library it was about, so that the chat can show it. */
+  made?: string
 }
 /** What the app says came of what it was asked to do. */
 export const tidyResults = (raw: unknown): Result[] =>
@@ -123,6 +134,7 @@ export const tidyResults = (raw: unknown): Result[] =>
         pics: list(y.pics).filter((p): p is string => typeof p === 'string' && p.length < 4000000 && /^[A-Za-z0-9+/]+=*$/.test(p.slice(0, 400))).slice(0, 4),
         wrong: y.wrong === true,
         did: words(y.did, 400),
+        ...(typeof y.made === 'string' && /^[\w-]{1,60}$/.test(y.made) ? { made: y.made } : {}),
       }
     })
     .filter((r) => r.id)

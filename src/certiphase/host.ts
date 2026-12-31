@@ -12,8 +12,10 @@ export interface OnIt {
   drafts?: number
   /** The quote or the invoice that it has got to. Only for the creator. */
   paper?: Pick<Paper, 'kind' | 'number' | 'step'>
-  /** Notes and faults there that are still to be dealt with. */
+  /** Notes and observations there that are still to be dealt with. */
   open?: number
+  /** What the app sees there that looks out of place and nobody has answered yet: how many, and nothing of what they are. */
+  look?: number
   /** How far on the work is there, out of a hundred. */
   progress?: number
 }
@@ -218,8 +220,8 @@ export interface Host {
     lost?(id: string): Promise<'deleted' | 'unsent' | 'coming'>
     /** Who one of them is for, and all that is written down about them. */
     client(id: string): Promise<Pick<Client, 'name' | 'phone' | 'email' | 'address' | 'postcode'> | undefined>
-    /** Open one there, with a way back here kept in sight. */
-    open(id: string): unknown
+    /** Open one there, with a way back here kept in sight. 'faults': at what looks out of place on it. */
+    open(id: string, at?: 'faults'): unknown
     /** Draw a job up there, with the client and the address filled in. */
     make(job: Job, client: Client | undefined): Promise<string>
     /** Give a job there the number it has here. */

@@ -41,8 +41,8 @@ const counted = (fn: (q: Quote, job: Project) => void) =>
 /** What this one does differently from the electrician's usual, and a way to make it the usual, or go back to it. */
 function Usual({ q, t }: { q: Quote; t: Trade }) {
   const p = useProject()
-  // somebody else's usual is not one's own, and a deposit has only what it needs
-  if (byOthers(p, q) || q.part) return null
+  // somebody else's usual is not one's own, nor is what an example has, and a deposit has only what it needs
+  if (byOthers(p, q) || q.part || p.example) return null
   const odd = [
     q.rate !== t.rate && `${money(q.rate)} an hour`,
     q.markup !== t.markup && `${q.markup}% mark-up`,
@@ -274,7 +274,7 @@ function InPrice({ q, sum }: { q: Quote; sum: Sums }) {
     <>
       {!q.proposes && <Covers q={q} />}
       <p className="small muted" style={{ margin: 0 }}>
-        The minutes are a rough guess to start you off. Change one and your own figure is used from then on, for every job.
+        {p.example ? 'The minutes are a rough guess, or your own figures. On an example they are only shown, so nothing that is tried here changes them.' : 'The minutes are a rough guess to start you off. Change one and your own figure is used from then on, for every job.'}
       </p>
       {MAT_GROUPS.map((g) => {
         const list = sum.rows.filter((r) => r.group === g.id)
@@ -305,23 +305,27 @@ function InPrice({ q, sum }: { q: Quote; sum: Sums }) {
                     <span>{g.unit || 'off'}</span>
                   </label>
                   <label className={`price-in ${r.guess ? 'guess' : ''}`}>
-                    <NumInput
-                      value={r.mins}
-                      min={0}
-                      title={`Minutes to fit one${r.guess ? ' (a guess)' : ''}`}
-                      onChange={(v) => {
-                        const mins = v ?? usualMins(r)
-                        setTrade((x) => void (x.prices[r.key] = { ...x.prices[r.key], mins }))
-                        // one that no longer goes by the price list has a figure of its own
-                        edit((d) => {
-                          const own = d.held?.rows.find((x) => x.key === r.key)
-                          if (own) {
-                            own.mins = mins
-                            delete own.guess
-                          } else if (d.held && byOthers(p, q)) d.held.rows.push({ key: r.key, group: r.group, label: r.label, ...(r.kind ? { kind: r.kind } : {}), qty: r.counted, mins })
-                        }, `mins${r.key}`)
-                      }}
-                    />
+                    {p.example ? (
+                      <span>{r.mins}</span>
+                    ) : (
+                      <NumInput
+                        value={r.mins}
+                        min={0}
+                        title={`Minutes to fit one${r.guess ? ' (a guess)' : ''}`}
+                        onChange={(v) => {
+                          const mins = v ?? usualMins(r)
+                          setTrade((x) => void (x.prices[r.key] = { ...x.prices[r.key], mins }))
+                          // one that no longer goes by the price list has a figure of its own
+                          edit((d) => {
+                            const own = d.held?.rows.find((x) => x.key === r.key)
+                            if (own) {
+                              own.mins = mins
+                              delete own.guess
+                            } else if (d.held && byOthers(p, q)) d.held.rows.push({ key: r.key, group: r.group, label: r.label, ...(r.kind ? { kind: r.kind } : {}), qty: r.counted, mins })
+                          }, `mins${r.key}`)
+                        }}
+                      />
+                    )}
                     <span>min</span>
                   </label>
                   <span className="price-sum">{r.off ? 'left out' : money(r.materials + r.labour)}</span>
@@ -391,7 +395,7 @@ function Says({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: PaperK
       )}
       {quote && <Text label="Not included" area rows={2} value={q.excludes} placeholder="Such as: making good, decorating, light fittings." onChange={(v) => edit((d) => void (v ? (d.excludes = v) : delete d.excludes), 'exc')} />}
       <Text label="Terms" area rows={2} value={q.terms} placeholder="Such as: 30% deposit, the rest on completion." onChange={(v) => edit((d) => void (d.terms = v), 'terms')} />
-      {(quote || (q.vat !== undefined && !byOthers(p, q))) && (
+      {(quote || (q.vat !== undefined && !byOthers(p, q) && !p.example)) && (
         <div className="grid c2">
           {quote && (
             <>
@@ -400,7 +404,7 @@ function Says({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: PaperK
               <Text label="Quote number" value={q.number} onChange={(v) => edit((d) => void (d.number = v), 'no')} />
             </>
           )}
-          {q.vat !== undefined && !byOthers(p, q) && <Text label="Your VAT number" value={t.vatNo} onChange={(v) => setTrade((d) => void (d.vatNo = v))} />}
+          {q.vat !== undefined && !byOthers(p, q) && !p.example && <Text label="Your VAT number" value={t.vatNo} onChange={(v) => setTrade((d) => void (d.vatNo = v))} />}
         </div>
       )}
       {!company && (

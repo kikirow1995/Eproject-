@@ -311,6 +311,12 @@
   font-size: 13px;
   white-space: nowrap;
 }
+/* a phone on its side has not the height for all of them one over the other: two columns, as an electrician's tools have, or what there is to send is off the screen */
+.workspace[data-low] > .wish-dock.dk-side > .dock-col.one,
+.workspace[data-snug] > .wish-dock.dk-side > .dock-col.one:has(> .tool:nth-child(6)) {
+  display: grid;
+  grid-template-rows: repeat(3, auto);
+}
 /* what there is to send stands out from the rest of them */
 .wish-dock .tool.wish-send {
   background: var(--accent);

@@ -9,6 +9,7 @@ export const ROOM: { [T in Table]?: Record<string, number> } = {
   staff: { name: 120, title: 120, phone: 60 },
   people: { address: 500, postcode: 20, kin_name: 120, kin_phone: 60, kin_is: 60 },
   clients: { name: 200, contact: 200, phone: 60, phone2: 60, email: 254, address: 500, postcode: 20, notes: 5000 },
+  client_notes: { notes: 5000 },
   jobs: { number: 40, title: 200, kind: 60, site: 200, address: 500, postcode: 20, contact: 200, contact_phone: 60, access: 2000, about: 10000 },
   money: { invoice_number: 60, po_number: 60, notes: 5000 },
   payments: { note: 500 },

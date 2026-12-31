@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NeedsSignal } from '../platform/pdf'
+import { NOT_DOWNLOADED } from '../ui/lazy'
 import { type Base, clean, decide, type Here, landed, noSignal, onlyAnswered, stampOf, type There } from './decide'
 
 const here = (updated = 'a'): Here => ({ updated })
@@ -80,7 +81,7 @@ describe('what goes to the account', () => {
   })
 
   it('tells no signal from being turned down', () => {
-    for (const m of ['TypeError: Failed to fetch', 'TypeError: Load failed', 'NetworkError when attempting to fetch resource.', 'fetch failed', new NeedsSignal().message]) expect(noSignal({ message: m })).toBe(true)
+    for (const m of ['TypeError: Failed to fetch', 'TypeError: Load failed', 'NetworkError when attempting to fetch resource.', 'fetch failed', new NeedsSignal().message, NOT_DOWNLOADED]) expect(noSignal({ message: m })).toBe(true)
     for (const m of ['new row violates row-level security policy', 'The object exceeded the maximum allowed size', 'canceling statement due to statement timeout']) expect(noSignal(new Error(m))).toBe(false)
   })
 })

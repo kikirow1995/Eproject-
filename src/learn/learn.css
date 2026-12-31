@@ -1,0 +1,560 @@
+/* ───────── A lesson being gone through ───────── */
+/* it has the whole of the page: the menu is put away, and what a phone's edges need is kept clear of */
+.app:has(> .main > .lesson) {
+  --nav: 0px;
+  --tabbar: 0px;
+  /* the buttons are along the bottom of it, clear of what a phone has there, whichever way up it is held */
+  grid-template-rows: minmax(0, 1fr) var(--safe-b);
+  background: var(--bg-2);
+}
+/* it keeps its place on the page, which the rest of the page is laid out by, and takes up nothing of it */
+.app:has(> .main > .lesson) > .nav {
+  visibility: hidden;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+.app:has(> .main > .lesson) .back-bar {
+  display: none;
+}
+/* laid out by the room there is for it, whatever is beside it or over it */
+.lesson {
+  flex: 1 1 auto;
+  min-height: 0;
+  container: lesson / size;
+  background: var(--bg);
+}
+.lesson-in {
+  height: 100%;
+  display: grid;
+  grid-template: auto auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  grid-template-areas: 'top' 'bar' 'see' 'say' 'foot';
+}
+.lesson-top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 14px 3px 4px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.lesson-top .icon-btn {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+.lesson-n {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.lesson-bar {
+  grid-area: bar;
+  display: flex;
+  gap: 3px;
+  margin: 0;
+  padding: 0 10px 6px;
+  list-style: none;
+}
+.lesson-bar li {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+.lesson-bar li.on {
+  background: var(--accent);
+}
+.lesson-see {
+  grid-area: see;
+  height: 43cqh;
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  background: var(--panel);
+  border-block: 1px solid var(--line);
+  overflow: hidden;
+  overflow: clip;
+}
+/* a drawing by itself takes what it needs for its shape, and leaves the rest for the words */
+.lesson-see:has(> .lesson-view[hidden]) {
+  height: min(43cqh, 55.6cqw + 12px);
+}
+.both > .lesson-see {
+  height: 56cqh;
+}
+.lesson-view {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  overflow: clip;
+  background: var(--plan-bg);
+}
+.lesson-view[hidden] {
+  display: none;
+}
+.lesson-flat {
+  position: absolute;
+  inset: 0;
+  padding: 6px 8px;
+  touch-action: pan-y;
+  animation: lesson-in 0.28s ease-out;
+}
+.lesson-flat:has(> .paper) {
+  padding: 0;
+}
+/* a name with the line of its circuit going down behind it */
+.lesson-flat .over-line {
+  paint-order: stroke;
+  stroke: var(--plan-bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.lesson-show {
+  min-height: 0;
+  min-width: 0;
+  padding: 8px 10px;
+  touch-action: pan-y;
+  animation: lesson-in 0.28s ease-out;
+}
+.lesson-view:not([hidden]) + .lesson-show {
+  border-top: 1px solid var(--line);
+}
+.lesson-show > .show {
+  max-width: 760px;
+  margin-inline: auto;
+}
+@keyframes lesson-in {
+  from {
+    opacity: 0;
+  }
+}
+.lesson-none,
+.stage-none,
+.flat-wait {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  color: var(--muted);
+  text-align: center;
+  text-wrap: balance;
+}
+.lesson-say {
+  grid-area: say;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  --gap: 8px;
+  gap: var(--gap);
+  font-size: 15.5px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.lesson-say h2 {
+  font-size: 19px;
+  line-height: 1.22;
+  text-wrap: balance;
+}
+.lesson-say p {
+  text-wrap: pretty;
+}
+.lesson-say ul {
+  margin: 0;
+  padding: 0 0 0 18px;
+  display: grid;
+  gap: 5px;
+}
+.lesson-say li::marker {
+  color: var(--accent-text);
+}
+.lesson-warn,
+.lesson-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.lesson-warn > svg,
+.lesson-check > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.lesson-warn {
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+}
+.lesson-warn > svg {
+  color: var(--warn);
+}
+.lesson-check {
+  background: var(--ok-soft);
+}
+.lesson-check > svg {
+  color: var(--ok);
+}
+/* where the words end, and an arrow for as long as that is out of sight */
+.lesson-end {
+  flex: none;
+  height: 0;
+  margin-top: calc(-1 * var(--gap));
+}
+.lesson-more {
+  grid-area: say;
+  place-self: end;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+.lesson-more > svg {
+  box-sizing: content-box;
+  padding: 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--panel-2);
+  box-shadow: 0 0 0 4px var(--bg);
+}
+.lesson-foot {
+  grid-area: foot;
+  container: foot / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 8px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--line);
+}
+.lesson-foot .btn {
+  height: 44px;
+}
+.lesson-mid {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.lesson-back,
+.lesson-next {
+  min-width: 96px;
+}
+.lesson-wide {
+  display: none;
+}
+
+/* a question */
+.ask {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ask h3 {
+  font-size: 15.5px;
+  line-height: 1.35;
+}
+.ask-all {
+  display: grid;
+  gap: 7px;
+}
+.ask-one {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.ask-one:not(:disabled):hover {
+  border-color: var(--faint);
+}
+.ask-one:disabled {
+  cursor: default;
+}
+.ask-one.right {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+}
+.ask-one.right > svg {
+  color: var(--ok);
+}
+.ask-one.wrong {
+  background: var(--bad-soft);
+  border-color: var(--bad);
+}
+.ask-one.wrong > svg {
+  color: var(--bad);
+}
+.ask-one.other {
+  opacity: 0.6;
+}
+.ask-one > svg {
+  flex: none;
+}
+.ask-why:empty {
+  display: none;
+}
+.ask-why .ok {
+  color: var(--ok);
+}
+.ask-why .bad {
+  color: var(--bad);
+}
+
+/* the creator, saying yes or no */
+.lesson-answer {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.modal .lesson-answer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.lesson-answers {
+  display: flex;
+  gap: 8px;
+}
+.lesson-answers .btn {
+  flex: 1;
+  height: 44px;
+}
+
+/* the 3D of it */
+.stage,
+.stage-3d,
+.stage-old,
+.stage-marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.stage-3d canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.stage.away {
+  visibility: hidden;
+}
+.stage-old {
+  opacity: 0;
+  pointer-events: none;
+}
+.stage-marks {
+  pointer-events: none;
+  overflow: hidden;
+}
+.stage-marks .ring circle,
+.stage-marks .ring path {
+  fill: none;
+  stroke: #ffb224;
+  stroke-width: 3.4;
+}
+.stage-marks .ring .under {
+  stroke: rgba(20, 12, 0, 0.55);
+  stroke-width: 6.6;
+}
+.stage-marks .ring path {
+  fill: rgba(255, 178, 36, 0.24);
+  stroke-linejoin: round;
+}
+.stage-marks text {
+  font-size: 12px;
+  font-weight: 700;
+  text-anchor: middle;
+  fill: #ffffff;
+  stroke: rgba(10, 14, 20, 0.86);
+  stroke-width: 3.6;
+  paint-order: stroke;
+  stroke-linejoin: round;
+}
+.stage-marks .room {
+  dominant-baseline: middle;
+  font-weight: 650;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stage-marks .ring {
+    animation: ring-in 0.9s ease-out 0.15s both;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+}
+@keyframes ring-in {
+  from {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+}
+
+/* ── on its side, and on anything wide: the picture down one side and the words down the other. A phone has so little height then that the
+   words have all of it but for the buttons, and those are along the bottom, with Back under one thumb and Next under the other ── */
+@container lesson (min-width: 560px) and (min-aspect-ratio: 13 / 11) {
+  .lesson-in {
+    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1.12fr) minmax(0, 1fr);
+    grid-template-areas: 'top say' 'bar say' 'see say' 'foot foot';
+  }
+  .lesson-top {
+    border-right: 1px solid var(--line);
+  }
+  .lesson-bar {
+    border-right: 1px solid var(--line);
+    padding-bottom: 7px;
+  }
+  .lesson-see,
+  .lesson-see:has(> .lesson-view[hidden]),
+  .both > .lesson-see {
+    height: 100%;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+  }
+  .both > .lesson-see {
+    grid-template-rows: minmax(0, 1.12fr) minmax(0, 1fr);
+  }
+  .lesson-say {
+    font-size: 14.5px;
+    line-height: 1.38;
+    padding: 9px 14px 10px;
+    --gap: 7px;
+  }
+  .lesson-say h2 {
+    font-size: 17px;
+  }
+  .lesson-foot {
+    gap: 6px;
+    padding: 5px 8px 6px;
+  }
+  .lesson-foot .btn {
+    height: 40px;
+  }
+}
+/* a phone on its side has no width for words on every button */
+@container lesson (max-width: 860px) and (min-aspect-ratio: 13 / 11) {
+  .lesson-back {
+    min-width: 44px;
+    padding: 0 11px;
+  }
+  .lesson-back > span {
+    display: none;
+  }
+  .lesson-next {
+    min-width: 84px;
+  }
+}
+@container lesson (max-width: 400px) {
+  .lesson-back {
+    min-width: 44px;
+    padding: 0 11px;
+  }
+  .lesson-back > span {
+    display: none;
+  }
+}
+@container lesson (min-width: 900px) and (min-height: 560px) {
+  .lesson-in {
+    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1.6fr) minmax(410px, 1fr);
+    grid-template-areas: 'see top' 'see bar' 'see say' 'see foot';
+  }
+  .lesson-top,
+  .lesson-bar {
+    border-right: 0;
+  }
+  .lesson-see {
+    border-top: 0;
+  }
+  .lesson-top {
+    font-size: 15px;
+    padding-block: 8px;
+  }
+  .lesson-say {
+    font-size: 17px;
+    line-height: 1.5;
+    padding: 14px 24px 20px;
+    --gap: 12px;
+  }
+  .lesson-say h2 {
+    font-size: 24px;
+  }
+  .lesson-bar {
+    padding-inline: 24px;
+  }
+  .lesson-foot {
+    padding: 10px 24px 12px;
+    gap: 10px;
+  }
+  .lesson-foot .btn {
+    height: 46px;
+  }
+  .lesson-wide {
+    display: inline;
+  }
+  .lesson-show {
+    padding: 18px 22px;
+  }
+  .lesson-flat {
+    padding: 16px;
+  }
+  .stage-marks text {
+    font-size: 13.5px;
+  }
+}
+/* as many words on the buttons as there is room for. The creator has one more of them to press than anybody else */
+@container foot (max-width: 395px) {
+  .lesson-wide {
+    display: none;
+  }
+}
+@container foot (max-width: 500px) {
+  .btn + .btn > span > .lesson-wide {
+    display: none;
+  }
+}
+@container foot (max-width: 412px) {
+  .lesson-back:has(+ .lesson-mid > .btn + .btn) {
+    min-width: 44px;
+    padding: 0 11px;
+  }
+  .lesson-back:has(+ .lesson-mid > .btn + .btn) > span {
+    display: none;
+  }
+}

@@ -1,6 +1,7 @@
 // Photos of the job, each pinned to what it is of — an item, a room, a board, an observation, a
 // note, a day in the log — in the same way as a note is.
 
+import { finishPictures } from './library'
 import { obsWhere, subjectOf, type Subject } from './notes'
 import { nowIso } from './ops'
 import type { ID, Photo, Project } from './types'
@@ -57,7 +58,7 @@ export function keepPhotos(p: Project) {
   }
 }
 
-/** Every picture and file a build needs: its photos, the certificates brought into it, those an issued certificate was sent out with, and the drawings put under its plans. */
+/** Every picture and file a build needs: its photos, the certificates brought into it, those an issued certificate was sent out with, the drawings put under its plans, and the finishes made from a picture. */
 export function pictureIds(p: Project): ID[] {
   const out = (p.photos ?? []).map((x) => x.id)
   for (const c of p.certificates as { photos?: { id: ID }[]; file?: { id: ID; was?: ID }; from?: { pdf: { id: ID } } }[]) {
@@ -70,5 +71,6 @@ export function pictureIds(p: Project): ID[] {
   for (const b of p.buildings) for (const l of b.levels) if (l.underlay) out.push(l.underlay.photoId)
   // and those of what has been explained on it, step by step
   for (const e of p.explains ?? []) for (const s of e.steps) out.push(s.pic)
+  out.push(...finishPictures(p.lib))
   return [...new Set(out)]
 }

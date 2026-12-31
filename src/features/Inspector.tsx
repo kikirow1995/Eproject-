@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, Copy, Ellipsis, FlipHorizontal2, FlipVertical2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
+import { Armchair, ArrowLeft, ArrowLeftRight, Box, BrickWall, Cable as CableIcon, ChevronDown, ChevronUp, ClipboardList, Copy, Ellipsis, FlipHorizontal2, Footprints, Grid2x2, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Spline, SwatchBook, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
 import { PartRoof, RoofControls, RoofIcon, seeRoof, SeeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
 import { AssetFields, PutOnRegister, RecordLink } from './AssetBits'
@@ -21,6 +21,7 @@ import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, ro
 import { cutMirrored, cutOf, cutSize } from '../geom/stairs'
 import { floorArea } from '../geom/regions'
 import { deleteSelection } from '../model/actions'
+import { equipmentOf, inThings } from '../model/assets'
 import { addGrid, assignCircuit, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
 import { AREA_COLORS, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind, roomColor } from '../model/catalog'
@@ -35,30 +36,41 @@ import { NOTE_KIND } from '../model/notes'
 import { OTHER, wishName } from '../model/wishes'
 import { swapKind } from '../model/place'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Cable, Circuit, ID, JoistDir, Opening, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
+import type { Asset, Cable, Circuit, ID, JoistDir, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
 import { ItemIcon, KindIcon, OBS_COLOR } from '../plan/symbols'
 import { useTourFolds } from '../tour/state'
 import { Field, Fold, Num, Seg, SIDEWAYS, Select, Text, Toggle, fmtOhm, useIsPhone, useScreen } from '../ui/kit'
 import { roomNameOf } from './Diagram'
+import { dressed, undress } from './dress'
+import { FinishRow } from './FinishRow'
+import { partsOf, placeName } from '../model/finishing'
 import { another } from './Dock'
 import { pickKind } from './ItemTray'
+import { ConservatoryPanel, MadeOf } from './Conservatory'
+import { endsOf, setWallMake } from '../model/conservatory'
+import { OpeningPanel } from './Openings'
+import { openingName } from '../model/openstyles'
 import { InfoBody } from './InfoCard'
 import { KeepAsNote, NoteFields, NotesOn, PutOnReport, ShareThis } from './NoteBits'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
+import { openThings } from './things'
+import { ThingRows } from './ThingRows'
+import { Furnish, FurnishRoom } from './Furnish'
 import { UsualPoints } from './Usual'
 import { WishIcon, WishPanel } from './Wishes'
 import { holdWalls, moveWalls } from '../model/carry'
-import { fitOpening, keepOpenings } from '../model/openings'
+import { keepOpenings } from '../model/openings'
 import { copyRoom } from '../model/copying'
 import { anotherBuilding, CopyCard, RepeatCard } from './CopyBits'
 import { WALL_THICKNESS, roomSize, setRoomSize } from '../model/rooms'
 import { turnBuilding } from '../model/storeys'
 import { BIG_UP, BIG_WALL, Size, Turn } from '../ui/size'
-import { Heed } from '../ui/Heed'
+import { Heed, OpenHere } from '../ui/Heed'
 import { useFloating } from '../ui/floating'
 import { soon } from '../ui/lazy'
 
 const act = () => useStore.getState()
+const FinishPicker = soon(() => import('./FinishPicker').then((m) => m.FinishPicker))
 
 /** `of` is what Delete takes away where that may not be what is selected on the plan: a thing opened in a dialog. */
 function Actions(props: { target?: Target; of?: Selection; children?: ReactNode }) {
@@ -204,6 +216,8 @@ function RoomEditor({ id }: { id: ID }) {
   const inside = roomContents(p, l.id, l, r.id)
   // a porch, an extension or a wing has a roof of its own to choose
   const over = b && !r.open && r.source !== 'zone' ? roofOver(b, l.id, r.poly) : undefined
+  /** One of the four conservatories, which has its sizes and its roof with the rest of what it is. */
+  const plain = !!endsOf(l, r)
   return (
     <>
       <Text
@@ -231,7 +245,8 @@ function RoomEditor({ id }: { id: ID }) {
         }
         options={ROOM_TYPES.map((t) => ({ value: t.id, label: t.label }))}
       />
-      {(size.width !== undefined || size.depth !== undefined) && (
+      <ConservatoryPanel id={id} />
+      {!plain && (size.width !== undefined || size.depth !== undefined) && (
         <div className="grid c2">
           {size.width !== undefined && <Size label="Width" value={size.width} min={0.3} big={BIG_WALL} hint={stopped === 'x' ? past : `Moves its right-hand ${r.source === 'zone' ? 'side' : 'wall'}`} onChange={resize('x')} />}
           {size.depth !== undefined && <Size label="Depth" value={size.depth} min={0.3} big={BIG_WALL} hint={stopped === 'y' ? past : `Moves its bottom ${r.source === 'zone' ? 'side' : 'wall'}`} onChange={resize('y')} />}
@@ -243,7 +258,7 @@ function RoomEditor({ id }: { id: ID }) {
         <dt>{r.open || r.source === 'zone' ? 'Boundary' : 'Wall length'}</dt>
         <dd>{fmtM(per, 1)}</dd>
         <dt>{r.source === 'zone' ? 'In this area' : 'In this room'}</dt>
-        <dd>{[inside.points.length && plural(inside.points.length, 'item'), inside.boards.length && plural(inside.boards.length, 'board'), inside.assets.length && plural(inside.assets.length, 'asset')].filter(Boolean).join(' · ') || 'Nothing yet'}</dd>
+        <dd>{[inside.points.length && plural(inside.points.length, 'item'), inside.boards.length && plural(inside.boards.length, 'board'), ...inThings(inside.assets)].filter(Boolean).join(' · ') || 'Nothing yet'}</dd>
       </dl>
       <RoomAdd id={id} />
       {r.source !== 'walls' && (
@@ -286,7 +301,8 @@ function RoomEditor({ id }: { id: ID }) {
           />
         </Field>
       )}
-      {b && over && (
+      <RoomFinishes id={id} />
+      {b && over && (!r.make || (r.roof && !plain)) && (
         <div className="col gap4">
           <PartRoof buildingId={b.id} part={over} all={roofForm(b)!.parts.filter((x) => !x.fixed)} />
           <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => seeRoof(b.id)}>
@@ -300,9 +316,7 @@ function RoomEditor({ id }: { id: ID }) {
           {inside.boards.map((b) => (
             <ItemRow key={b.id} icon={<span className="chip accent">DB</span>} name={b.name} target={{ t: 'board', id: b.id }} />
           ))}
-          {inside.assets.map((a) => (
-            <ItemRow key={a.id} icon={<span className="chip blue">{a.tag || 'A'}</span>} name={a.name} target={{ t: 'asset', id: a.id }} />
-          ))}
+          <ThingRows list={inside.assets.filter((a) => !a.plain)} />
           {inside.points.slice(0, 40).map((pt) => {
             const c = p.circuits.find((x) => x.id === pt.circuitId)
             return (
@@ -315,6 +329,7 @@ function RoomEditor({ id }: { id: ID }) {
               />
             )
           })}
+          <ThingRows list={inside.assets.filter((a) => a.plain)} />
         </div>
       )}
 
@@ -364,6 +379,19 @@ function RoomEditor({ id }: { id: ID }) {
   )
 }
 
+/** What its floor, its walls and its ceiling are finished in, where it has them. */
+function RoomFinishes({ id }: { id: ID }) {
+  const p = useProject()
+  return (
+    <div className="fin-rows">
+      <div className="section-title">Finishes</div>
+      {partsOf(p, id).map((part) => (
+        <FinishRow key={part} on={{ t: 'room', id, part }} label={{ floor: 'Floor', walls: 'Walls', ceiling: 'Ceiling' }[part]} />
+      ))}
+    </div>
+  )
+}
+
 const GRID_KINDS = ['downlight', 'light', 'batten', 'panel-light', 'high-bay', 'emergency-light', 'smoke']
 
 /** Quick ways to put electrics in a room: pick an item to tap in, or lay lights out in a grid. */
@@ -382,7 +410,11 @@ function RoomAdd({ id }: { id: ID }) {
             <KindIcon kind={k} color="var(--text)" size={20} /> {kindName(k)}
           </button>
         ))}
+        <button className="label-pick" onClick={() => openThings(id)} title="Tables, chairs, beds, kitchen units, appliances: what goes in a room like this comes first">
+          <Armchair size={20} /> Furniture
+        </button>
       </div>
+      <FurnishRoom id={id} />
       <div className="card tight col gap4">
         <Fold title="Lay out a grid" say="Rows of lights, evenly over the room">
           <select className="input" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What to set out">
@@ -462,10 +494,25 @@ function WallEditor({ id }: { id: ID }) {
         }
         options={WALL_THICKNESS}
       />
+      <MadeOf
+        value={w.make}
+        onChange={(make) =>
+          act().mutate((d) => {
+            const x = findWall(d, id)
+            if (x) setWallMake(x.l, x.w, make)
+          })
+        }
+      />
       <dl className="kv">
         <dt>Between</dt>
         <dd>{beside.length ? beside.map((r) => r.name).join(' · ') : 'Not closing anything in yet'}</dd>
       </dl>
+      <div className="fin-rows">
+        <FinishRow on={{ t: 'wall', id }} label="Outside" />
+        {beside.map((r) => (
+          <FinishRow key={r.id} on={{ t: 'room', id: r.id, part: 'walls' }} label={`${r.name} walls`} />
+        ))}
+      </div>
       <div className="tiny faint">Drag the wall to move it, or drag either end to stretch or swing it. Walls that meet at a corner stay joined, partitions that stop against it stay against it, and doors, windows and anything fixed to it move with it.</div>
       <NotesOn on={{ t: 'wall', id }} />
       <Actions target={{ t: 'wall', id }} />
@@ -734,83 +781,6 @@ function StairEditor({ id }: { id: ID }) {
   )
 }
 
-const flipDoor = (p: Project, id: ID, what: 'hinge' | 'swing') => {
-  const o = findOpening(p, id)?.o
-  if (!o) return
-  if (o[what]) delete o[what]
-  else o[what] = 'other'
-}
-
-function OpeningEditor({ id }: { id: ID }) {
-  const p = useProject()
-  const f = findOpening(p, id)
-  if (!f) return null
-  const o = f.o
-  const set = (fn: (o: Opening) => void) =>
-    act().mutate((d) => {
-      const x = findOpening(d, id)
-      if (x) fn(x.o)
-    }, `op${id}`)
-  /** Give it a size, as big as its wall and its storey have room for, and keep all of it in the wall. */
-  const size = (what: 'width' | 'height' | 'sill') => (n: number, visit: number) =>
-    act().mutate(
-      (d) => {
-        const x = findOpening(d, id)
-        if (!x) return
-        const top = x.l.height
-        if (what === 'height') x.o.height = Math.max(0.3, Math.min(n, top - x.o.sill))
-        else if (what === 'sill') x.o.sill = Math.max(0, Math.min(n, top - x.o.height))
-        else x.o.width = n
-        if (what === 'width') Object.assign(x.o, fitOpening(x.l, x.o))
-      },
-      `op${what}${id}:${visit}`,
-      true,
-    )
-  return (
-    <>
-      <Select
-        label="Type"
-        value={o.kind}
-        onChange={(v) =>
-          set((x) => {
-            x.kind = v
-            if (v === 'window') {
-              x.sill = 0.9
-              x.height = 1.2
-            } else {
-              x.sill = 0
-              x.height = v === 'gap' ? f.l.height : 2.0
-            }
-          })
-        }
-        options={[
-          { value: 'door', label: 'Door' },
-          { value: 'window', label: 'Window' },
-          { value: 'gap', label: 'Open archway' },
-        ]}
-      />
-      <div className="grid c3">
-        <Size label="Width" value={o.width} min={0.3} onChange={size('width')} />
-        <Size label="Height" value={o.height} min={0.3} onChange={size('height')} />
-        <Size label="Sill" value={o.sill} min={0} onChange={size('sill')} />
-      </div>
-      {o.kind === 'door' && (
-        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-          <button className="btn sm" onClick={() => act().mutate((d) => flipDoor(d, id, 'hinge'))}>
-            <FlipHorizontal2 size={15} /> Hinge other side
-          </button>
-          <button className="btn sm" onClick={() => act().mutate((d) => flipDoor(d, id, 'swing'))}>
-            <FlipVertical2 size={15} /> Opens other way
-          </button>
-        </div>
-      )}
-      <div className="tiny faint">Drag it along its wall to move it.</div>
-      <NotesOn on={{ t: 'opening', id }} />
-      <Actions target={{ t: 'opening', id }} />
-    </>
-  )
-}
-
 function RoofWindowEditor({ id }: { id: ID }) {
   const p = useProject()
   const f = findRoofWindow(p, id)
@@ -905,6 +875,7 @@ function PointEditor({ id }: { id: ID }) {
     <>
       <Text label="Label" value={pt.label} placeholder={k.label} onChange={(v) => set((x) => void (x.label = v), `pl${id}`)} />
       <RecordLink p={p} pointId={id} />
+      {pt.lib && <WiredIn id={id} />}
       <div className="grid c2">
         <Field label="Accessory">
           <select
@@ -1112,6 +1083,9 @@ function BoardEditor({ id }: { id: ID }) {
 
 // ───────── Asset ─────────
 
+const ThingCard = soon(() => import('./ThingCard').then((m) => m.default))
+const WiredIn = soon(() => import('./ThingCard').then((m) => m.WiredIn))
+
 function AssetEditor({ id }: { id: ID }) {
   const p = useProject()
   const a = p.assets.find((x) => x.id === id)
@@ -1126,9 +1100,9 @@ function AssetEditor({ id }: { id: ID }) {
   const bld = p.buildings.find((b) => b.id === a.buildingId)
   return (
     <>
-      <AssetFields id={id} />
+      {a.lib && !linked ? <ThingCard id={id} /> : <AssetFields id={id} />}
       {overdue && <Heed k={`ad:${a.id}`} kind="ad" level="warn" title={[a.tag, a.name].filter(Boolean).join(' ')} text="Inspection or service is overdue." />}
-      {!linked && (
+      {!linked && !a.lib && (
         <>
           <CircuitSelect p={p} value={a.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Supplied by" none="Not recorded" />
           <div className="grid c3">
@@ -1139,9 +1113,11 @@ function AssetEditor({ id }: { id: ID }) {
           <Size label="Off the floor (to its underside)" value={a.h} big={BIG_UP} min={0} onChange={(v, visit) => set((x) => void (x.h = v), `ah${id}:${visit}`)} />
         </>
       )}
-      <div className="tiny muted">
-        <MapPin size={11} style={{ verticalAlign: -1 }} /> {bld?.grounds ? bld.name : `${p.kind === 'site' && bld ? `${bld.name} · ` : ''}${roomNameOf(p, a)}`}
-      </div>
+      {(!a.lib || linked) && (
+        <div className="tiny muted">
+          <MapPin size={11} style={{ verticalAlign: -1 }} /> {bld?.grounds ? bld.name : `${p.kind === 'site' && bld ? `${bld.name} · ` : ''}${roomNameOf(p, a)}`}
+        </div>
+      )}
       <NotesOn on={{ t: 'asset', id }} />
       <Actions target={a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id }}>
         <button className="btn sm" onClick={() => act().jump({ tab: 'assets', assetId: id })}>
@@ -1311,10 +1287,11 @@ function BuildingEditor({ id }: { id: ID }) {
         {site && (
           <>
             <dt>Assets</dt>
-            <dd>{p.assets.filter((a) => a.buildingId === id).length}</dd>
+            <dd>{equipmentOf(p).filter((a) => a.buildingId === id).length}</dd>
           </>
         )}
       </dl>
+      <Furnish at={{ buildingId: id }} hint="Every room with what is usual in it. What is there already stays, and all of it can be moved, changed or taken out" />
       <div className="section-title">Roof and outside walls</div>
       <RoofControls buildingId={id} />
       <SeeRoof buildingId={id} />
@@ -1350,7 +1327,7 @@ function RoofEditor({ id, part: at }: { id: ID; part: number }) {
       {other ? <PartRoof buildingId={id} part={part} all={parts.filter((x) => !x.fixed)} /> : <RoofControls buildingId={id} />}
       {part && <NotesOn on={{ t: 'roof', id, part: at }} />}
       <Actions>
-        {other && (
+        {other && b.roof && (
           <button className="btn sm" onClick={() => act().select({ t: 'roof', id, part: parts.findIndex((x) => x.main) })}>
             <RoofIcon size={15} /> All the roofs
           </button>
@@ -1398,6 +1375,7 @@ function RoadEditor({ id }: { id: ID }) {
         <dt>Corners</dt>
         <dd>{r.pts.length}</dd>
       </dl>
+      <FinishRow on={{ t: 'road', id }} label="Finish" />
 
       <NotesOn on={{ t: 'road', id }} />
       <div className="tiny faint">Drag a corner to move it. Drag a hollow handle half-way along to make a new corner.{area ? '' : ' A cable under a road needs to be at least 600 mm down, in a duct.'}</div>
@@ -1425,6 +1403,22 @@ export function Inspector() {
   const picking = !!ui.pickGroup
   const tourFolds = useTourFolds()
   const ro = useStore(readOnly)
+  // what something is finished in is chosen in the place of its panel, whether or not it has one
+  if (ui.panel === 'finishes' && ui.finishing && !ro && !picking)
+    return (
+      <Sheet
+        key="finishes"
+        name="finishes"
+        title="Finishes"
+        sub={placeName(p, ui.finishing)}
+        icon={<SwatchBook size={18} />}
+        startShut={false}
+        onBack={sel ? dressed : undefined}
+        onClose={undress}
+      >
+        <FinishPicker on={ui.finishing} />
+      </Sheet>
+    )
   if (!sel) return null
   let title = ''
   let icon: ReactNode = null
@@ -1456,8 +1450,20 @@ export function Inspector() {
     case 'opening': {
       const f = findOpening(p, sel.id)
       if (!f) return null
-      title = f.o.kind === 'door' ? 'Door' : f.o.kind === 'window' ? 'Window' : 'Archway'
-      body = <OpeningEditor id={sel.id} />
+      title = openingName(f.o)
+      body = (
+        <>
+          <OpeningPanel id={sel.id} />
+          <NotesOn on={{ t: 'opening', id: sel.id }} />
+          <Actions target={{ t: 'opening', id: sel.id }}>
+            {f.o.kind !== 'gap' && !(ui.mode === '2d' && ui.face === 'wall') && (
+              <button className="btn sm" title="Each tap on a wall puts in another just like it  ( Ctrl+D )" onClick={() => another(sel)}>
+                <Plus size={15} /> Another
+              </button>
+            )}
+          </Actions>
+        </>
+      )
       break
     }
     case 'roofwin': {
@@ -1533,7 +1539,7 @@ export function Inspector() {
     }
     case 'roof': {
       const b = p.buildings.find((x) => x.id === sel.id)
-      if (!b?.roof) return null
+      if (!b || (!b.roof && !roofForm(b)?.parts[sel.part])) return null
       title = roofForm(b)?.parts[sel.part]?.title || 'Roof'
       icon = <RoofIcon size={18} />
       body = <RoofEditor id={sel.id} part={sel.part} />
@@ -1567,6 +1573,7 @@ export function Inspector() {
   if (picking) return null
   return (
     <Sheet key={`${sel.t}:${sel.id}:${sel.t === 'roof' ? sel.part : ''}:${tourFolds}`} title={title} icon={icon} startShut={sel.t !== 'wish' && (tourFolds || ui.mode !== '2d' || ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground')}>
+      {'id' in sel && !ro && <OpenHere t={sel.t} id={sel.id} />}
       {ro && sel.t !== 'wish' ? <InfoBody sel={sel} /> : body}
     </Sheet>
   )
@@ -1576,31 +1583,42 @@ export function Inspector() {
  * The panel itself. On a phone it is a sheet over the bottom of the plan, so it can be folded down to its heading:
  * in 3D, and while buildings are being moved about the site, it starts folded, and what was tapped can be seen and moved.
  */
-function Sheet({ title, icon, startShut, children }: { title: string; icon: ReactNode; startShut: boolean; children: ReactNode }) {
+function Sheet({ title, sub, icon, startShut, name = 'details', onBack, onClose, children }: { title: string; sub?: string; icon: ReactNode; startShut: boolean; name?: string; onBack?: () => void; onClose?: () => void; children: ReactNode }) {
   const phone = useIsPhone()
   const sideways = useScreen(SIDEWAYS)
   const [shut, setShut] = useState(startShut)
   // on a phone it is a sheet along the bottom; anywhere else it can be put where it is wanted
-  const f = useFloating('details', { off: phone, small: sideways && startShut })
+  const f = useFloating(name, { off: phone, small: sideways && startShut })
   const folded = phone ? shut : f.shut
   const panel = f.ref
   useEffect(() => (panel.current ? holdStill(panel.current) : undefined), [panel])
   return (
-    <div className={`float inspector ${folded ? 'shut' : ''}`} ref={f.ref}>
+    <div className={`float inspector ${name} ${folded ? 'shut' : ''}`} ref={f.ref}>
       <div className="head" {...f.head}>
         {f.grip}
+        {onBack && (
+          <button className="icon-btn sm" onClick={onBack} aria-label="Back" title="Back to its details">
+            <ArrowLeft size={16} />
+          </button>
+        )}
         {icon}
         {phone ? (
           <button className="head-fold grow" onClick={() => setShut(!folded)} aria-expanded={!folded} aria-label={`${title} — ${folded ? 'show' : 'hide'} the details`}>
-            <h3 className="grow ellipsis">{title}</h3>
-            <span className="chip">{folded ? 'Details' : 'Hide'}</span>
+            <h3 className="grow ellipsis">
+              {title}
+              {sub && <small className="ellipsis">{sub}</small>}
+            </h3>
+            <span className="chip">{folded ? (sub ? 'Show' : 'Details') : 'Hide'}</span>
             {folded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         ) : (
-          <h3 className="grow ellipsis">{title}</h3>
+          <h3 className="grow ellipsis">
+            {title}
+            {sub && <small className="ellipsis">{sub}</small>}
+          </h3>
         )}
         {f.tools}
-        <button className="icon-btn sm" onClick={() => act().select(null)} aria-label="Close">
+        <button className="icon-btn sm" onClick={onClose ?? (() => act().select(null))} aria-label="Close">
           <X size={16} />
         </button>
       </div>

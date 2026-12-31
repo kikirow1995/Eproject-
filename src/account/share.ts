@@ -4,6 +4,7 @@
 
 import { buildOf } from '../model/backup'
 import { settingsOn } from '../model/company'
+import { withJob } from '../model/job'
 import { pictureIds } from '../model/photos'
 import { clientCopy, guessShare, sharedBy, shareFor } from '../model/share'
 import { migrate, takeFromAccount, useStore } from '../model/store'
@@ -135,6 +136,7 @@ export async function clearBeside(folder: string): Promise<void> {
 
 /** Make the customer's copy of each of these builds, or bring the one they have up to date. With nothing chosen, it holds the same as the one they have. `called`: their name, where it was typed or is known. */
 export async function give(ids: ID[], email: string, o?: ShareOpts, called = ''): Promise<void> {
+  await withJob()
   await allUp(ids)
   const to = tidy(email)
   for (const id of ids) {
@@ -164,6 +166,7 @@ export async function give(ids: ID[], email: string, o?: ShareOpts, called = '')
 
 /** Send each of these jobs to an engineer in another company, whole but for the prices. It waits until they add it to theirs. */
 export async function hand(ids: ID[], to: { email: string; name: string }): Promise<void> {
+  await withJob()
   await allUp(ids)
   const email = tidy(to.email)
   for (const id of ids) {
@@ -219,6 +222,8 @@ export interface SendTo extends Pick<Contact, 'email' | 'name' | 'kind' | 'joine
 
 /** Send it, and say in words what came of it. `link`: they have not joined yet, and this is theirs to join with. `tell`: they have, and this is what to tell them. */
 export async function sendTo(ids: ID[], to: SendTo, o: ShareOpts): Promise<{ said: string; link?: LinkTo; tell?: string }> {
+  // found out before anybody is asked to join: nothing on an example goes to anybody
+  ids.forEach((id) => placeOf(id))
   const creator = useAccount.getState().me?.role === 'creator'
   const who = to.name.trim() || tidy(to.email)
   const it = ids.length > 1 ? `${ids.length} jobs` : 'the job'

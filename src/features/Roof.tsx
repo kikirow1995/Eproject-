@@ -5,12 +5,13 @@ import { Box, Minus, Plus, RotateCw, Triangle } from 'lucide-react'
 import { ATTIC_FLOOR, ATTIC_LEAST, atticOf } from '../geom/attic'
 import { bbox, fmtM, levelTags, pointInPoly, sideAtticOver, theStorey } from '../geom/geom'
 import type { Region } from '../geom/regions'
-import { ROOF_KINDS, defaultRoof, partSummary, roofChoices, roofForm, roofLevel, setPartRoof, setRoofEach, type RoofChoice, type RoofPart } from '../geom/roof'
+import { clearRoof } from '../geom/oneroof'
+import { OVERHANG, PITCH, ROOF_KINDS, defaultRoof, partSummary, roofChoices, roofForm, roofLevel, setPartRoof, setRoofEach, type RoofChoice, type RoofPart } from '../geom/roof'
 import { addAttic, addSideAttic, canHaveAttic, canHaveSideAttic, drawnLoft, makeAttic } from '../model/attic'
-import { WALL_FINISHES } from '../model/catalog'
 import { useProject, useStore } from '../model/store'
-import type { Building, ID, Roof, RoofKind, WallFinish } from '../model/types'
+import type { Building, ID, Roof, RoofKind } from '../model/types'
 import { Modal } from '../ui/kit'
+import { FinishRow } from './FinishRow'
 import { openStorey } from './onPlan'
 
 export const RoofIcon = ({ size = 19 }: { size?: number }) => (
@@ -36,7 +37,7 @@ function RoofGlyph({ kind, size = 44 }: { kind: RoofKind | 'none'; size?: number
   )
 }
 
-function StepBy({ label, text, less, more, onLess, onMore }: { label: string; text: string; less: boolean; more: boolean; onLess: () => void; onMore: () => void }) {
+export function StepBy({ label, text, less, more, onLess, onMore }: { label: string; text: string; less: boolean; more: boolean; onLess: () => void; onMore: () => void }) {
   return (
     <div className="stepper">
       <span className="stepper-label">{label}</span>
@@ -75,7 +76,7 @@ export function AtticRow({ buildingId }: { buildingId: ID }) {
   const p = useProject()
   const b = p.buildings.find((x) => x.id === buildingId)
   if (!b) return null
-  const { mutate, setUi, toast } = useStore.getState()
+  const { mutate, toast } = useStore.getState()
   const l = atticOf(b)
   const loft = drawnLoft(b)
   const go = (levelId: ID) => openStorey(buildingId, levelId)
@@ -128,7 +129,7 @@ function SideAttic({ buildingId, part }: { buildingId: ID; part: RoofPart }) {
   const b = p.buildings.find((x) => x.id === buildingId)
   const under = b?.levels.find((l) => l.id === part.levelId)
   if (!b || !under || !part.lower) return null
-  const { mutate, setUi, toast } = useStore.getState()
+  const { mutate, toast } = useStore.getState()
   const go = (levelId: ID) => openStorey(buildingId, levelId)
   const l = sideAtticOver(b, under)
   const has = l?.rooms.some((r) => pointInPoly(part.at, r.poly))
@@ -188,6 +189,10 @@ function FromAbove({ all, on, size = 40 }: { all: Region[]; on: Region[]; size?:
 
 const boxed = ({ rect: r }: RoofChoice['parts'][number]): Region => [[{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }]]
 
+/** The next pitch up or down, on the fives. */
+const steeper = (from: number, by: number) => Math.max(PITCH.least, Math.min(PITCH.most, Math.round(from / 5) * 5 + by))
+const further = (from: number, by: number) => Math.max(0, Math.min(OVERHANG, Math.round((from + by) * 100) / 100))
+
 /** Which roof is which: its floor and its place in the building, and the rooms it is over. */
 function RoofHead({ part, all, sum }: { part: RoofPart; all: RoofPart[]; sum?: string }) {
   return (
@@ -245,11 +250,12 @@ export function PartRoof({ buildingId, part, all }: { buildingId: ID; part: Roof
   const pick = (k: RoofKind) => {
     if (k === r.kind) return
     // a lean-to is laid shallow; a ridged roof takes the pitch of the main one
-    put({ kind: k, pitch: k === 'mono' ? 15 : main && main.kind !== 'flat' ? main.pitch : 35, overhang: r.overhang })
+    put({ ...(r.cover ? { cover: r.cover } : {}), ...(r.clear ? { clear: true } : {}), ...(r.facets ? { facets: true } : {}), kind: k, pitch: k === 'mono' ? 15 : main && main.kind !== 'flat' ? main.pitch : 35, overhang: r.overhang })
     setLayers({ roof: true })
   }
-  const step = (by: number) => put({ ...r, pitch: Math.max(5, Math.min(75, Math.round(r.pitch / 5) * 5 + by)) }, `prp${part.key}`)
-  const hang = (by: number) => put({ ...r, overhang: Math.max(0, Math.min(5, Math.round((r.overhang + by) * 100) / 100)) }, `pro${part.key}`)
+  const step = (by: number) => put({ ...r, pitch: steeper(r.pitch, by) }, `prp${part.key}`)
+  const hang = (by: number) => put({ ...r, overhang: further(r.overhang, by) }, `pro${part.key}`)
+  const at = roofForm(p.buildings.find((x) => x.id === buildingId)!)?.parts.findIndex((x) => x.key === part.key) ?? -1
   return (
     <div className="part-roof">
       <RoofHead part={part} all={all} sum={partSummary(part)} />
@@ -261,8 +267,9 @@ export function PartRoof({ buildingId, part, all }: { buildingId: ID; part: Roof
           </button>
         ))}
       </div>
-      {r.kind !== 'flat' && <StepBy label="Pitch" text={`${Math.round(r.pitch)}°`} less={r.pitch > 5} more={r.pitch < 75} onLess={() => step(-5)} onMore={() => step(5)} />}
-      <StepBy label="Overhang" text={`${Math.round(r.overhang * 1000)} mm`} less={r.overhang > 0.001} more={r.overhang < 5} onLess={() => hang(-0.05)} onMore={() => hang(0.05)} />
+      {r.kind !== 'flat' && <StepBy label="Pitch" text={`${Math.round(r.pitch)}°`} less={r.pitch > PITCH.least} more={r.pitch < PITCH.most} onLess={() => step(-5)} onMore={() => step(5)} />}
+      <StepBy label="Overhang" text={`${Math.round(r.overhang * 1000)} mm`} less={r.overhang > 0.001} more={r.overhang < OVERHANG} onLess={() => hang(-0.05)} onMore={() => hang(0.05)} />
+      {at >= 0 && <FinishRow on={{ t: 'roof', id: buildingId, part: at }} label="Covering" />}
       {part.held !== undefined && r.kind !== 'flat' && <div className="tiny faint">Built at {part.held}° — any steeper and it would cover a window of the storey above, or rise past its eaves.</div>}
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         <SideAttic buildingId={buildingId} part={part} />
@@ -271,7 +278,7 @@ export function PartRoof({ buildingId, part, all }: { buildingId: ID; part: Roof
             <RotateCw size={15} /> {r.kind === 'gable' ? 'Turn the ridge' : part.leans ? 'Fall to another side' : 'Turn the slope'}
           </button>
         )}
-        {part.own && (
+        {part.own && !part.room && (
           <button className="btn sm ghost" onClick={() => put(null)} title="Go back to the roof worked out for this part">
             Back to automatic
           </button>
@@ -298,8 +305,11 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
   const pick = (k: RoofKind | 'none') => {
     if (k === kind) return
     set((x) => {
-      if (k === 'none') delete x.roof
-      else x.roof = { ...defaultRoof(k), turn: x.roof?.turn }
+      const was = x.roof
+      if (k === 'none') return void delete x.roof
+      // it stays covered in what it was, but for tiles on a flat roof and felt on a steep one
+      const same = was?.cover && (clearRoof(was) || (k === 'flat') === (was.kind === 'flat'))
+      x.roof = { ...defaultRoof(k), turn: was?.turn, ...(same ? { cover: was.cover, ...(was.clear ? { clear: true } : {}) } : {}) }
     })
     if (k !== 'none') {
       setLayers({ roof: true })
@@ -313,6 +323,7 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
   }
   const all = form?.parts.filter((x) => !x.fixed) ?? []
   const others = all.filter((x) => !x.main)
+  const main = form?.parts.findIndex((x) => x.main && !x.fixed) ?? -1
   return (
     <div className="col" style={{ gap: 12 }}>
       {roof && others.length > 0 && <RoofHead part={all[0]} all={all} />}
@@ -329,10 +340,10 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
         <StepBy
           label="Pitch"
           text={`${Math.round(roof.pitch)}°`}
-          less={roof.pitch > 5}
-          more={roof.pitch < 75}
-          onLess={() => set((x) => void (x.roof && (x.roof.pitch = Math.max(5, Math.round(x.roof.pitch / 5) * 5 - 5))), `rfp${buildingId}`)}
-          onMore={() => set((x) => void (x.roof && (x.roof.pitch = Math.min(75, Math.round(x.roof.pitch / 5) * 5 + 5))), `rfp${buildingId}`)}
+          less={roof.pitch > PITCH.least}
+          more={roof.pitch < PITCH.most}
+          onLess={() => set((x) => void (x.roof && (x.roof.pitch = steeper(x.roof.pitch, -5))), `rfp${buildingId}`)}
+          onMore={() => set((x) => void (x.roof && (x.roof.pitch = steeper(x.roof.pitch, 5))), `rfp${buildingId}`)}
         />
       )}
       {roof && (
@@ -340,9 +351,9 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
           label="Overhang"
           text={`${Math.round(roof.overhang * 1000)} mm`}
           less={roof.overhang > 0.001}
-          more={roof.overhang < 5}
-          onLess={() => set((x) => void (x.roof && (x.roof.overhang = Math.max(0, Math.round((x.roof.overhang - 0.05) * 100) / 100))), `rfo${buildingId}`)}
-          onMore={() => set((x) => void (x.roof && (x.roof.overhang = Math.min(5, Math.round((x.roof.overhang + 0.05) * 100) / 100))), `rfo${buildingId}`)}
+          more={roof.overhang < OVERHANG}
+          onLess={() => set((x) => void (x.roof && (x.roof.overhang = further(x.roof.overhang, -0.05))), `rfo${buildingId}`)}
+          onMore={() => set((x) => void (x.roof && (x.roof.overhang = further(x.roof.overhang, 0.05))), `rfo${buildingId}`)}
         />
       )}
       {roof && (roof.kind === 'gable' || roof.kind === 'mono') && (
@@ -358,16 +369,11 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
           ))}
         </div>
       )}
-      <label className="field">
-        <span className="label">Outside walls</span>
-        <select className="input" value={b.finish ?? 'brick'} onChange={(e) => set((x) => void (x.finish = e.target.value as WallFinish))} aria-label="Outside walls">
-          {WALL_FINISHES.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="fin-rows">
+        <div className="section-title">Finishes</div>
+        {main >= 0 && <FinishRow on={{ t: 'roof', id: buildingId, part: main }} label="Roof" />}
+        <FinishRow on={{ t: 'building', id: buildingId }} label="Outside walls" />
+      </div>
       {roof && (
         <div className="tiny faint">
           {form && on

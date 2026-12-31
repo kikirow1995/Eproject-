@@ -1,6 +1,7 @@
 import { Component, Suspense, type ErrorInfo, type ReactNode } from 'react'
 import { noticeTrouble } from '../features/feedback'
 import { notBackHere, useStore } from '../model/store'
+import { NOT_DOWNLOADED } from './lazy'
 
 interface Props {
   children: ReactNode
@@ -15,7 +16,7 @@ interface State {
   error: Error | null
 }
 
-const isLoadFailure = (e: Error) => /dynamically imported module|module script failed|Failed to fetch|Load failed|ChunkLoadError/i.test(`${e.name} ${e.message}`)
+const isLoadFailure = (e: Error) => /dynamically imported module|module script failed|Failed to fetch|Load failed|ChunkLoadError|did not download/i.test(`${e.name} ${e.message}`)
 
 /**
  * Stops one broken screen from blanking the whole app, and says what went
@@ -101,7 +102,7 @@ export class PopUp extends Component<{ children: ReactNode; onGone: () => void }
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Could not be shown', error, info.componentStack)
     noticeTrouble(error)
-    useStore.getState().toastWith(isLoadFailure(error) ? 'That part of the app did not download. Check your signal, then load the app again.' : 'That could not be shown. Nothing has been lost: load the app again and have another go.', { label: 'Load again', run: () => window.location.reload() })
+    useStore.getState().toastWith(isLoadFailure(error) ? NOT_DOWNLOADED : 'That could not be shown. Nothing has been lost: load the app again and have another go.', { label: 'Load again', run: () => window.location.reload() })
     this.props.onGone()
   }
 

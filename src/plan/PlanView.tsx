@@ -9,29 +9,37 @@ import { cableSize, ownSize } from '../elec/cables'
 import { routeIssues, routeOf, tailPath, voidBand } from '../elec/routes'
 import { atticLines, headTags } from '../geom/attic'
 import { doorOpen } from '../geom/doors'
-import { bbox, buildingFootprint, centroid, dist, fromSite, levelAbove, levelPoints, pointInPoly, snapV, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
+import { bbox, buildingFootprint, centroid, dist, fromSite, levelAbove, levelPoints, levelWalls, pointInPoly, snapV, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
+import { wallsDrawn } from '../geom/glass'
 import { enclosedRooms } from '../geom/regions'
 import { roofForm } from '../geom/roof'
 import { kept } from '../geom/still'
 import { wellOf } from '../geom/stairs'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { FAN_SWEEP, pointKind } from '../model/catalog'
+import { marksOver, sideOut } from '../model/doormarks'
+import { levelAsItStands, useDoors } from '../model/doorway'
 import { faceAt, frame } from '../model/faces'
 import { cableMakeup, isSwitch, switchLetters, switchWays, tiedTo } from '../model/lighting'
 import { NOTE_KIND, noteAt } from '../model/notes'
 import { setIsOn, workingOf } from '../model/operate'
 import { chainTail, sameNode } from '../model/ops'
-import { isLinked } from '../model/site'
+import { isLinked, showsAsset, withFurniture } from '../model/site'
+import { footprint, hangs } from '../model/stand'
 import { useHints, useStore } from '../model/store'
 import { traceCorners } from '../model/trace'
 import type { Board, Building, ID, Level, NodeRef, Point, Vec2 } from '../model/types'
+import { useShelfFor } from '../features/useShelf'
+import { menuUp, useMenu } from '../features/things'
 import { useSize } from '../ui/kit'
-import { clearPlace, glide, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
+import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
 import { DrawBars } from './DrawBars'
-import { OtherBuilding, Roads, Rooms, StairMark, Walls, standsAt } from './Fabric'
+import { OtherBuilding, Roads, Rooms, StairMark, standsAt, Walls, wordsUp } from './Fabric'
+import { Overhead } from './Glass'
 import { Follow } from './Follow'
 import { GardenDefs, GardenLayer } from './GardenLayer'
 import { Handles, OutdoorHandles } from './Handles'
+import { LookRing } from './LookRing'
 import { guardTap, hitUnder, itemNear } from './hit'
 import { flatInk } from './ink'
 import { AssetItem, BoardItem, CableLine, NoteMark, PointItem, WishItem, type DrawnCable } from './Items'
@@ -42,10 +50,13 @@ import { PointerSet, isMouseWheel } from './pointers'
 import { areaOf, drawnArea, holds, reaches, zoomWaits, type Area } from './reach'
 import { RoomNames } from './RoomNames'
 import { BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
+import { TurnThing } from './ThingMarks'
+import { PickedThing, Things, thingsOn } from './Things'
 import { usePlanTools } from './tools'
 import { Drawing } from './Tracing'
 import { beCamera } from '../features/explaining'
 import { snapPlan } from './snap'
+import { useTints } from './tints'
 
 /** What a hand on the plan is doing: moving the drawing about, zooming it with two fingers, or using the tool in hand. */
 type Hand =
@@ -166,6 +177,18 @@ export function PlanView() {
   const sizeRef = useRef(size)
   sizeRef.current = size
 
+  /** Whether all of these are on the screen; and `clear` of what lies over the drawing. */
+  const inSight = (pts: Vec2[], clear?: boolean) => {
+    const vw = viewRef.current
+    const [svg, toast] = [clear && svgRef.current, document.querySelector('.toast')?.getBoundingClientRect()]
+    const box = svg && svg.getBoundingClientRect()
+    const by = roomLeft(size.w, size.h, svg && box ? [...whatIsOver(svg), ...(toast ? [{ left: 0, right: size.w, top: toast.top - box.top, bottom: toast.bottom - box.top }] : [])] : [])
+    return pts.every((q) => {
+      const [x, y] = [(q.x - vw.cx) * vw.k + size.w / 2, (q.y - vw.cy) * vw.k + size.h / 2]
+      return x > by.left && x < size.w - by.right && y > by.top && y < size.h - by.bottom
+    })
+  }
+
   // ── The tools, and what they are to know of this view ──
   const tools = usePlanTools({
     k: () => view.k,
@@ -182,8 +205,11 @@ export function PlanView() {
       keepView.current = buildingId !== building.id
       useStore.getState().setUi({ buildingId, levelId })
     },
+    // when the bar of the tool has gone, and what is said about it has come: neither is to lie over what has just been built
+    whole: (pts) => void whenSettled(() => !inSight(pts, true) && fit()),
   })
-  const { p, ui, building, level, below, walls, siteMode, drawing, grounds, onGrounds, roads, gardens, voidView, held, sel, selRoom, selWell, selCable, selRoad, selGround } = tools
+  const { p, ui, building, level, below, siteMode, drawing, grounds, onGrounds, roads, gardens, voidView, held, sel, selRoom, selWell, selCable, selRoad, selGround } = tools
+  const tints = useTints(p, ui.layers.finishes && ui.face === 'plan')
   const attic = useMemo(() => (level.attic ? atticLines(building, level, 1.5) : null), [building, level])
   /** Where the buildings stand, for the names in the garden to keep clear of. */
   const footprints = useMemo(() => p.buildings.flatMap((b) => (b.grounds ? [] : buildingFootprint(b).map((r) => r.map((q) => toSite(b, q))))), [p.buildings])
@@ -202,6 +228,13 @@ export function PlanView() {
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
 
+  /** How far the drawing has been moved over, in dots, for the menu of furniture: that has a whole side of it for as long as it is up. */
+  const leant = useRef(v(0, 0))
+  const leanNow = () => {
+    const r = roomLeft(size.w, size.h, whatIsOver(svgRef.current!, '.things:not([data-moved])'))
+    return v((r.left - r.right) / 2, (r.top - r.bottom) / 2)
+  }
+
   const fit = useCallback(() => {
     if (!size.w || !size.h) return
     const pts: Vec2[] = []
@@ -213,13 +246,15 @@ export function PlanView() {
     for (const b of use) {
       const lv = b.id === building.id ? (b.levels.find((l) => l.id === level.id) ?? level) : b.levels[0]
       for (const q of levelPoints(lv, b)) pts.push(toSite(b, q))
-      // a door that opens outwards is part of the drawing too
-      for (const o of lv.openings) if (o.kind === 'door') for (const q of doorOpen(o)) pts.push(toSite(b, q))
+      // a door that opens outwards is part of the drawing too, and so is a bay
+      for (const o of lv.openings) for (const q of marksOver(o, 0.13, sideOut(levelWalls(lv), o)) ?? (o.kind === 'door' ? doorOpen(o) : [])) pts.push(toSite(b, q))
     }
     if (wide) {
       for (const r of now.roads ?? []) pts.push(...r.pts)
       for (const g of now.ground ?? []) pts.push(...g.pts)
       if (grounds) for (const it of [...now.points, ...now.boards]) if (it.buildingId === grounds.id) pts.push(toSite(grounds, v(it.x, it.y)))
+      const { layers } = useStore.getState().ui
+      if (grounds) for (const a of now.assets) if (a.buildingId === grounds.id && showsAsset(a, layers)) pts.push(...footprint(a).map((q) => toSite(grounds, q)))
     }
     // a drawing to be traced over, while that is what is being worked on, or there is nothing else
     const under = wide ? undefined : (now.buildings.find((b) => b.id === building.id) ?? building).levels.find((l) => l.id === level.id)?.underlay
@@ -250,11 +285,11 @@ export function PlanView() {
     if (host) {
       const tight = size.w < 760 || size.h < 480
       const box = host.getBoundingClientRect()
-      for (const el of host.querySelectorAll(`.dock, .tray, .wirebar, .inspector, .facebar, .float.hint${size.w >= 760 && size.h < 480 ? ', .levelpills' : ''}`)) {
+      for (const el of [...host.querySelectorAll(`.dock, .things:not([data-moved]), .tray, .wirebar, .inspector, .facebar, .float.hint${size.w >= 760 && size.h < 480 ? ', .levelpills' : ''}`), ...document.querySelectorAll('.toast')]) {
         const r = el.getBoundingClientRect()
         if (r.width < 2 || r.height < 2) continue
         if (el.matches('.levelpills')) left = Math.max(left, r.right - box.left)
-        else if (r.width > box.width * 0.5 || el.matches('.facebar, .hint, .tray')) {
+        else if (r.width > box.width * 0.5 || el.matches('.facebar, .hint, .tray, .wirebar, .toast')) {
           // right across: at the top or along the bottom
           if (r.top - box.top < box.height * 0.3) top = Math.max(top, r.bottom - box.top)
           else below = Math.max(below, box.bottom - r.top)
@@ -282,6 +317,7 @@ export function PlanView() {
     }
     const k = scale()
     setView({ cx: (bb.minX + bb.maxX) / 2 + (right - left) / 2 / k, cy: (bb.minY + bb.maxY) / 2 + (below - top) / 2 / k, k })
+    leant.current = leanNow()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size.w, size.h, building.id, level.id, siteMode])
 
@@ -309,9 +345,23 @@ export function PlanView() {
 
   useEffect(
     () => () => {
-      if (fitted.current) lastView = { key: fitted.current, view: viewRef.current }
+      if (fitted.current) lastView = { key: fitted.current, view: shifted(viewRef.current, leant.current, v(0, 0)) }
     },
     [],
+  )
+  // what is in the middle goes to the middle of what the menu leaves, and back again when it is put away
+  const menu = menuUp(ui)
+  const folded = useMenu((s) => s.folded)
+  useEffect(
+    () =>
+      whenSettled(() => {
+        if (!svgRef.current || !placed) return
+        const was = leant.current
+        leant.current = leanNow()
+        if (was.x !== leant.current.x || was.y !== leant.current.y) glide(glideRef, viewRef.current, shifted(viewRef.current, was, leant.current), slide, landView)
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [menu, folded, placed, size.w, size.h],
   )
 
   useEffect(() => {
@@ -320,6 +370,16 @@ export function PlanView() {
     if (ui.fitNonce) fit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.fitNonce, size.w > 0 && size.h > 0])
+
+  // a conservatory goes against an outside wall, and what comes with it lies over some of them on a small screen: where all of the house was to be seen, it still is
+  useEffect(() => {
+    if (ui.tool !== 'conservatory' && ui.tool !== 'part') return
+    return whenSettled(() => {
+      const all = levelPoints(level, building).map((q) => toSite(building, q))
+      if (inSight(all) && !inSight(all, true)) fit()
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.tool])
 
   useEffect(() => {
     // each jump is made once: coming back to the plan later does not make it again
@@ -590,6 +650,7 @@ export function PlanView() {
   const ink = flatInk(k)
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
   const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
+  const doors = useDoors()
   // the job's own switches being worked: what is on, and what is dead
   const working = useMemo(() => (ui.operate ? workingOf(p, ui.sw, ui.off) : undefined), [p, ui.operate, ui.sw, ui.off])
   const switchedOn = useMemo(() => new Set(ui.operate ? p.switching.filter((g) => setIsOn(g, ui.sw)).flatMap((g) => g.switches) : []), [p.switching, ui.operate, ui.sw])
@@ -741,13 +802,23 @@ export function PlanView() {
     const here = <T extends { levelId: ID }>(list: T[]) => (placed ? list.filter((x) => x.levelId === level.id) : [])
     return letterSides(level, here(rest.points), here(rest.boards), symSize(scalesOf(zoomed)[0]), onScreen(zoomed, letters))
   }, [rest.points, rest.boards, level, letters, zoomed, placed])
+  // the furniture is drawn under everything, and no name has to keep clear of it
+  const shelf = useShelfFor(p)
+  const equipment = useMemo(() => rest.assets.filter((a) => !isLinked(a) && !withFurniture(a)), [rest.assets])
+  const things = useMemo(() => {
+    if (!ui.layers.furniture || voidView === 'floor') return []
+    const all = thingsOn(p, level.id)
+    // what hangs from the ceiling is seen up there as well
+    return voidView ? all.filter(({ a, spec }) => spec?.stands === 'ceiling' || hangs(a, level)) : all
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.assets, p.lib, shelf, level, ui.layers.furniture, voidView])
   const kit = useMemo(() => {
     const here = <T extends { levelId: ID }>(list: T[]) => list.filter((x) => x.levelId === level.id)
     const named = placed ? kitOnScreen(zoomed) : undefined
-    const all = named ? here(rest.assets).filter((a) => !isLinked(a)) : []
+    const all = named ? here(equipment) : []
     const sym = symSize(scalesOf(zoomed)[0])
     return named && all.length ? kitSides(level, all, blotsOf(building, level, here(rest.points), here(rest.boards), sym, { ...onScreen(zoomed, letters), sides }), sym, named) : new Map<ID, number>()
-  }, [rest.assets, rest.points, rest.boards, building, level, letters, sides, zoomed, placed])
+  }, [equipment, rest.points, rest.boards, building, level, letters, sides, zoomed, placed])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const ways = useMemo(() => switchWays(p), [p.switching])
   const tied = useMemo(() => {
@@ -833,7 +904,7 @@ export function PlanView() {
   const lastDown = tools.newest
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => bringClear(lastDown), [lastDown?.x, lastDown?.y])
-  // nor do the details of something that has been picked lie over the thing itself
+  // nor do the details of something that has been picked lie over the thing itself, also where the plan is brought to it once more
   const pickedId = sel && 'id' in sel ? `${sel.t}:${sel.id}` : ''
   useEffect(() => {
     if (!pickedId || !sel) {
@@ -861,7 +932,7 @@ export function PlanView() {
       if (tap && performance.now() - tap.when < 700) bringClear(tap.at, true)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickedId])
+  }, [pickedId, ui.focus?.nonce])
 
   const className = `canvas-fill ${voidView ? `plan-void ${voidView}` : ''}`
   if (!placed)
@@ -923,9 +994,9 @@ export function PlanView() {
           <rect ref={gridRef} x={view.cx - size.w / k} y={view.cy - size.h / k} width={(size.w / k) * 2} height={(size.h / k) * 2} fill="url(#grid-major)" />
 
           {/* The garden, under everything else */}
-          {!voidView && <GardenLayer list={gardens} over={footprints} selId={selGround?.id} hit={gardenLive && ui.tool !== 'ground' && ui.tool !== 'road'} k={k} labels={ui.layers.labels} dim={!gardenLive} />}
+          {!voidView && <GardenLayer list={gardens} over={footprints} selId={selGround?.id} hit={gardenLive && ui.tool !== 'ground' && ui.tool !== 'road'} k={k} labels={ui.layers.labels} dim={!gardenLive} tints={tints} />}
 
-          {roads.length > 0 && <Roads list={roads} live={onGrounds || siteMode} sel={selRoad?.id} k={k} labels={ui.layers.labels} />}
+          {roads.length > 0 && <Roads list={roads} live={onGrounds || siteMode} sel={selRoad?.id} k={k} labels={ui.layers.labels} tints={tints} />}
 
           {/* Other buildings for context */}
           {p.buildings
@@ -935,10 +1006,10 @@ export function PlanView() {
             ))}
 
           {/* Active building */}
-          <g transform={standsAt(building)} data-hit={siteMode ? `building:${building.id}` : undefined}>
+          <g transform={standsAt(building)} {...wordsUp(building)} data-hit={siteMode ? `building:${building.id}` : undefined}>
             {drawing && !drawing.hidden && !siteMode && !voidView && <Drawing u={drawing} />}
             {below && !siteMode && <Rooms level={below} as="below" />}
-            <Rooms level={level} as="here" sel={selRoom?.id} naming={ui.labelRoom} target={targetId('room')} />
+            <Rooms level={level} as="here" sel={selRoom?.id} naming={ui.labelRoom} target={targetId('room')} tints={tints} />
             {working && !siteMode && drawGlow(level)}
             {/* an attic: where the slopes of the roof meet, and how far out there is headroom */}
             {attic && (
@@ -1001,13 +1072,20 @@ export function PlanView() {
                   </g>
                 )
               })()}
+            {/* whatever is being drawn or put in goes through the furniture, to the room that it is in */}
+            {things.length > 0 && (
+              <g pointerEvents={ui.pickWall || !['select', 'asset', 'obs', 'note', 'explain', 'wish'].includes(ui.tool) ? 'none' : undefined}>
+                <Things list={things} k={scalesOf(zoomed)[0]} named={ui.layers.labels} picked={sel?.t === 'asset' ? sel.id : undefined} shown={(a) => near(building, a, 0, Math.max(a.w, a.d))} />
+              </g>
+            )}
             {!siteMode &&
               below &&
               (below.stairs ?? []).map((st) => {
                 const well = wellOf(building, below, st)
                 return well && <StairMark key={st.id} st={st} rise={stairRise(building, below, st)} k={k} well={well} live={ui.tool === 'select'} sel={sel?.t === 'stair' && sel.id === st.id} />
               })}
-            <Walls walls={walls} openings={level.openings} pick={ui.tool === 'select' || ui.tool === 'note' || ui.tool === 'explain' ? level.walls : undefined} sel={sel?.t === 'opening' ? sel.id : undefined} k={k} />
+            <Walls walls={wallsDrawn(level)} openings={levelAsItStands(level, doors).openings} pick={ui.tool === 'select' || ui.tool === 'note' || ui.tool === 'explain' ? level.walls : undefined} sel={sel?.t === 'opening' ? sel.id : undefined} k={k} />
+            <Overhead building={building} level={level} />
             {attic &&
               headTags(attic.head, px(84), px(11), roofForm(building)?.holes.filter((h) => level.roofWindows?.some((w) => w.id === h.id)).map((h) => h.foot)).map(({ at: q, up }, i) => (
                 <text key={`ht${i}`} transform={`translate(${q.x} ${q.y})${up ? ' rotate(-90)' : ''}`} textAnchor="middle" fontSize={px(9.5)} className="plan-headroom-tag" pointerEvents="none">
@@ -1057,7 +1135,7 @@ export function PlanView() {
 
           {/* What belongs to another building but matters here: the columns and pillars outside, or — from outside — each building's boards */}
           {extra.map((x) => (
-            <g key={x.b.id} transform={standsAt(x.b)} opacity={0.92}>
+            <g key={x.b.id} transform={standsAt(x.b)} {...wordsUp(x.b)} opacity={0.92}>
               {ui.layers.points &&
                 x.points.map((pt) => {
                   const dim = hiddenCircuit(pt.circuitId)
@@ -1112,10 +1190,10 @@ export function PlanView() {
           )}
 
           {/* Items of the active level */}
-          <g transform={standsAt(building)}>
-            {ui.layers.assets &&
+          <g transform={standsAt(building)} {...wordsUp(building)}>
+            {(ui.layers.assets || ui.layers.furniture) &&
               p.assets
-                .filter((a) => levelIds.has(a.levelId) && !isLinked(a) && ((sel?.t === 'asset' && sel.id === a.id) || near(building, a, a.name.length, Math.max(a.w, a.d))))
+                .filter((a) => levelIds.has(a.levelId) && !a.lib && showsAsset(a, ui.layers) && (!voidView || (voidView === 'ceiling' && hangs(a, level))) && ((sel?.t === 'asset' && sel.id === a.id) || near(building, a, a.name.length, Math.max(a.w, a.d))))
                 .map((a) => <AssetItem key={a.id} a={a} k={k} selected={sel?.t === 'asset' && sel.id === a.id} named={ui.layers.labels && k > KIT_NAMED_FROM} side={kit.get(a.id)} />)}
             {ui.layers.points &&
               p.points
@@ -1147,7 +1225,8 @@ export function PlanView() {
             {p.boards
               .filter((b) => levelIds.has(b.levelId) && ((sel?.t === 'board' && sel.id === b.id) || near(building, b, b.name.length)))
               .map((b) => <BoardItem key={b.id} b={b} k={k} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
-            {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={p.assets} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
+            {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={equipment} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
+            {things.filter(({ a }) => sel?.t === 'asset' && sel.id === a.id).map(({ a }) => <PickedThing key={a.id} a={a} k={k} />)}
             {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && (
               <Follow mouse={tools.mouse}>
                 {(under) => {
@@ -1211,6 +1290,7 @@ export function PlanView() {
 
           {/* What is in hand, and the handles on what is selected */}
           <Handles t={tools} ink={ink} cable={cables.some((c) => c.id === selCable?.id)} />
+          {ui.looking?.at && <LookRing building={building} levelId={level.id} k={k} />}
         </g>
         {/* Scale bar */}
         <g transform={`translate(${size.w - 150} ${size.h - 22})`} pointerEvents="none" className="desk-only">
@@ -1231,6 +1311,7 @@ export function PlanView() {
       </svg>
 
       <DrawBars t={tools} flat />
+      <TurnThing t={tools} at={(q) => ({ x: (q.x - view.cx) * k + size.w / 2, y: (q.y - view.cy) * k + size.h / 2 })} size={size} flat />
 
       <div className="float zoombar">
         <button className="icon-btn sm" onClick={() => zoomBy(1.3)} aria-label="Zoom in">

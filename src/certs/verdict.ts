@@ -2,7 +2,7 @@
 // on them. The list of jobs is on the first page of the app, so nothing else of the front of a certificate is brought in with it.
 
 import type { Certificate, CertLine } from '../model/types'
-import { laidOn } from './due'
+import { hadBy, laidOn } from './due'
 import { REMEDIAL_DONE } from './names'
 import { codedOn, counted, extraItems, isAdded, isCode, observations, str } from './schema'
 
@@ -75,8 +75,6 @@ export function judged(c: Judged & Pick<Certificate, 'file'>): Verdict | undefin
 }
 export const resultOf = (c: Judged & Pick<Certificate, 'file'>): CertLine['result'] => judged(c)?.cls
 
-/** Everybody that it has been sent to, the last of them first. */
-export const hadBy = (c: Pick<Certificate, 'sent'>): { at: string; to?: string }[] => (c.sent ? [c.sent, ...(c.sent.before ?? [])] : [])
 /**
  * The last day for a notice to reach the network operator, while nobody but the client has had it. The 28 days begin with the
  * one it was commissioned on, and in Northern Ireland there are 30 after it. One on an older form was never kept track of.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { centroid, collisionSegs, crossesItself, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, roomAt, roomBehind, roomForItem, roomNameAt, snapAlong, soundOutline, spotsIn, v } from './geom'
+import { collisionSegs } from './doors'
+import { centroid, crossesItself, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, roomAt, roomBehind, roomForItem, roomNameAt, snapAlong, soundOutline, spotsIn, v } from './geom'
 import { floorArea, roomMiddle } from './regions'
 import { addBuilding, addOpening, addRoom, addWall, newProject } from '../model/ops'
 

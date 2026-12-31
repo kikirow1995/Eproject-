@@ -8,6 +8,7 @@ import { bbox, closestOnSeg, fromSite, insetPoly, levelBelow, levelPoints, point
 import { enclosedRooms, levelFootprint, merge, onFloor, overlap, roomsIn, type Region } from '../geom/regions'
 import { roofForm } from '../geom/roof'
 import { groundHeight, groundPieces, isLine, slopes } from '../model/ground'
+import { surfaceOf } from '../model/surfaces'
 import { pointKind } from '../model/catalog'
 import { findOpening } from '../model/ops'
 import type { Hit3D } from '../model/place'
@@ -16,25 +17,26 @@ import type { Ink } from '../plan/ink'
 import type { Layers, Target } from '../model/store'
 import type { Building, ID, Level, Project, Road, Room, Selection, Vec2, Vec3 } from '../model/types'
 import { guardTap } from '../plan/hit'
-import { PointerSet, isMouseWheel } from '../plan/pointers'
+import { PointerSet, isMouseWheel, wasTap } from '../plan/pointers'
 import { TURF, letGo, pattern } from './finishes'
 import { type Stand, standClear } from './fit'
 import { facing } from './fitted'
 import { buildGarden, drape, drapedShape, roadArea } from './garden'
+import { longWay, runAlong, wornOn } from './coverings'
 import { beforeStairs, meantOf, type Grip, type Met, type Ray } from './grip'
 import { Heap, rgb } from './heap'
 import { LampLight } from './lamps'
-import { justInside, lookFrom, roomByWall, roomView } from './look'
+import { inWay, justInside, lookFrom, roomByWall, roomView, standBefore } from './look'
 import { mergedMesh } from './mesh'
 import { solidInk } from './pen'
 import { roofOn, wallAlong, wallOn } from './parts'
 import { RANK } from './names'
 import { Paint } from './paint'
 import { Scenery } from './scenery'
-import { plain, plate } from './solid'
+import { mapped, plain, plate } from './solid'
 import { Floorcloth, type Underfoot } from './underfoot'
 import { EYE, crosses, groundLevel, inTheWay, nearest, outsideOf, recall, remember, roomsBySize, roomOverhead, standingAt, startOnGrounds, stepTo, type Spot, type Standing, type Stood } from './walk'
-import { facingWall, picked, placeOf, roomAt, wallAt } from './where'
+import { facingWall, hasSpot, picked, placeOf, roomAt, wallAt } from './where'
 
 export interface ViewOpts {
   mode: '3d' | 'walk'
@@ -60,6 +62,8 @@ export interface ViewOpts {
   hold?: boolean
   /** A floor is being drawn on. */
   floor?: Underfoot
+  /** What is being looked at on the way round what the app has pointed out: marked for as long as it is. */
+  pins?: readonly Target[]
 }
 
 /** Somewhere on the view, as it is pointed at: what is there, and where that is. */
@@ -70,6 +74,8 @@ export interface Found {
   right?: boolean
   /** The wall, floor or ceiling there. Out of doors the ground is the floor of the grounds, where the site has any. */
   on: Hit3D | null
+  /** The wall itself, where that is glass and `on` is what is seen through it. */
+  glass?: Hit3D
   /** Where on the site it is, and how high. */
   at?: Vec3
   /** A floor seen from above, to go and stand on. `best`: somewhere better to stand in the room it is in. */
@@ -78,6 +84,8 @@ export interface Found {
   outdoors?: boolean
   /** The wall there, to be looked at or behind. */
   wall?: WallSpot
+  /** The end of a roof, which is as upright as the wall that it goes on from: where on the plan of the building, how high, and which way it looks. */
+  end?: { at: Vec2; up: number; out: Vec2 }
 }
 
 /**
@@ -126,6 +134,8 @@ export interface Pose {
 export interface ViewerEvents {
   /** Something was tapped to be picked, or nothing was. */
   onPick(sel: Selection): void
+  /** The same, before anything is made of it: where on the view, and all that there is to say of the place. Says whether that was all that was wanted of it. */
+  onTap?(at: Vec2, f: Found): boolean
   onPose(p: Pose | null): void
   onLevel(buildingId: ID, levelId: ID): void
   /** Close enough to what was being looked for to call it found. */
@@ -147,22 +157,22 @@ const SKY_TOP = 0x4b8fdc
 const SKY_HORIZON = 0xd4e6f6
 const NIGHT = 0x0a0f18
 
-/** What takes up a whole room or more: there is no one spot in it to mark. */
-const WIDE = new Set<Target['t']>(['room', 'level', 'building'])
-
 /** Let go of the shapes and the colours of something that has been taken away. The patterns are shared, and stay. */
 function disposeTree(o: THREE.Object3D) {
   o.traverse((n) => {
     const m = n as THREE.Mesh
     m.geometry?.dispose()
-    for (const x of Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) x.dispose()
+    // what somebody has chosen to lay it with is the paint's, and is wanted again
+    for (const x of Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) if (!x.userData.of) x.dispose()
   })
 }
 
 /** How much the camera takes in from top to bottom, in degrees. */
 const LENS = 62
 /** What of all that lies over the view a building is to be clear of when it is stood back from: what stays there while it is worked on. */
-const TOOLS = '.dock, .tray, .wirebar, .hint, .pick-bar, .hud-actions'
+const TOOLS = '.dock, .things:not([data-moved]), .finishes:not([data-moved]), .tray, .wirebar, .hint, .pick-bar, .hud-actions'
+/** And the menus that have one side of it to themselves for as long as they are up. */
+const MENUS = '.things:not([data-moved]), .finishes:not([data-moved])'
 
 /** How much less sharply it is drawn while moving, in steps, on something that cannot otherwise keep up. */
 const SHARP = [1, 0.8, 0.62, 0.5]
@@ -213,7 +223,7 @@ export class Viewer {
   /** Where that was taken from, and whether of the one building by itself: it is kept clear of the tools for as long as nobody has moved it. */
   private posed: (Stand & { alone: boolean }) | null = null
   /** The view from outside on its way from one place to another. */
-  private swing: { from: Stand; to: Stand; t: number } | null = null
+  private swing: { from: Stand; to: Stand; t: number; secs: number } | null = null
   /** Slid over for what was picked not to lie under its own details: from where, and to where. */
   private aside: { from: Stand; to: Stand } | null = null
   /** The last tap, and when. */
@@ -234,7 +244,7 @@ export class Viewer {
   joy = { x: 0, y: 0 }
   /** On the way to somewhere. `look` goes once the person has turned to look somewhere else on the way. */
   private tween: { from: THREE.Vector3; to: THREE.Vector3; yaw0: number; yaw1: number; pitch0: number; pitch1: number; t: number; dur: number; look: boolean } | null = null
-  private drag: { id: number; x: number; y: number; sx: number; sy: number; moved: boolean; t: number } | null = null
+  private drag: { id: number; x: number; y: number; sx: number; sy: number; moved: boolean; timeStamp: number } | null = null
   /** Every finger (or mouse, or pen) down on the view. */
   private ptrs = new PointerSet()
   /** A second finger has joined the first: whatever this turns out to be, it is no tap. */
@@ -259,6 +269,7 @@ export class Viewer {
   private throbTill = 0
   /** What has just been arrived at, lit up for a moment. */
   private found: { mesh: THREE.Mesh; till: number } | null = null
+  private pins = new THREE.Group()
   /** Somewhere on the floor that has been tapped: tapped again, that is where to go. */
   private aim: { mesh: THREE.Mesh; at: THREE.Vector3; till: number; go: () => void } | null = null
   private tape: { a: THREE.Vector3; b?: THREE.Vector3; aHigh: number; group: THREE.Group } | null = null
@@ -269,7 +280,7 @@ export class Viewer {
   private lastPose = 0
   private poseSent = ''
   /** What the ground, the roads and the size of it all were last laid out for. */
-  private was = { ground: undefined as unknown, shown: undefined as unknown, roads: undefined as unknown, lie: -1, far: undefined as unknown, sized: '', holes: '', cut: '', rough: undefined as unknown }
+  private was = { ground: undefined as unknown, shown: undefined as unknown, laid: '', roads: undefined as unknown, paved: '', lie: -1, far: undefined as unknown, sized: '', holes: '', cut: '', rough: undefined as unknown }
   /** How often the lie of the land has changed. */
   private lie = 0
   /** The garden and the roads have not been laid yet: there is only grass. */
@@ -288,6 +299,7 @@ export class Viewer {
     this.renderer.setPixelRatio(this.full())
     this.camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 600)
     this.camera.position.set(12, 12, 14)
+    this.paint.changed = () => (this.dirty = true)
     // before the camera's own controls: what a tool takes hold of is not to turn the view about as well
     this.renderer.domElement.addEventListener('pointerdown', this.onDown)
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
@@ -458,7 +470,35 @@ export class Viewer {
   private widen() {
     const upright = this.opts?.mode === 'walk' && this.camera.aspect < 1.2
     this.camera.fov = upright ? Math.max(LENS, Math.min(80, (Math.atan(Math.tan((56 * Math.PI) / 360) / this.camera.aspect) * 360) / Math.PI)) : LENS
-    this.camera.updateProjectionMatrix()
+    this.setAside(this.camera, this.lean.now)
+  }
+
+  /** The middle of what is seen, moved over from the middle of the screen: how far to the left, and how far up. */
+  private lean = { now: v(0, 0), to: v(0, 0) }
+  private setAside(cam: THREE.PerspectiveCamera, { x, y }: Vec2) {
+    const [w, h] = [this.el.clientWidth || 1, this.el.clientHeight || 1]
+    if (x || y) cam.setViewOffset(w, h, x, y, w, h)
+    else cam.clearViewOffset()
+    cam.updateProjectionMatrix()
+  }
+  /** A menu has one side of the view for as long as it is up: what is looked at is in the middle of what that leaves. */
+  leanFor(menu = MENUS) {
+    const r = roomLeft(this.el.clientWidth, this.el.clientHeight, this.atop(menu))
+    const to = v(Math.round((r.right - r.left) / 2), Math.round((r.bottom - r.top) / 2))
+    if (to.x === this.lean.to.x && to.y === this.lean.to.y) return
+    this.lean.to = to
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) this.lean.now = to
+    this.widen()
+    this.dirty = true
+  }
+  private leanOn(dt: number) {
+    const { now, to } = this.lean
+    const [dx, dy] = [to.x - now.x, to.y - now.y]
+    if (!dx && !dy) return
+    const k = Math.hypot(dx, dy) < 1 ? 1 : Math.min(1, dt * 14)
+    this.lean.now = v(now.x + dx * k, now.y + dy * k)
+    this.widen()
+    this.dirty = true
   }
 
   // ───────────────────────── Bringing it up to date ─────────────────────────
@@ -484,7 +524,9 @@ export class Viewer {
     // a site is not kept waiting for its ground either: that is laid once there is a picture of the building that is looked at
     if (!this.scenery.unfinished || this.drawnOnce) this.layGround()
     else this.showGround()
+    this.paint.tidy(this.scene)
     this.buildBeacon()
+    this.buildPins()
     this.applyWork()
     this.cloth.lay(o.floor, () => (this.dirty = true))
 
@@ -510,18 +552,22 @@ export class Viewer {
     this.bare = false
     // buildings stand on the garden and are cut out of it: it is laid again when one of those cuts has changed, and not for a door or a wall upstairs
     const shown = p.ground?.length || this.garden.children.length ? groundPieces(p) : undefined
-    if (shown && shown !== this.was.shown) {
+    const laid = shown ? wornOn(p.ground, p) : ''
+    if (shown && (shown !== this.was.shown || laid !== this.was.laid)) {
       this.was.shown = shown
+      this.was.laid = laid
       disposeTree(this.garden)
       this.garden.clear()
-      const built = buildGarden(p, () => pattern('grass'))
+      const built = buildGarden(p, () => pattern('grass'), this.paint)
       this.garden.add(built.group)
       this.gardenTops = built.tops
       this.fences = built.lines
       this.roughGrass = built.rough
     }
-    if (this.was.roads !== p.roads || this.was.lie !== this.lie) this.buildRoads()
+    const paved = wornOn(p.roads, p)
+    if (this.was.roads !== p.roads || this.was.lie !== this.lie || this.was.paved !== paved) this.buildRoads()
     this.was.roads = p.roads
+    this.was.paved = paved
     this.was.lie = this.lie
     this.openGround()
     this.showGround()
@@ -605,8 +651,8 @@ export class Viewer {
 
   private stood = (): Stand => ({ cam: this.camera.position.clone(), at: this.orbit.target.clone() })
   /** Look from somewhere else: there and then, or going over to it for the eye to follow. */
-  private goStand(to: Stand, slowly: boolean) {
-    this.swing = slowly && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? { from: this.stood(), to, t: 0 } : null
+  private goStand(to: Stand, slowly: boolean, secs = 0.24) {
+    this.swing = slowly && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? { from: this.stood(), to, t: 0, secs } : null
     if (!this.swing) this.seeFrom(to)
     this.dirty = true
   }
@@ -625,7 +671,7 @@ export class Viewer {
   private swingOn(dt: number) {
     const s = this.swing
     if (!s) return
-    s.t = Math.min(1, s.t + dt / 0.24)
+    s.t = Math.min(1, s.t + dt / s.secs)
     if (s.t >= 1) return this.land()
     const e = 1 - (1 - s.t) ** 3
     this.seeFrom({ cam: s.from.cam.clone().lerp(s.to.cam, e), at: s.from.at.clone().lerp(s.to.at, e) })
@@ -652,8 +698,54 @@ export class Viewer {
     const high = this.meet(this.ray(t.x, t.y), [...this.scenery.solid, ...this.outside()])[0]?.point.y ?? 0
     const [a, b] = [this.flat(t.x, t.y, high), this.flat(to.x, to.y, high)]
     if (!a || !b || Math.hypot(a.x - b.x, a.y - b.y) > 40 * this.big) return
+    this.slide(new THREE.Vector3(a.x - b.x, 0, a.y - b.y))
+  }
+  /** A place that is to be seen beside whatever lies over the view: from outside it is slid over as far as that takes, and on foot it is looked towards. */
+  bringClear(place: Vec3) {
+    if (this.away || !this.opts || this.held || this.drag) return
+    // where it was pressed was marked as somewhere to go, which is not what it was for
+    this.dropAim()
+    this.land()
+    const at = new THREE.Vector3(place.x, place.y, place.z)
+    const [w, h] = [this.el.clientWidth || 1, this.el.clientHeight || 1]
+    const eye = this.camera.clone()
+    this.setAside(eye, this.lean.to)
+    eye.updateMatrixWorld()
+    const ahead = at.clone().project(eye)
+    // behind whoever is looking, a place is seen the wrong way round
+    if (ahead.z > 1) return
+    const to = clearPlace({ x: ((ahead.x + 1) / 2) * w, y: ((1 - ahead.y) / 2) * h }, w, h, this.atop())
+    if (!to) return
+    const through = () => {
+      const rc = new THREE.Raycaster()
+      rc.setFromCamera(new THREE.Vector2((to.x / w) * 2 - 1, 1 - (to.y / h) * 2), eye)
+      return rc.ray
+    }
+    if (this.opts.mode === 'walk') {
+      const [yaw0, pitch0] = [this.yaw, this.pitch]
+      const want = at.clone().sub(this.pos).normalize()
+      let [yaw, pitch] = [yaw0, pitch0]
+      // turning by the angle between the two is not quite enough away from the middle of the view: the rest of it in the next two goes
+      for (let i = 0; i < 3; i++) {
+        const is = through().direction
+        const turn = Math.atan2(want.x, want.z) - Math.atan2(is.x, is.z)
+        yaw += Math.atan2(Math.sin(turn), Math.cos(turn))
+        pitch = Math.max(-1.2, Math.min(1.2, pitch + Math.asin(want.y) - Math.asin(is.y)))
+        eye.lookAt(this.pos.x + Math.sin(yaw) * Math.cos(pitch), this.pos.y + Math.sin(pitch), this.pos.z + Math.cos(yaw) * Math.cos(pitch))
+        eye.updateMatrixWorld()
+      }
+      this.tween = { from: this.pos.clone(), to: this.pos.clone(), yaw0, yaw1: yaw, pitch0, pitch1: pitch, t: 0, dur: 0.35, look: true }
+      this.dirty = true
+      return
+    }
+    // straight across the view, and no nearer to it: only not down into the ground
+    const there = through().intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(eye.getWorldDirection(new THREE.Vector3()), at), new THREE.Vector3())
+    if (!there) return
+    const by = at.clone().sub(there)
+    this.slide(by.setY(Math.max(by.y, 0.6 - eye.position.y)))
+  }
+  private slide(by: THREE.Vector3) {
     const from = this.stood()
-    const by = new THREE.Vector3(a.x - b.x, 0, a.y - b.y)
     this.aside = { from: this.aside && this.stillAt(this.aside.to) ? this.aside.from : from, to: { cam: from.cam.clone().add(by), at: from.at.clone().add(by) } }
     this.goStand(this.aside.to, true)
   }
@@ -747,7 +839,10 @@ export class Viewer {
     }
     const line = new THREE.MeshBasicMaterial({ color: 0xe9edf2 })
     const flat = (parts: THREE.BufferGeometry[], mat: THREE.Material, y: number, r: Road) => {
-      const m = mergedMesh(parts, mat, { t: 'ground', hit: `road:${r.id}` })
+      const chosen = mat !== line && surfaceOf(r.look, p)
+      // one way for the whole length of it, bends and all: so there is no seam in it
+      const way = chosen && longWay(r.pts, r.kind === 'parking')
+      const m = way ? mergedMesh(parts.map((g) => runAlong(mapped(g), way)), this.paint.cover(chosen, 'ground'), { t: 'ground', hit: `road:${r.id}` }) : mergedMesh(parts, mat, { t: 'ground', hit: `road:${r.id}` })
       if (!m) return
       m.rotation.x = -Math.PI / 2
       m.position.y = y
@@ -830,7 +925,7 @@ export class Viewer {
       this.marks.remove(this.beacon)
       this.beacon = null
     }
-    if (!t || !tw || WIDE.has(t.t)) return
+    if (!t || !tw || !hasSpot(t)) return
     const g = new THREE.Group()
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.035, 0.035, 60, 10, 1, true),
@@ -846,11 +941,21 @@ export class Viewer {
     this.throbTill = performance.now() + 5000
   }
 
+  /** Marks that stay for as long as what is there is looked at, through whatever stands before them. */
+  private buildPins() {
+    const at = (this.opts?.pins ?? []).flatMap((t) => (hasSpot(t) ? (this.targetWorld(t)?.pos ?? []) : []))
+    const now = this.pins.children
+    if (at.length === now.length && at.every((x, i) => now[i].position.equals(x))) return
+    disposeTree(this.pins)
+    this.pins.clear()
+    if (at.length) this.marks.add(this.pins.add(...at.map(haloAt)))
+  }
+
   /** Got to what was being looked for: light it up for a moment, and say so. */
   private arrive(t: Target, at: THREE.Vector3) {
     this.dropFound()
     // the whole room is what was looked for, not a place in the middle of it
-    if (!WIDE.has(t.t)) {
+    if (hasSpot(t)) {
       const mesh = haloAt(at)
       this.marks.add(mesh)
       this.found = { mesh, till: performance.now() + 3500 }
@@ -860,15 +965,17 @@ export class Viewer {
   /** Whether whoever is walking has got to it. */
   private isAt(t: Target, at: THREE.Vector3): boolean {
     // a cable or a circuit is somewhere to follow rather than somewhere to get to
-    if (t.t === 'cable' || t.t === 'circuit') return false
-    if (WIDE.has(t.t)) {
+    if (!t.at && (t.t === 'cable' || t.t === 'circuit')) return false
+    if (!hasSpot(t)) {
       const loc = this.p && findLevel(this.p, this.walkBuilding, this.walkLevel)
       const r = loc && roomAt(loc.b, loc.l, this.pos)
       return !!r && t.id === (t.t === 'room' ? r.id : t.t === 'level' ? loc.l.id : loc.b.id)
     }
     // a roof is looked up at from a way back from the building
     if (t.t === 'roof' || (t.t === 'note' && this.p?.notebook?.find((x) => x.id === t.id)?.on.t === 'roof')) return Math.hypot(at.x - this.pos.x, at.z - this.pos.z) < 14
-    return Math.hypot(at.x - this.pos.x, at.z - this.pos.z) < 2.3 && Math.abs(at.y - this.pos.y) < 2.8
+    // a pace off from it is there, and that is further from the middle of a van than of a chair
+    const it = t.t === 'asset' ? this.p?.assets.find((x) => x.id === t.id) : undefined
+    return Math.hypot(at.x - this.pos.x, at.z - this.pos.z) < 2.3 + (it ? Math.max(it.w, it.d) / 2 : 0) && Math.abs(at.y - this.pos.y) < 2.8
   }
   private dropFound() {
     if (!this.found) return
@@ -957,6 +1064,10 @@ export class Viewer {
       const room = it ? roomForItem(loc.l, it) : undefined
       const candidates: THREE.Vector3[] = []
       const a = (it?.angle ?? 0) + rot
+      // a thing that stands about is looked at from its front, clear of the rest of what stands there
+      const thing = t.t === 'asset' ? p.assets.find((x) => x === it) : undefined
+      const before = thing && standBefore(p, loc.b, loc.l, thing, this.scenery.barriers)
+      if (before) candidates.push(new THREE.Vector3(before.x, 0, before.y))
       if (it && wallish) for (const d of [1.7, 1.1, 0.7]) candidates.push(new THREE.Vector3(tw.pos.x + Math.cos(a) * d, 0, tw.pos.z + Math.sin(a) * d))
       if (room) {
         const c = toSite(loc.b, this.standIn(loc.b, loc.l, room))
@@ -1024,8 +1135,14 @@ export class Viewer {
       const s = toSite(b, q)
       return !walls.some((g) => closestOnSeg(s, g.a, g.b).d < 0.3)
     }
+    // nor in the bed or on the table, where there is a way round them
+    const things = inWay(this.p!, b, l, this.scenery.barriers).filter((g) => !g.levelId)
+    const empty = (q: Vec2) => {
+      const s = toSite(b, q)
+      return clear(q) && !things.some((g) => closestOnSeg(s, g.a, g.b).d < g.r)
+    }
     // under the slope of a roof or the stairs only where there is nowhere better: there, as near the middle as anyone can get
-    return spots.find((q) => own(q) && clear(q)) ?? spots.find((q) => own(q)) ?? spots.find((q) => own(q, true) && clear(q)) ?? spots.find((q) => own(q, true)) ?? spots[0] ?? v(0, 0)
+    return spots.find((q) => own(q) && empty(q)) ?? spots.find((q) => own(q, true) && empty(q)) ?? spots.find((q) => own(q) && clear(q)) ?? spots.find((q) => own(q)) ?? spots.find((q) => own(q, true) && clear(q)) ?? spots.find((q) => own(q, true)) ?? spots[0] ?? v(0, 0)
   }
 
   private flyTo(stand: THREE.Vector3, look: THREE.Vector3) {
@@ -1104,6 +1221,9 @@ export class Viewer {
     const corners = [bb.minX, bb.maxX].flatMap((x) => [bb.minY, bb.maxY].flatMap((z) => [low, high].map((y) => ({ x, y, z }))))
     const eye = this.camera.clone()
     eye.position.copy(to.cam)
+    // the menu may have been put away this moment
+    this.leanFor()
+    this.setAside(eye, this.lean.to)
     const [wide, tall] = [this.el.clientWidth, this.el.clientHeight]
     const clear = standClear(eye, to.at, corners, wide, tall, roomLeft(wide, tall, this.atop(TOOLS)), this.orbit.maxDistance) ?? to
     this.posed = { ...clear, alone }
@@ -1200,10 +1320,10 @@ export class Viewer {
     this.flyTo(new THREE.Vector3(s.at.x, s.y + EYE, s.at.y), new THREE.Vector3(s.look.x, s.look.y, s.look.z))
   }
 
-  /** Put the camera at one place looking at another: from outside in the 3D view, or stood on the floor there when walking. */
-  shot(from: [number, number, number], to: [number, number, number]) {
+  /** Put the camera at one place looking at another: from outside in the 3D view, there and then or in so many seconds, or stood on the floor there when walking. */
+  shot(from: [number, number, number], to: [number, number, number], secs?: number) {
     if (!this.p || !this.opts) return
-    if (this.opts.mode === '3d') return this.goStand({ cam: new THREE.Vector3(...from), at: new THREE.Vector3(...to) }, false)
+    if (this.opts.mode === '3d') return this.goStand({ cam: new THREE.Vector3(...from), at: new THREE.Vector3(...to) }, !!secs, secs)
     this.dropAim()
     const at = nearest(this.standing(from[0], from[2]), from[1])
     if (at) this.setWalkLevel(at.buildingId, at.levelId)
@@ -1312,7 +1432,7 @@ export class Viewer {
       if (first) {
         // a tool had hold of the first: it is the two of them together that are meant, and they move the view
         this.letGo()
-        if (walk) this.drag = { id: first.id, x: first.x, y: first.y, sx: first.x, sy: first.y, moved: true, t: 0 }
+        if (walk) this.drag = { id: first.id, x: first.x, y: first.y, sx: first.x, sy: first.y, moved: true, timeStamp: 0 }
         else this.pass(first)
       }
       if (walk) this.capture(e.pointerId)
@@ -1328,7 +1448,7 @@ export class Viewer {
       return
     }
     if (walk) this.capture(e.pointerId)
-    this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, t: now }
+    this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, timeStamp: e.timeStamp }
   }
   private onMove = (e: PointerEvent) => {
     if (e.pointerType === 'pen') this.ptrs.penSeen(performance.now())
@@ -1344,7 +1464,7 @@ export class Viewer {
     }
     if (e.pointerType === 'mouse' && !e.buttons && this.hands) this.over = this.within(e.clientX, e.clientY)
     // the first of two fingers has lifted: the one still down carries on looking round
-    if (!this.drag && this.many && this.ptrs.has(e.pointerId)) this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: true, t: 0 }
+    if (!this.drag && this.many && this.ptrs.has(e.pointerId)) this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: true, timeStamp: 0 }
     const d = this.drag
     if (!d || d.id !== e.pointerId) return
     if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) d.moved = true
@@ -1376,11 +1496,10 @@ export class Viewer {
     this.drag = null
     guardTap(e, this.renderer.domElement)
     // the other buttons of a mouse only ever move the view
-    if (this.many || d.moved || e.button > 0 || performance.now() - d.t > 600) return
-    const now = performance.now()
-    const dbl = now - this.lastTap < 340
-    this.lastTap = now
-    this.tapped = { ...this.within(e.clientX, e.clientY), when: now }
+    if (this.many || d.moved || e.button > 0 || !wasTap(d, e)) return
+    const dbl = e.timeStamp - this.lastTap < 340
+    this.lastTap = e.timeStamp
+    this.tapped = { ...this.within(e.clientX, e.clientY), when: performance.now() }
     this.tap(e.clientX, e.clientY, dbl, e.pointerType === 'touch' ? 17 : 8)
   }
   /** The system took the touch for something of its own — a scroll, a swipe from the edge: whatever it was, it was no tap. */
@@ -1441,9 +1560,10 @@ export class Viewer {
   /**
    * What is there at a place on the view. `wide` is how far off something small it can be and still be meant for that, in dots;
    * `solid`, that walls being seen through are still walls, and the cables in them are in nobody's way, for something to be put on them;
-   * `tails`, that a loose end of a cable is still looked for there; `names`, that the name of a thing is as good as the thing.
+   * `tails`, that a loose end of a cable is still looked for there; `names`, that the name of a thing is as good as the thing; `bare`,
+   * that only what the building and the ground are made of will do, whatever is fixed to that, let into it or standing in front of it.
    */
-  find(x: number, y: number, { wide = 8, solid: whole, tails, names }: { wide?: number; solid?: boolean; tails?: boolean; names?: boolean } = {}): Found {
+  find(x: number, y: number, { wide = 8, solid: whole, tails, names, bare }: { wide?: number; solid?: boolean; tails?: boolean; names?: boolean; bare?: boolean } = {}): Found {
     const { mode, layers } = this.opts!
     const walk = mode === 'walk'
     const [w, h] = [this.el.clientWidth || 1, this.el.clientHeight || 1]
@@ -1469,7 +1589,7 @@ export class Viewer {
     const floor = !outdoors && first?.object.userData.t === 'floor' && !rising
     const line = { from: rc.ray.origin, way: rc.ray.direction }
 
-    const meant = this.meant(rc, over, hits, slack)
+    const meant = bare ? undefined : this.meant(rc, over, hits, slack)
     // a window or a door is as good as solid, but for the glass: what is seen through that and tapped right on is what is meant
     const part = this.scenery.partAt(line)
     const seen = part && part.far < (cover?.distance ?? Infinity) + 0.35 ? part : undefined
@@ -1482,7 +1602,10 @@ export class Viewer {
       // what is put on a window or a door is on the wall that is in, and not on whatever is seen through it
       const [kind, id] = seen.hit.split(':')
       const o = kind === 'opening' ? findOpening(this.p!, id) : undefined
-      return { hit: seen.hit, on: (o && wallAlong(o.b, o.l, line, o.o)) ?? on, at: rc.ray.at(seen.far, new THREE.Vector3()) }
+      const pane = o || !seen.level ? undefined : findLevel(this.p!, seen.buildingId ?? '', seen.level)
+      const glass = pane && wallAlong(pane.b, pane.l, line)
+      // nothing is behind a wall of glass, seen from inside it, but the garden: there it is the wall that is meant
+      return { hit: seen.hit, ...(glass && { glass }), on: (o && wallAlong(o.b, o.l, line, o.o)) ?? (outdoors || !on ? glass : undefined) ?? on, at: rc.ray.at(seen.far, new THREE.Vector3()) }
     }
     const { t, hit } = (cover?.object.userData ?? {}) as { t?: string; hit?: string }
     if (outdoors) return { hit: hit ?? null, on, at: outdoors.point, outdoors: t === 'ground' }
@@ -1490,7 +1613,9 @@ export class Viewer {
     const at = first.point
     if (t === 'roof') {
       const b = this.p?.buildings.find((q) => q.id === first.object.userData.id)
-      return { hit: b ? (roofOn(b, fromSite(b, v(at.x, at.z)), at.y) ?? `building:${b.id}`) : null, on, at }
+      const n = b && Math.abs(first.face?.normal.y ?? 1) < 0.2 ? this.looks(first) : undefined
+      const [q, r] = b && n ? [fromSite(b, v(at.x, at.z)), fromSite(b, v(at.x + n.x, at.z + n.z))] : []
+      return { hit: b ? (roofOn(b, fromSite(b, v(at.x, at.z)), at.y) ?? `building:${b.id}`) : null, on, at, ...(q && r && { end: { at: q, up: at.y, out: v(r.x - q.x, r.y - q.y) } }) }
     }
     const wall = this.wallOf(first)
     const loc = findLevel(this.p!, (on ?? wall)?.buildingId ?? '', (on ?? wall)?.levelId ?? '')
@@ -1501,6 +1626,31 @@ export class Viewer {
     return { hit: room ? `room:${room.id}` : null, on, at, ...(floor && { floor: { b, l } }) }
   }
 
+  /** The doorway that is tapped, by the door in it or by looking through it on the way to what is seen there: the wall that it is in, at the middle of it. */
+  doorway(x: number, y: number, f: Found): Found | undefined {
+    const { origin: from, direction: way } = this.ray(x, y).ray
+    const part = this.scenery.doorwayAt({ from, way })
+    const past = f.at ? Math.hypot(f.at.x - from.x, f.at.y - from.y, f.at.z - from.z) + 0.05 : Infinity
+    const hit = f.hit?.startsWith('opening:') ? f.hit : part && part.far < past ? part.hit : undefined
+    const o = hit ? findOpening(this.p!, hit.slice(8)) : undefined
+    const on = o && o.o.kind !== 'window' ? wallAlong(o.b, o.l, { from, way }, o.o) : undefined
+    if (!o || !on) return undefined
+    const q = toSite(o.b, v(o.o.x, o.o.y))
+    return { hit: hit!, on, at: { x: q.x, y: o.l.elevation + on.up, z: q.y } }
+  }
+
+  /** The wall that is tapped for something to go up against: the first of that storey on the way to what is seen there, which may be a room by its window or through an open door. */
+  wallFirst(x: number, y: number, f: Found): Found {
+    const loc = f.on && f.at && !f.outdoors ? findLevel(this.p!, f.on.buildingId, f.on.levelId) : undefined
+    const { origin: from, direction: way } = this.ray(x, y).ray
+    const on = loc && wallAlong(loc.b, loc.l, { from, way })
+    if (!on) return f
+    const q = toSite(loc.b, v(on.x, on.y))
+    const at = { x: q.x, y: loc.l.elevation + on.up, z: q.y }
+    const far = (c: Vec3) => Math.hypot(c.x - from.x, c.y - from.y, c.z - from.z)
+    return far(at) < far(f.at!) + 0.05 ? { ...f, on, at } : f
+  }
+
   /** `wide` is how far off something small a tap can land and still be meant for it, in dots. */
   private tap(cx: number, cy: number, dbl: boolean, wide: number) {
     const o = this.opts
@@ -1509,6 +1659,7 @@ export class Viewer {
     if (o.measuring) return this.mark(this.ray(x, y))
     if (this.hands?.tap(x, y, wide)) return
     const f = this.find(x, y, { wide, names: true })
+    if (!dbl && this.ev.onTap?.(v(x, y), f)) return
     const walk = o.mode === 'walk'
     const [t, id] = f.hit?.split(':') ?? []
     if (t === 'building' && dbl) {
@@ -1648,6 +1799,10 @@ export class Viewer {
     const away = new THREE.Vector3(at.x, high, at.y).sub(this.camera.position)
     const deep = Math.max(0.2, away.dot(this.camera.getWorldDirection(new THREE.Vector3())))
     return (this.el.clientHeight || 1) / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * deep)
+  }
+  /** How big the view is, in dots. */
+  size(): { w: number; h: number } {
+    return { w: this.el.clientWidth || 1, h: this.el.clientHeight || 1 }
   }
   /** What the marks of the tools are drawn with, as the view stands. `floor`: how high the floor being worked on is at a place. */
   pen(floor: (q: Vec2) => number): Ink {
@@ -1913,6 +2068,7 @@ export class Viewer {
     this.last = now
     const o = this.opts
     if (!o || !this.p) return
+    this.leanOn(dt)
     if (o.mode === 'walk') this.walkOn(dt, o)
     else {
       this.swingOn(dt)
@@ -1941,10 +2097,13 @@ export class Viewer {
       this.hands?.hover(x, y)
     }
     if (this.scenery.turn(dt)) this.dirty = true
+    // the patterns that there was no time for are laid one to a picture
+    const laid = this.paint.more()
+    if (laid) this.dirty = true
     if (this.scenery.names.due(now)) this.dirty = true
     // the other buildings of a site go up one to a frame, once there is a picture of the one that is looked at. That takes as long as it takes: it is no reason to draw any less sharply
     if (this.scenery.unfinished && this.drawnOnce) this.putUp()
-    else this.keepUp(now, gap)
+    else if (!laid) this.keepUp(now, gap)
     if (this.dirty) this.draw(now, dt)
     if (now - this.lastPose > 120) {
       this.lastPose = now
@@ -2043,7 +2202,8 @@ export class Viewer {
     const walk = this.opts!.mode === 'walk'
     const cam = this.camera.position
     this.focusNear(walk ? 0.1 : Math.max(0.05, Math.min(2 * this.big, cam.distanceTo(this.orbit.target) * 0.01)))
-    this.scenery.nearBy(cam, walk ? { buildingId: this.walkBuilding, levelId: this.walkLevel } : undefined)
+    // what has only now come within sight is lit as the rest is
+    if (this.scenery.nearBy(cam, walk ? { buildingId: this.walkBuilding, levelId: this.walkLevel } : undefined)) this.lamps?.dress()
     const more = this.scenery.names.see(this.camera, this.el.clientWidth || 1, this.el.clientHeight || 1, walk ? this.behind : undefined, now, dt)
     this.lamps?.nearest(walk ? cam : this.orbit.target)
     this.sky.position.set(cam.x, 0, cam.z)
@@ -2053,7 +2213,7 @@ export class Viewer {
       this.grass.position.set(Math.round(cam.x / tile) * tile, -0.03, Math.round(cam.z / tile) * tile)
     }
     this.renderer.render(this.scene, this.camera)
-    this.dirty = more
+    this.dirty = more || this.scenery.waiting
     this.updateMarker()
     this.hands?.drawn()
   }
@@ -2067,7 +2227,8 @@ export class Viewer {
     this.looked = from
     let sel: Selection = null
     if (from && !this.tween) {
-      const rc = this.pointing(0, 0)
+      const { x, y } = this.lean.now
+      const rc = this.pointing((-2 * x) / (this.el.clientWidth || 1), (2 * y) / (this.el.clientHeight || 1))
       rc.far = 9
       // the same thing that a tap on the cross would pick
       const over = o.layers.xray ? this.scenery.floors : [...this.scenery.solid, ...this.scenery.ceilings]
@@ -2111,6 +2272,8 @@ export class Viewer {
     const off = behind || x < m || x > w - m || y < m + 50 || y > h - m
     x = Math.max(m, Math.min(w - m, x))
     y = Math.max(m + 50, Math.min(h - m, y))
+    // it has a mark of its own where it is: which way it lies is only wanted while it is out of sight
+    if (!off && this.opts.pins?.length) return void (el.style.display = 'none')
     const d = t.distanceTo(cam.position)
     el.style.display = 'flex'
     el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -110%)`
@@ -2135,12 +2298,18 @@ export class Viewer {
     this.pace.run = 0
     this.resize()
     if (this.scenery.unfinished) this.putUp(true)
+    this.paint.finish()
     const walk = this.opts?.mode === 'walk'
     if (walk) this.applyWalkCamera()
-    this.scenery.nearBy(this.camera.position, walk ? { buildingId: this.walkBuilding, levelId: this.walkLevel } : undefined)
+    // no menu is in it, and what is looked at is in the middle
+    this.setAside(this.camera, v(0, 0))
+    do if (this.scenery.nearBy(this.camera.position, walk ? { buildingId: this.walkBuilding, levelId: this.walkLevel } : undefined)) this.lamps?.dress()
+    while (this.scenery.waiting)
     this.scenery.names.see(this.camera, this.el.clientWidth || 1, this.el.clientHeight || 1, walk ? this.behind : undefined, performance.now(), 0, true)
     // copied off in the same breath as it is drawn: a moment later the browser is free to wipe it
     this.renderer.render(this.scene, this.camera)
+    this.widen()
+    this.dirty = true
     return new Promise((done) => this.renderer.domElement.toBlob(done, 'image/jpeg', 0.9))
   }
 }

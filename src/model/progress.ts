@@ -1,8 +1,7 @@
 // Progress on the job: the stages of the work, how far on each is, and the
 // log the engineer fills in at the end of every working day.
 
-import { today, uid } from './ops'
-import { realBuildings } from './site'
+import { today, uid } from './basics'
 import type { Building, DayLog, ID, JobProgress, JobStage, JobStatus, Project } from './types'
 
 /** Where a job can have got to, in the order it goes through them. `tone` is the colour of its label. */
@@ -75,7 +74,7 @@ const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)))
 export function startProgress(p: Project, template: keyof typeof BUILDING_STAGES | string): JobProgress {
   const t = BUILDING_STAGES[template] ?? BUILDING_STAGES.install
   const stages: JobStage[] = []
-  const blds = realBuildings(p)
+  const blds = p.buildings.filter((b) => !b.grounds)
   if (p.kind === 'site') {
     for (const b of blds) for (const s of t.stages) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0, buildingId: b.id })
     for (const s of SITE_STAGES) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0 })
@@ -307,7 +306,7 @@ export function share(pr: JobProgress, s: JobStage): number {
   return total > 0 ? (Math.max(0, s.weight) / total) * 100 : 0
 }
 
-export { today as localToday } from './ops'
+export { today as localToday } from './basics'
 
 /** How much each logged day added, newest first, for the history list. */
 export function history(pr: JobProgress): (DayLog & { gained: number })[] {

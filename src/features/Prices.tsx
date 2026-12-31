@@ -6,7 +6,7 @@ import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { billExtras, logToBill } from '../model/extras'
 import { addPaper, addPart, billHours, billOf, invoiceStep, paperId, paperIn, paperRows, papersOf, partsOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, usedTwice, type Bill, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
 import { fmtDate, localToday } from '../model/progress'
-import { addDays, byOthers, chargeAgreed, differs, goesOn, hold, isOut, money, paidTo, priceNow, priceUp, quoteRows, saysHow, tradeOf, type Sums } from '../model/quote'
+import { addDays, byOthers, chargeAgreed, differs, goesOn, hold, howToPay, isOut, money, paidTo, priceNow, priceUp, quoteRows, saysHow, tradeOf, type Sums } from '../model/quote'
 import { hasPlaces, unquoted } from '../model/quotefor'
 import { useProject, useStore, useUi } from '../model/store'
 import type { ID, Project, Quote, Trade } from '../model/types'
@@ -600,6 +600,8 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
   const less = Math.round((sum.total - bill.total) * 100) / 100
   const told = inv.total ?? (q.sent && Math.round((q.sent.total - less) * 100) / 100)
   const pay = paidTo(p, q, t)
+  // one's own are on every real invoice as well: on an example they are only shown, so that nothing that is tried there is on one of those
+  const shown = !!p.example && !byOthers(p, q)
   const [paying, setPaying] = useState(false)
   const from = q.of ? papersOf(p).find((x) => paperId(x) === q.of) : undefined
   const said: Record<InvoiceStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', paid: 'Marked as paid' }
@@ -655,7 +657,7 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
         )}
         <FromLog q={q} t={t} />
         <Unpriced sum={sum} q={q} />
-        {!paid && !saysHow(pay) && (
+        {!paid && !shown && !saysHow(pay) && (
           <div className="note-line soft">
             <span>It does not say how to pay you yet.</span>
             <button className="btn sm" onClick={() => setPaying(true)}>
@@ -742,7 +744,7 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
           <Num label="To be paid within" unit="days" value={inv.dueDays} min={0} required onChange={(v) => set((x) => void (x.dueDays = v ?? 14), 'idue')} />
           <Num label="Paid so far" unit="£" value={inv.paid} min={0} onChange={(v) => edit((d, job) => setPaid(job, d, v, bill, t), 'ipaid')} />
         </div>
-        {inv.dueDays !== t.dueDays && !byOthers(p, q) && (
+        {inv.dueDays !== t.dueDays && !byOthers(p, q) && !p.example && (
           <div>
             <button className="btn sm" onClick={() => act().changeSettings(`${inv.dueDays} days is now your usual`, (s) => void ((s.trade = tradeOf(s)).dueDays = inv.dueDays))}>
               <Check size={15} /> Give {inv.dueDays} days on every new one
@@ -753,9 +755,9 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
       <div className="card col gap12">
         <div>
           <div className="section-title">Payment details</div>
-          <p className="small muted" style={{ margin: 0 }}>{byOthers(p, q) ? 'As whoever made the invoice has them. Changed here, they change on this one alone.' : 'Printed on every invoice. You only type them once.'}</p>
+          <p className="small muted" style={{ margin: 0 }}>{byOthers(p, q) ? 'As whoever made the invoice has them. Changed here, they change on this one alone.' : shown ? 'Yours are kept in Settings, and printed on every invoice. On an example they are only shown.' : 'Printed on every invoice. You only type them once.'}</p>
         </div>
-        {boxes}
+        {shown ? <p style={{ margin: 0, whiteSpace: 'pre-line' }}>{howToPay(pay, inv.number) || 'None are filled in yet.'}</p> : boxes}
       </div>
       {paying && (
         <Modal

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { fromSite, pointInPoly, rectPoly, v } from '../geom/geom'
+import { headAt } from '../geom/attic'
 import { stairWells } from '../geom/stairs'
 import { floorType, joistsCrossed, routeInVoid, voidAbove, voidUnder, wallRoute } from '../geom/voids'
-import { addBoard, addLevel, addOpening, addPoint, addRoom, addStair, connect, newProject } from '../model/ops'
-import type { ID, Placed, Project, Vec3 } from '../model/types'
-import { cableLength, highOn, routeOf } from './routes'
+import { addAttic } from '../model/attic'
+import { addConservatory, glassRoom, USUAL } from '../model/conservatory'
+import { insertCorner } from '../model/legs'
+import { addBoard, addLevel, addOpening, addPoint, addRoom, addStair, addWall, connect, newProject } from '../model/ops'
+import { ensureGrounds } from '../model/site'
+import type { Cable, ID, Opening, Placed, Project, Vec2, Vec3 } from '../model/types'
+import { cableLength, drawnAsRun, highOn, pathLength, routeOf } from './routes'
 
 /** Two storeys, 8 × 6 m, with a straight flight of stairs going up in the middle of the ground floor. */
 function house() {
@@ -190,6 +195,45 @@ describe('where cables are run', () => {
   })
 })
 
+describe('up under the roof', () => {
+  /** A house 6 m across and 8 m deep, with its ridge from the front to the back over the middle of it, and a room in the roof with low walls 1.5 m in. */
+  function loft(walls: [number, number]) {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    addRoom(p, b.id, b.levels[0].id, rectPoly(v(0, 0), v(6, 8)), 'living', 'Ground')
+    b.roof = { kind: 'gable', pitch: 45, overhang: 0.3 }
+    const attic = addAttic(b)!
+    attic.rooms = []
+    addRoom(p, b.id, attic.id, rectPoly(v(walls[0], 1), v(walls[1], 7)), 'bedroom', 'Loft room')
+    const on = (levelId: ID, x: number, y: number, h: number) => addPoint(p, 'light', { buildingId: b.id, levelId, x, y, h, angle: 0 })
+    /** Where a cable from a light on the floor below comes up into the roof to one at a place in it, on plan. */
+    const up = (x: number, y: number, from: number) => {
+      const lamp = on(attic.id, x, y, headAt(b, attic, v(x, y)))
+      const r = routeOf(p, connect(p, 'x', { t: 'p', id: on(b.levels[0].id, from, y, 2.4).id }, { t: 'p', id: lamp.id })!)
+      const at = r.path.find((q) => q.y > attic.elevation + 0.1)!
+      return [at.x, at.z].map((n) => Math.round(n * 10) / 10)
+    }
+    return { b, attic, up }
+  }
+
+  it('takes what hangs right under the ridge down the slope on the side it comes from, and not along the ridge to the gable', () => {
+    const { b, attic, up } = loft([1.5, 4.5])
+    // the same height on both sides of it, and lower further out
+    expect(headAt(b, attic, v(3, 4))).toBeGreaterThan(headAt(b, attic, v(2.9, 4)) + 0.09)
+    expect(headAt(b, attic, v(3, 4))).toBeGreaterThan(headAt(b, attic, v(3.1, 4)) + 0.09)
+    expect(up(3, 4, 1)).toEqual([1.5, 4])
+    expect(up(3, 4, 5)).toEqual([4.5, 4])
+    // halfway between the two it is always the same one
+    expect(new Set([-1e-12, 0, 1e-12].map((by) => String(up(3, 4, 3 + by)))).size).toBe(1)
+  })
+
+  it('and down the slope that it is on, wherever else it hangs', () => {
+    const { up } = loft([1.5, 4.5])
+    expect(up(2.4, 4, 5)).toEqual([1.5, 4])
+    expect(up(3.6, 5, 1)).toEqual([4.5, 5])
+  })
+})
+
 describe('how high a run is where it is taken hold of in 3D', () => {
   const run: Vec3[] = [
     { x: 0, y: 0.45, z: 0 },
@@ -301,7 +345,7 @@ describe('a route drawn stretch by stretch', () => {
     expect(routeOf(p, k).issues).toEqual([])
     // 0.8 m up is level with neither, and nowhere near the ceiling
     k.legs = [{ in: 'wall', levelId: g.id, h: 0.8 }]
-    expect(routeOf(p, k).issues.map((i) => i.code)).toEqual(['zone'])
+    expect(routeOf(p, k).issues.map((i) => i.code)).toEqual(['height'])
     // just under the ceiling is allowed
     k.legs = [{ in: 'wall', levelId: g.id, h: g.height - 0.1 }]
     expect(routeOf(p, k).issues).toEqual([])
@@ -325,5 +369,359 @@ describe('a route drawn stretch by stretch', () => {
     expect(r.path.filter((q) => Math.abs(q.y - y) < 1e-6).length).toBeGreaterThanOrEqual(3)
     expect(r.where).toContain('floor')
     expect(r.issues).toEqual([])
+  })
+})
+
+/** Lines up or down in a path: where each is on plan, and between what heights. */
+const ups = (path: Vec3[]) =>
+  path.slice(1).flatMap((q, i) => (Math.hypot(q.x - path[i].x, q.z - path[i].z) < 0.01 && Math.abs(q.y - path[i].y) > 0.05 ? [{ x: q.x, y: q.z, lo: Math.min(q.y, path[i].y), hi: Math.max(q.y, path[i].y) }] : []))
+const at2 = (q: { x: number; y: number }) => [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100]
+const opening = (kind: 'door' | 'window', x: number, y: number, angle: number, width: number, height = kind === 'door' ? 2 : 1.2, sill = kind === 'door' ? 0 : 0.9) => ({ kind, x, y, angle, width, height, sill }) as Omit<Opening, 'id'>
+
+describe('up and down the walls, clear of doors and windows', () => {
+  /** One room of 8 × 6 m on a solid floor, with a window 2 m wide in the middle of the top wall. */
+  const room = () => {
+    const h = house()
+    addOpening(h.p, h.b.id, h.g.id, opening('window', 4, 0, 0, 2))
+    const socket = (x: number, y: number, height = 0.45) => addPoint(h.p, 'socket2', h.at(x, y, height, h.g.id, Math.PI / 2))
+    const run = (a: { id: ID }, b: { id: ID }, more: Partial<Cable> = {}) => {
+      const k = connect(h.p, 'x', { t: h.p.boards.some((x) => x.id === a.id) ? 'b' : 'p', id: a.id }, { t: 'p', id: b.id })!
+      Object.assign(k, more)
+      return { k, r: routeOf(h.p, k) }
+    }
+    return { ...h, socket, run }
+  }
+
+  it('joins two on the one wall level along it, where one of them is under the window', () => {
+    const { socket, run } = room()
+    const { r } = run(socket(1, 0), socket(4, 0))
+    expect([r.mode, r.where]).toEqual(['wall', ['wall']])
+    expect(r.path.every((q) => Math.abs(q.y - 0.45) < 1e-9)).toBe(true)
+    // one that is not on that wall has to be come to from overhead, and so has one with a doorway between
+    expect(run(socket(1, 0), socket(8, 3)).r.mode).toBe('ceiling')
+  })
+
+  it('goes down from a switch to the height of the outlet under the window, and along to it', () => {
+    const { p, at, g, run, socket } = room()
+    const outlet = addPoint(p, 'cooker-outlet', at(4, 0, 0.45, g.id, Math.PI / 2))
+    for (const [from, x] of [[addPoint(p, 'cooker-switch', at(1, 0, 1.1, g.id, Math.PI / 2)), 1], [socket(6, 0, 1.1), 6]] as const) {
+      const { r, k } = run(from, outlet)
+      const way = [[x, 0, 1.1], [x, 0, 0.45], [4, 0, 0.45]]
+      expect(r.path.map((q) => [q.x, q.z, q.y])).toEqual(way)
+      expect(r.issues).toEqual([])
+      expect(routeOf(p, { ...k, a: k.b, b: k.a }).path.map((q) => [q.x, q.z, q.y])).toEqual(way.reverse())
+    }
+  })
+
+  it('comes down to a socket under a window in a corner, and along the wall to it from there', () => {
+    const { socket, run, board } = room()
+    const { r } = run(board, socket(3.5, 0))
+    expect(ups(r.path).map(at2)).toEqual([[0, 1], [0.1, 0]])
+    expect(r.where).toEqual(['drop', 'ceiling', 'ceiling', 'drop', 'wall'])
+    expect(at2({ x: r.path[r.path.length - 2].x, y: r.path[r.path.length - 2].y })).toEqual([0.1, 0.45])
+    // with a doorway in the way to either corner it is beside the window
+    const h = room()
+    addOpening(h.p, h.b.id, h.g.id, opening('door', 1.5, 0, 0, 0.8))
+    addOpening(h.p, h.b.id, h.g.id, opening('door', 6.5, 0, 0, 0.8))
+    expect(ups(h.run(h.board, h.socket(3.5, 0)).r.path).map(at2)[1]).toEqual([2.85, 0])
+  })
+
+  it('leaves what was drawn by hand as it was drawn', () => {
+    const { socket, run, board } = room()
+    const { r } = run(board, socket(4, 0), { manual: true, via: [v(4, 1)] })
+    expect(ups(r.path).map(at2)).toEqual([[0, 1], [4, 0]])
+  })
+
+  it('goes out of the building beside a window or a door, on the side it comes from, and past those of the storey over it', () => {
+    const h = house()
+    ensureGrounds(h.p)
+    const lamp = addPoint(h.p, 'spike-light', { buildingId: h.p.buildings[1].id, levelId: h.p.buildings[1].levels[0].id, x: 5, y: -4, h: 0.2, angle: 0 })
+    const k = connect(h.p, 'x', { t: 'b', id: h.board.id }, { t: 'p', id: lamp.id })!
+    const out = () => ups(routeOf(h.p, k).path).map(at2)[1]
+    expect(out()).toEqual([5, -0.15])
+    addOpening(h.p, h.b.id, h.g.id, opening('window', 5, 0, 0, 2))
+    expect(out()).toEqual([3.85, -0.15])
+    // slung over the garden it goes up the wall outside instead, past whatever is upstairs
+    Object.assign(k, { outside: 'catenary', outsideAt: 5 })
+    expect(out()).toEqual([5, -0.15])
+    addOpening(h.p, h.b.id, h.up.id, opening('window', 5, 0, 0, 1.4))
+    expect(out()).toEqual([4.15, -0.15])
+  })
+})
+
+describe('up through a storey', () => {
+  /** Two storeys of 9 × 7 m: one room below, and above it a landing between a bathroom and a bedroom. */
+  const upstairs = (p: Project, b: ID, l: ID) => {
+    addRoom(p, b, l, rectPoly(v(0, 0), v(4, 7)), 'bathroom', 'Bathroom')
+    addRoom(p, b, l, rectPoly(v(4, 0), v(6, 7)), 'landing', 'Landing')
+    addRoom(p, b, l, rectPoly(v(6, 0), v(9, 7)), 'bedroom', 'Bedroom')
+  }
+  const two = () => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(9, 7)), 'living', 'Ground')
+    const up = addLevel(p, b.id, 'First')!
+    upstairs(p, b.id, up.id)
+    const board = addBoard(p, { buildingId: b.id, levelId: g.id, x: 5, y: 7, h: 1.6, angle: -Math.PI / 2 })
+    const light = (x: number, y: number, l = up) => addPoint(p, 'light', { buildingId: b.id, levelId: l.id, x, y, h: 2.4, angle: 0 })
+    const run = (x: { id: ID }) => connect(p, 'x', { t: 'b', id: board.id }, { t: 'p', id: x.id })!
+    return { p, b, g, up, board, light, run }
+  }
+  const walls = (path: Vec3[], over: number) => ups(path).filter((x) => x.lo < over && x.hi > over)
+
+  it('is in a corner of it, not in the middle of a room, and not in the wall of the bathroom', () => {
+    const { p, light, run } = two()
+    const r = routeOf(p, run(light(7.5, 5)))
+    // straight up from the board to the first ceiling, across, and up by the corner of the bedroom
+    expect(walls(r.path, 4).map(at2)).toEqual([[5.9, 7]])
+    expect(r.where).toContain('ceiling')
+    expect(r.issues).toEqual([])
+    expect(r.legs?.filter(Boolean)).toEqual(Array(r.legs!.filter(Boolean).length).fill({ in: 'ceiling', levelId: p.buildings[0].levels[0].id }))
+  })
+
+  it('goes beside the door that is in that corner', () => {
+    const { p, b, up, light, run } = two()
+    addOpening(p, b.id, up.id, opening('window', 5, 7, 0, 1.8))
+    expect(walls(routeOf(p, run(light(7.5, 5))).path, 4).map(at2)).toEqual([[6, 6.9]])
+  })
+
+  it('is straight up the nearest wall in armoured cable, which need not be in a corner', () => {
+    const { p, b, up, light, run } = two()
+    const k = run(light(7.5, 5))
+    const swa = { cable: 'swa90' } as never
+    expect(walls(routeOf(p, k, swa).path, 4).map(at2)).toEqual([[5, 7]])
+    addOpening(p, b.id, up.id, opening('window', 5, 7, 0, 0.8))
+    expect(walls(routeOf(p, k, swa).path, 4).map(at2)).toEqual([[5.55, 7]])
+  })
+
+  it('keeps to the one wall through the storeys that are alike', () => {
+    const { p, b, light, run } = two()
+    const top = addLevel(p, b.id, 'Second')!
+    upstairs(p, b.id, top.id)
+    const r = routeOf(p, run(light(7.5, 5, top)))
+    const [first, second] = [walls(r.path, 4), walls(r.path, top.elevation + 1)]
+    expect(first.map(at2)).toEqual([[5.9, 7]])
+    expect(second.map(at2)).toEqual([[5.9, 7]])
+  })
+
+  it('goes out past an extension that is under it, not down through the roof of that nor back under it', () => {
+    const { p, b, g, up } = two()
+    ensureGrounds(p)
+    addRoom(p, b.id, g.id, rectPoly(v(3, 7), v(6, 10)), 'kitchen', 'Extension')
+    const lamp = addPoint(p, 'post-lantern', { buildingId: p.buildings[1].id, levelId: p.buildings[1].levels[0].id, x: 4.4, y: 14, h: 1.2, angle: 0 })
+    const socket = addPoint(p, 'socket2', { buildingId: b.id, levelId: up.id, x: 4.4, y: 7, h: 0.45, angle: -Math.PI / 2 })
+    const k = connect(p, 'x', { t: 'p', id: socket.id }, { t: 'p', id: lamp.id })!
+    const out = () => ups(routeOf(p, k).path).filter((x) => x.lo < 0).map(at2)[0]
+    expect(out()).toEqual([-0.15, 7.15])
+    // all along that side of the house it can only be down the wall in it, and not a step out into the room
+    g.rooms = g.rooms.filter((r) => r.name !== 'Extension')
+    addRoom(p, b.id, g.id, rectPoly(v(-6, -6), v(15, 13)), 'kitchen', 'Extension')
+    expect(out()).toEqual([4.4, 7.15])
+  })
+
+  it('goes across to a storey that is smaller than the one under it before it goes up', () => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    addRoom(p, b.id, b.levels[0].id, rectPoly(v(0, 0), v(12, 6)), 'living', 'Ground')
+    const up = addLevel(p, b.id, 'First')!
+    addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(6, 6)), 'bedroom', 'First')
+    const board = addBoard(p, { buildingId: b.id, levelId: b.levels[0].id, x: 12, y: 3, h: 1.6, angle: Math.PI })
+    const light = addPoint(p, 'light', { buildingId: b.id, levelId: up.id, x: 3, y: 3, h: 2.4, angle: 0 })
+    const r = routeOf(p, connect(p, 'x', { t: 'b', id: board.id }, { t: 'p', id: light.id })!)
+    expect(walls(r.path, 4).map((q) => q.x)[0]).toBeGreaterThan(5.8)
+    expect(walls(r.path, 4).map((q) => q.x)[0]).toBeLessThan(6.01)
+  })
+
+  it('is as it was where nothing is drawn to go up', () => {
+    const { p, up, light, run } = two()
+    up.rooms = []
+    const r = routeOf(p, run(light(7.5, 5)))
+    expect(walls(r.path, 4).map(at2)).toEqual([[5, 7]])
+  })
+
+  it('comes to the same in a building that stands at an angle', () => {
+    const { p, b, light, run } = two()
+    const k = run(light(7.5, 5))
+    const was = cableLength(p, k)
+    Object.assign(b, { rotation: 30, origin: v(12, -7) })
+    expect(cableLength(p, k)).toBeCloseTo(was, 6)
+  })
+
+  it('stays where it is when it is taken up by hand', () => {
+    const { p, b, up, light, run } = two()
+    addOpening(p, b.id, up.id, opening('window', 5, 7, 0, 1.6))
+    addOpening(p, b.id, b.levels[0].id, opening('window', 9, 3, Math.PI / 2, 2))
+    const low = addPoint(p, 'socket2', { buildingId: b.id, levelId: b.levels[0].id, x: 9, y: 3, h: 0.45, angle: Math.PI })
+    for (const k of [run(light(7.5, 5)), run(low), connect(p, 'x', { t: 'p', id: low.id }, { t: 'p', id: light(2, 2).id })!]) {
+      const auto = routeOf(p, k)
+      const hand = routeOf(p, { ...k, ...drawnAsRun(p, k) })
+      expect(pathLength(hand.path)).toBeCloseTo(pathLength(auto.path), 6)
+      expect(ups(hand.path).map(at2)).toEqual(ups(auto.path).map(at2))
+      expect(hand.issues).toEqual([])
+    }
+  })
+
+  it('and so does the rest of it when one stretch is pulled aside on the plan', () => {
+    const { p, light, run } = two()
+    const k = run(light(7.5, 5))
+    const auto = routeOf(p, k)
+    const corners = drawnAsRun(p, k).via
+    const all = [v(5, 7), ...corners, v(7.5, 5)]
+    for (let i = 0; i <= corners.length; i++) {
+      const pulled = (by: number) => {
+        const hand = { ...k, ...drawnAsRun(p, k) }
+        insertCorner(hand, i, v((all[i].x + all[i + 1].x) / 2, (all[i].y + all[i + 1].y) / 2 - by))
+        return routeOf(p, hand)
+      }
+      expect(pathLength(pulled(0).path)).toBeCloseTo(pathLength(auto.path), 6)
+      expect(ups(pulled(0.4).path).map(at2)).toEqual(ups(auto.path).map(at2))
+      expect(pulled(0.4).path.length).toBe(auto.path.length + 1)
+    }
+  })
+})
+
+describe('glass walls, and what is let into a solid floor', () => {
+  /** A house of 8 × 6 m with a conservatory 4 m wide on the far side of it: glass on a low wall 0.6 m high. */
+  const glazed = (dwarf: number | undefined = 0.6) => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(8, 6)), 'living', 'Living room')
+    const con = addRoom(p, b.id, g.id, rectPoly(v(2, 6), v(6, 9)), 'conservatory', 'Conservatory')!
+    con.make = { glass: true, ...(dwarf === undefined ? {} : { dwarf }) }
+    const board = addBoard(p, { buildingId: b.id, levelId: g.id, x: 0, y: 1, h: 1.6, angle: 0 })
+    const socket = (x: number, y: number) => addPoint(p, 'socket2', { buildingId: b.id, levelId: g.id, x, y, h: 0.45, angle: 0 })
+    const run = (a: { id: ID }, c: { id: ID }) => routeOf(p, connect(p, 'x', { t: a === board ? 'b' : 'p', id: a.id }, { t: 'p', id: c.id })!)
+    return { p, b, g, board, socket, run }
+  }
+  const glassy = (q: Vec2) => q.y > 6.05
+
+  it('brings a cable to a socket on the low wall round it, from the wall of the house', () => {
+    const { board, socket, run } = glazed()
+    const r = run(board, socket(5, 9))
+    expect(ups(r.path).filter((x) => glassy({ x: x.x, y: x.y }))).toEqual([])
+    // down in the corner that the glass makes with the house, and round two sides of it at the height of the socket
+    expect(r.path.filter((q) => Math.abs(q.y - 0.45) < 1e-6).map((q) => [q.x, q.z])).toEqual([[5.9, 6], [6, 6], [6, 9], [5, 9]])
+    expect(r.where.slice(-3)).toEqual(['wall', 'wall', 'wall'])
+  })
+
+  it('joins two on the low wall by way of it, round the corner', () => {
+    const { socket, run } = glazed()
+    const r = run(socket(4, 9), socket(6, 7.5))
+    expect(r.path.map((q) => [q.x, q.z, q.y])).toEqual([[4, 9, 0.45], [6, 9, 0.45], [6, 7.5, 0.45]])
+  })
+
+  it('goes out of the house beside it, not through it, and not back under it', () => {
+    const { p, board } = glazed(undefined)
+    ensureGrounds(p)
+    const lamp = addPoint(p, 'spike-light', { buildingId: p.buildings[1].id, levelId: p.buildings[1].levels[0].id, x: 4, y: 12, h: 0.2, angle: 0 })
+    const r = routeOf(p, connect(p, 'x', { t: 'b', id: board.id }, { t: 'p', id: lamp.id })!)
+    expect(ups(r.path).filter((x) => x.lo < 0).map(at2)[0]).toEqual([-0.15, 6.15])
+  })
+
+  it('takes a wall that has been drawn at its word', () => {
+    const { p, b, g, board, socket, run } = glazed()
+    // the far side of it is brick
+    addWall(p, b.id, g.id, v(2, 9), v(6, 9))
+    expect(ups(run(board, socket(4, 9)).path).map(at2)[1]).toEqual([4, 9])
+  })
+
+  /** A light somewhere on a storey, up under the ceiling or under the roof where there is no ceiling. */
+  const lit = (p: Project, x: number, y: number) => {
+    const b = p.buildings[0]
+    return addPoint(p, 'light', { buildingId: b.id, levelId: b.levels[0].id, x, y, h: headAt(b, b.levels[0], v(x, y)), angle: 0 })
+  }
+  const cable = (p: Project, a: { id: ID }, c: { id: ID }) => connect(p, 'x', { t: 'p', id: a.id }, { t: 'p', id: c.id })!
+  /** How far under the roof, or over it, a run is at the worst place along it that is out from the house. */
+  const offRoof = (p: Project, path: Vec3[], from: number) => {
+    const b = p.buildings[0]
+    let worst = 0
+    for (let i = 1; i < path.length; i++)
+      for (let k = 0; k <= 20; k++) {
+        const [q, r] = [path[i - 1], path[i]]
+        const [x, y, z] = [q.x + ((r.x - q.x) * k) / 20, q.y + ((r.y - q.y) * k) / 20, q.z + ((r.z - q.z) * k) / 20]
+        if (z > from) worst = Math.max(worst, Math.abs(y - headAt(b, b.levels[0], v(x, z))))
+      }
+    return worst
+  }
+  for (const style of ['leanto', 'edwardian', 'gable', 'victorian'] as const)
+    it(`goes to a light in a conservatory along the frame of its roof from the wall of the house, and not through the air: ${style}`, () => {
+      const { p, b, g } = house()
+      expect(typeof addConservatory(p, { buildingId: b.id, levelId: g.id, at: v(4, 6.3) }, { ...USUAL, style })).toBe('object')
+      const [indoors, one, two] = [lit(p, 1, 5), lit(p, 3.2, 7.4), lit(p, 4.8, 7.4)]
+      const k = cable(p, indoors, one)
+      const r = routeOf(p, k)
+      expect(offRoof(p, r.path, 6.16)).toBeLessThan(0.035)
+      // over to the wall inside the ceiling of the house, and not along the face of it; through that, and straight out from there
+      expect(r.path.filter((q) => Math.abs(q.z - 6.15) < 0.001).map((q) => Math.round(q.x * 100) / 100)).toEqual([3.2, 3.2])
+      expect(r.path.filter((q) => q.z > 5.86).every((q) => Math.abs(q.x - 3.2) < 0.001)).toBe(true)
+      expect([r.outdoor, r.issues]).toEqual([0, []])
+      // it crosses the joists of the house, and there are none over the glass
+      expect(r.joists).toBeLessThanOrEqual(Math.ceil(2.2 / 0.4) + 1)
+      // from one to the next it stays up there
+      const next = routeOf(p, cable(p, one, two))
+      expect(next.path.every((q) => q.z > 6.5)).toBe(true)
+      expect(offRoof(p, next.path, 6.16)).toBeLessThan(0.035)
+      expect([next.joists, next.outdoor]).toEqual([0, 0])
+      // taken up by hand it is where it was, and not under the ground
+      for (const c of [k, p.cables[p.cables.length - 1]]) {
+        const hand = routeOf(p, { ...c, ...drawnAsRun(p, c) })
+        expect([hand.outdoor, hand.issues]).toEqual([0, []])
+        expect(Math.abs(pathLength(hand.path) - pathLength(routeOf(p, c).path))).toBeLessThan(0.05)
+      }
+    })
+
+  it('goes along the frame of a greenhouse that stands by itself, and says nothing of any opening in its ceiling', () => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    glassRoom(p, b, g, addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(3, 5)), 'conservatory', 'Greenhouse')!)
+    const socket = addPoint(p, 'socket2', { buildingId: b.id, levelId: g.id, x: 0, y: 1, h: 0.45, angle: 0 })
+    const [one, two] = [lit(p, 1.5, 1.5), lit(p, 1.5, 3.5)]
+    for (const [m, n] of [[socket, one], [one, two]]) {
+      const r = routeOf(p, cable(p, m, n))
+      expect([r.issues, r.joists, r.outdoor]).toEqual([[], 0, 0])
+      expect(r.path.length).toBeLessThanOrEqual(5)
+    }
+    // from the garden it comes up its wall, and along the roof from there
+    ensureGrounds(p)
+    const lamp = addPoint(p, 'spike-light', { buildingId: p.buildings[1].id, levelId: p.buildings[1].levels[0].id, x: 1.5, y: 12, h: 0.2, angle: 0 })
+    const r = routeOf(p, cable(p, lamp, two))
+    expect(r.issues.map((i) => i.code)).not.toContain('well')
+    expect(offRoof(p, r.path.slice(-3), 0)).toBeLessThan(0.035)
+  })
+
+  it('comes to a floor socket along the floor, not down from the ceiling to it, and from one to the next', () => {
+    const { p, b, g, at, board } = house()
+    const [f1, f2] = [2, 5].map((x) => addPoint(p, 'socket-floor', at(x, 4.5, 0)))
+    const r = routeOf(p, connect(p, 'x', { t: 'b', id: board.id }, { t: 'p', id: f1.id })!)
+    // down the wall from what it comes from in that room, and across from there
+    expect(ups(r.path).map((q) => [...at2(q), q.lo, q.hi])).toEqual([[0, 1, 0, 1.6]])
+    expect(r.path.slice(1).every((q) => q.y === 0)).toBe(true)
+    // from the next room it comes over, and down in a corner
+    addRoom(p, b.id, g.id, rectPoly(v(-3, 0), v(0, 6)), 'hall', 'Hall')
+    const far = addPoint(p, 'socket2', { ...at(-3, 5), angle: 0 })
+    expect(ups(routeOf(p, connect(p, 'x', { t: 'p', id: far.id }, { t: 'p', id: f1.id })!).path).map(at2)).toEqual([[-3, 5], [0, 5.9]])
+    const next = routeOf(p, connect(p, 'x', { t: 'p', id: f1.id }, { t: 'p', id: f2.id })!)
+    expect(next.path.map((q) => [q.x, q.z, q.y])).toEqual([[2, 4.5, 0], [5, 4.5, 0]])
+    expect(next.where).toEqual(['direct'])
+  })
+
+  it('comes to a socket on a worktop in the middle of the floor the same way', () => {
+    const { p, b, g, at, board } = house()
+    const island = addPoint(p, 'socket2', at(2, 4.5, 0.7))
+    const k = connect(p, 'x', { t: 'b', id: board.id }, { t: 'p', id: island.id })!
+    const r = routeOf(p, k)
+    expect(ups(r.path).map(at2)).toEqual([[0, 1], [2, 4.5]])
+    expect(r.path.slice(-3).map((q) => q.y)).toEqual([0, 0, 0.7])
+    expect(drawnAsRun(p, k).legs?.at(-1)).toEqual({ in: 'direct', levelId: g.id, h: 0 })
+    // with a doorway there it cannot come down, and is taken round by the corner
+    const door = addOpening(p, b.id, g.id, opening('door', 0, 1, Math.PI / 2, 0.8))!
+    expect(ups(routeOf(p, { ...k }).path).map(at2)).toEqual([[0, 0.45], [0, 0.1], [2, 4.5]])
+    g.openings = g.openings.filter((o) => o !== door)
+    // where the floor is of timber it is under that, as anything else is
+    b.levels[0].floor = 'timber'
+    expect(ups(routeOf(p, { ...k }).path).map(at2)).toEqual([[0, 1], [2, 4.5]])
   })
 })

@@ -2,9 +2,10 @@
 
 import { describe, expect, it } from 'vitest'
 import { carry, type Op, type Who } from '../data/rules'
-import { asItStood, certMatches, certName, dueAgain, howMany, inOneLine, inOneList, jobMatches, onlyChanged, scansOf, whoIs } from './jobs'
+import { asItStood, certMatches, certName, dueAgain, goesOn, howMany, inOneLine, inOneList, jobMatches, onlyChanged, scansOf, whoIs } from './jobs'
 import { measure } from './measure'
-import { type All, type Cert, type Client, type Job, nothing } from './types'
+import { type All, type Cert, type Client, type Job, nothing, type Status, type Visit } from './types'
+import { at } from './when'
 
 describe('which client somebody is', () => {
   const client = (id: string, name: string, postcode = '', x: Partial<Client> = {}): Client => ({ id, name, kind: 'home', address: '', postcode, archived: false, ...x }) as Client
@@ -31,6 +32,19 @@ describe('which client somebody is', () => {
   })
   it('takes one still in use before one that has been archived', () => {
     expect(id(whoIs('Mrs Bell', 'LS21 1AA', [client('old', 'Mrs Bell', 'LS21 1AA', { archived: true }), client('new', 'Mrs Bell', 'LS21 1AA')], []))).toBe('new')
+  })
+})
+
+describe('whether there is more of a job to come', () => {
+  const v = (from: string, to: string, job_id = 'j') => ({ id: from, job_id, starts: at(from.slice(0, 10), from.slice(11)), ends: at(to.slice(0, 10), to.slice(11)) }) as Visit
+  const more = (left: string, ...visits: Visit[]) => goesOn(visits, 'j', at(left.slice(0, 10), left.slice(11)))
+  it('is over when somebody leaves a night visit before midnight, and so it is when they leave after it', () => {
+    const night = v('2027-01-18 22:00', '2027-01-19 02:00')
+    expect([more('2027-01-18 23:30', night), more('2027-01-19 01:50', night)]).toEqual([false, false])
+    // but not one that goes on for days, or when there is another
+    expect(more('2027-01-18 16:00', v('2027-01-18 08:00', '2027-01-20 16:30'))).toBe(true)
+    expect(more('2027-01-18 23:30', night, v('2027-01-21 08:00', '2027-01-21 12:00'))).toBe(true)
+    expect(more('2027-01-18 23:30', night, v('2027-01-21 08:00', '2027-01-21 12:00', 'another'))).toBe(false)
   })
 })
 
@@ -166,7 +180,9 @@ describe('putting a job back to how it stood', () => {
   const sam = { id: 'sam', name: 'Sam Carter', active: true, boss: false, colour: 0, title: '', phone: '', photo: null, created_at: '2020-01-01T09:00:00.000Z', updated_at: '' }
   let all: All
   let now = Date.parse('2027-03-02T09:00:00.000Z')
-  const set = (row: Partial<Job>) => void (all = carry(all, { id: '', do: 'set', t: 'jobs', key: 'j', row } as Op, boss, true, new Date((now += 60000)).toISOString()))
+  // some while after the last time: what is set back within ten minutes counts for nothing, and is tried further down
+  let gap = 3600000
+  const set = (row: Partial<Job>) => void (all = carry(all, { id: '', do: 'set', t: 'jobs', key: 'j', row } as Op, boss, true, new Date((now += gap)).toISOString()))
   const begin = (row: Partial<Job>) => {
     all = { ...nothing(), staff: { sam } }
     all = carry(all, { id: '', do: 'add', t: 'jobs', key: 'j', row: { number: 'CP-27-0001', title: 'Fault finding', staff: ['sam'], ...row } } as Op, boss, true, new Date(now).toISOString())
@@ -183,18 +199,41 @@ describe('putting a job back to how it stood', () => {
     expect([jobs('2027-02-01', '2027-02-28'), jobs('2027-03-01', '2027-03-31')]).toEqual([1, 0])
   })
   it('does not leave a return visit behind that nobody made', () => {
-    for (const status of ['booked', 'finished', 'unfinished'] as const) {
+    for (const status of ['booked', 'finished'] as const) {
       const was = begin({ status, finished_at: status === 'finished' ? '2027-02-10T15:00:00.000Z' : null })
-      if (status === 'unfinished') set({ status: 'going' })
       set({ status: 'unfinished' })
       const is = all.jobs.j
       expect(is.returns).toBe(1)
       set(asItStood(was))
       expect(all.jobs.j).toMatchObject({ status, returns: 0 })
       // and doing it once more counts as it should
-      if (status !== 'unfinished') set({ status: 'unfinished' })
-      else set({ status: 'going' })
-      expect(all.jobs.j.returns).toBe(status === 'unfinished' ? 0 : 1)
+      set({ status: 'unfinished' })
+      expect(all.jobs.j.returns).toBe(1)
     }
+  })
+  it('counts nothing that was put right within ten minutes', () => {
+    const taken = (minutes: number, ...status: Status[]) => {
+      begin({ status: status[0] })
+      gap = minutes * 60000
+      status.slice(1).forEach((s) => set({ status: s }))
+      gap = 3600000
+      return all.jobs.j.returns
+    }
+    // back to how it stood
+    expect([taken(9, 'booked', 'unfinished', 'booked'), taken(11, 'booked', 'unfinished', 'booked')]).toEqual([0, 1])
+    expect([taken(9, 'unfinished', 'going', 'unfinished'), taken(11, 'unfinished', 'going', 'unfinished')]).toEqual([0, 1])
+    // completed, and it was not
+    expect([taken(9, 'going', 'finished', 'unfinished'), taken(11, 'going', 'finished', 'unfinished')]).toEqual([0, 1])
+    // said to need another visit, and completed after all. That has two hours, as it had before
+    expect([taken(9, 'going', 'unfinished', 'finished'), taken(90, 'going', 'unfinished', 'finished'), taken(150, 'going', 'unfinished', 'finished')]).toEqual([0, 0, 1])
+  })
+  it('goes back in the archive on the day that it was put there', () => {
+    const was = begin({ status: 'closed', closed_at: '2027-02-12T09:00:00.000Z' })
+    set({ status: 'finished' })
+    expect(all.jobs.j.closed_at).toBeNull()
+    set(asItStood(was))
+    expect(all.jobs.j).toMatchObject({ status: 'closed', closed_at: '2027-02-12T09:00:00.000Z' })
+    // one that was never there has no day to go by
+    expect(asItStood(begin({ status: 'going' }))).not.toHaveProperty('closed_at')
   })
 })

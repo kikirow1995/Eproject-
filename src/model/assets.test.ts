@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { calendarFile } from '../platform/calendar'
-import { addBeside, addTest, assetRows, correctTest, dueState, makerOf, monthsOf, needsAttention, nextToTest, putInRoom, removeTest, setAssetType, startTest } from './assets'
+import { addBeside, addTest, assetRows, byRoom, catOf, correctTest, dueState, equipmentOf, furnitureOf, furnitureRows, lotName, lots, makerOf, monthsOf, needsAttention, nextToTest, numbersOf, putInRoom, removeTest, startTest, typeName, whichAre } from './assets'
+import { setAssetType } from './assettype'
 import { assetDates, noteDates } from './dates'
 import { buildDemo } from './demo'
+import { assetFrom, loadShelf, shelfNow, type LibThing, type ModelSpec } from './library'
 import { addNote } from './notes'
 import type { Asset, PatRecord } from './types'
 
@@ -192,7 +194,8 @@ describe('the same again', () => {
     const garage = p.buildings[1]
     const room = garage.levels[0].rooms[0]
     putInRoom(p, id, garage.levels[0].id, room.id)
-    expect([b.buildingId, b.levelId, b.tag]).toEqual([garage.id, garage.levels[0].id, 'B02-APP-001'])
+    // what plugs in has one run of numbers for the whole job: it keeps its own
+    expect([b.buildingId, b.levelId, b.tag]).toEqual([garage.id, garage.levels[0].id, 'B02-APP-002'])
     // the other storey of the first building: its code stays
     putInRoom(p, a.id, p.buildings[0].levels[1].id, p.buildings[0].levels[1].rooms[0].id)
     expect(a.tag).toBe('B01-APP-001')
@@ -213,5 +216,129 @@ describe('dates for the calendar', () => {
     const file = calendarFile(list)
     expect(file).toContain('DTSTART;VALUE=DATE:20260901')
     expect(file).toContain('Order cable\\, 2.5')
+  })
+})
+
+describe('one that is out of the library', () => {
+  beforeAll(loadShelf)
+  const from = (id: string, over: Partial<Asset> = {}, tints?: string[]) => asset({ make: '', model: '', pointId: undefined, circuitId: undefined, ...assetFrom(shelfNow().get(id) as LibThing & { spec: ModelSpec }, tints), id, ...over })
+
+  it('has another beside it that is the same thing, called what it is and numbered on', () => {
+    const p = buildDemo()
+    const { buildingId, levelId } = p.assets[0]
+    p.assets = [from('office-chair', { buildingId, levelId, x: 2, y: 5, tag: 'B01-OCH-001', name: 'Sam’s chair' }, ['#224466']), from('tv-43', { buildingId, levelId, x: 3, y: 5, tag: 'B01-APP-001', make: 'Example', serial: '1' })]
+    for (const x of [...p.assets]) addBeside(p, x.id)
+    const [chair, tv, chair2, tv2] = p.assets
+    expect(chair2).toMatchObject({ lib: 'office-chair', plain: true, tints: ['#224466'], name: 'Office chair', tag: 'B01-OCH-002', kind: 'other', category: 'other', w: chair.w, d: chair.d, ht: chair.ht })
+    expect(tv2).toMatchObject({ lib: 'tv-43', elec: tv.elec, name: 'TV, 43 inch', tag: 'B01-APP-002', kind: 'appliance', category: 'appliance', make: '', serial: '' })
+    expect(tv2).not.toHaveProperty('plain')
+    const garage = p.buildings[1]
+    putInRoom(p, chair.id, garage.levels[0].id, garage.levels[0].rooms[0].id)
+    expect(chair.tag).toBe('B02-OCH-001')
+  })
+
+  it('is no longer that thing once it is said to be something else', () => {
+    const p = buildDemo()
+    const a = from('office-chair', { tag: 'B01-OCH-001' }, ['#224466'])
+    setAssetType(p, a, 'boiler')
+    expect([a.kind, a.category, a.name]).toEqual(['boiler', 'hvac', 'Boiler'])
+    expect(a.tag).toMatch(/-BLR-\d{3}$/)
+    for (const k of ['lib', 'plain', 'tints', 'elec']) expect(a, k).not.toHaveProperty(k)
+    // what somebody has called it is left alone
+    const mine = from('tv-43', { name: 'Reception screen' })
+    setAssetType(p, mine, 'machine')
+    expect([mine.name, 'elec' in mine]).toEqual(['Reception screen', false])
+  })
+
+  it('starts a test from what the library says of its kind, before what the last one like it was, and after its own last test', () => {
+    const p = buildDemo()
+    const [tv, tablet, old] = [from('tv-43'), from('tv-43', { id: 'tablet', name: 'Tablet', elec: { cls: 'III', plug: false } }), from('tv-43', { id: 'old', name: 'Old television', pat: [{ ...test('2020-01-01'), fuse: '13', by: 'Pat Lowe' }] })]
+    p.assets = [old, tv, tablet]
+    expect(startTest(p, tv).rec).toMatchObject({ cls: tv.elec!.cls, fuse: String(tv.elec!.fuse), by: 'Pat Lowe' })
+    expect(startTest(p, tablet).rec).toMatchObject({ cls: 'III', fuse: 'N/A' })
+    expect(startTest(p, old).rec).toMatchObject({ cls: 'I', fuse: '13' })
+  })
+
+  it('is called what it is, and furniture is no kind of equipment', () => {
+    const [chair, tv] = [from('office-chair', { name: 'Sam’s chair' }), from('tv-43')]
+    expect([typeName(chair), typeName(tv), catOf(chair).label, catOf(tv).label]).toEqual(['Office chair', 'TV, 43 inch', 'Furniture and fittings', 'Appliances (PAT)'])
+    // one that is not here to ask, and one that is out of no library
+    expect([typeName({ lib: 'gone', plain: true, kind: 'other', category: 'other' }), typeName({ lib: 'gone', kind: 'appliance', category: 'appliance' }), typeName({ kind: 'boiler', category: 'hvac' })]).toEqual(['Furniture', 'Appliance (PAT)', 'Boiler'])
+  })
+})
+
+describe('furniture beside the register', () => {
+  beforeAll(loadShelf)
+  const job = () => {
+    const p = buildDemo()
+    const [b, garage] = p.buildings
+    const l = b.levels[0]
+    const [one, two] = l.rooms
+    const middle = (r: typeof one) => ({ x: (Math.min(...r.poly.map((q) => q.x)) + Math.max(...r.poly.map((q) => q.x))) / 2, y: (Math.min(...r.poly.map((q) => q.y)) + Math.max(...r.poly.map((q) => q.y))) / 2 })
+    let n = 0
+    const put = (id: string, tag: string, r: typeof one | undefined, over: Partial<Asset> = {}) => asset({ make: '', model: '', pointId: undefined, circuitId: undefined, buildingId: b.id, levelId: l.id, ...(r ? middle(r) : { x: -50, y: -50 }), ...assetFrom(shelfNow().get(id) as LibThing & { spec: ModelSpec }), tag, id: `t${n++}`, ...over })
+    const boiler = asset({ id: 'boiler', kind: 'boiler', category: 'hvac', name: 'Boiler', tag: 'B01-BLR-001' })
+    p.assets = [boiler, put('office-chair', 'B01-OCH-010', two), put('office-chair', 'B01-OCH-002', one), put('tv-43', 'B01-APP-001', one), put('sofa-3', 'B01-SOF-001', one), put('office-chair', 'B01-OCH-001', one), put('office-chair', 'B02-OCH-003', undefined, { buildingId: garage.id, levelId: garage.levels[0].id })]
+    return { p, one, two, garage }
+  }
+
+  it('is never on the register, due or in a poor way', () => {
+    const { p } = job()
+    expect(equipmentOf(p).map((a) => a.tag)).toEqual(['B01-BLR-001', 'B01-APP-001'])
+    expect(furnitureOf(p)).toHaveLength(5)
+    expect(assetRows(p, () => '').map((r) => r[0])).toEqual(['Asset code', 'B01-APP-001', 'B01-BLR-001'])
+    const chair = p.assets[1]
+    Object.assign(chair, { condition: 'defective', nextDue: '2020-01-01' })
+    expect(needsAttention(chair)).toBe(false)
+    // nor is it the next to be tested
+    expect(nextToTest(p.assets, { ...p.assets[2], category: 'other', kind: 'other' })).toBeUndefined()
+  })
+
+  it('is listed room by room with its numbers, and counted where there are several of one', () => {
+    const { p, one, two, garage } = job()
+    const rooms = byRoom(p, furnitureOf(p))
+    expect(rooms.map((r) => [r.id, ...r.items.map((a) => a.tag)])).toEqual([
+      [one.id, 'B01-OCH-001', 'B01-OCH-002', 'B01-SOF-001'],
+      [two.id, 'B01-OCH-010'],
+      [garage.levels[0].id, 'B02-OCH-003'],
+    ])
+    expect(rooms[2].room).toBe('In no room')
+    expect(lots(rooms[0].items).map((x) => [lotName(x), numbersOf(x.items)])).toEqual([['2 × Office chair', 'OCH-001, 002'], [p.assets[4].name, 'SOF-001']])
+    // one that has been given a name is by itself
+    rooms[0].items[0].name = 'Sam’s chair'
+    expect(lots(rooms[0].items)).toHaveLength(3)
+    const rows = furnitureRows(p)
+    expect(rows).toHaveLength(6)
+    expect(new Set(rows.map((r) => r.length)).size).toBe(1)
+    expect(rows[1].slice(0, 4)).toEqual(['B01-OCH-001', 'Sam’s chair', 'Office chair', one.name])
+  })
+
+  it('is looked for on a list by its number, however that is written, or by its words', () => {
+    const { p, one } = job()
+    const said = (a: Asset) => `${a.name} ${a.serial} ${byRoom(p, [a])[0]?.room ?? ''}`
+    const got = (q: string) => whichAre(p.assets, q, said).map((a) => a.tag)
+    for (const q of ['och 1', 'OCH-001', 'och1', 'ochr 1', 'B1 och 1', 'office chair 1']) expect(got(q), q).toEqual(['B01-OCH-001'])
+    expect(got('och 7')).toEqual([])
+    // the number alone, and not one that it is a part of
+    expect(got('1')).toEqual(p.assets.filter((a) => /-0*1$/.test(a.tag)).map((a) => a.tag))
+    expect(got('10')).toEqual(['B01-OCH-010'])
+    for (const q of ['#10', 'no. 10', '010']) expect(got(q), q).toEqual(['B01-OCH-010'])
+    expect(got('chair').length).toBe(4)
+    expect(got(`chair ${one.name}`).sort()).toEqual(['B01-OCH-001', 'B01-OCH-002'])
+    expect(got('  ')).toHaveLength(p.assets.length)
+    // a number in the name of a room is found by itself too, and a long one anywhere in what is said
+    p.assets[0].name = 'Heater, bay 14'
+    p.assets[0].serial = 'SN004417'
+    expect(got('14')).toEqual([p.assets[0].tag])
+    expect(got('4417')).toEqual([p.assets[0].tag])
+    expect(got('17')).toEqual([])
+  })
+
+  it('has its numbers said in a few words', () => {
+    const say = (...tags: string[]) => numbersOf(tags.map((tag) => ({ tag })))
+    expect(say('B01-OCH-003', 'B01-OCH-001', 'B01-OCH-002', 'B01-OCH-009')).toBe('OCH-001 to 003, 009')
+    expect(say('B01-OCH-001', 'B01-OCH-002')).toBe('OCH-001, 002')
+    expect(say('Chair by the door', 'B02-OCH-004')).toMatch(/^(Chair by the door, OCH-004|OCH-004, Chair by the door)$/)
+    expect([say(''), say()]).toEqual(['', ''])
   })
 })

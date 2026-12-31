@@ -304,6 +304,16 @@ describe('when it is over', () => {
     expect(who()).not.toContain('0000')
   })
 
+  it('leaves no store of the app out: each is put by or put away as somebody made up comes and goes, or has nothing of anybody’s in it', () => {
+    const files = import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.*', '!../{certiphase,films,try}/**'], { query: '?raw', eager: true, import: 'default' })
+    const stores = Object.values(files).flatMap((x) => [...x.matchAll(/const (use\w+) = create\b/g)].map((m) => m[1]))
+    // the jobs and the settings are put by in stepAside, what looks out of place goes by the job that is open, and the figures in the tools by who is there. What has been
+    // made for the library is said again out of useLibrary whenever that changes. The rest is about the app or the demo itself
+    const stays = ['useStore', 'useMade', 'useSeen', 'useFigures', 'useWalking', 'useSide', 'useNewer', 'useTour', 'usePointer', 'useGoing']
+    expect(stores.length).toBeGreaterThan(25)
+    expect(stores.filter((s) => !stays.includes(s) && !new RegExp(`\\b${s}\\b`).test(files['./world.ts']))).toEqual([])
+  })
+
   it('leaves what was built only with somebody who can have jobs of their own', async () => {
     const canKeep = async (me?: Standing) => {
       useAccount.setState({ me })

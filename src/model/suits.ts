@@ -2,7 +2,7 @@
 // offers in answer. They go to the account as they are here, the best one first.
 
 import { dayWord } from './dates'
-import { addDays } from './quote'
+import { addDays } from './basics'
 
 /** The morning, the afternoon, or either. */
 export type Half = '' | 'am' | 'pm'

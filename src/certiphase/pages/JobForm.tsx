@@ -76,11 +76,12 @@ function Already({ name, use }: { name: string; use: (id: ID) => void }) {
 }
 
 /** Find a client by typing any of it, or add one there and then. */
-export function PickClient({ value, set: to, draft, setDraft, tried }: { value: ID | null; set: (id: ID | null) => void; draft?: ClientDraft; setDraft?: (c?: ClientDraft) => void; tried?: boolean }) {
+export function PickClient({ value, set: to, draft, setDraft, tried, typed }: { value: ID | null; set: (id: ID | null) => void; draft?: ClientDraft; setDraft?: (c?: ClientDraft) => void; tried?: boolean; /** What is in the box, for a form that can be sent off without a client: a name that was typed there and never chosen would be lost without a word. */ typed?: [string, (x: string) => void] }) {
   const clients = useRows('clients')
   const jobs = useRows('jobs')
   const c = useRow('clients', value)
-  const [find, setFind] = useState('')
+  const own = useState('')
+  const [find, setFind] = typed ?? own
   const found = useMemo(() => {
     const often = new Map<ID, number>()
     for (const j of jobs) if (j.client_id) often.set(j.client_id, (often.get(j.client_id) ?? 0) + 1)
@@ -108,7 +109,7 @@ export function PickClient({ value, set: to, draft, setDraft, tried }: { value: 
     )
   return (
     <div className="cp-field">
-      <Text label="Client" value={find} set={setFind} placeholder="Search by name, address or phone" />
+      <Text label="Client" value={find} set={setFind} placeholder="Search by name, address or phone" bad={tried && !!find.trim() && 'Choose a client, or add this one.'} />
       <div className="cp-chips">
         {setDraft && (
           <Chip press={() => setDraft({ ...BLANK, name: find.trim() })}>
@@ -140,6 +141,7 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
   const [own, setOwn] = useState<string>()
   const [who, setWho] = useState<ID | null>(client ?? null)
   const [draft, setDraft] = useState<ClientDraft>()
+  const typed = useState('')
   const [title, setTitle] = useState(like?.title ?? '')
   const [kind, setKind] = useState(like?.kind ?? '')
   const [about, setAbout] = useState(like?.about ?? '')
@@ -163,7 +165,7 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
   const ends = starts && to ? endsAt(starts, to) : ''
   const wrong = !!on && (!ends || Date.parse(ends) <= Date.parse(starts))
   const bump = on && crew.length && !wrong ? clashes(crew, starts, ends) : []
-  const ready = (title.trim() || kind) && !used && !wrong && (!draft || draft.name.trim())
+  const ready = (title.trim() || kind) && !used && !wrong && (draft ? draft.name.trim() : who || !typed[0].trim())
   const save = async () => {
     if (!ready) {
       setTried(true)
@@ -213,7 +215,7 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
           <Btn style={{ marginTop: 25 }} onClick={() => setOwn(undefined)}>Use {next}</Btn>
         </div>
       )}
-      <PickClient value={who} set={setWho} draft={draft} setDraft={setDraft} tried={tried} />
+      <PickClient value={who} set={setWho} draft={draft} setDraft={setDraft} tried={tried} typed={typed} />
       <h3 className="cp-part">Job details</h3>
       <div className="cp-two wide">
         <Text label="Job title" value={title} set={setTitle} placeholder={kind || 'For example, kitchen rewire'} bad={tried && !title.trim() && !kind && 'Enter a title, or select a type.'} />
@@ -365,6 +367,7 @@ export function EditJob({ job }: { job: Job }) {
   const [x, setX] = useState({ number: job.number, title: job.title, kind: job.kind, about: job.about, access: job.access, due_on: job.due_on ?? '', urgent: job.urgent, client_id: job.client_id, staff: job.staff, site: job.site, address: job.address, postcode: job.postcode, contact: job.contact, contact_phone: job.contact_phone, hours: job.hours === null ? '' : String(Number(job.hours)) })
   const put = (y: Partial<typeof x>) => setX((was) => ({ ...was, ...y }))
   const [draft, setDraft] = useState<ClientDraft>()
+  const typed = useState('')
   const used = taken.some((j) => j.id !== job.id && j.number.toUpperCase() === x.number.trim().toUpperCase())
   const [also, setAlso] = useState(true)
   const long_ = x.hours.trim() ? numberIn(x.hours) : 0
@@ -374,7 +377,7 @@ export function EditJob({ job }: { job: Job }) {
   const there = useThere(job) && (!!draft?.name.trim() || saysMore(job, { ...job, ...to }))
   const [tried, setTried] = useState(false)
   const save = () => {
-    if (!used && !wrong && (!draft || draft.name.trim())) return saveJob(job, to, draft, there && also)
+    if (!used && !wrong && (draft ? draft.name.trim() : x.client_id || !typed[0].trim())) return saveJob(job, to, draft, there && also)
     setTried(true)
     showWrong()
   }
@@ -385,7 +388,7 @@ export function EditJob({ job }: { job: Job }) {
         <Choose label="Job type" value={x.kind} set={(kind) => put({ kind })} options={[['', 'Not set'], ...[...new Set([...choices.kinds, x.kind].filter(Boolean))].map((k): [string, string] => [k, k])]} />
       </div>
       <Text label="Job title" value={x.title} set={(title) => put({ title })} />
-      <PickClient value={x.client_id} set={(client_id) => put({ client_id })} draft={draft} setDraft={setDraft} tried={tried} />
+      <PickClient value={x.client_id} set={(client_id) => put({ client_id })} draft={draft} setDraft={setDraft} tried={tried} typed={typed} />
       <div className="cp-field">
         <span className="cp-label">Assigned employees</span>
         <Who value={x.staff} set={(staff) => put({ staff })} among={people} />

@@ -2,7 +2,7 @@
 
 import { shortKind } from './choices'
 import type { Bill, Cert, Client, ID, Job, Material, Settings, Status, Visit } from './types'
-import { addDays, dayOf, daysBetween } from './when'
+import { addDays, dayOf, daysBetween, lastOn } from './when'
 
 export const STATUS: Record<Status, { name: string; about: string }> = {
   new: { name: 'Unscheduled', about: 'No visit has been scheduled' },
@@ -32,8 +32,8 @@ export function nextAt(s: Settings, jobs: readonly Pick<Job, 'number'>[] = [], y
 /** The number the next job will be given, to show before it is. The database gives out the real one. */
 export const nextNumber = (s: Settings | undefined, year = new Date().getFullYear(), jobs: readonly Pick<Job, 'number'>[] = []): string => (s ? numberAt(s, nextAt(s, jobs, year), year) : '')
 
-/** Whether there is more of it in the calendar after somebody leaves: another visit, or one that goes on the next day. */
-export const goesOn = (visits: Visit[], job: string, left: string): boolean => visits.some((v) => v.job_id === job && (Date.parse(v.starts) > Date.parse(left) || dayOf(v.ends) > dayOf(left)))
+/** Whether there is more of it in the calendar after somebody leaves: another visit, or one that goes on the next day. One that was to go on past midnight is of the day that it began, and is over when they leave before that. The database goes by the same. */
+export const goesOn = (visits: Visit[], job: string, left: string): boolean => visits.some((v) => v.job_id === job && (Date.parse(v.starts) > Date.parse(left) || lastOn(v.starts, v.ends) > dayOf(left)))
 
 const NOBODY: Client = { id: '', created_at: '', updated_at: '', name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '', archived: false }
 const as = new WeakMap<object, { now?: Client; are: Client }>()
@@ -191,10 +191,11 @@ export function nextVisit(visits: readonly Visit[], job: string, now = new Date(
 }
 /**
  * A job put back to how it stood, for Undo. The day that it was finished goes back with it, as that is the month it is counted
- * in, and so does how often somebody has had to go back: one is added to that each time it is said to need another visit.
+ * in, and so do the day that it was put away and how often somebody has had to go back: one is added to that each time it is said to need another visit.
  */
 export const asItStood = (j: Job): Partial<Job> => ({
   status: j.status,
+  ...(j.status === 'closed' ? { closed_at: j.closed_at } : {}),
   ...(isDone(j) ? { finished_at: j.finished_at, finished_by: j.finished_by } : { returns: j.status === 'unfinished' ? Math.max(0, j.returns - 1) : j.returns }),
 })
 export const byNewest = (a: { created_at: string }, b: { created_at: string }) => (a.created_at < b.created_at ? 1 : -1)

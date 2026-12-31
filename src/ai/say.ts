@@ -6,11 +6,13 @@ import { useAccount } from '../account/state'
 import { placeName } from '../features/feedback'
 import { openCount } from '../model/notes'
 import { kindName, ROOM_TYPE } from '../model/catalog'
+import { onRegister } from '../model/library'
 import { circuitRef } from '../model/ops'
 import { roomNameAt } from '../geom/geom'
 import { readOnly, useStore } from '../model/store'
 import type { Project, Selection } from '../model/types'
 import { describeJob } from './describe'
+import { lookOf } from './doors'
 import { refsOf } from './refs'
 
 const WHO = {
@@ -42,13 +44,13 @@ export function pickedOut(p: Project, sel: Selection): string | undefined {
     }
     case 'asset': {
       const x = p.assets.find((q) => q.id === sel.id)
-      return x && `${ref('asset', x.id)} ${x.name}, on the register${at(x)}`
+      return x && `${ref('asset', x.id)} ${x.name}${x.tag ? ` ${x.tag}` : ''}, ${onRegister(x) ? 'on the register' : 'a piece of furniture'}${at(x)}`
     }
     case 'room':
       for (const { l } of floors) for (const r of l.rooms) if (r.id === sel.id) return `${ref('room', r.id)} the ${ROOM_TYPE[r.type].label.toLowerCase()} called ${r.name}, ${l.name}`
       return undefined
     case 'opening':
-      for (const { l } of floors) for (const o of l.openings) if (o.id === sel.id) return `${ref('opening', o.id)} a ${o.kind === 'gap' ? 'opening with no door' : o.kind}, ${l.name}`
+      for (const { l } of floors) for (const o of l.openings) if (o.id === sel.id) return `${ref('opening', o.id)} a ${o.kind === 'gap' ? 'opening with no door' : o.kind}${lookOf(o)}, ${l.name}`
       return undefined
     case 'stair':
       for (const { l } of floors) for (const s of l.stairs) if (s.id === sel.id) return `${ref('stairs', s.id)} ${s.name}, ${l.name}`

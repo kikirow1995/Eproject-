@@ -13,22 +13,32 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { nodeItem, nodeName, routeOf, tailPath } from '../elec/routes'
 import { headAt, slopeBreaks } from '../geom/attic'
 import { PAIR } from '../geom/doors'
+import { fixesTo, glassAlong, headAlong } from '../geom/glass'
 import { fromSite, toSite, v } from '../geom/geom'
 import { floorType } from '../geom/voids'
-import { ASSET_CATEGORY, kindName, pointKind } from '../model/catalog'
+import { kindName, pointKind } from '../model/catalog'
+import { doorFace } from '../model/doormarks'
+import { catOf } from '../model/assets'
+import { getPutting, putting, usePutting } from '../model/atHand'
 import { switchWays } from '../model/lighting'
 import { MARK_H, NOTE_KIND, aboutAt, aboutHit, noteAt, setNotePlace, setObsPlace, shiftItem } from '../model/notes'
 import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace, type FaceRun, type Frame } from '../model/faces'
+import { backing, besideDoors, byWall, keptOff, standBy } from '../model/stand'
 import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeAsset, placeBoard, placeItem, placeMark, placeWish, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
-import { ASSET_TYPE, isLinked } from '../model/site'
+import { ASSET_TYPE, isLinked, showsAsset } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Board, ID, Looked, NodeRef, Opening, Point, Vec2 } from '../model/types'
 import { changeWish } from '../model/quotefor'
 import { OTHER, isMine, wishesOf } from '../model/wishes'
 import { wallOn } from '../three/parts'
+import { useShelfFor } from '../features/useShelf'
+import { menuUp, useMenu } from '../features/things'
 import { useSize } from '../ui/kit'
 import { beCamera, shoot } from '../features/explaining'
 import { clearOfOpenings, fitOpening } from '../model/openings'
+import { openingName } from '../model/openstyles'
+import { GlassFace } from './Glass'
+import { FaceMarks } from './OpeningMarks'
 import { PointerSet, isMouseWheel } from './pointers'
 import { useStepBack } from './stepBack'
 import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
@@ -37,6 +47,7 @@ import { PLATE, plateOf } from './marks'
 import { NoteMark, WishItem } from './Items'
 import { snapPlan } from './snap'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
+import { PickedThing, ThingByWall, specOf } from './Things'
 
 /** Heights worth a line across the wall: where sockets and switches usually go. */
 const GUIDES = [
@@ -67,15 +78,20 @@ export function ElevationView() {
   const H = level.height
   const L = f.L
 
+  /** Where the wall is glass, and how high it is in a room that is open up to its roof. */
+  const glass = useMemo(() => glassAlong(level, f.a, f.b), [level, f])
+  const open = useMemo(() => headAlong(building, level, wf), [building, level, wf])
   /** Under a sloping roof the wall is only as high as the roof lets it be: how high it is at a place along it. */
   const headOn = useMemo(() => (s: number) => {
-    if (!level.attic) return H
+    if (!level.attic) return open ? open(s) : H
     // just in from the face, so that the wall at the eaves is judged by the room and not by the overhang
     const q = fromFace(f, Math.max(0, Math.min(L, s)))
     return Math.max(0, headAt(building, level, q))
-  }, [building, level, f, H, L])
+  }, [building, level, f, H, L, open])
   /** The top edge of the wall, left to right, where it is not level. */
-  const slope = useMemo(() => (level.attic ? slopeBreaks(v(0, 0), v(L, 0), (q) => headOn(q.x)).map((q) => ({ s: q.x, z: headOn(q.x) })) : null), [level.attic, L, headOn])
+  const slope = useMemo(() => (level.attic || open ? slopeBreaks(v(0, 0), v(L, 0), (q) => headOn(q.x)).map((q) => ({ s: q.x, z: headOn(q.x) })) : null), [level.attic, open, L, headOn])
+  /** The highest that there is of it: over the ceiling line, where a roof goes up from there. */
+  const top = open && slope ? Math.max(...slope.map((q) => q.z)) : H
   const [ref, size] = useSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
   const [view, setView] = useState<View>({ cx: 2, cy: -1.2, k: 80 })
@@ -102,6 +118,8 @@ export function ElevationView() {
     if (ui.tool !== 'connect' && useStore.getState().ui.cableDraft) cancelCable()
   }, [ui.tool])
 
+  const menu = menuUp(ui)
+  const folded = useMenu((s) => s.folded)
   // Fit the wall to the screen whenever a different wall is looked at.
   const faceKey = wf ? `${wf.roomId ?? ''}:${wf.side ?? ''}:${wf.out ? 'o' : ''}:${wf.a.x.toFixed(2)},${wf.a.y.toFixed(2)},${wf.b.x.toFixed(2)},${wf.b.y.toFixed(2)}` : ''
   // on a narrow screen the wall fills the width: the heights are written just inside it rather than beside it
@@ -121,10 +139,10 @@ export function ElevationView() {
     // and for the heights that are written beside it, clear of the tools
     const heights = narrow ? side : 64
     const across = size.w - r.left - r.right
-    const k = Math.max(6, Math.min(260, Math.min((across - heights - side) / (L + 0.2), (size.h - r.top - r.bottom - above - under) / (H + VOID * 2))))
+    const k = Math.max(6, Math.min(260, Math.min((across - heights - side) / (L + 0.2), (size.h - r.top - r.bottom - above - under) / (top + VOID * 2))))
     // in the middle of what is left, unless that is too close to the tools
     const over = Math.max(0, heights - (across - (L + 0.2) * k) / 2)
-    const nv = { cx: L / 2 + ((r.right - r.left) / 2 - over) / k, cy: -H / 2 + (r.bottom + under - r.top - above) / 2 / k, k }
+    const nv = { cx: L / 2 + ((r.right - r.left) / 2 - over) / k, cy: -top / 2 + (r.bottom + under - r.top - above) / 2 / k, k }
     const was = viewRef.current
     // what makes next to no difference is not worth moving everything for
     if (asFitted.current === was && Math.abs(nv.k / was.k - 1) < 0.05 && Math.hypot(nv.cx - was.cx, nv.cy - was.cy) * k < 12) return
@@ -147,7 +165,7 @@ export function ElevationView() {
       if (asFitted.current === viewRef.current && !gesture.current && !document.activeElement?.matches('input, textarea')) fitNow.current()
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceKey, size.w, size.h, L, H, ui.tool, !!ui.cableDraft])
+  }, [faceKey, size.w, size.h, L, top, ui.tool, !!ui.cableDraft, menu, folded])
 
   // ── Screen ↔ wall ──
   const toWall = (sx: number, sy: number) => {
@@ -171,17 +189,33 @@ export function ElevationView() {
     })
   const points = useMemo(() => here(p.points).filter((q) => pointKind(q.it.kind).mount === 'wall'), [p.points, f, level.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const boards = useMemo(() => here(p.boards).filter((q) => q.it.kind !== 'feeder-pillar'), [p.boards, f, level.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shelf = useShelfFor(p)
+  const { assets: equipment, furniture } = ui.layers
   const assets = useMemo(
     () =>
       p.assets
-        .filter((a) => a.levelId === level.id && !isLinked(a))
+        .filter((a) => a.levelId === level.id && !isLinked(a) && showsAsset(a, { assets: equipment, furniture }))
         .flatMap((a) => {
-          const q = toFace(f, v(a.x, a.y))
-          // anything standing against the wall, on the onlooker's side of it
-          return q.off > -0.05 && q.off < Math.max(0.45, a.d / 2 + 0.2) && q.s > -0.05 && q.s < L + 0.05 ? [{ it: a, s: q.s }] : []
-        }),
-    [p.assets, f, level.id, L],
+          const q = byWall(f, a)
+          // anything standing against the wall, on the onlooker's side of it: what lies flat on the floor is only a line along the foot of it
+          return q.off > -0.05 && q.off - q.deep / 2 < 0.45 && q.s + q.wide / 2 > 0.05 && q.s - q.wide / 2 < L - 0.05 && (a.ht > 0.05 || a.h > 0) ? [{ it: a, ...q, spec: specOf(p, a) }] : []
+        })
+        // what stands furthest out is in front of the rest
+        .sort((a, b) => a.off + a.deep / 2 - b.off - b.deep / 2),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [p.assets, p.lib, shelf, f, level.id, L, equipment, furniture],
   )
+  /** Where something goes with its back to this wall and its middle so far along it, its foot `h` up: beside a door, and not in front of it. */
+  const against = (s: number, h: number, a: { w: number; d: number }) => {
+    const wall = backing(level, f, s, a.w) ?? { a: f.a, b: f.b, thickness: 0.1 }
+    return standBy(wall, besideDoors(level, wall, s, a, h) ?? keptOff(level, wall, s, a.w), a.d)
+  }
+  /** A place on the wall for something out of the library, or on what stands before it. */
+  const libSpot = (s: number, z: number, on?: { id: ID; off: number }) => {
+    const q = fromFace(f, Math.max(0, Math.min(L, s)))
+    return { buildingId: building.id, levelId: level.id, x: q.x + f.n.x * (on?.off ?? 0), y: q.y + f.n.y * (on?.off ?? 0), up: Math.max(0, z), surface: 'wall' as const, out: f.n, on: on?.id }
+  }
+  const lib = usePutting(ui.tool === 'asset' && !!ui.placeLib)
   // what a customer would like on it: something in their own words has no back to go against a wall, so goes by how near it is
   const wishes = wishesOf(p)
     .filter((w) => w.levelId === level.id && (w.kind === OTHER || pointKind(w.kind).mount === 'wall'))
@@ -219,22 +253,22 @@ export function ElevationView() {
     for (const c of p.cables) {
       const circuit = p.circuits.find((q) => q.id === c.circuitId)
       if (!circuit) continue
-      const runs = faceRuns(routeOf(p, c, circuit, spread).path, building, level, f)
+      const runs = faceRuns(routeOf(p, c, circuit, spread).path, building, level, f, undefined, open)
       if (runs.length) out.push({ id: c.id, color: circuit.color, circuitId: circuit.id, role: c.role, runs, to: circuit.name })
     }
     return out
-  }, [p, building, level, f, ui.layers.cables, spread])
+  }, [p, building, level, f, open, ui.layers.cables, spread])
   const tails = useMemo(
     () =>
       (p.tails ?? []).flatMap((t) => {
         const path = tailPath(p, t)
-        const runs = faceRuns(path, building, level, f)
+        const runs = faceRuns(path, building, level, f, undefined, open)
         const last = path[path.length - 1]
         const q = last ? toFace(f, fromSite(building, v(last.x, last.z))) : undefined
         const end = q && Math.abs(q.off) <= 0.22 && q.s >= -0.06 && q.s <= L + 0.06 ? { s: q.s, z: Math.max(-VOID / 2, Math.min(H + VOID / 2, last.y - level.elevation)) } : undefined
         return runs.length || end ? [{ t, runs, end }] : []
       }),
-    [p, building, level, f, L, H],
+    [p, building, level, f, open, L, H],
   )
 
   // ── The cable being drawn ──
@@ -246,7 +280,7 @@ export function ElevationView() {
     if (!it || !home) return null
     const pen = nextLeg()
     const path = tailPath(p, { id: 'draft', from: cd.from, pts: cd.pts.map((q) => ({ at: fromSite(home, q.at), leg: q.leg })), end: pen })
-    const runs = faceRuns(path, building, level, f)
+    const runs = faceRuns(path, building, level, f, undefined, open)
     // where the run has got to: the last corner, or the item it set off from
     const last = cd.pts[cd.pts.length - 1]
     const at = last ? fromSite(building, last.at) : fromSite(building, toSite(home, v(it.x, it.y)))
@@ -254,7 +288,7 @@ export function ElevationView() {
     const onWall = Math.abs(q.off) <= 0.25 && q.s >= -0.1 && q.s <= L + 0.1 && (last ? true : it.levelId === level.id)
     const z = !pen || pen.in === 'ceiling' ? H : pen.in === 'floor' ? 0 : Math.max(0, Math.min(H, pen.h ?? it.h))
     return { runs, tip: onWall ? { s: Math.max(0, Math.min(L, q.s)), z } : null, pen, from: it }
-  }, [cd, p, building, level, f, L, H, ui.cableRoute, ui.cableH]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cd, p, building, level, f, open, L, H, ui.cableRoute, ui.cableH]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The run has set off up to the ceiling or down under the floor, with no corner yet. */
   const risen = !!cd && !cd.pts.length && leavesItem()
@@ -268,7 +302,9 @@ export function ElevationView() {
   /** Where a tap on the wall lands: on the 50 mm grid, and onto the height or line of what is already there if it is close. */
   const place = (s: number, z: number) => {
     let ss = Math.max(0, Math.min(L, snap(s)))
-    let zz = Math.max(0, Math.min(headOn(ss), snap(z)))
+    // nothing is fixed to glass: it goes on the wall under that. A note or a cable can be about anything
+    const most = ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER) ? Math.min(headOn(ss), fixesTo(glass, ss)) : headOn(ss)
+    let zz = Math.max(0, Math.min(most, snap(z)))
     const tol = 9 / k
     for (const g of GUIDES) if (Math.abs(z - g.z) < tol) zz = g.z
     for (const q of [...points, ...boards]) {
@@ -276,7 +312,7 @@ export function ElevationView() {
       if (Math.abs(z - q.it.h) < tol) zz = q.it.h
       if (Math.abs(s - q.s) < tol) ss = q.s
     }
-    return { s: ss, z: Math.min(zz, headOn(ss)) }
+    return { s: ss, z: Math.min(zz, most) }
   }
 
   /**
@@ -294,6 +330,7 @@ export function ElevationView() {
     const across = !tip || Math.abs(s - tip.s) > 0.03
     if (!tip && !inVoid) return toast('This run is at another wall. Take it up to the ceiling (or under the floor) to bring it over to this one.', 4600)
     if (band) {
+      if (band === 'ceiling' && open) return toast('There is no ceiling here to run it in: the room is open to its roof.')
       if (band === 'floor' && solidFloor) return toast('This is a solid floor: nothing can be run under it.')
       // along first, where it is now, then into the joists at the place tapped
       if (across) addCableCorners([at], inVoid ? (pen ?? { in: 'ceiling', levelId: level.id }) : { in: 'wall', levelId: level.id, h: tip!.z })
@@ -325,6 +362,8 @@ export function ElevationView() {
     // a door, window or gap is not wall: nothing can be fixed in one
     const inOpening = openings.find(({ o, s }) => Math.abs(at.s - s) < o.width / 2 && at.z > o.sill && at.z < Math.min(H, o.sill + o.height))
     const noWall = () => toast(`That is a ${inOpening!.o.kind === 'gap' ? 'gap in the wall' : inOpening!.o.kind} — tap the wall beside it.`, 3200)
+    const allGlass = fixesTo(glass, at.s) <= 0
+    const noFixing = () => toast('That is glass down to the floor. Tap a wall that is solid.', 3200)
     switch (ui.tool) {
       case 'point': {
         if (ht === 'point' || ht === 'board') return select({ t: ht, id: hid })
@@ -332,6 +371,7 @@ export function ElevationView() {
         if (kd.mount !== 'wall') return toast(`${kindName(ui.placeKind)} goes on the ${kd.mount === 'ceiling' ? 'ceiling' : 'floor'}. Look at the ${kd.mount === 'ceiling' ? 'ceiling' : 'plan'} to put one in, or pick something that goes on a wall.`, 4600)
         if (w.s < -0.05 || w.s > L + 0.05 || w.z < -0.05 || w.z > headOn(w.s) + 0.05) return toast('Tap on the wall itself.')
         if (inOpening) return noWall()
+        if (allGlass) return noFixing()
         placeItem(ui.placeKind, placed(at.s, at.z), `${kindName(ui.placeKind)} at ${mm(at.z)} up, ${at.s.toFixed(2)} m along`)
         return
       }
@@ -344,12 +384,14 @@ export function ElevationView() {
         if (on !== 'wall') return toast(`${kindName(ui.placeKind)} goes on the ${on}. Go to the plan or 3D to show where.`)
         if (w.s < -0.05 || w.s > L + 0.05 || w.z < -0.05 || w.z > headOn(w.s) + 0.05) return toast('Tap on the wall itself.')
         if (inOpening && !own) return noWall()
+        if (allGlass && !own) return noFixing()
         return placeWish(ui.placeKind, placed(at.s, at.z))
       }
       case 'board': {
         if (ht === 'point' || ht === 'board') return select({ t: ht, id: hid })
         if (w.s < -0.05 || w.s > L + 0.05) return toast('Tap on the wall itself.')
         if (inOpening) return noWall()
+        if (allGlass) return noFixing()
         placeBoard(placed(at.s, Math.max(0.3, at.z)))
         return
       }
@@ -372,10 +414,19 @@ export function ElevationView() {
         return void shoot({ on: wall ?? aboutAt(p, spot, band ?? 'wall'), hit, at: spot, x, y })
       }
       case 'asset': {
+        if (ui.placeLib) {
+          // what stands on tables goes on the one that was tapped, as far out from the wall as the middle of that is
+          const on = ht === 'asset' ? assets.find((q) => q.it.id === hid) : undefined
+          const spot = libSpot(w.s, w.z, on && { id: hid, off: on.off })
+          return void getPutting().then(
+            (m) => m.putThing(spot),
+            () => toast('The furniture has not come yet. Check your signal, then tap again.'),
+          )
+        }
         const t = ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other
-        const q = fromFace(f, at.s)
         // stood against the wall, its middle at the height tapped
-        placeAsset(ui.placeAsset, { buildingId: building.id, levelId: level.id, x: q.x + f.n.x * (t.d / 2), y: q.y + f.n.y * (t.d / 2), h: Math.max(0, snap(at.z - t.ht / 2)), angle: Math.atan2(f.d.y, f.d.x) })
+        const h = Math.max(0, snap(at.z - t.ht / 2))
+        placeAsset(ui.placeAsset, { buildingId: building.id, levelId: level.id, ...against(at.s, h, t), h })
         return
       }
       case 'connect': {
@@ -421,10 +472,18 @@ export function ElevationView() {
     const [ht, hid] = hit.split(':')
     const snapped = (n: number) => (exact ? Math.round(n * 1000) / 1000 : snap(n))
     const q = fromFace(f, Math.max(0, Math.min(L, snapped(s))))
+    const own = ht === 'asset' ? putting() : undefined
+    const thing = own && !exact ? assets.find((x) => x.it.id === hid && x.it.lib) : undefined
+    if (own && thing) {
+      // out of the library it draws up to what it is beside, as on the plan, and what stands on the floor stays on that
+      const to = fromFace(f, Math.max(0, Math.min(L, s)))
+      const out = thing.spec?.stands === 'wall' ? 0 : thing.off
+      return own.dragThing(hid, key, { at: { x: to.x + f.n.x * out, y: to.y + f.n.y * out }, on: { buildingId: building.id, levelId: level.id, ...to, up: Math.max(0, z), surface: 'wall', out: f.n } })
+    }
     propose((d) => {
       if (ht === 'wish') {
         return changeWish(d, hid, (it) => {
-          it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
+          it.h = Math.max(0, Math.min(headOn(s), it.kind === OTHER ? Infinity : Math.max(0.1, fixesTo(glass, s)), snapped(z)))
           Object.assign(it, it.kind === OTHER ? { x: q.x, y: q.y } : clearOfOpenings(level, q, it.h, it.kind))
         })
       }
@@ -451,13 +510,22 @@ export function ElevationView() {
       if (ht === 'asset') {
         const a = d.assets.find((x) => x.id === hid)
         if (!a) return
-        shiftItem(d, 'asset', a, { x: q.x + f.n.x * (a.d / 2), y: q.y + f.n.y * (a.d / 2) })
-        a.h = Math.max(0, Math.min(headOn(s) - a.ht, snapped(z - a.ht / 2)))
+        // along the wall and up and down it, and no nearer to it than it was: but not in it
+        const { off, wide, deep } = byWall(f, a)
+        const wall = backing(level, f, snapped(s), wide) ?? { a: f.a, b: f.b, thickness: 0.1 }
+        const [to, out] = [fromFace(f, keptOff(level, wall, snapped(s), wide)), Math.max(off, (wall.thickness + deep) / 2)]
+        // what stands on the floor stays on it for a hand that is not dead level
+        const up = Math.max(0, Math.min(headOn(s) - a.ht, snapped(z - a.ht / 2)))
+        const h = a.h || up > 0.15 || exact ? up : a.h
+        const q2 = { x: to.x + f.n.x * out, y: to.y + f.n.y * out }
+        if (own) return own.shiftThing(d, hid, q2, h)
+        shiftItem(d, 'asset', a, q2)
+        a.h = h
         return
       }
       const it: Point | Board | undefined = ht === 'board' ? d.boards.find((x) => x.id === hid) : d.points.find((x) => x.id === hid)
       if (!it) return
-      it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
+      it.h = Math.max(0, Math.min(headOn(s), Math.max(0.1, fixesTo(glass, s)), snapped(z)))
       // beside a door or a window, not in it
       shiftItem(d, ht === 'board' ? 'board' : 'point', it, clearOfOpenings(level, q, it.h, 'kind' in it ? it.kind : undefined))
     }, key, true)
@@ -661,10 +729,11 @@ export function ElevationView() {
 
   const Y = (z: number) => -z
   const tagX = narrow ? px(5) : -0.1 - px(6)
-  const line = (r: FaceRun) => 'M' + r.pts.map((q) => `${q.s.toFixed(3)} ${Y(Math.max(-VOID * 0.55, Math.min(H + VOID * 0.55, q.z))).toFixed(3)}`).join(' L')
+  // over the ceiling line it is in the strip there, except where the wall itself goes on up to a roof
+  const line = (r: FaceRun) => 'M' + r.pts.map((q) => `${q.s.toFixed(3)} ${Y(Math.max(-VOID * 0.55, open ? q.z : Math.min(H + VOID * 0.55, q.z))).toFixed(3)}`).join(' L')
   const endMark = (q: { s: number; z: number }, how: 'up' | 'down' | 'out' | undefined, color: string, key: string) => {
     if (!how) return null
-    const zz = how === 'up' ? H + VOID * 0.55 : how === 'down' ? -VOID * 0.55 : q.z
+    const zz = how === 'up' ? (open ? q.z : H + VOID * 0.55) : how === 'down' ? -VOID * 0.55 : q.z
     if (how === 'out') return <circle key={key} cx={q.s} cy={Y(q.z)} r={px(3.5)} fill={color} stroke="var(--plan-bg)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
     const dir = how === 'up' ? -1 : 1
     return (
@@ -735,7 +804,7 @@ export function ElevationView() {
             <rect x={-0.1} y={Y(0)} width={L + 0.2} height={VOID} className="elev-void" />
             <rect x={-0.1} y={Y(0)} width={L + 0.2} height={VOID} fill={solidFloor ? 'url(#elev-solid)' : 'url(#elev-joists)'} opacity={0.5} />
           </g>
-          <text x={L / 2} y={Y(H + VOID) - px(7)} textAnchor="middle" fontSize={px(11)} className="elev-note">
+          <text x={L / 2} y={Y(top + VOID) - px(7)} textAnchor="middle" fontSize={px(11)} className="elev-note">
             {slope ? (Math.max(...slope.map((q) => q.z)) < 0.3 ? 'The roof comes down to the floor here: there is no wall to fix to' : `The roof · ${mm(Math.max(...slope.map((q) => q.z)))} at its highest`) : 'Above the ceiling'}
           </text>
           <text x={L / 2} y={Y(-VOID) + px(15)} textAnchor="middle" fontSize={px(11)} className="elev-note">
@@ -752,6 +821,8 @@ export function ElevationView() {
               <rect x={L} y={Y(H)} width={0.1} height={H} className="elev-return" />
             </>
           )}
+
+          <GlassFace glass={glass} top={headOn} y={Y} />
 
           {/* where a buried cable is expected: along the top, down the corners, and level with or above and below each accessory */}
           {!slope && (ui.tool === 'connect' || sel?.t === 'cable') && (
@@ -806,22 +877,30 @@ export function ElevationView() {
             const isSel = sel?.t === 'opening' && sel.id === o.id
             const x = s - o.width / 2
             const top = Math.min(H, o.sill + o.height)
+            const face = doorFace(o, H, handleRight(o) === !!o.hinge)
+            const [name, kind] = [openingName(o), o.kind === 'door' ? 'Door' : o.kind === 'window' ? 'Window' : 'Opening']
             return (
               <g key={o.id} data-hit={`opening:${o.id}`} style={{ cursor: 'pointer' }}>
                 <rect x={x} y={Y(top)} width={o.width} height={top - o.sill} className={`elev-opening ${o.kind} ${isSel ? 'sel' : ''}`} vectorEffect="non-scaling-stroke" />
-                {o.kind === 'window' && (
+                {face && <FaceMarks face={face} at={(q) => ({ x: s + q.x, y: Y(q.y) })} />}
+                {!face && o.kind === 'window' && (
                   <path d={`M ${s} ${Y(top)} L ${s} ${Y(o.sill)} M ${x} ${Y((top + o.sill) / 2)} L ${x + o.width} ${Y((top + o.sill) / 2)}`} className="elev-glazing" vectorEffect="non-scaling-stroke" />
                 )}
-                {o.kind === 'door' && (o.width > PAIR ? [-0.08, 0.08] : [(handleRight(o) ? 1 : -1) * (o.width / 2 - 0.08)]).map((at) => <circle key={at} cx={s + at} cy={Y(1)} r={0.025} className="elev-knob" />)}
-                {o.kind === 'door' && o.width > PAIR && <path d={`M ${s} ${Y(top)} L ${s} ${Y(o.sill)}`} className="elev-glazing" vectorEffect="non-scaling-stroke" />}
+                {!face && o.kind === 'door' && (o.width > PAIR ? [-0.08, 0.08] : [(handleRight(o) ? 1 : -1) * (o.width / 2 - 0.08)]).map((at) => <circle key={at} cx={s + at} cy={Y(1)} r={0.025} className="elev-knob" />)}
+                {!face && o.kind === 'door' && o.width > PAIR && <path d={`M ${s} ${Y(top)} L ${s} ${Y(o.sill)}`} className="elev-glazing" vectorEffect="non-scaling-stroke" />}
                 {k > 40 && (
-                  <text x={s} y={Y(top) + px(14)} textAnchor="middle" fontSize={px(10)} className="elev-note">
-                    {o.kind === 'door' ? 'Door' : o.kind === 'window' ? 'Window' : 'Opening'}
+                  <text x={s} y={Y(top) + px(14)} textAnchor="middle" fontSize={px(10)} className={`elev-note ${face ? 'on-face' : ''}`} strokeWidth={face ? px(3) : undefined}>
+                    {face && name.length * px(5.6) < o.width ? name : kind}
                   </text>
                 )}
               </g>
             )
           })}
+
+          {/* the furniture, under the wiring of the wall that it is in front of */}
+          <g pointerEvents={['select', 'asset', 'obs', 'note', 'explain', 'wish'].includes(ui.tool) ? undefined : 'none'}>
+            {assets.map(({ it: a, spec, s, wide, square }) => a.lib && <ThingByWall key={a.id} a={a} spec={spec} s={s} wide={wide} square={square} k={k} named={ui.layers.labels} picked={sel?.t === 'asset' && sel.id === a.id} />)}
+          </g>
 
           {/* cables in and on the wall */}
           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
@@ -887,15 +966,16 @@ export function ElevationView() {
               </g>
             ))}
 
-          {/* assets standing against the wall */}
-          {ui.layers.assets &&
-            assets.map(({ it: a, s }) => {
+          {/* equipment standing against the wall */}
+          {assets
+            .filter(({ it }) => !it.lib)
+            .map(({ it: a, s, wide }) => {
               const isSel = sel?.t === 'asset' && sel.id === a.id
-              const cat = ASSET_CATEGORY[a.category]
+              const cat = catOf(a)
               return (
                 <g key={a.id} data-hit={`asset:${a.id}`} style={{ cursor: 'pointer' }}>
-                  <rect x={s - a.w / 2} y={Y(a.h + a.ht)} width={a.w} height={a.ht} rx={0.02} fill={cat.color} fillOpacity={isSel ? 0.34 : 0.2} stroke={cat.color} strokeWidth={isSel ? 2.4 : 1.2} vectorEffect="non-scaling-stroke" />
-                  <g transform={`translate(${s} ${Y(a.h + a.ht / 2)}) scale(${Math.min(sym, a.w / 2.4, a.ht / 2.4)})`}>
+                  <rect x={s - wide / 2} y={Y(a.h + a.ht)} width={wide} height={a.ht} rx={0.02} fill={cat.color} fillOpacity={isSel ? 0.34 : 0.2} stroke={cat.color} strokeWidth={isSel ? 2.4 : 1.2} vectorEffect="non-scaling-stroke" />
+                  <g transform={`translate(${s} ${Y(a.h + a.ht / 2)}) scale(${Math.min(sym, wide / 2.4, a.ht / 2.4)})`}>
                     <AssetSymbol color={cat.color} selected={isSel} letter={cat.label[0]} />
                   </g>
                   {ui.layers.labels && k > 44 && (
@@ -973,6 +1053,12 @@ export function ElevationView() {
             <WishItem key={w.id} w={{ ...w, x: s, y: Y(w.h) }} k={k} selected={sel?.t === 'wish' && sel.id === w.id} flat={sym} />
           ))}
 
+          {assets
+            .filter(({ it }) => it.lib && sel?.t === 'asset' && sel.id === it.id)
+            .map(({ it: a, s, wide }) => (
+              <PickedThing key={a.id} a={a} k={k} x={s} y={Y(a.h + a.ht / 2)} size={[wide, a.ht]} />
+            ))}
+
           {/* how high, and how far along, whatever is selected is */}
           {selItem && selItem.side === 'front' && (
             <g pointerEvents="none" className="elev-dim">
@@ -988,11 +1074,25 @@ export function ElevationView() {
           )}
 
           {/* where the next item would go */}
-          {ghost && (
+          {ghost && ui.tool === 'asset' && ui.placeLib && lib && hover && (() => {
+            const to = lib.wouldLand(libSpot(hover.s, hover.z))
+            if (!to) return null
+            const { s, wide } = byWall(f, { ...to, w: to.thing.spec.w, d: to.thing.spec.d })
+            const { ht } = to.thing.spec
+            return <rect x={s - wide / 2} y={Y(to.h + ht)} width={wide} height={ht} rx={0.02} className="thing-to" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+          })()}
+          {ghost && !(ui.tool === 'asset' && ui.placeLib) && (
             <g pointerEvents="none" opacity={0.75}>
               <line x1={0} y1={Y(ghost.z)} x2={L} y2={Y(ghost.z)} className="elev-guide live" vectorEffect="non-scaling-stroke" />
               <line x1={ghost.s} y1={Y(0)} x2={ghost.s} y2={Y(H)} className="elev-guide live" vectorEffect="non-scaling-stroke" />
-              <circle cx={ghost.s} cy={Y(ghost.z)} r={sym * 1.1} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+              {ui.tool === 'asset' ? (
+                (({ w, d, ht }) => {
+                  const h = Math.max(0, snap(ghost.z - ht / 2))
+                  return <rect x={toFace(f, against(ghost.s, h, { w, d })).s - w / 2} y={Y(h + ht)} width={w} height={ht} rx={0.02} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+                })(ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other)
+              ) : (
+                <circle cx={ghost.s} cy={Y(ghost.z)} r={sym * 1.1} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+              )}
               <text x={ghost.s + sym * 1.5} y={Y(ghost.z) - sym * 1.3} fontSize={px(11.5)} className="elev-read">
                 {mm(ghost.z)} up · {ghost.s.toFixed(2)} m along
               </text>

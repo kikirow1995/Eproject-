@@ -54,6 +54,57 @@ describe('backups', () => {
     expect(await b.takeIn(text)).toContain('1 already here')
   })
 
+  it('takes what they have made for the library with it, wherever that is kept, and one from before there was a library is as good', async () => {
+    const thing = (id: string, v: number, name: string) => ({ id, v, kind: 'item' as const, name, group: 'Seating', made: 'you' as const, spec: { t: 'model' as const, w: 1, d: 1, ht: 1, stands: 'floor' as const, code: 'STL', parts: [{ s: 'box' as const, size: [1, 1, 1] as [number, number, number], at: [0, 0.5, 0] as [number, number, number], tone: '#8a5a3c' }] } })
+    const a = await app()
+    await a.S().createProject('Job')
+    await a.backupAll()
+    const before = await sent[0].blob.text()
+    expect(before).not.toContain('myThings')
+    // one with the settings, and two that the account has
+    a.S().setSettings((s) => void (s.myThings = [thing('here', 1, 'Kept here')]))
+    const { useMade } = await import('./made')
+    useMade.setState({ own: [thing('there', 3, 'In the account'), thing('both', 2, 'The later one')] })
+    a.S().setSettings((s) => void s.myThings!.push(thing('both', 1, 'The one before')))
+    await a.backupAll()
+    const text = await sent[1].blob.text()
+    // and nothing is put in the settings by making it
+    expect(a.S().settings.myThings).toHaveLength(2)
+
+    fakeDevice()
+    const b = await app()
+    await b.takeIn(text)
+    const names = () => b.S().settings.myThings?.map((t) => `${t.name} ${t.v}`)
+    expect(names()).toEqual(['In the account 3', 'The later one 2', 'Kept here 1'])
+    await b.takeIn(before)
+    expect(names()).toHaveLength(3)
+  })
+  it('has the furniture in it, with the things that were made for the job, and all of it comes back as it was', async () => {
+    const a = await app()
+    await a.S().createProject('Job')
+    const stool = { id: 'my-stool', v: 1, kind: 'item', name: 'Round stool', group: 'Seating', spec: { t: 'model', w: 0.4, d: 0.4, ht: 0.5, stands: 'floor', code: 'STL', parts: [{ s: 'box', at: [0, 0.25, 0], size: [0.4, 0.5, 0.4], tone: '#334455' }] } }
+    a.S().mutate((p) => {
+      const [b, l] = [p.buildings[0], p.buildings[0].levels[0]]
+      const put = (id: string, more: object) => p.assets.push({ id, tag: `B01-T-${id}`, name: id, category: 'other', buildingId: b.id, levelId: l.id, x: 1, y: 1, h: 0, w: 0.4, d: 0.4, ht: 0.5, angle: 0.3, notes: '', pat: [], ...more } as unknown as Project['assets'][number])
+      put('sofa', { lib: 'sofa-3', plain: true, tints: ['#8a5a2b'] })
+      put('stool', { lib: 'my-stool', plain: true })
+      put('boiler', { kind: 'boiler', front: true })
+      p.lib = [stool] as unknown as Project['lib']
+    })
+    const was = JSON.parse(JSON.stringify(a.S().project)) as Project
+    expect(was.assets).toHaveLength(3)
+    await a.backupAll()
+    const text = await sent[0].blob.text()
+
+    fakeDevice()
+    const b = await app()
+    expect(await b.takeIn(text)).toBe('Backup restored: 1 job added.')
+    await b.S().openProject(was.id)
+    const now = JSON.parse(JSON.stringify(b.S().project)) as Project
+    expect(now.assets).toEqual(was.assets)
+    expect(now.lib).toEqual(was.lib)
+  })
+
   it('makes one of a single build in the same way, with only its own photos', async () => {
     const a = await app()
     await withPictures(a)
@@ -98,6 +149,65 @@ describe('backups', () => {
     expect(await a.takeIn('{"app":"eproject","projects":[{"id"')).toContain('damaged')
     expect(await a.takeIn('hello')).toContain('not an EProject backup')
     expect(await a.takeIn(JSON.stringify({ kind: 'backup', projects: [{ id: 'x' }, { ...old, id: 'y' }] }))).toBe('Backup restored: 1 job added. 1 job in the file is damaged and could not be brought in.')
+  })
+
+  it('says so when it was saved while the app was being tried out, and never comes in as theirs', async () => {
+    const a = await app()
+    const { marked } = await import('./actions')
+    const { useTry } = await import('../try/state')
+    await withPictures(a)
+    await a.backupAll()
+    const { blob, name } = sent[0]
+    // their own goes out just as it is
+    expect(marked(blob, name)[0]).toBe(blob)
+    expect(marked(blob, name)[1]).toBe(name)
+    useTry.setState({ on: 'owner' })
+    const [made, called] = marked(blob, name)
+    expect(called).toBe(`Made up - ${name}`)
+    // it is only said once, however many hands it goes through
+    expect(marked(made, called)[0]).toBe(made)
+    const text = await made.text()
+    expect(await a.takeIn(text)).toContain('1 already here')
+
+    fakeDevice()
+    const b = await app()
+    expect(await b.takeIn(text)).toContain('made up, so nothing has been brought in')
+    expect(b.S().index).toEqual([])
+    expect(await b.takeIn(await blob.text())).toBe('Backup restored: 1 job added.')
+  })
+
+  it('is not saved, and theirs is not put down as backed up, when somebody made up asked for it and is gone by the time that it is ready', async () => {
+    const a = await app()
+    const { useTry } = await import('../try/state')
+    await withPictures(a)
+    const [{ id }] = a.S().index
+    for (const ask of [a.backupAll, () => a.backupSome([id]), () => a.exportProject(id)]) {
+      useTry.setState({ on: 'owner' })
+      const ready = ask()
+      useTry.setState({ on: undefined })
+      await ready
+    }
+    expect(sent).toEqual([])
+    expect(a.S().settings.lastBackup).toBeUndefined()
+    // and what they ask for themselves is
+    for (const ask of [a.backupAll, () => a.backupSome([id]), () => a.exportProject(id)]) await ask()
+    expect(sent).toHaveLength(3)
+    expect(a.S().settings.lastBackup).toBeTruthy()
+  })
+
+  it('says on a PDF of one of the app’s own examples what it is, as it reads like a real one', async () => {
+    const a = await app()
+    const { marked } = await import('./actions')
+    const pdf = new Blob(['%PDF'], { type: 'application/pdf' })
+    const called = (name: string) => marked(pdf, name)[1]
+    await a.S().createProject('8 Orchard Road')
+    expect(called('EIC-0002 8 Orchard Road.pdf')).toBe('EIC-0002 8 Orchard Road.pdf')
+    a.S().mutate((p) => void (p.example = 'house'))
+    expect(called('EIC-0002 8 Orchard Road.pdf')).toBe('Example - EIC-0002 8 Orchard Road.pdf')
+    // not twice, and only where it could be taken for a real one: a job’s own file says inside that it is an example
+    expect(called(called('EIC-0002 8 Orchard Road.pdf'))).toBe('Example - EIC-0002 8 Orchard Road.pdf')
+    expect(called('Example-8-Orchard-Road-chart.pdf')).toBe('Example-8-Orchard-Road-chart.pdf')
+    expect(called('Build-8-Orchard-Road.eproject.json')).toBe('Build-8-Orchard-Road.eproject.json')
   })
 })
 

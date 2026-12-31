@@ -85,6 +85,8 @@ export interface Show {
    * scene and the steps press the real buttons.
    */
   fresh?: (settings: Settings) => { p: Project; c: Ctx }
+  /** What is fetched before it starts: the library, where there is furniture in it. */
+  needs?: () => Promise<unknown>
   /** What the job is called if it is kept. */
   keptAs?: string
   /** Who is signed in while it plays, where there are accounts. Without it, somebody like whoever is watching. */
@@ -117,6 +119,8 @@ export const CLEAR: Partial<UI> = {
   pickWall: false,
   elev: undefined,
   tool: 'select',
+  placeLib: undefined,
+  placeTints: undefined,
   panel: 'none',
   explorer: false,
   diagram: false,
@@ -129,6 +133,7 @@ export const CLEAR: Partial<UI> = {
   supplySheet: undefined,
   assetId: undefined,
   assetBuilding: undefined,
+  pat: undefined,
   solo: undefined,
   hidden: {},
   highlightCables: [],

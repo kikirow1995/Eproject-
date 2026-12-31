@@ -93,16 +93,20 @@ export function CopyJob({ m, onClose }: { m: ProjectMeta; onClose: () => void })
     >
       <div className="col gap16">
         <JobBoxes value={v} onChange={setV} />
-        <div className="col gap8">
-          <div className="section-title" style={{ margin: 0 }}>
-            Bring these with it
+        {m.example ? (
+          <p className="small muted">The drawing, the circuits and the wiring come with it. The people, the readings, the photos, the papers and the certificates on the example are made up, and stay behind.</p>
+        ) : (
+          <div className="col gap8">
+            <div className="section-title" style={{ margin: 0 }}>
+              Bring these with it
+            </div>
+            <p className="small muted">The drawing, the circuits and the wiring always come. These belong to the first one, so tick only what is true of this one too.</p>
+            {BRING.map((b) => (
+              <Toggle key={b.id} label={b.label} checked={!!bring[b.id]} onChange={(x) => setBring({ ...bring, [b.id]: x })} />
+            ))}
+            {quoted && <Toggle label="Its quote, with a new number" checked={!!bring.quote} onChange={(x) => setBring({ ...bring, quote: x })} />}
           </div>
-          <p className="small muted">The drawing, the circuits and the wiring always come. These belong to the first one, so tick only what is true of this one too.</p>
-          {BRING.map((b) => (
-            <Toggle key={b.id} label={b.label} checked={!!bring[b.id]} onChange={(x) => setBring({ ...bring, [b.id]: x })} />
-          ))}
-          {quoted && <Toggle label="Its quote, with a new number" checked={!!bring.quote} onChange={(x) => setBring({ ...bring, quote: x })} />}
-        </div>
+        )}
       </div>
     </Modal>
   )

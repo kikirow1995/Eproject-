@@ -3,8 +3,9 @@
 // paid as is for whoever does the wages to say.
 
 import { daysOff } from './holidays'
-import { total } from './hours'
+import { total, worked } from './hours'
 import { covers, LEAVE, within } from './leave'
+import { hourOn } from './rates'
 import type { All, Award, Choices, Cost, Day, Leave, LeaveKind, Staff, Time } from './types'
 import { dayOf, full, range, short, today, weekday } from './when'
 
@@ -12,6 +13,9 @@ export interface Due {
   staff: Staff
   /** Approved, and begun in it: what the pay is worked out from. */
   hours: number
+  /** The same by what an hour was worth on the day that each of them began: more than one of these where the rate has changed. */
+  parts: { rate: number; hours: number; pay: number }[]
+  /** What it is on the last day of it, for somebody with no hours in it. */
   rate: number
   pay: number
   /** Put in and not approved. No part of the pay. */
@@ -60,9 +64,14 @@ export function wagesFor(all: All, choices: Choices, from: Day, to: Day, earlier
       const hours = total(paidFor)
       const waiting = times.filter((t) => t.ends && t.state !== 'agreed')
       const running = times.filter((t) => !t.ends)
-      const rate = Number(all.pay[staff.id]?.hour_pence ?? 0)
+      const mins = new Map<number, number>()
+      for (const t of [...paidFor].sort((x, y) => (x.starts < y.starts ? -1 : 1))) {
+        const rate = hourOn(all, staff.id, dayOf(t.starts), 'hour_pence')
+        mins.set(rate, (mins.get(rate) ?? 0) + Math.round(worked(t) * 60))
+      }
       // from the whole minutes: hours added up as a decimal come out a hair under, and half a penny goes down that should go up
-      const pay = Math.round((Math.round(hours * 60) * rate) / 60)
+      const parts = [...mins].map(([rate, n]) => ({ rate, hours: n / 60, pay: Math.round((n * rate) / 60) }))
+      const pay = parts.reduce((n, x) => n + x.pay, 0)
 
       const awards = of(all.awards).map((a) => ({ a, on: dayOfAward(a) })).filter((x) => x.on <= to).sort((x, y) => (x.on < y.on ? -1 : 1))
       const costs = of(all.costs).filter((c) => c.on_day <= to).sort((x, y) => (x.on_day < y.on_day ? -1 : 1))
@@ -90,7 +99,8 @@ export function wagesFor(all: All, choices: Choices, from: Day, to: Day, earlier
       for (const kind of Object.keys(LEAVE) as LeaveKind[]) if (kind !== 'holiday') count(kind, kind === 'other' ? 'Other leave' : LEAVE[kind].name, leaveOf(kind))
 
       const r: Due = {
-        staff, hours, rate, pay,
+        staff, hours, parts, pay,
+        rate: hourOn(all, staff.id, to, 'hour_pence'),
         waiting: total(waiting),
         see: [...waiting, ...running].map((t) => dayOf(t.starts)).sort()[0],
         ...now, older,
@@ -141,6 +151,9 @@ function lookOver(days: Day[], worked: Set<Day>, running: Day[], doubled: Day[],
   return { look: out, odd: odd.sort()[0] }
 }
 
+/** Hours that there is no rate for, so that they are not in the pay. */
+export const unpriced = (r: Pick<Due, 'parts'>): number => r.parts.reduce((n, x) => n + (x.rate ? 0 : x.hours), 0)
+
 /** The same as a spreadsheet: one line each, with a column for everything that is said on the page. */
 export function wageSheet(rows: Due[], from: Day, earlier = true): { head: string[]; lines: (string | number)[][] } {
   const money = (pence: number) => pence / 100
@@ -150,11 +163,12 @@ export function wageSheet(rows: Due[], from: Day, earlier = true): { head: strin
   return {
     head: ['Name', 'Approved hours', 'Hourly rate', 'Pay', 'Bonuses', 'Expenses', ...before, 'Total', 'Hours not approved, not in total', 'Expenses not approved, not in total', 'Bonuses paid separately, not in total', 'Already paid, not in total', 'Holiday (days)', 'Bank holidays (days)', 'Company closures (days)', 'Sickness (days)', 'Unpaid leave (days)', 'Other leave (days)', 'To check'],
     lines: rows.map((r) => [
-      r.staff.name, hours(r.hours), money(r.rate), money(r.pay), money(adds(r.bonuses)), money(adds(r.costs)),
+      // a number where there is one, to be worked with, and all of them where it has changed
+      r.staff.name, hours(r.hours), r.parts.length > 1 ? r.parts.map((x) => money(x.rate).toFixed(2)).join(', ') : money((r.parts[0] ?? r).rate), money(r.pay), money(adds(r.bonuses)), money(adds(r.costs)),
       ...(earlier ? [money(adds(r.older.bonuses)), money(adds(r.older.costs))] : []),
       money(r.sum), hours(r.waiting), money(adds(r.asked)), money(adds(r.apart)), money(r.paid),
       days(r, 'holiday'), days(r, 'bank'), days(r, 'shut'), days(r, 'sick'), days(r, 'unpaid'), days(r, 'appointment', 'family', 'compassionate', 'other'),
-      [...(r.hours && !r.rate ? ['No hourly rate is set.'] : []), ...r.look].join(' '),
+      [...(unpriced(r) ? ['No hourly rate is set.'] : []), ...r.look].join(' '),
     ]),
   }
 }

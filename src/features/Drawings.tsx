@@ -4,10 +4,11 @@ import { FileText, PanelTop, Printer } from 'lucide-react'
 import { useState } from 'react'
 import { safeName } from '../model/actions'
 import { today } from '../model/ops'
+import { isLinked } from '../model/site'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { DrawingInfo, ID } from '../model/types'
 import { whoIsHere } from '../platform/me'
-import { showPdf } from '../ui/pdf'
+import { showPdfSoon } from '../ui/pdf'
 import { printAs, showDoorChart } from '../print/doorChart'
 import { defaultChartOpts, defaultPlanOpts, drawnAs, nextRev, sheets } from '../print/sheets'
 import { twice } from '../ui/lazy'
@@ -89,11 +90,12 @@ export function DrawingsView() {
 
   const make = async (what: 'plan' | 'chart') => {
     const { settings, toast } = useStore.getState()
+    const show = showPdfSoon()
     setBusy(what)
     try {
       if (what === 'chart') return await showDoorChart({ ...chart, boards: doors })
       const doc = await twice(() => import('../print/planPdf')).then((m) => m.buildPlanPdf(p, printAs(p, settings), { ...plan, levels, by }))
-      showPdf({ blob: doc.output('blob'), name: `${safeName(p.name)}-drawings.pdf`, title: `Drawings — ${p.name}` })
+      show({ blob: doc.output('blob'), name: `${safeName(p.name)}-drawings.pdf`, title: `Drawings — ${p.name}` })
     } catch {
       toast('The PDF could not be made. Please try again.')
     } finally {
@@ -125,6 +127,7 @@ export function DrawingsView() {
           <Toggle label="Cable routes" checked={plan.cables} onChange={(cables) => setPlan({ ...plan, cables })} />
           <Toggle label="Circuit numbers" checked={plan.numbers} onChange={(numbers) => setPlan({ ...plan, numbers })} />
           <Toggle label="Room sizes" checked={plan.sizes} onChange={(sizes) => setPlan({ ...plan, sizes })} />
+          {p.assets.some((a) => !isLinked(a)) && <Toggle label="Furniture and equipment" checked={!!plan.furniture} onChange={(furniture) => setPlan({ ...plan, furniture })} />}
         </div>
         {!looking && <Corner by={by} />}
         <div>

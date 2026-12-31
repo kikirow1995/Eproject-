@@ -4,7 +4,7 @@ import { Archive, ArchiveRestore, Building2, Download, Mail, MapPin, MessageSqua
 import { type ReactNode, useMemo, useState } from 'react'
 import { takeOut } from '../data/acts'
 import { csv } from '../data/csv'
-import { change, set, useCp, useFull, useRow, useRows } from '../data/store'
+import { add, change, set, useCp, useFull, useLatest, useRow, useRows } from '../data/store'
 import { bitsOf, isPutAway } from '../model/archive'
 import { worthOf } from '../model/charge'
 import { CLIENT_KIND } from '../model/choices'
@@ -128,6 +128,8 @@ export function Clients() {
 export function ClientPage() {
   const at = useNav((s) => s.at)
   const c = useRow('clients', at.id)
+  const own = useRow('client_notes', at.id)
+  const latest = useLatest()
   const all = useCp((s) => s.all)
   const jobs = useRows('jobs')
   const certs = useRows('certs')
@@ -184,6 +186,12 @@ export function ClientPage() {
             <Live area value={c.notes} save={(notes) => set('clients', c.id, { notes })} placeholder="Access, parking and anything else that helps on site" aria-label="Client notes" />
             <p className="cp-hint" style={{ marginTop: 8 }}>Shown to everyone on this client’s jobs.</p>
           </Card>
+          {latest && (
+            <Card title="Private notes">
+              <Live area value={own?.notes ?? ''} save={(notes) => (own ? set('client_notes', c.id, { notes }) : add('client_notes', { id: c.id, notes }))} placeholder="How they pay, and anything else that is not for employees" aria-label="Private notes" />
+              <p className="cp-hint" style={{ marginTop: 8 }}>Only you can see these.</p>
+            </Card>
+          )}
           <Papers client={c.id} list={papers} />
           <div className="cp-btns">
             <Btn onClick={() => say(c.archived ? 'Client restored' : 'Client archived. Job records are kept.', { name: 'Undo', act: change('clients', c.id, { archived: !c.archived }) })}>

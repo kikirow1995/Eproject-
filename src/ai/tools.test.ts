@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CABLE_TYPE, OCPD_TYPE } from '../elec/bs7671'
 import { CIRCUIT_KIND_LABEL, CIRCUIT_TEMPLATES, POINT_KIND } from '../model/catalog'
+import { CONSERVATORIES, DOORS_OUT, GLASS_ROOFS } from '../model/conservatory'
 import { buildDemo } from '../model/demo'
+import { loadShelf, shelfNow } from '../model/library'
 import { newProject } from '../model/ops'
+import { STYLES } from '../model/openstyles'
 import { ASSET_TYPES } from '../model/site'
 import { useStore } from '../model/store'
-import { FORM } from '../certs/forms'
+import { FORM, pickId, PICKS } from '../certs/forms'
 import { useAccount } from '../account/state'
 import type { Project } from '../model/types'
 import { kindOf, readPlan } from './plan'
@@ -19,7 +22,7 @@ vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data
 type Schema = { type?: string; enum?: string[]; properties?: Record<string, Schema>; items?: Schema; required?: string[]; description?: string; anyOf?: Schema[] }
 type Tool = { name: string; description: string; input_schema: Schema }
 // @ts-expect-error it is for the server, and has no types
-const said = (await import('../../supabase/ai/tools.mjs')) as { TRADE: Tool[]; CUSTOMER: Tool[]; ITEM_KINDS: Record<string, string[]>; ASSET_KINDS: string[]; GROUND_KINDS: string[]; CIRCUIT_TYPES: string[]; DEVICES: string[]; CABLES: string[] }
+const said = (await import('../../supabase/ai/tools.mjs')) as { TRADE: Tool[]; CUSTOMER: Tool[]; ITEM_KINDS: Record<string, string[]>; FINISHES: Record<string, string>; ASSET_KINDS: string[]; GROUND_KINDS: string[]; DOOR_STYLES: string[]; WINDOW_STYLES: string[]; GLASS: Record<string, string[]>; CIRCUIT_TYPES: string[]; DEVICES: string[]; CABLES: string[] }
 const toolNamed = (n: string) => said.TRADE.find((t) => t.name === n)!.input_schema
 
 const open = (p: Project) => useStore.setState({ project: p, own: null, past: [], future: [], index: [] })
@@ -33,10 +36,11 @@ describe('what the AI is told it can do, and what the app can', () => {
   })
   it('a customer is told of nothing that changes a job', () => {
     const names = said.CUSTOMER.map((t) => t.name)
-    for (const n of ['build', 'change', 'note', 'undo', 'certificate', 'quote', 'work_out']) expect(names).not.toContain(n)
+    for (const n of ['build', 'change', 'make', 'note', 'undo', 'certificate', 'quote', 'work_out']) expect(names).not.toContain(n)
     expect(JSON.stringify(said.CUSTOMER)).not.toMatch(/materials|price|invoice/i)
   })
-  it('names only things that there are', () => {
+  it('names only things that there are', async () => {
+    await loadShelf()
     for (const k of Object.values(said.ITEM_KINDS).flat()) expect(POINT_KIND[k], k).toBeTruthy()
     // and every one that there is, so that it never says there is none
     expect(Object.keys(POINT_KIND).filter((k) => !Object.values(said.ITEM_KINDS).flat().includes(k))).toEqual([])
@@ -48,9 +52,15 @@ describe('what the AI is told it can do, and what the app can', () => {
     expect(toolNamed('work_out').properties!.sum.enum).toEqual([...SUMS])
     for (const k of toolNamed('work_out').properties!.kind.enum!) expect(CIRCUIT_KIND_LABEL[k as keyof typeof CIRCUIT_KIND_LABEL], k).toBeTruthy()
     for (const g of said.GROUND_KINDS) expect(readPlan({ outside: [{ kind: g, box: [0, 0, 4, 3] }] }).wrong, g).toEqual([])
+    for (const [of, ids] of [['door', said.DOOR_STYLES], ['window', said.WINDOW_STYLES]] as const) expect([...ids].sort()).toEqual(STYLES.filter((s) => s.of === of).map((s) => s.id).sort())
     const floor = toolNamed('build').properties!.buildings.items!.properties!.floors.items!.properties!
     for (const k of floor.doors.items!.properties!.kind.enum!) expect(readPlan({ buildings: [{ floors: [{ name: 'Ground floor', doors: [{ between: ['Hall', 'Kitchen'], kind: k }] }] }] }).plan.buildings[0].floors[0].doors[0].kind, k).toBeTruthy()
     expect(kindOf('socket2')).toBe('socket2')
+    // a finish of each sort, by the very name that it has in the library, and meant for that
+    for (const [use, name] of Object.entries(said.FINISHES)) expect([...shelfNow().values()].filter((t) => t.name === name && t.spec.t === 'texture' && (t.spec.use as string[]).includes(use)), name).toHaveLength(1)
+  })
+  it('has the conservatories that the app has', () => {
+    expect(said.GLASS).toEqual({ styles: CONSERVATORIES.map((x) => x.id), roofs: GLASS_ROOFS.map((x) => x.id), doors: DOORS_OUT.map((x) => x.id) })
   })
   it('is in the form that the API takes', () => {
     const walk = (s: Schema, at: string) => {
@@ -91,6 +101,19 @@ describe('the tools, on a job', () => {
     expect(now().points).toHaveLength(0)
     expect((await runTool('undo', {})).wrong).toBe(true)
   })
+  it('put up what is ready-made by the names that find gives, and a conservatory in a line', async () => {
+    const found = (await runTool('find', { words: 'front door' })).text
+    expect(found).toMatch(/Ready-made, to put in with build under parts: .*Red front door/)
+    const [b, l] = [now().buildings[0].name, now().buildings[0].levels[0].name]
+    const r = await runTool('build', { wiring: 'none', buildings: [{ name: b, floors: [{ name: l, conservatories: [{ style: 'leanto', width: 2.4, depth: 1.8 }], parts: ['Garden shed'] }] }] })
+    expect(r.did).toMatch(/a conservatory/)
+    expect(now().buildings[0].levels[0].rooms.filter((x) => x.make)).toHaveLength(1)
+    expect(now().buildings.some((x) => x.name === 'Garden shed')).toBe(true)
+    expect(useStore.getState().past).toHaveLength(1)
+    // a customer is told of nothing to put in
+    useAccount.setState({ me: { role: 'customer' } as never })
+    expect((await runTool('find', { words: 'front door' })).text).not.toContain('Ready-made')
+  })
   it('read, find and change it by the same references', async () => {
     const floor = await runTool('read_job', { part: 'floor', floor: 'Ground floor' })
     const ref = /\b(i:\w+)[^\n]*(?:double socket|socket2)/i.exec(floor.text)?.[1] ?? /\b(i:\w+)/.exec(floor.text)![1]
@@ -101,6 +124,22 @@ describe('the tools, on a job', () => {
     const got = await runTool('find', { words: 'kitchen' })
     expect(got.text).toMatch(/r:\w+/)
     expect((await runTool('change', { changes: [{ id: 'i:zzzz', delete: true }] })).wrong).toBe(true)
+  })
+  it('put finishes on by their names, in one step that is undone in one, and say what there is to those who can', async () => {
+    const [house, room] = [/\b(h:\w+)/.exec((await runTool('read_job', { part: 'overview' })).text)![1], /\b(r:\w+) Living room/.exec((await runTool('read_job', { part: 'floor', floor: 'Ground floor' })).text)![1]]
+    // but for when it was last changed
+    const saved = () => JSON.stringify({ ...now(), updated: '' })
+    const [was, steps] = [saved(), useStore.getState().past.length]
+    const r = await runTool('change', { changes: [{ id: house, set: { walls: 'white render', roof: { cover: 'slates' } } }, { id: room, set: { floor: 'grey carpet' } }] })
+    expect(r.wrong).toBeFalsy()
+    expect(now().buildings[0]).toMatchObject({ clad: 'render-white', roof: { cover: 'roof-slate' } })
+    expect((await runTool('read_job', { part: 'floor', floor: 'Ground floor' })).text).toMatch(/Living room.*floor Grey carpet/)
+    expect(useStore.getState().past).toHaveLength(steps + 1)
+    await runTool('undo', {})
+    expect(saved()).toBe(was)
+    expect((await runTool('find', { words: 'grey carpet' })).text).toContain('Finishes, each with what it is meant for: Grey carpet (floor)')
+    useAccount.setState({ me: { role: 'customer' } as never })
+    expect((await runTool('find', { words: 'grey carpet' })).text).not.toContain('Finishes')
   })
   it('say every part of it without a hole in it', async () => {
     for (const part of toolNamed('read_job').properties!.part.enum!) {
@@ -145,6 +184,40 @@ describe('the tools, on a job', () => {
     useStore.getState().mutate((d) => void (d.certificates.at(-1)!.status = 'issued'))
     expect((await runTool('certificate', { do: 'set', id, set: { extent: 'Something else' } })).text).toContain('has been issued')
     expect(now().certificates.at(-1)!.data.extent).toBe('The whole installation')
+    // there are too many sorts to be told of in every chat: with none said they are all listed
+    const all = (await runTool('certificate', { do: 'start' })).text
+    for (const f of PICKS) expect(all).toContain(pickId(f))
+    expect(now().certificates.at(-1)!.data.extent).toBe('The whole installation')
+  })
+  it('stand in front of one thing, and light it up for the picture and no longer', async () => {
+    const ref = /\b(i:\w+)/.exec((await runTool('read_job', { part: 'floor' })).text)![1]
+    const r = await runTool('look', { id: ref })
+    expect(r.pics).toHaveLength(1)
+    expect(r.text).toMatch(/lit up/)
+    expect(useStore.getState().ui).toMatchObject({ mode: 'walk', selection: null })
+    expect((await runTool('look', { id: 'i:nope' })).text).toMatch(/nothing on the job with the reference i:nope/)
+    const circuit = /\b(c:\w+)/.exec((await runTool('read_job', { part: 'electrics' })).text)![1]
+    expect((await runTool('look', { id: circuit })).text).toMatch(/not one thing that can be stood in front of/)
+  })
+  it('move a lawn and a road as they are, and say what is needed for it', async () => {
+    await runTool('build', { outside: [{ kind: 'road', box: [0, 30, 20, 5] }] })
+    const said = (await runTool('read_job', { part: 'garden' })).text
+    const [lawn, road] = [/\b(g:\w+) Lawn/, /\b(d:\w+)/].map((x) => x.exec(said)![1])
+    const r = await runTool('change', { changes: [{ id: lawn, move: { at: [2, 10] } }, { id: road, move: { at: [5, 40] } }] })
+    expect(r.wrong).toBeFalsy()
+    // it was 9 by 5.4, and is
+    expect(now().ground!.find((g) => g.name === 'Lawn')!.pts).toEqual([[2, 10], [11, 10], [11, 15.4], [2, 15.4]].map(([x, y]) => ({ x: expect.closeTo(x), y: expect.closeTo(y) })))
+    expect(now().roads![0].pts).toEqual([{ x: 5, y: 40 }, { x: 25, y: 40 }])
+    expect((await runTool('change', { changes: [{ id: lawn, move: { towards: 'left' } }] })).text).toMatch(/top left corner/)
+  })
+  it('say what was not put down of a note, and leave starting a job to whoever has them', async () => {
+    expect((await runTool('note', { text: 'Order the cooker', kind: 'todo', due: 'Friday' })).text).toBe('Put down, but not when it is due: Friday is not a date. Dates are yyyy-mm-dd.')
+    expect((await runTool('note', { text: 'Order the hob', kind: 'todo', due: '2027-01-08' })).text).toBe('Put down.')
+    expect(now().notebook!.filter((x) => /^Order the/.test(x.text)).map((x) => [x.text, x.due]).sort()).toEqual([['Order the cooker', undefined], ['Order the hob', '2027-01-08']])
+    useAccount.setState({ me: { role: 'customer' } as never })
+    const was = now()
+    expect((await runTool('job', { do: 'new', name: 'Mine' })).text).toMatch(/ask_for_job asks for one/)
+    expect(now()).toBe(was)
   })
   it('work out sums from the app’s own tables', async () => {
     const z = await runTool('work_out', { sum: 'max_zs', device: 'MCB', curve: 'B', rating: 32 })

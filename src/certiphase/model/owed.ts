@@ -4,7 +4,7 @@
 import { isFor, marksOf, nextPeriod, type Period, periodOf, type Result, resultFor } from './bonus'
 import { choicesOf } from './choices'
 import { measure, once } from './measure'
-import type { All, Award, Bonus, Choices, Day, ID, Settings, Staff } from './types'
+import type { All, Award, Bonus, Choices, Day, ID, Settings, Staff, Withheld } from './types'
 import { dayOf, today } from './when'
 
 export interface Earned {
@@ -16,7 +16,7 @@ export interface Earned {
   /** The creator has said that it is not to be given. */
   left: boolean
 }
-/** What is left out with some more in it, or with them taken out again. Kept short: everybody has it on their device, and there may be years of them. */
+/** What is left out with some more in it, or with them taken out again, for an account with no table for that. Kept short: everybody has it on their device, and there may be years of them. */
 export function leaving(left: Choices['left'], some: Pick<Earned, 'b' | 's' | 'p'>[], out: boolean): NonNullable<Choices['left']> {
   const next = new Map(Object.entries(left ?? {}).map(([k, days]) => [k, new Set(days)]))
   for (const { b, s, p } of some) {
@@ -30,10 +30,11 @@ export function leaving(left: Choices['left'], some: Pick<Earned, 'b' | 's' | 'p
 }
 
 type Pause = { from: Day; to?: Day }
-/** When a scheme has been switched off, and on again. One that an older version of the app switched off has only the day that it was last changed. */
-export function pausesOf(paused: Choices['paused'], b: Pick<Bonus, 'id' | 'active' | 'updated_at'>): Pause[] {
+type Rested = Pick<Bonus, 'id' | 'active' | 'updated_at'> & Partial<Pick<Bonus, 'off_on'>>
+/** When a scheme has been switched off, and on again. One that an older version of the app switched off has the day of that with it, or only the day that it was last changed. */
+export function pausesOf(paused: Choices['paused'], b: Rested): Pause[] {
   const mine = paused?.[b.id] ?? []
-  return b.active ? mine.filter((x) => x.to) : mine.some((x) => !x.to) ? mine : [...mine, { from: dayOf(b.updated_at) }]
+  return b.active ? mine.filter((x) => x.to) : mine.some((x) => !x.to) ? mine : [...mine, { from: b.off_on ?? dayOf(b.updated_at) }]
 }
 /** The same as it is switched off, or on again: every month that one was rested for would be owed as soon as it was back on. */
 export const switched = (pauses: Pause[], active: boolean, day: Day = today()): Pause[] =>
@@ -42,9 +43,11 @@ const chosenIn = once((rows: Settings[]) => {
   const { left, paused } = choicesOf(rows[0])
   return { left: new Set(Object.entries(left ?? {}).flatMap(([k, days]) => days.map((d) => `${k} ${d}`))), paused }
 })
+/** What is left out has a table of its own. An older version of the app kept it with everybody's settings, and what is still there counts as well. */
+const withheldIn = once((rows: Withheld[]) => new Set(rows.map((r) => `${r.bonus_id} ${r.staff_id} ${r.from_on}`)))
 
 /** The periods of a scheme that have ended, the latest first, from the one it was made in: but for those it was switched off for the whole of. */
-export function endedOf(b: Pick<Bonus, 'id' | 'period' | 'active' | 'created_at' | 'updated_at'>, day: Day = today(), paused?: Choices['paused']): Period[] {
+export function endedOf(b: Rested & Pick<Bonus, 'period' | 'created_at'>, day: Day = today(), paused?: Choices['paused']): Period[] {
   const out: Period[] = []
   const first = dayOf(b.created_at)
   const off = pausesOf(paused, b)
@@ -83,14 +86,14 @@ const givenIn = once((awards: Award[]) => {
 function earned(all: All, b: Bonus, periods: Period[], owing = false): Earned[] {
   const team = Object.values(all.staff).filter((s) => isFor(b, s)).sort((x, y) => x.name.localeCompare(y.name))
   const { at, others } = givenIn(all.awards)
-  const { left } = chosenIn(all.settings)
+  const [{ left }, kept] = [chosenIn(all.settings), withheldIn(all.withheld)]
   const [odd, marks] = [others(b), marksOf(all)]
   return periods.flatMap((p) => {
     // one that has been changed from every month to every week has been paid for the weeks of a month that was given
     const over = odd.filter((a) => a.from_on! <= p.to && (a.to_on ?? a.from_on!) >= p.from)
     return team.flatMap((s): Earned[] => {
       const key = `${b.id} ${s.id} ${p.from}`
-      const [given, out] = [at.get(key), left.has(key)]
+      const [given, out] = [at.get(key), left.has(key) || kept.has(key)]
       if (given ? owing : (owing && out) || over.some((a) => a.staff_id === s.id)) return []
       const r = resultFor(b, s.id, measure(all, p.from, p.to), marks, p)
       if (!given && (b.who === 'team' || !r.value) && !wasHere(all, s, p)) return []

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PointerSet, STALE_MS, isMouseWheel, PEN_MS } from './pointers'
+import { PointerSet, STALE_MS, isMouseWheel, PEN_MS, wasTap } from './pointers'
 
 describe('fingers on the plan', () => {
   it('follows two fingers down and up', () => {
@@ -71,6 +71,19 @@ describe('wheel or trackpad', () => {
     expect(isMouseWheel({ deltaX: 0, deltaY: 4, deltaMode: 0, wheelDeltaY: -12 })).toBe(false)
     expect(isMouseWheel({ deltaX: -3, deltaY: 120, deltaMode: 0, wheelDeltaY: -360 })).toBe(false)
     expect(isMouseWheel({ deltaX: 0, deltaY: 1.5, deltaMode: 0 })).toBe(false)
+  })
+})
+
+describe('a tap', () => {
+  it('is one by how long the finger was down, however late a busy phone comes to hear of it', () => {
+    const down = new Event('pointerdown')
+    const up = new Event('pointerup')
+    // a second goes by in drawing before anything is done about the finger that went up
+    const till = performance.now() + 700
+    while (performance.now() < till);
+    expect(wasTap(down, up)).toBe(true)
+    // and one that is held down is not
+    expect(wasTap(down, new Event('pointerup'))).toBe(false)
   })
 })
 

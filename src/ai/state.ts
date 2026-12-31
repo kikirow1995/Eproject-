@@ -7,6 +7,7 @@ import { type Effort, USUAL } from '../../supabase/functions/_shared/models'
 import { type Standing, useAccount } from '../account/state'
 import { isAside, useStore } from '../model/store'
 import { keep, kept } from '../platform/kept'
+import { useTry } from '../try/state'
 import type { Sketch } from './sketch'
 
 /** What the server says somebody can have. */
@@ -59,7 +60,8 @@ export interface Said {
   at: string
   who: 'you' | 'ai' | 'did' | 'note'
   words: string
-  more?: { files?: Pic[]; name?: string; wrong?: boolean; dropped?: boolean } | null
+  /** `made`: which one in their library was made or changed. */
+  more?: { files?: Pic[]; name?: string; wrong?: boolean; dropped?: boolean; made?: string } | null
 }
 export interface ChatLine {
   id: string
@@ -129,19 +131,30 @@ export function setCan(can: Can): void {
   if (!isAside()) keep(KEEP(), { on: can.on, may: can.may })
 }
 
-/** Whether there is a way to it on the page, as far as is known. The creator has one before it has been set up, to be told how to. Anybody can do without it. */
-const asked = (me: Standing | undefined, off: boolean, can: Can | undefined): boolean => {
-  if (!me || me.madeUp || off || me.role === 'employee') return false
+/** Whether there is a way to it on the page, as far as is known. The creator has one before it has been set up, to be told how to. Anybody can do without it. `trying`: there is one that is made up, for those who are (pretend.ts). In a demo there is none. */
+const asked = (me: Standing | undefined, off: boolean, can: Can | undefined, trying: boolean): boolean => {
+  if (!me || (me.madeUp && !trying) || off || me.role === 'employee') return false
   if (me.role === 'creator') return true
   const last = can ?? kept<Can>(`ai:${me.id}`)
   return !!me.may && !!last?.on && !!last.may
 }
-export const canAsk = (): boolean => asked(useAccount.getState().me, !!useStore.getState().settings.noAi, useAi.getState().can)
+export const canAsk = (): boolean => asked(useAccount.getState().me, !!useStore.getState().settings.noAi, useAi.getState().can, !!useTry.getState().on)
 export function useAsk(): boolean {
   const me = useAccount((s) => s.me)
   const off = useStore((s) => !!s.settings.noAi)
-  return asked(me, off, useAi((s) => s.can))
+  const trying = useTry((s) => !!s.on)
+  return asked(me, off, useAi((s) => s.can), trying)
 }
+
+// the app asks what somebody can have a moment after they sign in. Nobody signs in to be tried out, so for them it is asked as each comes
+// in, and again as what they pay for changes. The two who are only seen in the company's own part have none of it there
+const forThem = (): void => {
+  const { on } = useTry.getState()
+  const { me } = useAccount.getState()
+  if (on && on !== 'employee' && on !== 'certiphase' && me?.madeUp && me.may) void import('./ask').then((m) => m.lookForAi()).catch(() => {})
+}
+useTry.subscribe((s, was) => void (s.on !== was.on && forThem()))
+useAccount.subscribe((s, was) => void (s.me !== was.me && forThem()))
 
 /** Bring it up, or put it away again. */
 export const openAi = (): void => useAi.setState({ up: 'open', news: false })

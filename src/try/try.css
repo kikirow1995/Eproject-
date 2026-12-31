@@ -1,0 +1,457 @@
+/* Trying the app out: the strip along the top that says it is all made up, what goes over the page with it, and the page it is
+   started from. Fetched with them, and only for the creator. */
+
+/* The strip has a line of its own, and the app is moved down to make room, whatever page of it that is: nothing is ever under it. */
+html.trying #root {
+  padding-top: var(--try-h, 0px);
+}
+/* it has left the room for the phone's clock already */
+html.trying #root > :not(.trybar) {
+  --safe-t: 0px;
+  --cp-notch: 0px;
+}
+html.trying .scrim:not(.try-own) {
+  padding-top: calc(var(--try-h, 0px) + 12px);
+}
+html.trying :is(.find, .find-scrim, .pdf-view, .photo-view) {
+  --safe-t: 0px;
+  top: var(--try-h, 0px);
+}
+html.trying.fit :is(.find, .find-scrim, .pdf-view, .photo-view) {
+  top: calc(var(--seen-t, 0px) + var(--try-h, 0px));
+}
+/* what the app says goes below it, not behind it */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  html.trying .toast {
+    top: calc(var(--try-h, 0px) + 62px);
+  }
+}
+html.trying body:has(.scrim) .toast {
+  top: calc(var(--try-h, 0px) + 12px);
+}
+/* its own questions and lists have all of the screen, the strip with it: on a phone on its side there is little else */
+.scrim.try-own {
+  --safe-t: env(safe-area-inset-top, 0px);
+  z-index: 310;
+}
+
+.trybar {
+  /* striped like the tape round something that is not to be taken for finished: nothing else in the app looks like it */
+  --stripes: repeating-linear-gradient(-45deg, var(--accent) 0 8px, var(--bg) 8px 16px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: calc(4px + var(--safe-t)) calc(8px + var(--safe-r)) 8px calc(8px + var(--safe-l));
+  container-type: inline-size;
+  background: var(--stripes) bottom / 100% 4px no-repeat, var(--panel);
+}
+.try-who {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.try-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.try-name > i {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  font-weight: 800;
+  font-style: normal;
+  line-height: 1.2;
+}
+.try-now {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.try-now.ok {
+  color: var(--ok);
+}
+.try-now > svg {
+  flex: 0 0 auto;
+}
+.trybar > .btn {
+  height: 34px;
+  padding: 0 11px;
+}
+.trybar > .btn > em {
+  font-style: normal;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+/* no room for the words: the pictures, and how many have worked */
+@media (max-width: 899px) {
+  .try-who {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+    padding-right: 0;
+  }
+  .try-now {
+    flex: 0 0 auto;
+    font-size: 12px;
+  }
+  .try-wide-only,
+  .trybar > .btn > span {
+    display: none;
+  }
+  .trybar > .btn {
+    min-width: 40px;
+    padding: 0 7px;
+    gap: 4px;
+  }
+}
+@media (min-width: 520px) {
+  .trybar > .try-stop > span {
+    display: inline;
+  }
+}
+@media (pointer: coarse), (max-width: 760px), (max-height: 520px) {
+  .trybar {
+    gap: 4px;
+    padding-top: calc(1px + var(--safe-t));
+    padding-bottom: 5px;
+  }
+  .trybar > .btn,
+  .try-who {
+    height: 40px;
+  }
+}
+/* zoomed in there is hardly any width: that it is made up is said before anything else, and being somebody else is at the foot of the list as well */
+@container (max-width: 300px) {
+  .trybar > .btn > em,
+  .trybar > .btn[aria-label='Be somebody else'] {
+    display: none;
+  }
+}
+/* with a keyboard up there is no height to spare: what is left says only that it is made up */
+.kb .trybar {
+  padding-top: var(--safe-t);
+  padding-bottom: 4px;
+}
+.kb .trybar > .btn,
+.kb .try-now {
+  display: none;
+}
+.kb .try-who {
+  height: 18px;
+  min-height: 0;
+  font-size: 11.5px;
+}
+.kb .try-name > i {
+  padding-block: 0;
+}
+/* writing down what does not work: the height is for that */
+.kb .try-list .modal-foot {
+  display: none;
+}
+html.trying.kb .scrim:not(.try-own) {
+  padding-top: calc(var(--try-h, 0px) + 4px);
+}
+.fit :is(.trybar, .try-cover) {
+  top: var(--seen-t, 0);
+}
+.narrowed :is(.trybar, .try-cover) {
+  left: var(--seen-l, 0);
+  right: calc(100% - var(--seen-l, 0px) - var(--seen-w, 100%));
+}
+@media print {
+  .trybar {
+    display: none;
+  }
+  html.trying #root {
+    padding-top: 0;
+  }
+}
+
+.try-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 24px;
+  background: var(--bg);
+  text-align: center;
+}
+.try-cover > .bar {
+  width: 220px;
+}
+.try-cover > .btn {
+  height: 40px;
+  min-width: 110px;
+  margin-top: 8px;
+}
+.try-cover > svg {
+  color: var(--accent-text);
+  animation: try-turn 1.1s linear infinite;
+}
+@keyframes try-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .try-cover > svg {
+    animation-duration: 6s;
+  }
+}
+
+/* ───────── What there is to try, and how it has gone ───────── */
+.try-list .modal-foot {
+  align-items: center;
+}
+.try-much {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.try-much > .bar {
+  width: 64px;
+  flex: 0 0 auto;
+}
+/* one under the other they start at the same place, however many there are to try */
+.list-item > .try-much {
+  min-width: 164px;
+}
+.try-parts {
+  container-type: inline-size;
+  display: grid;
+  gap: 14px;
+}
+.try-parts .section-title {
+  margin-bottom: 4px;
+}
+.try-tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.try-task {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 6px 6px 8px 0;
+  border-top: 1px solid var(--line);
+}
+/* the one in hand */
+.try-task.at {
+  border-top-color: transparent;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.try-task.at + .try-task {
+  border-top-color: transparent;
+}
+.try-tick {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+.try-tick:hover {
+  background: var(--panel-2);
+}
+.try-tick.ok {
+  color: var(--ok);
+}
+.try-tick.bad {
+  color: var(--bad);
+}
+.try-what {
+  padding-top: 9px;
+  overflow-wrap: anywhere;
+}
+.try-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 4px;
+  padding-top: 5px;
+}
+.try-theirs,
+.try-wide,
+.try-came {
+  grid-column: 2 / -1;
+}
+.try-theirs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 9px;
+  background: var(--blue-soft);
+}
+.try-wide > .as-link {
+  flex: 0 0 auto;
+}
+.try-came {
+  font-size: 12px;
+  color: var(--bad);
+}
+.try-came.ok {
+  color: var(--ok);
+}
+@container (max-width: 640px) {
+  .try-task {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+  .try-acts {
+    grid-column: 2;
+    justify-content: flex-start;
+    padding-top: 0;
+  }
+}
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  /* the small ones as well, which the app's own pages make lower than a finger wants */
+  :is(.try-own, .page .try-person, .page .try-check, .page .try-not) :is(.btn, .btn.sm) {
+    height: 40px;
+  }
+}
+.try-is {
+  display: block;
+}
+.try-group {
+  margin: 14px 0 2px;
+}
+.try-way {
+  padding-block: 9px;
+}
+.try-way > svg {
+  flex: 0 0 auto;
+  color: var(--accent-text);
+}
+.try-way .small {
+  display: block;
+  font-weight: 400;
+}
+.try-not-real > svg {
+  flex: 0 0 auto;
+  color: var(--warn);
+}
+
+/* ───────── The page ───────── */
+.try-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
+  gap: 12px;
+}
+.try-person {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.try-person h3 {
+  font-size: 16px;
+}
+.try-person > :first-child {
+  flex: 1 1 auto;
+}
+.try-person .try-is {
+  font-weight: 600;
+}
+.try-pays {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.try-pays > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.try-person .try-say {
+  margin-top: 6px;
+}
+/* what there is to try needs the width */
+.try-person.open {
+  grid-column: 1 / -1;
+}
+.try-turn {
+  transition: transform 0.16s;
+}
+.try-person.open .try-turn {
+  transform: rotate(180deg);
+}
+.try-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.try-check > .grow {
+  flex-basis: 260px;
+}
+.try-check + .issue.ok {
+  background: var(--ok-soft);
+}
+.try-check + .issue > svg {
+  flex: 0 0 auto;
+}
+.try-not {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.try-not > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.try-not .small {
+  display: block;
+}
+@media (prefers-reduced-motion: reduce) {
+  .try-turn {
+    transition: none;
+  }
+}

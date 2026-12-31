@@ -31,6 +31,8 @@ export function amountIn(typed: string, /** There can be less than nothing, as o
 export const atRate = (n: number, pence: number): number => Math.round(Number((n * pence).toFixed(6)))
 /** All that a job's invoice comes to, with the VAT. */
 export const owed = (m: Pick<Money, 'invoice_pence' | 'vat_pence'> | undefined): number => Number(m?.invoice_pence ?? 0) + Number(m?.vat_pence ?? 0)
+/** More VAT than all of what it is part of, which is a slip of the finger. On a credit note both are less than nothing. */
+export const vatOver = (vat: number | null, total: number | null): boolean => vat !== null && total !== null && Math.abs(vat) > Math.abs(total)
 /** The rates of VAT there are for this work: the usual one, some work on homes, and none, as where the customer accounts for it. */
 export const VAT_RATES = [20, 5, 0] as const
 export const vatAt = (pence: number, rate: number): number => Math.round((pence * rate) / 100)

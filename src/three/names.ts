@@ -216,6 +216,11 @@ interface Label {
   to: number
 }
 
+/** How far from the edge of the view the name of what is picked keeps. */
+const EDGE = 6
+/** The one thing that is picked, which is asked about: the tape comes before all others as well, but has its place on the line that was measured. */
+const picked = (n: Name) => n.rank === RANK.tape && n.look === 'tag'
+
 export class Names {
   group = new THREE.Group()
   private all = new Map<string, Label>()
@@ -283,6 +288,7 @@ export class Names {
       this.choose(cam, w, h, behind)
     } else this.owed = true
     const k = h / (2 * Math.tan((cam.fov * Math.PI) / 360))
+    const v3 = new THREE.Vector3()
     let going = false
     for (const l of this.all.values()) {
       if (!l.to && !l.a) continue
@@ -298,6 +304,10 @@ export class Names {
       // nearer ones over those further off
       s.renderOrder = (MARKS.has(l.n.look) ? 22 : 20) + 1 / (1 + far)
       s.scale.set(l.w * grow, l.n.size * grow, 1)
+      if (picked(l.n)) {
+        const [x, wide] = [(v3.copy(s.position).project(cam).x * w) / 2, (l.w * grow * k) / far]
+        s.center.x = 0.5 + (Math.sign(x) * Math.max(0, Math.min(wide / 2, Math.abs(x) + wide / 2 - w / 2 + EDGE))) / wide
+      }
     }
     return going
   }
@@ -311,7 +321,7 @@ export class Names {
       if (!l.s || l.a < 0.5 || (l.n.look !== 'tag' && l.n.look !== 'room')) continue
       const px = k / Math.max(0.2, l.s.position.distanceTo(cam.position))
       v3.copy(l.s.position).project(cam)
-      if (Math.abs((v3.x * h * cam.aspect) / 2 - x) > (l.s.scale.x * px) / 2 || Math.abs((v3.y * h) / 2 - y) > (l.s.scale.y * px) / 2) continue
+      if (Math.abs((v3.x * h * cam.aspect) / 2 - (l.s.center.x - 0.5) * l.s.scale.x * px - x) > (l.s.scale.x * px) / 2 || Math.abs((v3.y * h) / 2 - y) > (l.s.scale.y * px) / 2) continue
       if (!best || l.s.renderOrder > best.s!.renderOrder) best = l
     }
     return best?.n
@@ -339,8 +349,10 @@ export class Names {
       // until it has been drawn, about as wide as so many letters are
       const wide = l.w || (mark ? l.n.size : l.n.size * (0.36 * l.n.text.length + 0.5))
       const at = { l, x: (v3.x * W) / 2, y: (v3.y * H) / 2, w: (wide * h) / l.n.size, h, far, rank: l.n.rank, on: l.a > 0.3, mark, show: behind && l.n.look !== 'tape' ? Math.min(1, (limit - far) / (limit * 0.2)) : 1 }
-      // half a name at the edge of the view says nothing
-      if (l.n.look !== 'tape' && !mark && Math.abs(at.x) + at.w / 2 > W / 2 + (at.on ? at.w * 0.3 : 0)) continue
+      // half a name at the edge of the view says nothing: that of what is picked is moved in, to be read there all the same
+      const out = Math.abs(at.x) + at.w / 2 - W / 2
+      if (picked(l.n)) at.x -= Math.sign(at.x) * Math.max(0, Math.min(at.w / 2, out + EDGE))
+      else if (l.n.look !== 'tape' && !mark && out > (at.on ? at.w * 0.3 : 0)) continue
       list.push(at)
     }
     chosen(list, namesFor(W, H)).forEach((on, i) => {

@@ -99,8 +99,8 @@ function work(all: All, job: ID): Standing {
   for (const b of bits.bills.get(job) ?? []) bought('bills', b.id, b.dated ?? dayOf(b.created_at), [b.supplier || 'Supplier invoice', b.number].filter(Boolean).join(' '), b.net_pence === null ? null : Number(b.net_pence) + (own ? Number(b.vat_pence ?? 0) : 0))
   // what is on a supplier's invoice is counted with the invoice, and what has not come yet is not charged for yet
   for (const m of bits.materials.get(job) ?? []) if (!m.bill_id && (m.state === 'used' || m.state === 'got')) bought('materials', m.id, dayOf(m.created_at), m.name, m.pence === null ? null : costOf(m))
-  // paid for out of somebody's own pocket, and put in with the VAT
-  for (const c of bits.costs.get(job) ?? []) if (c.kind === 'materials' && c.state !== 'declined') bought('costs', c.id, c.on_day, c.note || 'Materials', own ? Number(c.pence) : round(Number(c.pence) / 1.2))
+  // paid for out of somebody's own pocket, and put in with the VAT: what the receipt says of it, or a fifth on top where nobody has said
+  for (const c of bits.costs.get(job) ?? []) if (c.kind === 'materials' && c.state !== 'declined') bought('costs', c.id, c.on_day, c.note || 'Materials', own ? Number(c.pence) : typeof c.vat_pence === 'number' ? Number(c.pence) - c.vat_pence : round(Number(c.pence) / 1.2))
 
   const days = new Map<Day, Visited>()
   for (const p of pieces.sort((a, b) => (a.day === b.day ? Number(b.t === 'times') - Number(a.t === 'times') : a.day < b.day ? -1 : 1))) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { centroid, dist, pointInPoly, rectPoly, roomForItem, stairCount, stairLayout, stairRise, v } from '../geom/geom'
 import { groupOfLight } from './lighting'
+import { asStyle } from './openstyles'
 import { addBoard, addLevel, addOpening, addPoint, addRoom, addStair, newProject } from './ops'
 import { addUsual, changeUsual, evenly, pointsByRoom, spread, stillToGo, usualFor, usualHeight, usualPlaces, usualWords, type Spot, type UsualLine } from './usual'
 import type { Opening, Project, Room, RoomType, Settings, Vec2 } from './types'
@@ -182,6 +183,18 @@ describe('where it all goes', () => {
     const sw = h.p.points.find((x) => x.kind === 'switch1')!
     expect(sw.y).toBe(0)
     expect(sw.x).toBeGreaterThan(4.5)
+  })
+
+  it('has nothing behind a pair of doors either, but may have behind one that slides, folds or goes up', () => {
+    /** How near to the corner beside the doorway anything goes, on the wall that a leaf would stand open in front of. */
+    const near = (door: Partial<Opening>) => {
+      const h = house('bedroom', undefined, { y: 0.95, width: 1.8, ...door })
+      put(h, usualFor(h.p, h.l, h.r).map((x) => (x.kind === 'socket2' ? { ...x, n: 14 } : x)))
+      return 5 - Math.max(...h.p.points.filter((x) => x.kind !== 'light' && x.y === 0).map((x) => x.x))
+    }
+    const pair = near({})
+    expect(pair).toBeGreaterThan(0.75)
+    for (const id of ['sliding', 'bifold', 'roller'] as const) expect(near({ ...asStyle(id), width: 1.8 }), id).toBeLessThan(pair)
   })
 
   it('has nothing behind the door', () => {

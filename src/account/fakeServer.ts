@@ -30,6 +30,7 @@ export function fakeServer() {
     copies: [] as any[],
     handed: [] as any[],
     papers: [] as any[],
+    library: [] as any[],
     files: new Map<string, string>(),
     /** Say no: returns a status and a body, or nothing to carry on as usual. */
     refuse: undefined as undefined | ((method: string, path: string, q: URLSearchParams, body: any, who: string | undefined) => { status: number; body: any } | 'drop' | undefined),
@@ -56,6 +57,9 @@ export function fakeServer() {
           if (String(r[k]) !== v.slice(3)) return false
         } else if (v.startsWith('in.')) {
           if (!v.slice(4, -1).split(',').map((x) => x.replace(/^"|"$/g, '')).includes(String(r[k]))) return false
+        } else if (k === 'or') {
+          // or=(this.eq.one,that.eq.other)
+          if (!v.slice(1, -1).split(',').some((x) => ((c, _eq, ...is) => String(r[c]) === is.join('.'))(...(x.split('.') as [string, string, ...string[]])))) return false
         }
       }
       return true
@@ -71,6 +75,80 @@ export function fakeServer() {
   const firmOf = (who: string | undefined) => (who ? s.users.get(who)?.firm_id : undefined)
   const roleOf = (who: string | undefined) => (who ? s.users.get(who)?.role : undefined)
   const mayWork = (who: string | undefined) => !!who && s.may.get(who) !== false && roleOf(who) !== 'customer'
+
+  const WRITES = ['kind', 'name', 'words', 'filed', 'spec', 'made', 'v']
+  /** What each of the company's own is kept as, and what everybody has: with the same say in it as the database has (see its migration). */
+  const library = (who: string | undefined, method: string, q: URLSearchParams, body: any, accept: string) => {
+    const boss = roleOf(who) === 'creator'
+    const firm = roleOf(who) === 'customer' ? undefined : firmOf(who)
+    const mine = s.library.filter((r) => firm && (r.firm_id === firm || r.state === 'shared' || (boss && r.state !== 'mine')))
+    const by = (q.get('order') ?? '').split(',')[0].split('.')
+    const sorted = by[0] ? [...mine].sort((a, b) => (a[by[0]] < b[by[0]] ? -1 : a[by[0]] > b[by[0]] ? 1 : 0) * (by[1] === 'desc' ? -1 : 1)) : mine
+    const cols = () => new URLSearchParams([['select', q.get('select') ?? '*']])
+    if (method === 'GET') return answer(seen(sorted, q), q, accept)
+    if (method === 'POST') {
+      const other = Object.keys(body).find((k) => k !== 'id' && !WRITES.includes(k))
+      if (other) return json({ code: '42501', message: `permission denied for column ${other}` }, 403)
+      if (!firm || !mayWork(who)) return json({ code: '42501', message: 'new row violates row-level security policy for table "library"' }, 403)
+      if (s.library.some((r) => r.id === body.id)) return json({ code: '23505', message: 'duplicate key value violates unique constraint "library_pkey"' }, 409)
+      if (s.library.filter((r) => r.firm_id === firm).length >= 60) return json({ code: 'P0001', message: 'That is a lot in one day. The rest will go tomorrow.' }, 400)
+      const at = stamp()
+      const row = { words: '', made: 'you', v: 1, answer: '', new_to_them: false, from_id: null, from_v: null, ...structuredClone(body), firm_id: firm, by_id: who, state: 'mine', made_at: at, changed_at: at }
+      s.library.push(row)
+      return answer([row], cols(), accept)
+    }
+    const theirs = mayWork(who) ? seen(mine.filter((r) => r.firm_id === firm && (r.state !== 'shared' || boss)), q) : []
+    if (method === 'DELETE') {
+      const out = theirs.filter((r) => r.from_v === null)
+      s.library = s.library.filter((r) => !out.includes(r)).map((r) => (out.some((x) => x.id === r.from_id) ? { ...r, from_id: null, changed_at: stamp() } : r))
+      return new Response(null, { status: 204 })
+    }
+    for (const r of theirs) {
+      const was = JSON.stringify(WRITES.slice(0, 5).map((k) => r[k]))
+      const v = r.v
+      Object.assign(r, structuredClone(body), { changed_at: stamp() })
+      const other = JSON.stringify(WRITES.slice(0, 5).map((k) => r[k])) !== was
+      r.v = other ? Math.max(v + 1, body.v ?? 0) : v
+      if (other && r.state !== 'shared') Object.assign(r, { state: 'mine', answer: '', new_to_them: false })
+    }
+    return answer(theirs, cols(), accept)
+  }
+  const libraryDoes = (fn: string, who: string | undefined, b: any) => {
+    const no = (message: string) => json({ code: 'P0001', message }, 400)
+    const boss = roleOf(who) === 'creator'
+    const r = s.library.find((x) => x.id === b.item)
+    const set = (x: any, to: object) => Object.assign(x, to, { changed_at: stamp() })
+    const decide = (yes: boolean, said = '') => {
+      if (yes && r.by_id === who) return void set(r, { state: 'shared', answer: '' })
+      const had = s.library.find((x) => x.from_id === r.id && x.state === 'shared')
+      const { kind, name, words, filed, spec, made } = structuredClone(r)
+      if (yes && had) set(had, { kind, name, words, filed, spec, made, from_v: r.v, v: had.v + 1 })
+      else if (yes) s.library.push({ kind, name, words, filed, spec, made, id: crypto.randomUUID(), v: 1, firm_id: firmOf(who), by_id: who, state: 'shared', answer: '', new_to_them: false, from_id: r.id, from_v: r.v, made_at: stamp(), changed_at: stamp() })
+      set(r, { state: yes ? 'taken' : 'no', answer: said, new_to_them: r.by_id !== who })
+    }
+    if (fn === 'seen_library') for (const x of s.library) if (x.by_id === who && x.new_to_them) set(x, { new_to_them: false })
+    if (fn === 'offer_library') {
+      if (!r || r.firm_id !== firmOf(who) || (b.ask ? !['mine', 'no'].includes(r.state) : r.state !== 'offered')) return no(b.ask ? 'That is not one of yours, or it has been offered already.' : 'That has been looked at already.')
+      if (boss && b.ask) decide(true)
+      else set(r, { state: b.ask ? 'offered' : 'mine', answer: '', new_to_them: false })
+    }
+    if (/^(decide|unshare)/.test(fn) && !boss) return no('Only the creator can change that.')
+    if (fn === 'decide_library') {
+      if (!r || r.state !== 'offered') return no('That is not waiting any more.')
+      if (r.changed_at !== b.seen) return no('It has been changed since you looked at it. Have another look first.')
+      decide(b.yes, b.said)
+    }
+    if (fn === 'unshare_library') {
+      if (r?.state !== 'shared') return no('Nobody else has that any more.')
+      if (r.from_v === null) set(r, { state: 'mine' })
+      else {
+        s.library = s.library.filter((x) => x !== r)
+        const from = s.library.find((x) => x.id === r.from_id && x.state === 'taken')
+        if (from) set(from, { state: 'no', answer: b.said, new_to_them: from.by_id !== who })
+      }
+    }
+    return json(null, 204)
+  }
 
   const fetchIt = async (input: any, init: any = {}): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? String(input) : input.url
@@ -173,9 +251,12 @@ export function fakeServer() {
       }
       return answer(hit, q, accept)
     }
+    if (path === '/rest/v1/library') return library(who, method, q, body, accept)
+    if (/^\/rest\/v1\/rpc\/(offer|decide|unshare|seen)_library$/.test(path)) return libraryDoes(path.slice(13), who, body)
+    if (path === '/rest/v1/profiles') return answer(seen(roleOf(who) === 'creator' ? [...s.users.values()] : [], q), q, accept)
     if (path === '/rest/v1/copies') return answer(seen(s.copies.filter((c) => (roleOf(who) === 'customer' ? c.customer_email === s.users.get(who!)!.email : c.firm_id === firmOf(who) || roleOf(who) === 'creator')), q), q, accept)
     if (path === '/rest/v1/rpc/new_notes') return json(0)
-    if (path === '/rest/v1/rpc/contacts' || path === '/rest/v1/feedback' || path === '/rest/v1/board_reads') return json([])
+    if (['rpc/contacts', 'feedback', 'board_reads', 'lessons', 'lessons_done'].some((x) => path === `/rest/v1/${x}`)) return json([])
     if (path.startsWith('/storage/v1/object/list/')) {
       const files = [...s.files.keys()].filter((f) => f.startsWith(`${body.prefix}/`)).map((f) => ({ name: f.slice(body.prefix.length + 1), id: 'x', metadata: {} }))
       return json(files)

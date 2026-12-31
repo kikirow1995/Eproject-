@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { closestOnSeg, fromSite, levelWalls, pointInPoly, toSite, v } from '../geom/geom'
+import { asStyle } from '../model/openstyles'
 import { addOpening, addRoom, newProject } from '../model/ops'
-import type { Opening, Project, Vec2 } from '../model/types'
-import { frontDoor, justInside, lookFrom, roomByWall, roomView } from './look'
-import { EYE, wallsOf, type Barrier, type Spot } from './walk'
+import type { Asset, Opening, Project, Vec2 } from '../model/types'
+import { frontDoor, justInside, lookFrom, roomByWall, roomView, standBefore } from './look'
+import { BODY, EYE, wallsOf, type Barrier, type Spot } from './walk'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 const barriers = (p: Project): Barrier[] => p.buildings.flatMap((b) => b.levels.flatMap((l) => wallsOf(b, l)))
@@ -43,6 +44,13 @@ describe('the front door', () => {
     l.openings = l.openings.filter((o) => o.id !== front.id)
     expect(frontDoor(b)?.room.id).toBe(kitchen.id)
     l.openings = l.openings.filter((o) => o.angle)
+    expect(frontDoor(b)).toBeUndefined()
+  })
+  it('is never the one that a car goes in by', () => {
+    const { b, l, front, kitchen } = house()
+    Object.assign(front, asStyle('sectional'))
+    expect(frontDoor(b)?.room.id).toBe(kitchen.id)
+    l.openings = [front]
     expect(frontDoor(b)).toBeUndefined()
   })
 })
@@ -107,6 +115,77 @@ describe('which way to look', () => {
     const long = [wall(-9, 0.6, 9, 0.6)]
     expect(Math.abs(lookFrom(v(0, 0), 0, long))).toBeGreaterThan(Math.PI / 2)
     expect(Math.abs(lookFrom(v(0, 0), 0, long, 0.35))).toBeLessThan(Math.PI / 2)
+  })
+})
+
+/** What stands on the floor, as something to walk into. */
+const stood = (b: Project['buildings'][number], x: number, y: number, w: number, d: number, ht: number): Barrier => {
+  const half = (Math.max(w, d) - Math.min(w, d)) / 2
+  const [dx, dy] = w >= d ? [half, 0] : [0, half]
+  return { a: toSite(b, v(x - dx, y - dy)), b: toSite(b, v(x + dx, y + dy)), y0: 0, y1: ht, r: Math.min(w, d) / 2 + 0.05 }
+}
+
+describe('a room with furniture in it', () => {
+  // a wardrobe in one corner, a bed in another, and units along the wall with the rest
+  const full = (b: Project['buildings'][number]) => [stood(b, 6.9, 0.4, 1.2, 0.6, 2.1), stood(b, 10, 1.1, 1.5, 2, 0.6), stood(b, 8.5, 4.6, 4.8, 0.6, 0.9)]
+  for (const turn of [0, 130])
+    it(`is seen from where there is room to stand, in a building turned ${turn}°`, () => {
+      const { p, b, l, living } = house(turn)
+      const all = [...barriers(p), ...full(b)]
+      const s = roomView(p, b, l, living, all)!
+      expect(pointInPoly(fromSite(b, s.at), living.poly)).toBe(true)
+      for (const x of all) expect(closestOnSeg(s.at, x.a, x.b).d).toBeGreaterThan(x.r)
+      // and it is not the back of the wardrobe that is looked at
+      const d = across(s)
+      const mid = toSite(b, v(8.5, 2.5))
+      expect((mid.x - s.at.x) * d.x + (mid.y - s.at.y) * d.y).toBeGreaterThan(1)
+    })
+  it('is not seen from the middle of a chair, though anybody can walk through one', () => {
+    const { p, b, l, living } = house()
+    const bare = roomView(p, b, l, living, barriers(p))!
+    const at = fromSite(b, bare.at)
+    p.assets.push({ id: 'c', tag: 'B01-CHR-001', name: 'Chair', buildingId: b.id, levelId: l.id, x: at.x + 0.1, y: at.y, h: 0, w: 0.45, d: 0.5, ht: 0.9, angle: 0 } as unknown as Asset)
+    const s = fromSite(b, roomView(p, b, l, living, barriers(p))!.at)
+    expect(Math.hypot(s.x - at.x, s.y - at.y)).toBeGreaterThan(0.25)
+    // a rug is stood on, and a picture is over the head of nobody who stands a foot off the wall
+    p.assets = [{ ...p.assets[0], w: 3, d: 2, ht: 0.02 }]
+    expect(roomView(p, b, l, living, barriers(p))!.at).toEqual(bare.at)
+  })
+  it('is seen over a table, which is not in the way of looking', () => {
+    const { p, b, l, living } = house()
+    const bare = roomView(p, b, l, living, barriers(p))!
+    const s = roomView(p, b, l, living, [...barriers(p), stood(b, 8.5, 2.5, 1.6, 0.9, 0.75)])!
+    expect(s.at).toEqual(bare.at)
+  })
+})
+
+describe('going to a thing', () => {
+  const thing = (b: Project['buildings'][number], x: number, y: number, w: number, d: number, ht: number, angle = 0) => ({ id: 'a', tag: 'B01-WRD-001', type: 'other', name: 'Thing', buildingId: b.id, levelId: b.levels[0].id, x, y, h: 0, w, d, ht, angle }) as unknown as Asset
+  for (const turn of [0, 130])
+    it(`stands before the front of it, in a building turned ${turn}°`, () => {
+      const { p, b, l } = house(turn)
+      const at = fromSite(b, standBefore(p, b, l, thing(b, 8.5, 0.35, 1.2, 0.6, 2), [...barriers(p), stood(b, 8.5, 0.35, 1.2, 0.6, 2)])!)
+      expect(at.x).toBeCloseTo(8.5, 2)
+      expect(at.y).toBeCloseTo(0.65 + 1.1, 2)
+    })
+  it('goes round to where there is room, and never into the next thing', () => {
+    const { p, b, l, living } = house()
+    const all = [...barriers(p), stood(b, 8.5, 0.35, 1.2, 0.6, 2), stood(b, 8.5, 1.9, 2, 2, 0.6)]
+    const at = standBefore(p, b, l, thing(b, 8.5, 0.35, 1.2, 0.6, 2), all)!
+    expect(pointInPoly(fromSite(b, at), living.poly)).toBe(true)
+    for (const x of all) expect(closestOnSeg(at, x.a, x.b).d).toBeGreaterThan(x.r)
+  })
+  it('stands as far from the end of a van as from a chair, and not in it', () => {
+    const { p, b, l } = house()
+    const van = thing(b, 8.5, 2.5, 2, 4.4, 2)
+    const at = fromSite(b, standBefore(p, b, l, van, [...barriers(p), stood(b, 8.5, 2.5, 2, 4.4, 2)])!)
+    expect(Math.abs(at.x - 8.5)).toBeGreaterThan(1 + BODY)
+  })
+  it('looks at what is on a table from beside the table', () => {
+    const { p, b, l } = house()
+    const all = [...barriers(p), stood(b, 8.5, 2.5, 1.6, 0.9, 0.75)]
+    const at = standBefore(p, b, l, { ...thing(b, 8.5, 2.5, 0.2, 0.2, 0.3), h: 0.75 }, all)!
+    for (const x of all) expect(closestOnSeg(at, x.a, x.b).d).toBeGreaterThan(x.r)
   })
 })
 

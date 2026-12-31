@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { addConservatory, makeGlass, USUAL } from '../model/conservatory'
 import { addLevel, addRoom, newProject } from '../model/ops'
 import type { Building, Level, RoofKind, Vec2 } from '../model/types'
 import { atticLines, headTags, headUnder, slopeBreaks, underTiles } from './attic'
 import { dist, pointInPoly, polyArea, v } from './geom'
 import { cutOut, inRegions, levelFootprint, moved, overlap, regionArea } from './regions'
-import { ROOF_THICK, defaultRoof, endShown, roofChoices, roofForm, roofOver, setPartRoof, setRoofEach, slopeShown, type RoofForm } from './roof'
+import { defaultRoof, endShown, OVERHANG, PITCH, pitchAsBuilt, ROOF_THICK, roofChoices, roofForm, type RoofForm, roofOver, setPartRoof, setRoofEach, slopeShown } from './roof'
 import { planeOf, slopeOver } from './roofwindows'
 
 type Box = [number, number, number, number]
@@ -120,11 +121,74 @@ describe('roofs that run into each other', () => {
         for (const x of [...xs.flatMap((k) => [k - 1e-7, k, k + 1e-7]), 3.21, 7.77])
           for (const y of [...ys.flatMap((k) => [k - 1e-7, k, k + 1e-7]), 2.13, 5.55]) {
             const on = slopeOver(f.faces, over, v(x, y))
-            expect(on ? [on.face, on.h] : undefined).toEqual(asked(f, over, v(x, y)))
+            const here = asked(f, over, v(x, y))
+            // on the very line between two of them it may be in neither, and then it is whichever is a hair away
+            const between = !here && [v(1e-4, 0), v(0, 1e-4)].some((by) => asked(f, over, v(x - by.x, y - by.y)) && asked(f, over, v(x + by.x, y + by.y)))
+            if (between) expect(on).toBeTruthy()
+            else expect(on ? [on.face, on.h] : undefined).toEqual(here)
             if (on) found++
           }
       }
     expect(found).toBeGreaterThan(1000)
+  })
+
+  it('there is a slope over a place right under a ridge or a hip, whichever way the house lies', () => {
+    let asked = 0
+    for (let turn = 0; turn < 90; turn += 9)
+      for (const kind of ['gable', 'hip'] as const) {
+        const t = (turn * Math.PI) / 180
+        const p = newProject('Test')
+        const b = p.buildings[0]
+        const l = b.levels[0]
+        // a room of glass, whose roof lies as its walls do
+        const r = addRoom(p, b.id, l.id, poly([0, 0, 6, 4]).map((q) => v(Math.round((q.x * Math.cos(t) - q.y * Math.sin(t)) * 1e5) / 1e5, Math.round((q.x * Math.sin(t) + q.y * Math.cos(t)) * 1e5) / 1e5)), 'conservatory')!
+        makeGlass(b, l, r)
+        r.roof = { ...r.roof!, kind }
+        const f = deriveAgain(b)
+        for (const { pts } of f.faces.filter((x) => x.kind === 'slope'))
+          pts.forEach((a, i) => {
+            const c = pts[(i + 1) % pts.length]
+            // up from the gutter, or along the top
+            if (Math.max(a.h, c.h) < f.parts[0].base + 0.3) return
+            for (let k = 1; k < 30; k++) {
+              const q = v(a.x + ((c.x - a.x) * k) / 30, a.y + ((c.y - a.y) * k) / 30)
+              if (!pointInPoly(q, r.poly)) continue
+              asked++
+              expect(slopeOver(f.faces, l.id, q)?.h, `turned by ${turn}, ${kind}`).toBeCloseTo(a.h + ((c.h - a.h) * k) / 30, 2)
+            }
+          })
+      }
+    expect(asked).toBeGreaterThan(1000)
+  })
+
+  it('a conservatory leaves the end of the house shut and its tiles where they are, higher up as it may be than the eaves', () => {
+    const [w, d] = [9, 7]
+    /** How much brickwork there is to see at the ends of a bungalow, and how many of the tiles inside its walls. */
+    const seen = (b: Building) => {
+      const f = roofForm(b)!
+      const walls = [[v(-0.15, -0.15), v(w + 0.15, -0.15), v(w + 0.15, d + 0.15), v(-0.15, d + 0.15)]]
+      const sum = [0, 0]
+      f.faces.forEach((x, i) => {
+        if (!f.parts[x.part].main) return
+        if (x.kind === 'wall') sum[0] += regionArea(endShown(f, i))
+        else sum[1] += regionArea(overlap(slopeShown(f, i), [walls]))
+      })
+      return sum
+    }
+    const bare = seen(built('gable', [[0, 0, w, d]]))
+    for (const at of [v(w + 0.3, 3), v(4, d + 0.3)])
+      for (const style of ['gable', 'edwardian', 'victorian', 'leanto'] as const)
+        for (const roof of ['glass', 'solid'] as const) {
+          const p = newProject('Test')
+          const b = p.buildings[0]
+          addRoom(p, b.id, b.levels[0].id, poly([0, 0, w, d]), 'living')
+          b.roof = defaultRoof('gable')
+          expect(typeof addConservatory(p, { buildingId: b.id, levelId: b.levels[0].id, at }, { ...USUAL, style, roof })).toBe('object')
+          const [bricks, tiles] = seen(b)
+          expect(bricks, `${style}, ${roof}`).toBeCloseTo(bare[0], 2)
+          // but for the very edge of them, where they come out over the wall
+          expect(bare[1] - tiles, `${style}, ${roof}`).toBeLessThan(0.15)
+        }
   })
 
   it('the way is open from one to the next where one runs into the end of the other', () => {
@@ -472,6 +536,39 @@ it('finds where the roof over a wall changes, however gently and however long th
       const [a, c] = [all[i - 1], all[i]]
       if (c.x - a.x > 0.06) expect(steep(a) + (steep(c) - steep(a)) * s).toBeCloseTo(steep(v(a.x + (c.x - a.x) * s, 0)), 2)
     }
+})
+
+describe('how far a roof goes out over its walls', () => {
+  /** The furthest its slopes come out past the wall face at the front, and how low they are there. */
+  const eaves = (kind: RoofKind, overhang: number, pitch = 35) => {
+    const b = built(kind, [[0, 0, 8, 6]])
+    b.roof = { ...b.roof!, overhang, pitch }
+    const f = roofForm(b)!
+    const pts = kind === 'flat' ? f.flats.flatMap((x) => x.region[0].map((q) => ({ ...q, h: x.h }))) : f.faces.filter((x) => x.kind === 'slope').flatMap((x) => x.pts)
+    const face = 0.11 + 0.014
+    return { out: Math.max(...pts.map((q) => -q.y)) - face, low: Math.min(...pts.map((q) => q.h)) }
+  }
+  it('is as far as was asked for, up to five metres', () => {
+    for (const kind of ['gable', 'hip', 'flat'] as const) for (const o of [0, 0.3, 1.5]) expect(eaves(kind, o).out, `${kind} ${o}`).toBeCloseTo(o)
+    for (const o of [2, 4, 5]) expect(eaves('flat', o).out).toBeCloseTo(o)
+    expect(eaves('gable', 3, 20).out).toBeCloseTo(3)
+    expect(eaves('flat', 9).out).toBeCloseTo(OVERHANG)
+  })
+  it('is no further than a slope can go before it comes to the ground', () => {
+    const far = eaves('gable', 5, 45)
+    expect(far.out).toBeGreaterThan(1.5)
+    expect(far.out).toBeLessThan(2.5)
+    expect(far.low).toBeGreaterThan(0)
+  })
+  it('is built no flatter and no steeper than it says it can be', () => {
+    const slope = (pitch: number) => {
+      const b = built('gable', [[0, 0, 8, 6]])
+      b.roof = { ...b.roof!, pitch }
+      return Math.round((Math.atan(planeOf(roofForm(b)!.faces[0])!.t) * 180) / Math.PI)
+    }
+    expect([1, PITCH.least, 40, PITCH.most, 89].map(slope)).toEqual([PITCH.least, PITCH.least, 40, PITCH.most, PITCH.most])
+    expect([1, 40, 89].map(pitchAsBuilt)).toEqual([PITCH.least, 40, PITCH.most])
+  })
 })
 
 describe('saying what the headroom lines are', () => {

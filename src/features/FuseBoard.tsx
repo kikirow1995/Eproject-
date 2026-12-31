@@ -89,7 +89,7 @@ export function FuseBoard({ onFigures }: { onFigures: () => void }) {
                       </span>
                       {ways.map((w) =>
                         w.c ? (
-                          <button key={wayRef(b, w)} className={isIn(w.c) ? '' : 'dim'} style={{ '--c': w.c.color } as React.CSSProperties} title={w.c.name} aria-label={`${wayRef(b, w)}: ${w.c.name}`} onClick={() => setOpen(w.c!.id)}>
+                          <button key={w.c.id} className={isIn(w.c) ? '' : 'dim'} style={{ '--c': w.c.color } as React.CSSProperties} title={w.c.name} aria-label={`${wayRef(b, w)}: ${w.c.name}`} onClick={() => setOpen(w.c!.id)}>
                             <i />
                             {wayRef(b, w)}
                           </button>

@@ -5,7 +5,7 @@ import { v } from '../geom/geom'
 import { addAttic, settleAttics } from '../model/attic'
 import { addLevel, addOpening, addRoom, newProject } from '../model/ops'
 import { ensureGrounds } from '../model/site'
-import type { Building, Vec2 } from '../model/types'
+import type { Building, Room, Vec2 } from '../model/types'
 import { build, shapeOf } from './building'
 import type { Paint } from './paint'
 import { clipPath, mapped } from './solid'
@@ -42,7 +42,8 @@ const paint = (): Paint => {
   const planks = { x: plain(), y: plain() }
   const floors = new Map<string, THREE.Material>()
   const floor = (k: string) => floors.get(k) ?? (floors.set(k, plain()), floors.get(k))
-  return new Proxy({}, { get: (_, k) => (k === 'clad' ? clad : k === 'planks' ? planks : k === 'floor' ? floor : (own.get(k) ?? (own.set(k, plain()), own.get(k)))) }) as Paint
+  const cover = (s: { id: string }, use: string) => clad(`${use}|${s.id}`)
+  return new Proxy({}, { get: (_, k) => (k === 'clad' ? clad : k === 'cover' ? cover : k === 'planks' ? planks : k === 'floor' ? floor : (own.get(k) ?? (own.set(k, plain()), own.get(k)))) }) as Paint
 }
 const meshes = (o: THREE.Object3D) => {
   const out: THREE.Mesh[] = []
@@ -66,6 +67,14 @@ describe('whether a building has to be put up again', () => {
     expect(same((x) => (x.finish = 'stone'))).toBe(false)
     expect(same((x) => (x.roof = { kind: 'gable', pitch: 40, overhang: 0.3 }))).toBe(false)
   })
+  it('is for what a room, a wall or a door is made of, though the make of a thing that stands in it is no matter', () => {
+    const wall = (more: object) => (x: Building) => (x.levels[0].walls = [{ id: 'w', a: v(0, 1), b: v(1, 1), ...more }])
+    expect(shapeOf(after(b, wall({ make: { glass: true } })))).not.toBe(shapeOf(after(b, wall({}))))
+    expect(shapeOf(after(b, wall({ make: { glass: true, dwarf: 0.6 } })))).not.toBe(shapeOf(after(b, wall({ make: { glass: true } }))))
+    for (const more of [{ make: { glass: true } }, { floor: 'carpet' }, { walls: 'plaster' }, { ceiling: 'plaster' }] as Partial<Room>[]) expect(same((x) => Object.assign(x.levels[0].rooms[0], more)), JSON.stringify(more)).toBe(false)
+    expect(same((x) => (x.levels[0].openings[0].style = 'stable'))).toBe(false)
+    expect(same((x) => (x.clad = 'brick-red'))).toBe(false)
+  })
   it('is for the name of somewhere out of doors, where the name says what is underfoot', () => {
     const garden = (x: Building) => x.levels[0].rooms.find((r) => r.type === 'outdoor')!
     expect(same((x) => (garden(x).name = 'Patio'))).toBe(false)
@@ -83,6 +92,24 @@ describe('a building as it is drawn', () => {
     })
     expect(meshes(build(more, paint()).group).length).toBe(once)
     expect(once).toBeLessThan(b.levels.length * 16 + 8)
+  })
+  it('goes no higher than its storey round a window or a door that goes right up to the ceiling', () => {
+    const { b, g } = house()
+    const one = after(b, (x) => {
+      const l = x.levels.find((y) => y.id === g.id)!
+      for (const o of l.openings) Object.assign(o, { sill: 0, height: l.height })
+    })
+    const highest = (x: Building) => {
+      const own = paint()
+      const { group, storeys } = build(x, own)
+      group.updateMatrixWorld(true)
+      const joinery = meshes(storeys.find((y) => y.id === g.id)!.group).filter((m) => m.material === own.joinery)
+      return Math.max(...joinery.map((m) => new THREE.Box3().setFromObject(m).max.y))
+    }
+    const h = b.levels.find((y) => y.id === g.id)!.height
+    // the brick over a door goes a little higher than the door does
+    expect(highest(b)).toBeCloseTo(2.15)
+    expect(highest(one)).toBeCloseTo(h)
   })
   it('asks for no facing and no roof but its own, and for none where there is nothing to put it on', () => {
     const asked = (b: Building) => {

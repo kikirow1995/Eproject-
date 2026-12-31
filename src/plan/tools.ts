@@ -3,7 +3,7 @@
 // stood up in 3D and walked round: each view says where on the site it is being pointed at, and what is there.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cablePath, highOn, routeCorners, tailPath } from '../elec/routes'
+import { cablePath, drawnAsRun, highOn, routeCorners, tailPath } from '../elec/routes'
 import {
   add,
   closestOnSeg,
@@ -13,6 +13,7 @@ import {
   fromSite,
   levelAbove,
   levelBelow,
+  levelPoints,
   levelWalls,
   mul,
   nearestWall,
@@ -37,6 +38,7 @@ import {
 } from '../geom/geom'
 import { pulledCut, wellOf } from '../geom/stairs'
 import { floorType } from '../geom/voids'
+import { holding } from '../geom/glass'
 import { addRoofWindow, placeInSlope } from '../model/attic'
 import { assignCircuit } from '../model/auto'
 import { carryAll, goesWith, holdWalls, moveWalls, reshapeRoom, takeHold, type Carried, type Grasp, type Held } from '../model/carry'
@@ -46,16 +48,23 @@ import { GROUND_KIND, addGround } from '../model/ground'
 import { insertCorner, legsOf, removeCorner, sameRun } from '../model/legs'
 import { addSwitchTo, canSwitch, canTakeGang, isSwitch, removeSwitchFrom, toggleLight } from '../model/lighting'
 import { MARK_H, aboutHit, onCable, setNotePlace, setObsPlace, shiftItem, spotBeside } from '../model/notes'
-import { clearOfOpenings, fitOpening, openingAt, sizeLike } from '../model/openings'
+import { inHand } from '../model/doorway'
+import { clearOfOpenings, fitOpening, openingAt } from '../model/openings'
+import { nextOpening, restyle, retype } from '../model/setin'
 import { operateAt } from '../model/operate'
 import { shoot } from '../features/explaining'
-import { addArea, addLevel, addOpening, addRoom, addStair, addWall, carryUp, enclosureAt, getLevel, sameNode, seatStair, syncSpaces, uid, uniqueRoomName } from '../model/ops'
+import { addArea, addLevel, addOpening, addRoom, addStair, addWall, carryUp, enclosureAt, findOpening, findRoom, getLevel, sameNode, seatStair, syncSpaces, uid, uniqueRoomName, usualGoing } from '../model/ops'
 import { headOver, placedIn3D, sideOf, type Hit3D } from '../model/place'
 import { addCableCorners, cancelCable, dropBlankNote, finishCable, joinTail, nextLeg, placeAsset, placeBoard, placeItem, placeMark, placeWish, resumeTail, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
 import { ASSET_TYPE, addRoad } from '../model/site'
+import { getPutting, justPut, putting, type Putting } from '../model/atHand'
+import type { Pointed } from '../model/putting'
+import { restsAt, under } from '../model/stand'
 import { readOnly, useProject, useStore, useUi, type Tool } from '../model/store'
-import type { About, Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
+import type { About, Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Project, Road, Room, RoomType, Stair, Vec2 } from '../model/types'
 import { usualHeight } from '../model/usual'
+import { endsOf, glassRoom, pulled } from '../model/conservatory'
+import { bring, leafOf, partInHand, putUp, refit } from '../model/putup'
 import { changeWish } from '../model/quotefor'
 import { OTHER, isMine, wishesOf } from '../model/wishes'
 import { Mouse } from './Follow'
@@ -96,6 +105,8 @@ export interface Surface {
   near(at: Spot, not?: string): string | null
   /** Work on another storey from now on, without the view going anywhere. */
   goTo(buildingId: ID, levelId: ID): void
+  /** Something has been built here that is more than what was tapped: have all of it in sight. */
+  whole?(pts: Vec2[]): void
   /** The building stands up in 3D, looked at from outside or walked round. */
   solid?: '3d' | 'walk'
 }
@@ -105,9 +116,9 @@ type Gesture =
   | { kind: 'rect'; a: Vec2 }
   | { kind: 'measure'; a: Vec2 }
   | { kind: 'vertex'; roomId: ID; i: number; grab: Vec2; held: Grasp; sx: number; sy: number; moved: boolean }
-  | { kind: 'edge'; roomId: ID; i: number; start: Vec2; held: Grasp; sx: number; sy: number; moved: boolean }
+  | { kind: 'edge'; roomId: ID; i: number; start: Vec2; held: Grasp; sx: number; sy: number; moved: boolean; glass?: { l: Level; r: Room } }
   | { kind: 'room'; roomId: ID; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
-  | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'note' | 'wish' | 'opening' | 'stair' | 'roofwin'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2 }
+  | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'note' | 'wish' | 'opening' | 'stair' | 'roofwin'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2; h?: number; from?: Project }
   | { kind: 'wall'; a: Vec2; fresh: boolean; sx: number; sy: number; moved: boolean }
   | { kind: 'stairs'; a: Vec2; sx: number; sy: number; moved: boolean }
   | { kind: 'zone'; a: Vec2; sx: number; sy: number; moved: boolean }
@@ -122,8 +133,8 @@ type Gesture =
   /** A corner of a road, path or garden surface; `insert` makes a new one there once it is dragged. */
   | { kind: 'rvertex'; roadId: ID; i: number; garden?: boolean; insert?: boolean; grab: Vec2; sx: number; sy: number; moved: boolean }
   | { kind: 'gmove'; id: ID; start: Vec2; pts: Vec2[]; sx: number; sy: number; moved: boolean }
-  /** A corner of a cable; `via` is its corners as they were when the drag began, and `last` the last change it made. */
-  | { kind: 'via'; cableId: ID; i: number; insert: boolean; via?: Vec2[]; last?: (d: Project) => void; sx: number; sy: number; moved: boolean }
+  /** A corner of a cable; `run` is its corners and stretches as they were when the drag began, and `last` the last change it made. */
+  | { kind: 'via'; cableId: ID; i: number; insert: boolean; run?: Pick<Cable, 'via' | 'legs'>; last?: (d: Project) => void; sx: number; sy: number; moved: boolean }
   /** Drawing a cable's run freehand: `start` is the item it sets off from when no cable was under way. */
   | { kind: 'draw'; start?: NodeRef; pts: Vec2[]; sx: number; sy: number; moved: boolean; tapHit: string | null }
 
@@ -144,6 +155,8 @@ let drags = 0
 
 /** One and the same for every job without a garden, so that nothing is worked out again for it. */
 const NOTHING_LAID: Ground[] = []
+/** Equipment that is over people’s heads, and as often as not over a door. The plan does not say how high anything goes. */
+const OVERHEAD = new Set(['alarm', 'emergency-pack'])
 
 export type Tools = ReturnType<typeof usePlanTools>
 
@@ -371,8 +384,10 @@ export function usePlanTools(surface: Surface) {
     return g
   }
 
-  const wallPlace = (local: Vec2, h: number, max = 0.9, kind?: string): Placed => {
-    const nw = nearestWall(walls, local, max)
+  const wallPlace = (local: Vec2, high: number, max = 0.9, kind?: string): Placed => {
+    const near = nearestWall(walls, local, max)
+    // nothing is fixed to glass: it goes on the low wall under that, or on the nearest wall there is
+    const { on: nw, h } = near?.wall.make ? holding(walls, near, local, high, level.height) : { on: near, h: high }
     if (nw) {
       // beside a door or a window, not in it
       const at = clearOfOpenings(level, nw.pt, h, kind)
@@ -394,6 +409,20 @@ export function usePlanTools(surface: Surface) {
     const g = snapV(local, 0.05)
     return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: kd.mount === 'ceiling' ? headOver(building, level, g) : kd.h, angle: 0 }
   }
+  /** Where the equipment in hand would stand for a tap at a place: with its back to the wall that is beside it, if there is one, and not in a doorway. `out`: the side of the wall that was tapped, and `h` how high up it goes. */
+  const standFor = (at: Vec2, l: Level | undefined = level, near?: number, out?: Vec2, h?: number): { x: number; y: number; angle: number } => {
+    const { x, y, angle } = l ? restsAt(l, at, ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other, { near, out, h: h ?? (OVERHEAD.has(ui.placeAsset) ? 9 : 0) }) : { ...snapV(at, 0.05), angle: 0 }
+    return { x, y, angle }
+  }
+  /** The place that is meant for something out of the library, by a tap or by the mouse. `at` is in the plan of the building being worked on. */
+  const libSpot = (m: Putting, at: Vec2, on: Omit<Pointed, 'site'>) =>
+    surface.solid ? m.spotIn3D({ on: on.on, hit: on.hit, high: on.high, site: toSite(building, at) }) : { buildingId: building.id, levelId: level.id, x: at.x, y: at.y }
+  /** It goes in where it was tapped, each tap another of them. */
+  const putLib = (at: Spot) =>
+    void getPutting().then(
+      (m) => (surface.solid ? m.putIn3D(at, surface.goTo) : m.putThing({ buildingId: building.id, levelId: level.id, ...fromSite(building, at.site) })),
+      () => toast('The furniture has not come yet. Check your signal, then tap again.'),
+    )
   /** The height last spoken of, so that it is said once and not at every tap. */
   const spoken = useRef('')
 
@@ -435,6 +464,7 @@ export function usePlanTools(surface: Surface) {
     mutate((d) => {
       const w = addWall(d, building.id, level.id, a, b, ui.wallThickness || undefined)
       if (!w) return
+      if (ui.wallMake) w.make = { ...ui.wallMake }
       // carried on to the wall in front of it, if it stopped a little short of that
       end = dist(w.a, a) < dist(w.b, a) ? { ...w.b } : { ...w.a }
       up = carryUp(d, building.id, level.id, w.id).length
@@ -463,7 +493,7 @@ export function usePlanTools(surface: Surface) {
   const stairAtDrag = (a: Vec2, b?: Vec2): Omit<Stair, 'id' | 'name'> => {
     const n = stairSteps(stairRise(building, level))
     const shape = ui.stairShape ?? 'straight'
-    let going = 0.22
+    let going = usualGoing(p)
     // a straight flight takes its length from the drag; a turning one only its direction
     if (b && shape === 'straight') going = Math.max(0.1, Math.min(10, round(dist(a, b) / Math.max(1, n - 1), 0.005)))
     return { x: round(a.x, 0.01), y: round(a.y, 0.01), angle: b ? Math.atan2(b.y - a.y, b.x - a.x) : -Math.PI / 2, width: 0.9, going, turns: shapeTurns(shape, n) }
@@ -537,19 +567,18 @@ export function usePlanTools(surface: Surface) {
     else if (ui.tool === 'wish') placeWish(kind, to)
     else placeItem(kind, to)
   }
-  /** Stands a piece of equipment on the floor, or against a wall: one tapped higher up than it is tall is hung there. */
+  /** Where the equipment in hand goes that is pointed at a place on the building: on the floor, or against a wall. Higher up a wall than it is tall it is hung there. */
+  const kitSpot = ({ buildingId, levelId, up, x, y, surface: at, out }: Hit3D) => {
+    const { ht } = ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other
+    const wall = at === 'wall'
+    const h = at === 'ceiling' ? round(up - ht, 0.01) : wall && up > ht ? round(up - ht / 2, 0.05) : 0
+    return { buildingId, levelId, ...standFor(v(x, y), getLevel(p, buildingId, levelId), wall ? 0.7 : undefined, wall ? out : undefined, h), h: Math.max(0, h) }
+  }
   const standOn = (on?: Hit3D | null) => {
     if (!on) return toast('Tap the floor where it stands, or the wall it is on.')
-    const { buildingId, levelId, up } = on
-    const at = v(on.x, on.y)
-    const { d, ht } = ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other
-    surface.goTo(buildingId, levelId)
-    const l = getLevel(p, buildingId, levelId)
-    const nw = on.surface === 'wall' && l ? nearestWall(levelWalls(l), at, 0.7) : null
-    if (!nw) return placeAsset(ui.placeAsset, { buildingId, levelId, ...snapV(at, 0.05), h: on.surface === 'ceiling' ? Math.max(0, round(up - ht, 0.01)) : 0, angle: 0 })
-    const n = on.out ?? nw.normal
-    const to = add(nw.pt, mul(n, nw.wall.thickness / 2 + d / 2))
-    placeAsset(ui.placeAsset, { buildingId, levelId, x: round(to.x, 0.01), y: round(to.y, 0.01), h: up > ht ? round(up - ht / 2, 0.05) : 0, angle: Math.atan2(nw.dir.y, nw.dir.x) })
+    const to = kitSpot(on)
+    surface.goTo(to.buildingId, to.levelId)
+    placeAsset(ui.placeAsset, to)
   }
   /** The wall that two places are both on, if there is one, or else the corner where the wall of the one meets the wall of the other. */
   const wallBetween = (a: Vec2, b: Vec2): { round?: Vec2 } | undefined => {
@@ -620,21 +649,53 @@ export function usePlanTools(surface: Surface) {
       case 'trace':
         if (sizing && marks.length < 2) setMarks([...marks, local])
         return
+      case 'conservatory':
+      case 'part': {
+        const made = putUp(site, at.on, surface.solid ? undefined : { buildingId: building.id, levelId: level.id })
+        const now = made && useStore.getState().project!
+        const own = now && made.t === 'building' ? now.buildings.find((b) => b.id === made.id) : undefined
+        const put = now && made.t === 'room' ? findRoom(now, made.id) : undefined
+        if (own) surface.whole?.(levelPoints(own.levels[0], own).map((q) => toSite(own, q)))
+        if (put) surface.whole?.(put.r.poly.map((q) => toSite(put.b, q)))
+        return
+      }
       case 'rooflight':
       case 'dormer':
         return addToSlope(ui.tool === 'dormer' ? 'dormer' : 'window', local)
       case 'door':
+      case 'garage':
       case 'window': {
         const nw = nearestWall(walls, local, level.attic ? 0.4 : 0.8)
         // in an attic, away from the end walls, a window is one in the slope
         if (!nw && level.attic && ui.tool === 'window') return addToSlope('window', local)
         if (!nw) return toast('Tap on a wall to add it there.')
-        const kind = ui.tool
+        const part = partInHand()
+        const { kind, style, made, alone } = leafOf(part) ?? inHand(ui)!
         const there = openingAt(level, nw.pt, 1.2)
+        if (there && part) {
+          // one off the shelf goes in place of whatever is there, a door for a door or a window for a window
+          return mutate((d) => {
+            const f = findOpening(d, there.id)
+            if (!f) return
+            refit(f.l, f.o, leafOf(part)!)
+            bring(d, part)
+          })
+        }
+        if (there?.kind === 'gap' && kind === 'door') {
+          // an opening with nothing in it yet has the door hung in it
+          return mutate((d) => {
+            const f = findOpening(d, there.id)
+            if (!f) return
+            retype(f.l, f.o, 'door')
+            if (style) restyle(f.l, f.o, style)
+          })
+        }
         if (there) return toast(`There is ${there.kind === 'gap' ? 'an opening' : `a ${there.kind}`} there already. Tap the wall beside it — or tap it with Select to change it.`)
-        const to = { kind, x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), angle: Math.atan2(nw.dir.y, nw.dir.x) }
-        const o = { ...to, ...sizeLike(p, level, to) }
-        mutate((d) => void addOpening(d, building.id, level.id, { ...o, ...fitOpening(level, o) }))
+        const at = { x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), angle: Math.atan2(nw.dir.y, nw.dir.x) }
+        mutate((d) => {
+          addOpening(d, building.id, level.id, nextOpening(p, level, at, kind, style, made, alone))
+          if (part) bring(d, part)
+        })
         // more can be fitted straight away: its panel opens when it is tapped with Select
         if (ui.selection) select(null)
         return
@@ -718,8 +779,9 @@ export function usePlanTools(surface: Surface) {
         return void shoot({ on, hit, at: spot || undefined, x: at.x, y: at.y })
       }
       case 'asset':
+        if (ui.placeLib) return putLib(at)
         if (surface.solid) return standOn(at.on)
-        return placeAsset(ui.placeAsset, { buildingId: building.id, levelId: level.id, ...snapV(local, 0.05), h: 0, angle: 0 })
+        return placeAsset(ui.placeAsset, { buildingId: building.id, levelId: level.id, ...standFor(local), h: 0 })
       case 'obs':
       case 'note': {
         // it is about the item tapped, or the one tapped right beside: its mark goes next to that, not over it
@@ -864,6 +926,15 @@ export function usePlanTools(surface: Surface) {
     setUi({ labelRoom: id })
   }
 
+  /** A room of the kind that is chosen for the next one. A conservatory is of glass: nobody means an extension of brick by that, and its walls can be made solid afterwards. */
+  const drawRoom = (pts: Vec2[]) =>
+    mutate((d) => {
+      const r = addRoom(d, building.id, level.id, pts, ui.roomType as RoomType)
+      const l = lvOf(d)
+      if (l) syncSpaces(l)
+      if (l && r?.type === 'conservatory') glassRoom(d, d.buildings.find((b) => b.id === building.id)!, l, r)
+    })
+
   const finishPoly = () => {
     if (poly.length < 3) return
     const area = ui.tool === 'area'
@@ -871,17 +942,13 @@ export function usePlanTools(surface: Surface) {
     if (Math.abs(polyArea(poly)) < 0.1) return toast('There is no room inside those corners yet. Tap another corner.')
     const pts = polyArea(poly) < 0 ? [...poly].reverse() : poly
     if (area) return markOut(pts)
-    mutate((d) => {
-      addRoom(d, building.id, level.id, pts, ui.roomType as RoomType)
-      const l = lvOf(d)
-      if (l) syncSpaces(l)
-    })
+    drawRoom(pts)
     if (ui.selection) select(null)
     setPoly([])
   }
 
   /** Whether anything is drawn at the mouse: the plan is only drawn again for a move of it when something is. */
-  const usesHover = () => ui.pickWall || (ui.tool === 'connect' ? !!ui.cableDraft : ['point', 'board', 'wish', 'road', 'ground', 'wall', 'poly', 'area'].includes(ui.tool))
+  const usesHover = () => ui.pickWall || (ui.tool === 'connect' ? !!ui.cableDraft : ['point', 'board', 'asset', 'wish', 'road', 'ground', 'wall', 'poly', 'area'].includes(ui.tool))
 
   /** The item a tap landed right beside, for something that is to be about it. */
   const besideTap = (at: Spot): Observation['on'] => {
@@ -897,6 +964,8 @@ export function usePlanTools(surface: Surface) {
   // ── What is selected, and can be taken hold of ──
   const sel = ui.selection
   const selRoom = sel?.t === 'room' ? level.rooms.find((r) => r.id === sel.id) : undefined
+  /** Where that is a conservatory, the sides of it to take hold of: the rest of it keeps its shape by them. */
+  const glassEnds = selRoom && ui.tool === 'select' ? endsOf(level, selRoom) : undefined
   const selWall = sel?.t === 'wall' ? (level.walls ?? []).find((w) => w.id === sel.id) : undefined
   const selCable = sel?.t === 'cable' && ui.tool === 'select' ? p.cables.find((c) => c.id === sel.id) : undefined
   /** The run of that cable across the site, its two ends and the corners between them; and how high it is at a place it passes. */
@@ -1028,6 +1097,14 @@ export function usePlanTools(surface: Surface) {
         return true
       }
     }
+    if (ui.tool === 'asset' && ui.placeLib) {
+      // what has just been put in is moved to where it is wanted, with the next of them still in hand: whatever else is drawn over it there
+      const newest = justPut()
+      const kit = newest?.levelId === level.id && (hit === `asset:${newest.id}` || under(newest, local, firm ? 12 / k() : 0)) ? newest : firm || ht !== 'asset' ? undefined : p.assets.find((q) => q.id === hid && q.lib && q.levelId === level.id)
+      if (!kit) return false
+      gesture.current = { kind: 'item', t: 'asset', id: kit.id, sx: x, sy: y, moved: false, grab: sub(local, v(kit.x, kit.y)), from: p }
+      return true
+    }
     if (ui.tool === 'select' && ui.pickGroup) return false
     if (ui.tool === 'select') {
       if (ht === 'via' || ht === 'mid') {
@@ -1073,7 +1150,9 @@ export function usePlanTools(surface: Surface) {
         }
         lastTap.current = { hit: hit!, at: now }
         const r = level.rooms.find((q) => q.id === hid)
-        if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, held: takeHold(p, building, level, r, [Number(hx)]), sx: x, sy: y, moved: false }
+        const glass = r && r === selRoom && glassEnds?.sides.includes(Number(hx)) ? { l: level, r } : undefined
+        const sides = glass ? glass.r.poly.flatMap((_, i) => (i === glassEnds!.base ? [] : [i])) : [Number(hx)]
+        if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, held: takeHold(p, building, level, r, sides), sx: x, sy: y, moved: false, glass }
         return true
       }
       if (ht === 'wend') {
@@ -1125,7 +1204,9 @@ export function usePlanTools(surface: Surface) {
         if (it && (it.buildingId !== building.id || it.levelId !== level.id)) return false
         select({ t: ht, id: hid } as never)
         const kit = ht === 'asset' ? p.assets.find((q) => q.id === hid) : undefined
-        gesture.current = { kind: 'item', t: ht, id: hid, sx: x, sy: y, moved: false, grab: kit && sub(local, v(kit.x, kit.y)) }
+        // what it is moved with is fetched the first time that something is taken hold of
+        if (kit) putting()
+        gesture.current = { kind: 'item', t: ht, id: hid, sx: x, sy: y, moved: false, grab: kit && sub(local, v(kit.x, kit.y)), from: kit && p }
         return true
       }
       if (ht === 'room' && ui.selection?.t === 'room' && ui.selection.id === hid) {
@@ -1227,7 +1308,7 @@ export function usePlanTools(surface: Surface) {
         // snap the moved edge to nearby parallel geometry via its first vertex
         const target = snap(add(a, mul(n, raw)), { except: g.held.moving, walls: g.held.walls.walls.length > 0 })
         const off = round((target.x - a.x) * n.x + (target.y - a.y) * n.y, 0.01)
-        const poly = was.map((q, i) => (i === g.i || i === (g.i + 1) % was.length ? add(q, mul(n, off)) : q))
+        const poly = g.glass ? pulled(g.glass.l, g.glass.r, g.i, mul(n, off)) : was.map((q, i) => (i === g.i || i === (g.i + 1) % was.length ? add(q, mul(n, off)) : q))
         if (!soundOutline(poly, was) && soundOutline(was, was)) return
         mutate(
           (d) => {
@@ -1263,6 +1344,8 @@ export function usePlanTools(surface: Surface) {
         return
       }
       case 'item': {
+        const own = g.t === 'asset' ? putting() : undefined
+        if (own) return own.dragThing(g.id, dragKey.current, { at: local, grab: g.grab, on: at.on }, g.from)
         // a mark goes across the plan; and in 3D over whatever it is held against, as high up as it is held there
         const markTo = at.on ? { buildingId: at.on.buildingId, levelId: at.on.levelId, ...snapV(v(at.on.x, at.on.y), 0.05), h: round(at.on.up, 0.05) } : snapV(local, 0.05)
         // (`propose` is as good as `mutate`, and lets a customer move what they would like)
@@ -1278,7 +1361,9 @@ export function usePlanTools(surface: Surface) {
             const pt = d.points.find((q) => q.id === g.id)
             if (!pt) return
             const onWall = pointKind(pt.kind).mount === 'wall'
-            const to = !onWall ? placeFor(pt.kind, local) : surface.solid && !onGrounds ? slid(pt.kind, pt.h, at.on) : wallPlace(local, pt.h, undefined, pt.kind)
+            // slid along past some glass it is lower there, and as high as it was on the other side of that
+            const h = (g.h ??= pt.h)
+            const to = !onWall ? placeFor(pt.kind, local) : surface.solid && !onGrounds ? slid(pt.kind, pt.h, at.on) : wallPlace(local, h, undefined, pt.kind)
             if (!to) return
             shiftItem(d, 'point', pt, to)
             if (onWall) Object.assign(pt, { angle: to.angle, h: to.h })
@@ -1349,10 +1434,10 @@ export function usePlanTools(surface: Surface) {
         const cb = cur?.cables.find((q) => q.id === g.cableId)
         const ends = cur && cb ? cableEnds(cur, cb) : undefined
         if (!cur || !cb || !ends) return
-        // a cable still on its automatic route starts from that route's corners
-        g.via ??= cb.manual ? cb.via : routeCorners(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId))
+        // a cable still on its automatic route starts from that route's corners, with every stretch where it is now
+        const run = (g.run ??= cb.manual ? cb : drawnAsRun(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)))
         const at = snapV(fromSite(ends.home, site), 0.05)
-        const via = [...g.via]
+        const via = [...run.via]
         if (g.insert) via.splice(g.i, 0, at)
         if (g.i >= via.length) return
         const all = [ends.a, ...via, ends.b]
@@ -1362,9 +1447,11 @@ export function usePlanTools(surface: Surface) {
           if (!x2) return
           if (!x2.manual) {
             x2.manual = true
-            x2.via = [...via]
-            delete x2.legs
-          } else if (g.insert) insertCorner(x2, g.i, to)
+            x2.via = [...run.via]
+            if (run.legs) x2.legs = [...run.legs]
+            else delete x2.legs
+          }
+          if (g.insert) insertCorner(x2, g.i, to)
           if (g.i < x2.via.length) x2.via[g.i] = to
         }
         mutate(g.last, dragKey.current, true)
@@ -1520,11 +1607,7 @@ export function usePlanTools(surface: Surface) {
         if (dist(b, g.a) < 0.05) toast('Drag to draw a room.')
         return
       }
-      mutate((d) => {
-        addRoom(d, building.id, level.id, rectPoly(g.a, b), ui.roomType as RoomType)
-        const l = lvOf(d)
-        if (l) syncSpaces(l)
-      })
+      drawRoom(rectPoly(g.a, b))
       if (ui.selection) select(null)
       return
     }
@@ -1570,6 +1653,8 @@ export function usePlanTools(surface: Surface) {
       tapAt({ ...at, hit: `ground:${g.id}` })
       return
     }
+    // a tap on what has just been put in is for the next of them: a lamp goes on the table
+    if (g.kind === 'item' && !g.moved && ui.tool === 'asset') tapAt(at)
   }
 
   return {
@@ -1604,6 +1689,9 @@ export function usePlanTools(surface: Surface) {
     snap,
     wallPlace,
     placeFor,
+    standFor,
+    kitSpot,
+    libSpot,
     slid,
     cornerAt,
     tipOf,
@@ -1619,6 +1707,7 @@ export function usePlanTools(surface: Surface) {
     usesHover,
     sel,
     selRoom,
+    glassEnds,
     selWall,
     selCable,
     selRun,

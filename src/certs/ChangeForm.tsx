@@ -52,7 +52,7 @@ export function MoveCert({ cert, onClose }: { cert: Certificate; onClose: () => 
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const s = q.trim().toLowerCase()
-  const jobs = index.filter((m) => !m.sharedBy && m.id !== here && (!s || `${m.name} ${m.siteAddress} ${m.clientName}`.toLowerCase().includes(s)))
+  const jobs = index.filter((m) => !m.sharedBy && !m.example && m.id !== here && (!s || `${m.name} ${m.siteAddress} ${m.clientName}`.toLowerCase().includes(s)))
   return (
     <Modal
       title={<Named>{`Move ${nameAndNo(cert)} to another job`}</Named>}

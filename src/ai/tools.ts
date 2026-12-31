@@ -2,6 +2,7 @@
 // whoever is asking, on their own job, by the same code as the buttons they press. There is none that reaches the app itself, the
 // server, or anybody else's work. What each is for, and how it is asked for, is told to the AI in supabase/ai/tools.mjs.
 
+import type { Fault } from '../elec/faults'
 import { startJob } from '../features/jobs'
 import { pageCalled, pagesFound } from '../features/pages'
 import { MOST_PICS, useTelling, type FeedbackKind, KINDS } from '../features/feedback'
@@ -9,24 +10,32 @@ import { useAccount } from '../account/state'
 import { askFor } from '../account/requests'
 import { kindName } from '../model/catalog'
 import { noJob } from '../model/jobstart'
+import { loadShelf, onRegister, usesOf } from '../model/library'
 import { addNote, writer } from '../model/notes'
-import { addObservation, inWords, plural } from '../model/ops'
+import { madeBy, madeNow } from '../model/made'
+import { isOlder, isPutUp } from '../model/newer'
+import { addObservation, inWords, plural, uid } from '../model/ops'
 import { buildIndex, find, terms, type Found } from '../model/search'
-import { readOnly, useStore } from '../model/store'
+import { lookedAt, readOnly, useStore } from '../model/store'
 import { realBuildings } from '../model/site'
 import type { About, ObsCode, Placed, Project } from '../model/types'
 import { addWish, wishesOf } from '../model/wishes'
 import type { Picture } from '../platform/pictures'
 import { buildPlan, type Built } from './build'
 import { applyChanges, type Changed } from './change'
-import { checks, describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeProgress, describeRegister } from './describe'
+import { describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeProgress, describeRegister } from './describe'
 import { placeOf } from './electrics'
+import { finishesFound, outOfLibrary } from './finishes'
 import { howTo } from './how'
+import { refOf as libRef, toLatest } from './latest'
 import { certificate, quote } from './papers'
 import { kindOf, placeSaid, type Plan, readPlan, text } from './plan'
+import { partsFound } from './readymade'
 import { refTo, refsOf, type RefKind } from './refs'
 import { floorOf, look, show } from './seeing'
 import { workSum } from './sums'
+import { layOut, onShelf, thingsFound } from './things'
+import { isWrong, lotsOn, newSince, wrongLines } from './wrong'
 
 type Bag = Record<string, unknown>
 /** What comes back from one: words for the AI, a picture where it asked to look, and a line for whoever is watching. */
@@ -38,11 +47,14 @@ export interface Told {
   wrong?: boolean
   /** The job was changed by it, so there is something to undo. */
   changed?: boolean
+  /** Which one in the library it was about, for the chat to show. */
+  made?: string
 }
 
 const st = () => useStore.getState()
 const NO_JOB = 'There is no job open. Start one with job { do: "new", name }, or open one with job { do: "open", id }.'
-const LOCKED = 'This job can be looked at but not changed: it is a copy they were sent.'
+/** Why nothing can be changed on the job that is open. */
+const locked = () => no(lookedAt(st()) ? 'This is one of the app’s own examples, and it is only being looked at, so nothing on it can be changed. They can press “Keep a copy” in the strip over it, and then it can be.' : 'This job can be looked at but not changed: it is a copy they were sent.')
 const no = (words: string): Told => ({ text: words, wrong: true })
 
 const lines = (s: string) => s.split('\n')
@@ -54,8 +66,10 @@ type Run = (x: Bag, p: Project | null) => Told | Promise<Told>
 
 // ───────────────────────── Reading ─────────────────────────
 
-const read_job: Run = (x, p) => {
+const read_job: Run = async (x, p) => {
   if (!p) return no(NO_JOB)
+  // what is out of the library is told of by its name
+  if (usesOf(p).size) await loadShelf()
   const { settings } = st()
   const part = text(x.part) ?? 'overview'
   switch (part) {
@@ -77,7 +91,7 @@ const read_job: Run = (x, p) => {
     case 'register':
       return { text: cut(describeRegister(p)) }
     case 'notes':
-      return { text: cut(describeNotes(p)) }
+      return { text: cut(describeNotes(p, settings)) }
     case 'materials':
       return { text: cut(describeMaterials(p)) }
     case 'progress':
@@ -93,17 +107,23 @@ const read_job: Run = (x, p) => {
 
 const REF_OF: Partial<Record<Found['type'], RefKind>> = { building: 'building', level: 'floor', room: 'room', stair: 'stairs', board: 'board', circuit: 'circuit', point: 'item', asset: 'asset', ground: 'ground', road: 'road', note: 'note', issue: 'observation', cert: 'certificate', quote: 'quote', invoice: 'quote' }
 
-const seek: Run = (x, p) => {
+const seek: Run = async (x, p) => {
   const words = text(x.words)
   if (!words) return no('Say what to look for.')
   const role = useAccount.getState().me?.role
+  // a customer puts nothing in
+  if (role !== 'customer') await loadShelf()
+  const ready = role === 'customer' ? [] : partsFound(p, words, madeNow())
+  const finishes = role === 'customer' ? [] : finishesFound(p, words, madeNow())
   const ref = p && refsOf(p)
   const got = find([...(p ? buildIndex(p) : []), ...pagesFound(role, p ?? undefined)], words, { limit: 20 })
+  // the number of something is only looked for on the job
+  const off = role === 'customer' || (got.length && /^[a-z]{0,4}[\s-]*\d{1,6}$/i.test(words)) ? [] : thingsFound(p, words, madeNow())
   const line = (f: Found) => {
     const t = REF_OF[f.type]
     return `${t && ref ? `${ref(t, f.id)} ` : f.type === 'page' ? `page ${f.id}: ` : ''}${f.title}${f.sub ? `, ${f.sub}` : ''}${f.where ? `, ${f.where}` : ''}`
   }
-  return { text: got.length ? got.map(line).join('\n') : `Nothing${p ? ' on this job' : ''} answers to "${words}", and no page is called that. For how something is done, use how.` }
+  return { text: [...(got.length ? got.map(line) : [`Nothing${p ? ' on this job' : ''} answers to "${words}", and no page is called that. For how something is done, use how.`]), ...(off.length ? [`In the library, to put in with build under assets: ${off.join('; ')}`] : []), ...(ready.length ? [`Ready-made, to put in with build under parts: ${ready.join('; ')}`] : []), ...(finishes.length ? [`Finishes, each with what it is meant for: ${finishes.join('; ')}`] : [])].join('\n') }
 }
 
 const how: Run = async (x) => {
@@ -132,45 +152,74 @@ function builtWords(plan: Plan, was: Project, now: Project): string {
   const more = (n: (p: Project) => number) => Math.max(0, n(now) - n(was))
   // the space under a roof is no room, unless one was asked for up there
   const asked = new Set(plan.buildings.flatMap((b) => b.floors.flatMap((f) => f.rooms.map((r) => r.name.toLowerCase()))))
-  const rooms = more((p) => realBuildings(p).reduce((sum, b) => sum + b.levels.reduce((s, l) => s + l.rooms.filter((r) => !l.attic || asked.has(r.name.toLowerCase())).length, 0), 0))
+  const glass = more((p) => realBuildings(p).reduce((sum, b) => sum + b.levels.reduce((s, l) => s + l.rooms.filter((r) => r.make && !r.open).length, 0), 0))
+  const rooms = more((p) => realBuildings(p).reduce((sum, b) => sum + b.levels.reduce((s, l) => s + l.rooms.filter((r) => !(r.make && !r.open) && (!l.attic || asked.has(r.name.toLowerCase()))).length, 0), 0))
   const roofs = more((p) => realBuildings(p).filter((b) => b.roof).length)
   const items = more((p) => p.points.length)
   const circuits = more((p) => p.circuits.length)
+  const had = new Set(was.assets.map((a) => a.id))
+  const fresh = now.assets.filter((a) => !had.has(a.id) && !a.pointId && !a.boardId)
+  const plain = fresh.filter((a) => !onRegister(a)).length
   const floors = plan.buildings.reduce((n, b) => n + b.floors.length, 0)
   const parts = [
     rooms && `${plural(rooms, 'room')}${floors > 1 ? ` on ${floors} floors` : ''}`,
+    glass && (glass > 1 ? `${glass} conservatories` : 'a conservatory'),
     roofs && (roofs > 1 ? plural(roofs, 'roof') : 'a roof'),
     items && plural(items, 'item'),
+    plain && `${plain} ${plain === 1 ? 'piece' : 'pieces'} of furniture`,
+    fresh.length > plain && `${fresh.length - plain} for the register`,
     circuits && plural(circuits, 'circuit'),
     plan.outside.length && 'what is outside',
   ].filter((q): q is string => !!q)
   return parts.length ? `Built ${inWords(parts)}` : 'Built it'
 }
 
+/** What comes out of the library goes in when the walls are up, and is part of the same step however long it takes to find a place for all of it. */
+async function furnishIt(made: Built, mine: unknown, step: string) {
+  const job = st().project!
+  let laid = await layOut(job, made.wants!, mine, () => new Promise((done) => setTimeout(done)))
+  // somebody has changed the job meanwhile, or opened another: worked out again on what there is now, with no pause for that to happen in
+  if (st().project !== job) laid = await layOut(st().project!, made.wants!, mine)
+  made.look.push(...laid.look)
+  if (!laid.n) return
+  if (st().coalesceKey === step) useStore.setState({ coalesceAt: Date.now() })
+  st().mutate((d) => void made.made.push(...laid.put(d)), step)
+  if (!st().ui.layers.furniture) st().setLayers({ furniture: true })
+}
+
+/** After building or changing something, only so many lines of what is wrong with it: the worst are first, and they are to be put right one after another. */
+const MOST_WRONG = 14
+const wrongOn = (p: Project): Fault[] => lotsOn(p).on.filter(isWrong)
+
 const build: Run = async (x, p) => {
   if (!p) return no(NO_JOB)
-  if (readOnly(st())) return no(LOCKED)
-  const { plan, wrong } = readPlan(x)
+  if (readOnly(st())) return locked()
+  const { usual } = st().settings
+  const mine = madeNow()
+  // nobody waits for the library who has asked for nothing out of it
+  if (outOfLibrary(x) || /"(assets|furnish|parts)"/.test(JSON.stringify(x))) await loadShelf()
+  const { plan, wrong } = readPlan(x, onShelf(p, mine))
   if (!plan.buildings.length && !plan.outside.length && !plan.circuits.length) return no(wrong.join('\n'))
   let made: Built | undefined
-  const usual = st().settings.usual
-  const was = p
+  const was = st().project ?? p
+  const step = `ai:${uid()}`
   st().mutate((d) => {
     // a job that had nothing drawn on it has from now on
     if (d.only) delete d.only
-    made = buildPlan(d, plan, usual)
-  })
+    made = buildPlan(d, plan, usual, mine)
+  }, step)
   if (!made) return no('It could not be built.')
+  // the building is up by then, whatever comes of this
+  if (made.wants) await furnishIt(made, mine, step).catch((e) => void (console.error(e), made!.look.push('The furniture did not go in. The rest of it is there.')))
   const at = made.at
   const after = st().project!
   const had = new Set(was.buildings.flatMap((b) => b.levels.map((l) => l.id)))
   const lofts = realBuildings(after).flatMap((b) => b.levels).filter((l) => l.attic && !had.has(l.id) && !plan.buildings.some((b) => b.floors.some((f) => /attic|loft|roof/i.test(f.name))))
   if (lofts.length) made.made.push(`${inWords(lofts.map((l) => l.name))}: the empty space under the roof, which any pitched roof with the height for it has. It is not one of the rooms`)
-  if (after.circuits.length) {
-    const found = checks(after)
-    made.made.push(...(found.length ? [] : [`The design checks are met on ${after.circuits.length === 1 ? 'the circuit' : `all ${after.circuits.length} circuits`}`]))
-    made.look.push(...found)
-  }
+  const found = wrongOn(after)
+  if (after.circuits.length && !found.some((f) => f.group === 'design')) made.made.push(`The design checks are met on ${after.circuits.length === 1 ? 'the circuit' : `all ${after.circuits.length} circuits`}`)
+  // what was there before it was theirs, and is not brought up now
+  made.look.push(...wrongLines(after, newSince(wrongOn(was), found), { most: MOST_WRONG }))
   const out: Told = {
     text: [`Done, as one step that they can undo.`, ...made.made.map((m) => `- ${m}`), ...(wrong.length || made.look.length ? ['Look at these:', ...[...wrong, ...made.look].map((m) => `- ${m}`)] : ['Nothing needs another look.'])].join('\n'),
     did: builtWords(plan, was, st().project!),
@@ -188,19 +237,33 @@ const build: Run = async (x, p) => {
   return out
 }
 
-const change: Run = (x, p) => {
-  if (!p) return no(NO_JOB)
-  if (readOnly(st())) return no(LOCKED)
+const change: Run = async (x, was0) => {
+  if (!was0) return no(NO_JOB)
+  if (readOnly(st())) return locked()
   let got: Changed | undefined
-  const was = new Set(checks(p))
+  // what a chair is, and how much room it takes up, is known when the furniture has come
+  if (outOfLibrary(x) || was0.assets.some((a) => a.lib) || /"type"|"latest"/.test(JSON.stringify(x))) await loadShelf()
+  const p = st().project!
+  const was = wrongOn(p)
   st().mutate((d) => {
-    got = applyChanges(d, x.changes ?? x)
+    const lib = toLatest(d, x.changes ?? x, madeNow())
+    // with nothing asked of the job itself it is not said that there was nothing
+    got = lib.rest.length || !(lib.done.length + lib.wrong.length) ? applyChanges(d, lib.rest, madeNow()) : { done: [], wrong: [] }
+    got.done.unshift(...lib.done)
+    got.wrong.unshift(...lib.wrong)
   })
   const { done, wrong } = got!
-  // what the design checks find now that they did not before it
-  const found = done.length ? checks(st().project!).filter((q) => !was.has(q)) : []
+  // what looks wrong now that did not before it, what still does of the very things that were changed, and how much is right now
+  const after = st().project!
+  const now = done.length ? wrongOn(after) : was
+  const fresh = newSince(was, now)
+  const asked = ([] as (Bag | undefined)[]).concat((x.changes ?? x) as Bag).map((q) => q?.id)
+  const named = new Set(asked.map((id) => refTo(p, id)?.id))
+  const still = done.length ? now.filter((f) => !fresh.includes(f) && (f.title === 'Supply' ? asked.includes('supply') : [f.target?.id, f.circuitId].some((id) => id && named.has(id)))) : []
+  const right = was.filter((f) => !now.some((q) => q.key === f.key)).length
+  const says = (title: string, list: Fault[]) => (list.length ? [title, ...wrongLines(after, list, { most: MOST_WRONG }).map((q) => `- ${q}`)] : [])
   return {
-    text: [...(done.length ? ['Done, as one step that they can undo:', ...done.map((q) => `- ${q}`)] : []), ...(wrong.length ? ['Not done:', ...wrong.map((q) => `- ${q}`)] : []), ...(found.length ? ['The design checks now find:', ...found.map((q) => `- ${q}`)] : [])].join('\n'),
+    text: [...(done.length ? ['Done, as one step that they can undo:', ...done.map((q) => `- ${q}`)] : []), ...(wrong.length ? ['Not done:', ...wrong.map((q) => `- ${q}`)] : []), ...says('Looks wrong now, and did not before:', fresh), ...says('Still looks wrong:', still), ...(right ? [right === 1 ? 'One thing that looked wrong is right now.' : `${right} things that looked wrong are right now.`] : [])].join('\n'),
     did: done.length ? `${done.slice(0, 2).join('. ')}${done.length > 2 ? `, and ${done.length - 2} more` : ''}` : 'Nothing was changed',
     wrong: !done.length,
     changed: done.length > 0,
@@ -208,17 +271,19 @@ const change: Run = (x, p) => {
 }
 
 const ABOUT: Partial<Record<RefKind, About['t']>> = { item: 'point', board: 'board', asset: 'asset', circuit: 'circuit', room: 'room', building: 'building', floor: 'level' }
+const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x)
 const CODES: readonly string[] = ['C1', 'C2', 'C3', 'FI'] satisfies ObsCode[]
 
 const note: Run = (x, p) => {
   if (!p) return no(NO_JOB)
-  if (readOnly(st())) return no(LOCKED)
+  if (readOnly(st())) return locked()
   const words = text(x.text)
   if (!words) return no('Say what the note is to say.')
   const ref = refTo(p, x.id)
   const code = text(x.code)?.toUpperCase()
   const thing = ref && (p.points.find((q) => q.id === ref.id) ?? p.boards.find((q) => q.id === ref.id) ?? p.assets.find((q) => q.id === ref.id))
   const t = ref && ABOUT[ref.t]
+  let bad = ''
   st().mutate((d) => {
     if (code && CODES.includes(code)) {
       addObservation(d, {
@@ -234,9 +299,10 @@ const note: Run = (x, p) => {
     const kind = text(x.kind)
     const due = text(x.due)
     const by = writer(st().settings)
-    addNote(d, { text: words, kind: kind === 'todo' || kind === 'waiting' || kind === 'snag' ? kind : 'note', on: t && ref ? ({ t, id: ref.id } as About) : { t: 'job' }, ...(due && /^\d{4}-\d{2}-\d{2}$/.test(due) ? { due } : {}), ...(text(x.who) ? { who: text(x.who) } : {}), ...(by ? { by } : {}) })
+    if (due && !isDay(due)) bad = `, but not when it is due: ${due} is not a date. Dates are yyyy-mm-dd`
+    addNote(d, { text: words, kind: kind === 'todo' || kind === 'waiting' || kind === 'snag' ? kind : 'note', on: t && ref ? ({ t, id: ref.id } as About) : { t: 'job' }, ...(due && isDay(due) ? { due } : {}), ...(text(x.who) ? { who: text(x.who) } : {}), ...(by ? { by } : {}) })
   })
-  return { text: 'Put down.', did: code && CODES.includes(code) ? `Put down ${code === 'FI' ? 'an FI' : `a ${code}`}` : 'Made a note', changed: true }
+  return { text: `Put down${bad}.`, did: code && CODES.includes(code) ? `Put down ${code === 'FI' ? 'an FI' : `a ${code}`}` : 'Made a note', changed: true }
 }
 
 const undo: Run = (_x, p) => {
@@ -279,6 +345,8 @@ const job: Run = async (x, p) => {
     return st().project?.id === m.id ? { text: `Open now.\n${cut(describeJob(st().project!, st().settings, readOnly(st())))}`, did: `Opened ${m.name}` } : no('It could not be opened.')
   }
   if (what === 'new') {
+    // theirs are the ones that they are sent
+    if (useAccount.getState().me?.role === 'customer') return no('A job is started by their electrician. ask_for_job asks for one.')
     const c = (x.client && typeof x.client === 'object' ? x.client : {}) as Bag
     const kind = text(x.kind)
     const v = noJob(kind === 'site' ? 'site' : kind === 'certificates' ? 'none' : 'house')
@@ -350,12 +418,29 @@ const ask_for_job: Run = (x) => {
   return { text: 'The form for asking their electrician is on their screen, filled in with that. They can put days on it that suit them, and it is not sent until they press Send.', did: 'Filled in the form for you to send' }
 }
 
+// ───────────────────────── The library ─────────────────────────
+
+/** What the app has not got, made and kept in their library. It has hold of that and of nothing else: the job that is open is only looked at, for whether it has the thing as it was before. */
+const making: Run = async (x, p) => {
+  await loadShelf()
+  const [{ make }, { keeper }, { shotOf }] = await Promise.all([import('./making'), import('./keeper'), import('./shots')])
+  const told = await make(x, keeper, shotOf)
+  const t = madeBy(told.made)
+  if (!t || !p) return told
+  const more = isOlder(p, t)
+    ? `The job that is open has it as it was before. If it is to be changed there as well: change { changes: [{ id: "${libRef(t)}", set: { latest: true } }] }.`
+    : isPutUp(p, t)
+      ? 'The one that is put up on the job that is open stays as it is: change alters that, by the reference of the room, the door or the window that it is there.'
+      : ''
+  return more ? { ...told, text: `${told.text}\n${more}` } : told
+}
+
 // ───────────────────────── All of them ─────────────────────────
 
-export const TOOLS: Record<string, Run> = { read_job, find: seek, how, work_out, look: see, show: display, build, change, note, undo, certificate: cert, quote: price, job, open_page, feedback, suggest, ask_for_job }
+export const TOOLS: Record<string, Run> = { read_job, find: seek, how, work_out, look: see, show: display, build, change, make: making, note, undo, certificate: cert, quote: price, job, open_page, feedback, suggest, ask_for_job }
 
 /** What only somebody with jobs of their own has. A customer's copy cannot be changed in any case: this is so that it is said plainly. */
-const OWNERS = new Set(['build', 'change', 'note', 'undo', 'certificate', 'quote'])
+const OWNERS = new Set(['build', 'change', 'make', 'note', 'undo', 'certificate', 'quote'])
 
 /** What the chat says while one is under way. */
 export const DOING: Record<string, string> = {
@@ -367,6 +452,7 @@ export const DOING: Record<string, string> = {
   show: 'Taking you there',
   build: 'Building',
   change: 'Making the changes',
+  make: 'Making it',
   note: 'Making a note',
   undo: 'Undoing',
   certificate: 'On the certificate',

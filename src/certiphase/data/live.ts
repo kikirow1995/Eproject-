@@ -9,7 +9,7 @@ import type { Op } from './rules'
 const BUCKET = 'certiphase'
 /** Where EProject keeps its own, with the pictures that go with what is said about the app. */
 const SHARED = 'files'
-const SAME: Table[] = ['answers', 'ticks', 'links', 'dones', 'passes']
+const SAME: Table[] = ['answers', 'ticks', 'links', 'dones', 'passes', 'client_notes']
 interface Wrong {
   code?: string
   message?: string
@@ -55,7 +55,8 @@ export function live(db: SupabaseClient, asked: <T>(fn: 'people', body: Record<s
     const going = db.rpc(fn, args)
     const { data, error, status } = await (stop ? going.abortSignal(stop) : going)
     if (!error) return data as T
-    if (error.code === '42501') throw new NotOnTeam(error.message)
+    // in its own words: whoever is told this has everything taken off their device, and a table or a function that is shut to them is no reason for that
+    if (error.code === '42501' && error.message === 'You do not have access to Certiphase.') throw new NotOnTeam(error.message)
     throw whatWrong(error, status)
   }
   const files = db.storage.from(BUCKET)
@@ -79,8 +80,8 @@ export function live(db: SupabaseClient, asked: <T>(fn: 'people', body: Record<s
           return
         }
         const { error, status } = await db.from(table(op.t)).insert(row).abortSignal(inTime())
-        // it had gone the last time after all, and only the answer was lost
-        if (error && !(error.code === '23505' && /\(id\)/.test(`${error.details}`))) throw whatWrong(error, status)
+        // it had gone the last time after all, and only the answer was lost. The account says no more than which key it went against, where there are rules on who may read the table
+        if (error && !(error.code === '23505' && /_pkey\b/.test(error.message))) throw whatWrong(error, status)
         return
       }
       if (op.do === 'del') {

@@ -1,13 +1,18 @@
 // What the items on the plan stand in: rooms, walls with their doors and windows, stairs, the other buildings round about,
 // and the roads. Each is drawn again only when something about it has changed, and not for every move of an item.
 
-import { memo } from 'react'
+import { memo, type CSSProperties } from 'react'
 import { hungOn } from '../geom/doors'
-import { add, bbox, centroid, dist, lerp, levelPoints, levelWalls, mul, norm, polyArea, stairCount, stairLayout, sub, throughWall, v, type WallSeg } from '../geom/geom'
+import { add, bbox, centroid, dist, lerp, levelPoints, mul, norm, polyArea, stairCount, stairLayout, sub, throughWall, v, type WallSeg } from '../geom/geom'
+import { wallsDrawn } from '../geom/glass'
 import { stepsIn, wayDown } from '../geom/stairs'
 import { roomFloor } from '../geom/regions'
 import { roomColor } from '../model/catalog'
+import { doorMarks, sideOut } from '../model/doormarks'
 import type { Building, ID, Level, Opening, Road, Room, Stair, Vec2, Wall } from '../model/types'
+import { PlanMarks } from './OpeningMarks'
+import { GlassWalls, Overhead } from './Glass'
+import type { Tints } from './tints'
 
 const deg = (r: number) => (r * 180) / Math.PI
 const corners = (poly: Vec2[]) => poly.map((q) => `${q.x},${q.y}`).join(' ')
@@ -15,6 +20,8 @@ const corners = (poly: Vec2[]) => poly.map((q) => `${q.x},${q.y}`).join(' ')
 const outline = (rings: Vec2[][]) => rings.map((r) => `M ${r.map((q) => `${q.x} ${q.y}`).join(' L ')} Z`).join(' ')
 /** Where a building stands and which way it is turned: everything in it is drawn from there. */
 export const standsAt = (b: Building) => `translate(${b.origin.x} ${b.origin.y}) rotate(${b.rotation})`
+/** For one that is turned round on its site: what turns the words in it back, so that they are read the right way up (styles.css). */
+export const wordsUp = (b: Building) => (b.rotation % 360 ? { className: 'plan-turned', style: { '--up': `${-b.rotation}deg` } as CSSProperties } : {})
 
 interface RoomsProps {
   level: Level
@@ -25,8 +32,10 @@ interface RoomsProps {
   naming?: ID
   /** The one somebody has just been brought to. */
   target?: ID
+  /** The colours of what the floors are finished in, where those are on show. */
+  tints?: Tints
 }
-export const Rooms = memo(function Rooms({ level, as, sel, naming, target }: RoomsProps) {
+export const Rooms = memo(function Rooms({ level, as, sel, naming, target, tints }: RoomsProps) {
   const ghost = as === 'below'
   const loose = (r: Room) => !!r.open || r.source === 'zone'
   // each is the floor that is its own, so that one inside another can be seen and pressed whichever was drawn first; and
@@ -44,7 +53,7 @@ export const Rooms = memo(function Rooms({ level, as, sel, naming, target }: Roo
             data-hit={as === 'here' ? `room:${r.id}` : undefined}
             d={outline(ghost ? [r.poly] : roomFloor(level, r).flat())}
             fillRule="evenodd"
-            fill={ghost ? 'none' : roomColor(r)}
+            fill={ghost ? 'none' : (!r.tint && tints?.(r.floor)) || roomColor(r)}
             fillOpacity={ghost ? 0 : isSel ? 0.42 : r.tint ? 0.12 : loose(r) ? 0.16 : 0.24}
             stroke={ghost ? 'var(--faint)' : ring ? 'var(--accent)' : loose(r) ? (r.source === 'zone' && r.tint) || 'var(--faint)' : 'none'}
             strokeWidth={ring ? 2.5 : r.source === 'zone' && r.tint ? 2 : 1}
@@ -62,24 +71,25 @@ export const Walls = memo(function Walls({ walls, openings, pick, sel, k }: { wa
   const px = (n: number) => n / k
   return (
     <g>
-      {walls.map((w, i) => (
-        <line key={i} x1={w.a.x} y1={w.a.y} x2={w.b.x} y2={w.b.y} stroke="var(--plan-wall)" strokeWidth={Math.max(w.thickness, px(2))} strokeLinecap="square" />
-      ))}
+      <GlassWalls walls={walls} k={k} />
+      {walls.map((w, i) => (w.make ? null : <line key={i} x1={w.a.x} y1={w.a.y} x2={w.b.x} y2={w.b.y} stroke="var(--plan-wall)" strokeWidth={Math.max(w.thickness, px(2))} strokeLinecap="square" />))}
       {pick?.map((w) => <line key={w.id} data-hit={`wall:${w.id}`} x1={w.a.x} y1={w.a.y} x2={w.b.x} y2={w.b.y} stroke="transparent" strokeWidth={Math.max(0.3, px(16))} strokeLinecap="butt" style={{ cursor: 'pointer' }} />)}
       {openings?.map((o) => {
         const isSel = sel === o.id
         const hw = o.width / 2
         const t = Math.max(0.26, px(4), throughWall(walls, o) + 0.01)
+        const marks = doorMarks(o, t / 2, sideOut(walls, o))
         return (
           <g key={o.id} transform={`translate(${o.x} ${o.y}) rotate(${deg(o.angle)})`} data-hit={`opening:${o.id}`} style={{ cursor: 'pointer' }}>
             <rect x={-hw} y={-t / 2} width={o.width} height={t} fill="var(--plan-bg)" />
-            {o.kind === 'window' && (
+            {marks && <PlanMarks marks={marks} glazed={o.kind === 'window'} sel={isSel} />}
+            {!marks && o.kind === 'window' && (
               <>
                 <rect x={-hw} y={-t / 2} width={o.width} height={t} fill="var(--blue-soft)" stroke={isSel ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
                 <line x1={-hw} y1={0} x2={hw} y2={0} stroke={isSel ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
               </>
             )}
-            {o.kind === 'door' && (
+            {!marks && o.kind === 'door' && (
               <g transform={o.swing ? 'scale(1 -1)' : undefined}>
                 {hungOn(o).map(({ end, long }) => (
                   <g key={end}>
@@ -170,36 +180,40 @@ export const OtherBuilding = memo(function OtherBuilding({ b, hit, k }: { b: Bui
     <g transform={standsAt(b)} data-hit={hit} style={{ cursor: 'pointer' }}>
       <Rooms level={lv} as="beside" />
       <g opacity={0.45}>
-        <Walls walls={levelWalls(lv)} k={k} />
+        <Walls walls={wallsDrawn(lv)} k={k} />
+        <Overhead building={b} level={lv} />
       </g>
       {bb && (
-        <text x={(bb.minX + bb.maxX) / 2} y={bb.minY - 8 / k} textAnchor="middle" fontSize={12 / k} className="plan-room-sub" style={{ fontWeight: 700 }}>
-          {b.name}
-        </text>
+        <g {...wordsUp(b)}>
+          <text x={(bb.minX + bb.maxX) / 2} y={bb.minY - 8 / k} textAnchor="middle" fontSize={12 / k} className="plan-room-sub" style={{ fontWeight: 700 }}>
+            {b.name}
+          </text>
+        </g>
       )}
     </g>
   )
 })
 
 /** Roads, paths and yards. */
-export const Roads = memo(function Roads({ list, live, sel, k, labels }: { list: Road[]; /** They can be pressed. */ live: boolean; sel?: ID; k: number; labels: boolean }) {
+export const Roads = memo(function Roads({ list, live, sel, k, labels, tints }: { list: Road[]; /** They can be pressed. */ live: boolean; sel?: ID; k: number; labels: boolean; tints?: Tints }) {
   const px = (n: number) => n / k
   return (
     <g className="plan-roads">
       {list.map((r) => {
         const area = r.kind === 'parking'
         const isSel = sel === r.id
+        const laid = tints?.(r.look)
         const d = r.pts.map((q, i) => `${i ? 'L' : 'M'} ${q.x} ${q.y}`).join(' ') + (area ? ' Z' : '')
         const half = Math.floor((r.pts.length - 1) / 2)
         const mid = area ? centroid(r.pts) : r.pts.length > 1 ? lerp(r.pts[half], r.pts[half + 1], 0.5) : r.pts[0]
         return (
           <g key={r.id} data-hit={live ? `road:${r.id}` : undefined} style={live ? { cursor: 'pointer' } : { pointerEvents: 'none' }}>
             {area ? (
-              <path d={d} className={`plan-road yard ${isSel ? 'sel' : ''}`} strokeWidth={px(isSel ? 2.5 : 1.2)} />
+              <path d={d} className={`plan-road yard ${isSel ? 'sel' : ''}`} strokeWidth={px(isSel ? 2.5 : 1.2)} style={{ fill: laid }} />
             ) : (
               <>
                 {isSel && <path d={d} fill="none" stroke="var(--accent)" strokeWidth={r.width + px(6)} strokeLinejoin="round" strokeLinecap="butt" opacity={0.7} />}
-                <path d={d} fill="none" className={`plan-road ${r.kind}`} strokeWidth={Math.max(r.width, px(3))} strokeLinejoin="round" strokeLinecap="butt" />
+                <path d={d} fill="none" className={`plan-road ${r.kind}`} strokeWidth={Math.max(r.width, px(3))} strokeLinejoin="round" strokeLinecap="butt" style={{ stroke: laid }} />
                 {r.kind === 'road' && r.width * k > 14 && <path d={d} fill="none" className="plan-road-mark" strokeWidth={px(1.4)} strokeDasharray={`${2} ${3}`} />}
               </>
             )}

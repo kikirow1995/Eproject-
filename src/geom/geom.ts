@@ -1,5 +1,5 @@
 import { POINT_KIND } from '../model/catalog'
-import type { Building, ID, Level, Opening, Room, Stair, StairTurn, Vec2, Vec3 } from '../model/types'
+import type { Building, Facing, ID, Level, Opening, Room, Stair, StairTurn, Vec2, Vec3, WallMake } from '../model/types'
 import { kept } from './still'
 
 export const v = (x: number, y: number): Vec2 => ({ x, y })
@@ -134,17 +134,30 @@ export interface WallSeg {
   /** The side of an outside wall that is out of doors: to the left of it going from `a` to `b` on the plan (−1), or to the right (1). */
   out?: 1 | -1
   thickness: number
+  /** What it is made of, where that is not brick or block: glass, on top of a low wall or up from the floor. */
+  make?: WallMake
+  /** A wall of the house that a room of glass is built against: the side that has the glass room, said as `out` says it. It is still as it was when that side was out of doors. */
+  faced?: 1 | -1
+  /** What the outside of it is faced with, where that is not what the rest of the building has. */
+  clad?: ID
 }
+
+/** Whether two stretches of wall are made alike, so that they are one length of it. */
+const madeAlike = (a: WallMake | undefined, b: WallMake | undefined): boolean =>
+  a === b || (!!a && !!b && (a.dwarf ?? 0) === (b.dwarf ?? 0) && a.tall === b.tall && a.pane === b.pane && a.colour === b.colour)
+
+/** How thick glass is that stands on no wall: that much of a frame. */
+export const GLASS_WALL = 0.1
 
 const QA = 1e-3
 
-/** True for rooms that build their own walls from their outline. */
 /** An area open to the sky that has been walled off inside a room: a courtyard, or a lightwell. It is no part of the floor of the room round it. */
 export const isYard = (rooms: Room[], r: Room): boolean =>
   !!r.open &&
   r.source === 'walls' &&
   rooms.some((x) => x !== r && !x.open && x.source !== 'zone' && x.poly.length >= 3 && Math.abs(polyArea(x.poly)) > Math.abs(polyArea(r.poly)) && r.poly.every((q) => pointInPoly(q, x.poly) || x.poly.some((a, i) => closestOnSeg(q, a, x.poly[(i + 1) % x.poly.length]).d < 0.02)))
 
+/** True for rooms that build their own walls from their outline. */
 export const hasOwnWalls = (r: Room) => !r.open && !r.source
 
 const wallCache = new WeakMap<Level, WallSeg[]>()
@@ -158,6 +171,13 @@ export function levelWalls(level: Level): WallSeg[] {
   return kept(wallCache, level, () => deriveWalls(level))
 }
 
+/** How much of a line a facing lies along: from the end of a wall on it where it is as good as that. */
+function facedAlong(f: Facing, dir: Vec2, base: Vec2, ends: number[]): { s: number; e: number; clad: ID } | undefined {
+  if ([f.a, f.b].some((q) => Math.abs(dot(sub(q, base), v(-dir.y, dir.x))) > 0.02)) return undefined
+  const [s, e] = [f.a, f.b].map((q) => dot(q, dir)).map((t) => ends.find((x) => Math.abs(x - t) < 0.02) ?? t).sort((p, q) => p - q)
+  return e - s < 0.02 ? undefined : { s, e, clad: f.clad }
+}
+
 function deriveWalls(level: Level): WallSeg[] {
   interface Iv {
     s: number
@@ -165,6 +185,8 @@ function deriveWalls(level: Level): WallSeg[] {
     /** 'room' builds a wall, 'wall' is a drawn wall, 'side' only says a space lies against it. */
     kind: 'room' | 'wall' | 'side'
     thickness?: number
+    make?: WallMake
+    clad?: ID
   }
   interface Line {
     // normalised direction and offset identify the infinite line
@@ -173,7 +195,7 @@ function deriveWalls(level: Level): WallSeg[] {
     ivs: Iv[]
   }
   const lines = new Map<string, Line>()
-  const put = (a: Vec2, b: Vec2, kind: Iv['kind'], thickness?: number) => {
+  const put = (a: Vec2, b: Vec2, kind: Iv['kind'], thickness?: number, make?: WallMake, clad?: ID) => {
     if (dist(a, b) < 1e-4) return
     let d = norm(sub(b, a))
     // canonical direction so opposite edges map to the same line
@@ -188,21 +210,36 @@ function deriveWalls(level: Level): WallSeg[] {
     }
     const ta = dot(a, d)
     const tb = dot(b, d)
-    line.ivs.push({ s: Math.min(ta, tb), e: Math.max(ta, tb), kind, thickness })
+    line.ivs.push({ s: Math.min(ta, tb), e: Math.max(ta, tb), kind, thickness, make, clad })
   }
   for (const room of level.rooms) {
     if (room.open || room.source === 'zone') continue
     const kind = room.source === 'walls' ? 'side' : 'room'
     const n = room.poly.length
-    for (let i = 0; i < n; i++) put(room.poly[i], room.poly[(i + 1) % n], kind)
+    for (let i = 0; i < n; i++) put(room.poly[i], room.poly[(i + 1) % n], kind, undefined, room.make)
   }
-  for (const w of level.walls ?? []) put(w.a, w.b, 'wall', w.thickness)
+  for (const w of level.walls ?? []) put(w.a, w.b, 'wall', w.thickness, w.make, w.clad)
 
   const edges = (list: Room[]) => list.map((r) => ({ poly: r.poly, bb: bbox(r.poly) }))
   const closed = edges(level.rooms.filter((r) => !r.open && r.source !== 'zone' && r.poly.length >= 3))
   const yards = edges(level.rooms.filter((r) => isYard(level.rooms, r)))
+  // what is built on to a house, a conservatory or a porch, is out of doors to the wall that it stands against
+  const added = (r: Room) => !!(r.make || r.roof) && !r.open && r.source !== 'zone' && r.poly.length >= 3
+  const extra = level.rooms.filter(added)
+  const glassy = extra.length ? edges(extra) : undefined
   const within = (list: typeof closed, q: Vec2) => list.some(({ poly, bb }) => q.x > bb.minX && q.x < bb.maxX && q.y > bb.minY && q.y < bb.maxY && pointInPoly(q, poly))
   const indoors = (q: Vec2) => within(closed, q) && !within(yards, q)
+  /** But for a bay, or an extension that has been thrown open to the room behind it: through an archway it is all the one room, and the wall that is left is plastered on both sides. */
+  const thrown = edges(
+    extra.filter(
+      ({ poly, make }) =>
+        !make &&
+        level.openings.some((o) => {
+          const n = v(-Math.sin(o.angle) * 0.3, Math.cos(o.angle) * 0.3)
+          return o.kind === 'gap' && poly.some((a, i) => closestOnSeg(o, a, poly[(i + 1) % poly.length]).d < 0.06) && indoors(add(o, n)) && indoors(sub(o, n))
+        }),
+    ),
+  )
   /** Where the floor beside a stretch of wall starts or stops: `beside` is how far to the side of it, each way. */
   const changes = (a: Vec2, b: Vec2, beside: Vec2[]): number[] => {
     const at: number[] = []
@@ -223,15 +260,20 @@ function deriveWalls(level: Level): WallSeg[] {
   const out: WallSeg[] = []
   for (const line of lines.values()) {
     if (!line.ivs.some((iv) => iv.kind !== 'side')) continue
-    const cuts = Array.from(new Set(line.ivs.flatMap((iv) => [iv.s, iv.e]).map((t) => Math.round(t * 1000) / 1000))).sort((p, q) => p - q)
     const nrm = v(-line.dir.y, line.dir.x)
     const base = mul(nrm, line.off)
+    const ends = line.ivs.flatMap((iv) => [iv.s, iv.e])
+    const facings = level.facings?.flatMap((f) => facedAlong(f, line.dir, base, ends) ?? [])
+    const cuts = Array.from(new Set((facings ? [...ends, ...facings.flatMap((f) => [f.s, f.e])] : ends).map((t) => Math.round(t * 1000) / 1000))).sort((p, q) => p - q)
     interface Stretch {
       t0: number
       t1: number
       shared: number
       out?: 1 | -1
       thickness: number
+      make?: WallMake
+      faced?: 1 | -1
+      clad?: ID
     }
     const mk = (c: Stretch): WallSeg => ({
       a: add(base, mul(line.dir, c.t0)),
@@ -239,6 +281,9 @@ function deriveWalls(level: Level): WallSeg[] {
       shared: c.shared,
       ...(c.out && { out: c.out }),
       thickness: c.thickness,
+      ...(c.make && { make: c.make }),
+      ...(c.faced && { faced: c.faced }),
+      ...(c.clad && { clad: c.clad }),
     })
     let cur: Stretch | null = null
     for (let i = 0; i < cuts.length - 1; i++) {
@@ -253,6 +298,7 @@ function deriveWalls(level: Level): WallSeg[] {
       }
       const lie = over.filter((iv) => iv.kind !== 'wall').length
       const set = over.filter((iv) => iv.kind === 'wall' && iv.thickness).map((iv) => iv.thickness!)
+      const [drawn, rooms] = [over.filter((iv) => iv.kind === 'wall'), over.filter((iv) => iv.kind !== 'wall')]
       const at = (t: number) => add(base, mul(line.dir, t))
       // Floor on both sides of it is a partition, and on one side only an outside wall. How many rooms have a side along it
       // does not say which: a cupboard built in the corner of a room has two of them up against the same outside wall, and
@@ -273,11 +319,16 @@ function deriveWalls(level: Level): WallSeg[] {
         const [right, left] = [beside.some((o) => indoors(add(c, o))), beside.some((o) => indoors(sub(c, o)))]
         const shared = Number(right) + Number(left)
         const side = right === left ? undefined : right ? -1 : 1
-        const thickness = set.length ? Math.max(...set) : shared === 1 ? 0.22 : 0.1
-        if (cur && cur.shared === shared && cur.out === side && cur.thickness === thickness && Math.abs(cur.t1 - s0) < 2e-3) cur.t1 = s1
+        // A wall that somebody drew says what it is. Any other is glass round the outside of a room of glass, and between two of them; what one is built against stays as it was
+        const make = drawn.length ? drawn.find((iv) => iv.make)?.make : shared < 2 || rooms.every((iv) => iv.make) ? rooms.find((iv) => iv.make)?.make : undefined
+        const [glassR, glassL] = glassy && !make && shared === 2 ? [beside.some((o) => within(glassy, add(c, o))), beside.some((o) => within(glassy, sub(c, o)))] : [false, false]
+        const faced = glassR === glassL || (thrown.length && beside.some((o) => within(thrown, glassR ? add(c, o) : sub(c, o)))) ? undefined : glassR ? 1 : -1
+        const thickness = make && !make.dwarf ? GLASS_WALL : set.length ? Math.max(...set) : shared === 1 || glassR !== glassL ? 0.22 : 0.1
+        const clad = side || faced ? (drawn.find((iv) => iv.clad)?.clad ?? facings?.find((f) => f.s - 1e-4 <= mid && mid <= f.e + 1e-4)?.clad) : undefined
+        if (cur && cur.shared === shared && cur.out === side && cur.thickness === thickness && cur.faced === faced && cur.clad === clad && madeAlike(cur.make, make) && Math.abs(cur.t1 - s0) < 2e-3) cur.t1 = s1
         else {
           if (cur) out.push(mk(cur))
-          cur = { t0: cur && Math.abs(cur.t1 - s0) < 2e-3 ? cur.t1 : s0, t1: s1, shared, out: side, thickness }
+          cur = { t0: cur && Math.abs(cur.t1 - s0) < 2e-3 ? cur.t1 : s0, t1: s1, shared, out: side, thickness, make, faced, clad }
         }
         s0 = s1
       }
@@ -407,29 +458,6 @@ export function buildingFootprint(b: Building): Vec2[][] {
   return ground ? ground.rooms.filter((r) => !r.open).map((r) => r.poly) : []
 }
 
-/** Wall segments with door/gap openings removed (for walk-through collision). */
-export function collisionSegs(level: Level): { a: Vec2; b: Vec2 }[] {
-  const out: { a: Vec2; b: Vec2 }[] = []
-  for (const w of levelWalls(level)) {
-    const dir = norm(sub(w.b, w.a))
-    const L = dist(w.a, w.b)
-    const gaps: [number, number][] = []
-    for (const o of level.openings) {
-      if (o.kind === 'window') continue
-      const span = spanOnWall(o, w, dir, L)
-      if (span) gaps.push(span)
-    }
-    gaps.sort((p, q) => p[0] - q[0])
-    let cur = 0
-    for (const [g0, g1] of gaps) {
-      if (g0 > cur + 0.01) out.push({ a: add(w.a, mul(dir, cur)), b: add(w.a, mul(dir, Math.min(L, g0))) })
-      cur = Math.max(cur, g1)
-    }
-    if (cur < L - 0.01) out.push({ a: add(w.a, mul(dir, cur)), b: w.b })
-  }
-  return out
-}
-
 /**
  * The stretch of a wall that an opening takes out, as distances along it from its first end — or nothing
  * if the opening is not in this wall. One line of wall comes as several stretches wherever its thickness
@@ -437,7 +465,7 @@ export function collisionSegs(level: Level): { a: Vec2; b: Vec2 }[] {
  * next: it is found by how much of it lies over the stretch, not by where its middle falls, and the
  * distances returned can run off either end.
  */
-function spanOnWall(o: Opening, w: WallSeg, dir: Vec2, L: number): [number, number] | undefined {
+export function spanOnWall(o: Opening, w: WallSeg, dir: Vec2, L: number): [number, number] | undefined {
   const rel = v(o.x - w.a.x, o.y - w.a.y)
   if (Math.abs(rel.x * dir.y - rel.y * dir.x) > 0.15) return undefined
   const t = dot(rel, dir)

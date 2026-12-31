@@ -3,7 +3,7 @@
 
 import type { Requested } from '../certiphase/host'
 import { daysOf, dayWord } from '../model/dates'
-import { addDays } from '../model/quote'
+import { addDays } from '../model/basics'
 import { type Half, readSuits } from '../model/suits'
 import type { ID, ProjectMeta } from '../model/types'
 

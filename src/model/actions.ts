@@ -1,12 +1,15 @@
 // UI-level actions shared by the inspector, keyboard shortcuts and menus.
 
 import { roofForm, setPartRoof } from '../geom/roof'
+import { inThings } from './assets'
+import { getPutting } from './atHand'
 import { findRoofWindow } from './attic'
 import { confirmDialog, confirmTick } from '../ui/kit'
 import { laidOut, removeGround } from './ground'
 import { removeNote } from './notes'
 import { circuitRef, fedFrom, findOpening, findRoom, findStair, inWords, plural, removeBoard, removeBuilding, removeCable, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, roomContents } from './ops'
 import { putOnRegister } from './site'
+import { useTry } from '../try/state'
 import { useStore } from './store'
 import type { ID, Level, Project, Selection } from './types'
 import { dropWish, isMine, offPapers, wishName } from './wishes'
@@ -47,7 +50,7 @@ function askLevels(p: Project, title: string, levels: Level[], also: string[] = 
     ...also,
     ...count(on(p.points).length, 'item'),
     ...count(boards.length, 'board'),
-    ...count(on(p.assets).length, 'asset'),
+    ...inThings(on(p.assets)),
     ...count(on(p.observations).length, 'observation'),
   ]
   if (!what.length && !more && levels.every((l) => !l.walls?.length && !l.openings.length && !l.stairs.length)) return Promise.resolve({ keep: false })
@@ -115,6 +118,8 @@ export async function deleteSelection(of?: Selection) {
     else if (a?.boardId) sel = { t: 'board', id: a.boardId }
   }
   if (sel.t === 'wish') return takeOffWish(sel.id)
+  // what is stood on something comes down when that goes
+  const own = sel.t === 'asset' && p.assets.some((x) => x.id === (sel as { id: string }).id && x.lib) ? await getPutting().catch(() => undefined) : undefined
   let keep = false
   let fed = 0
   const board = sel.t === 'board' ? p.boards.find((x) => x.id === sel.id) : undefined
@@ -174,6 +179,7 @@ export async function deleteSelection(of?: Selection) {
         removeBoard(d, sel.id, keep)
         break
       case 'asset':
+        own?.letDown(d, sel.id)
         d.assets = d.assets.filter((a) => a.id !== sel.id)
         break
       case 'cable':
@@ -252,8 +258,21 @@ async function hostDownloads(): Promise<HostDownloads | null> {
   }
 }
 
+const TRIED = 'Made up - '
+/**
+ * A file saved while the app is being tried out says so: in its name, and inside where it is one that the app reads. It may well
+ * have the name that their own of the same day has, and is never to be taken for that, nor brought in as theirs. A PDF of one of the
+ * app's own examples says what it is as well: with a number and an electrician's name on it, it reads like a real one.
+ */
+export const marked = (blob: Blob, name: string): [blob: Blob, name: string] => {
+  if (useTry.getState().on) return name.startsWith(TRIED) ? [blob, name] : [name.endsWith('.json') ? new Blob(['{"madeUp":true,', blob.slice(1)], { type: blob.type }) : blob, TRIED + name]
+  const { own, project } = useStore.getState()
+  return [blob, (own ?? project)?.example && name.endsWith('.pdf') && !name.startsWith('Example') ? `Example - ${name}` : name]
+}
+
 /** Save a generated file to the device. */
-export async function downloadBlob(blob: Blob, name: string): Promise<void> {
+export async function downloadBlob(file: Blob, called: string): Promise<void> {
+  const [blob, name] = marked(file, called)
   const embedded = window.top !== window.self
   const host = await hostDownloads()
   if (host) {

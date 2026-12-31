@@ -1,21 +1,20 @@
 // A line the app has put up of its own accord — a check that does not come out, a
-// reading that does not add up, something to look at — and the button that gets
-// rid of it. Whatever is put away can be brought back, from the message that says
-// so or from the list on the Notes page.
+// reading that does not add up, something to look at — with what can be said back
+// to it: that it is fine, which stays beside it with who said so, or that nobody
+// wants to hear of it, which takes it away. The list on the Notes page has the
+// same lines, and an answer given here is given there.
 
-import { RotateCcw, Ruler, X } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import { awayFaults, siteFaults, type Fault } from '../elec/readings'
-import { awayList, bringAllBack, bringBack, isAway, putAway, putAwayKind, setLoose } from '../model/away'
-import { readOnly, useStore } from '../model/store'
+import { Check, CircleCheck, X } from 'lucide-react'
+import { useMemo, type ReactNode } from 'react'
+import type { Fault } from '../elec/faults'
+import { checkedSaid, getRid, itIsFine, lookAgain, putRight, regSaid } from '../features/answer'
+import { listNow, useSeen } from '../features/faultList'
+import { isAway, setLoose } from '../model/away'
+import { standing } from '../model/checked'
+import { readOnly, useHints, useStore } from '../model/store'
+import type { Checked, ID } from '../model/types'
 
 const act = () => useStore.getState()
-
-/** Everything of one kind on the job, whether or not it is on this page. */
-const alike = (kind: string) => {
-  const { project, settings } = act()
-  return project ? siteFaults(project, settings.hints).filter((f) => f.kind === kind).length : 0
-}
 
 export interface What {
   /** What it is known by, and what every one like it is known by. */
@@ -26,17 +25,46 @@ export interface What {
   /** It was worked out from the lengths drawn. */
   measured?: boolean
 }
+type Level = Fault['level']
 
-/** Put one away, with a way back and, where there are more like it, a way to be done with them all. */
-export function getRid(w: What) {
-  act().mutate((d) => putAway(d, w.k, w.title, w.text))
-  const more = w.kind ? alike(w.kind) : 0
-  act().toastUndo('Put away', more ? { label: more === 1 ? 'The other one too' : `All ${more} others like it`, run: () => ridOfKind(w.kind!, w.text) } : undefined)
+const isIt = (k: string) => (f: Fault) => f.key === k || !!f.also?.some((x) => x.key === k)
+/** What the list has of a line, so that it is answered once and holds in both places. One that is only ever said in a panel is answered by itself. */
+const faultOf = (lots: { on: Fault[]; checked: Fault[] } | undefined, w: What, level: Level): Fault =>
+  [...(lots?.on ?? []), ...(lots?.checked ?? [])].find(isIt(w.k)) ?? { key: w.k, kind: w.kind ?? w.k, level, group: 'design', title: w.title, text: w.text, where: '', ...(w.measured ? { measured: true } : {}) }
+
+/** What somebody has said of a line, for as long as it is as it was then. */
+export function useAnswered(k: string, text: string): Checked | undefined {
+  const was = useStore((s) => s.project?.checked?.[k])
+  const lots = useSeen((s) => s.lots)
+  return useMemo(() => {
+    if (!was || !lots) return was
+    if (lots.on.some(isIt(k))) return undefined
+    return lots.checked.some(isIt(k)) || standing({ checked: { [k]: was } }, { key: k, text }) === 'checked' ? was : undefined
+  }, [was, lots, k, text])
 }
 
-export function ridOfKind(kind: string, text: string) {
-  act().mutate((d) => putAwayKind(d, kind, text))
-  act().toastUndo('Put away everywhere on this job')
+/** "It is fine", or "Look again" for one that somebody has looked at. */
+export function FineButton({ level, fine, ...w }: What & { level: Level; fine?: boolean }) {
+  const ro = useStore(readOnly)
+  if (ro) return null
+  return (
+    <button
+      type="button"
+      className="btn sm"
+      onClick={(e) => {
+        e.stopPropagation()
+        void listNow().then((lots) => (fine ? lookAgain : itIsFine)([faultOf(lots, w, level)]))
+      }}
+    >
+      {fine ? (
+        'Look again'
+      ) : (
+        <>
+          <Check size={14} /> It is fine
+        </>
+      )}
+    </button>
+  )
 }
 
 export function RidButton(w: What) {
@@ -50,7 +78,9 @@ export function RidButton(w: What) {
       aria-label="Get rid of this"
       onClick={(e) => {
         e.stopPropagation()
-        getRid(w)
+        const { lots } = useSeen.getState()
+        const f = faultOf(lots, w, 'warn')
+        getRid([f], lots?.on.filter((x) => x.kind === f.kind && x.key !== f.key) ?? [])
       }}
     >
       <X size={15} />
@@ -59,18 +89,63 @@ export function RidButton(w: What) {
 }
 
 /** One such line. Nothing at all once it has been put away. */
-export function Heed({ level, reg, children, lead, ...w }: What & { level: 'fail' | 'warn' | 'info'; reg?: string; lead?: ReactNode; children?: ReactNode }) {
+export function Heed({ level, reg, children, lead, fix, ...w }: What & { level: Level; reg?: string; lead?: ReactNode; children?: ReactNode; /** What puts it right in one press. */ fix?: ReactNode }) {
   // these are for whoever is doing the job: a customer has what the certificate says
   const gone = useStore((s) => !!s.ui.viewAs || !!s.project?.shared || (!!s.project && isAway(s.project, w.k, w.kind, w.measured)))
+  const ro = useStore(readOnly)
+  const was = useAnswered(w.k, w.text)
   if (gone) return null
+  const number = !!reg && /^\d/.test(reg)
   return (
-    <div className={`issue ${level}`}>
-      {lead}
+    <div className={`issue ${was ? 'fine' : level}`}>
+      {was ? <CircleCheck size={15} className="ok-ink" /> : lead}
       <div className="grow" style={{ minWidth: 0 }}>
         {children ?? w.text}
+        {reg && !number && <span className="issue-said">{regSaid(reg)}</span>}
+        {was && <span className="issue-said">{checkedSaid(was)}</span>}
+        {!ro && (was || level !== 'info') && (
+          <div className="issue-do">
+            {!was && fix}
+            <FineButton {...w} level={level} fine={!!was} />
+          </div>
+        )}
       </div>
-      {reg && <span className="reg">{reg}</span>}
-      <RidButton {...w} />
+      {number && <span className="reg">{reg}</span>}
+      {!was && <RidButton {...w} />}
+    </div>
+  )
+}
+
+/** What a thing's own panel says further down by itself: how a cable is run and what its cores are, what a point reads, and what is overdue. */
+const SAID_THERE = /^(r|w|l|s):|^(pz|ad)$/
+
+/** What is open about the thing whose panel this is, on top of what the panel says of it anyway: only for those who want things pointed out as they draw. */
+export function OpenHere({ t, id }: { t: string; id: ID }) {
+  const hints = useHints()
+  const lots = useSeen((s) => s.lots)
+  const mine = useMemo(() => (hints && lots ? lots.on.filter((f) => f.level !== 'info' && f.group !== 'observation' && f.target?.t === t && f.target.id === id && !SAID_THERE.test(f.kind)) : []), [hints, lots, t, id])
+  if (!mine.length) return null
+  return (
+    <div className="col gap4">
+      {mine.map((f) => (
+        <Heed
+          key={f.key}
+          k={f.key}
+          kind={f.kind}
+          level={f.level}
+          reg={f.reg}
+          title={f.title}
+          text={f.text}
+          measured={f.measured}
+          fix={
+            f.fix && (
+              <button type="button" className="btn sm" onClick={() => putRight([f])}>
+                {f.fix.label}
+              </button>
+            )
+          }
+        />
+      ))}
     </div>
   )
 }
@@ -79,88 +154,4 @@ export function Heed({ level, reg, children, lead, ...w }: What & { level: 'fail
 export function setNotToScale(loose: boolean) {
   act().mutate((d) => setLoose(d, loose))
   act().toastUndo(loose ? 'Nothing measured off the drawing is checked now' : 'Lengths off the drawing are checked again')
-}
-
-/** Offered above the faults for as long as any of them come from the lengths drawn. */
-export function ScaleOffer({ list }: { list: Fault[] }) {
-  const ro = useStore(readOnly)
-  const n = list.filter((f) => f.measured).length
-  if (ro || !n) return null
-  return (
-    <button type="button" className="btn scale-offer" onClick={() => setNotToScale(true)}>
-      <Ruler size={16} />
-      <span>
-        <b>Not drawn to scale?</b> Get rid of {n === 1 ? 'the one that comes' : `all ${n} that come`} from the lengths on the drawing
-      </span>
-    </button>
-  )
-}
-
-/** What has been put away, each with a way back. */
-export function PutAway() {
-  const p = useStore((s) => s.project)
-  const ro = useStore(readOnly)
-  const hints = useStore((s) => s.settings.hints)
-  const [open, setOpen] = useState(false)
-  const list = useMemo(() => (p ? awayList(p) : []), [p])
-  const byScale = useMemo(() => (p?.away?.loose ? awayFaults(p, hints).filter((f) => f.measured).length : 0), [p, hints])
-  const n = list.length + (p?.away?.loose ? 1 : 0)
-  if (!p || ro || !n) return null
-  return (
-    <div className="col gap6">
-      <div className="row wrap" style={{ gap: 6 }}>
-        <button type="button" className="btn ghost sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? 'Hide what is put away' : `Put away: ${n}`}
-        </button>
-        {open && (
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => {
-              act().mutate((d) => bringAllBack(d))
-              act().toastUndo('All brought back')
-            }}
-          >
-            <RotateCcw size={14} /> Bring it all back
-          </button>
-        )}
-      </div>
-      {open && (
-        <>
-          {p.away?.loose && (
-            <div className="away-row">
-              <div className="grow" style={{ minWidth: 0 }}>
-                <b>This drawing is not to scale</b>
-                <div className="small muted">Nothing that comes from the lengths on it is pointed out{byScale ? ` (${byScale} just now)` : ''}. A length you type into a circuit is still checked.</div>
-              </div>
-              <button type="button" className="btn sm" onClick={() => setNotToScale(false)}>
-                Bring back
-              </button>
-            </div>
-          )}
-          {list.map((x) => (
-            <div key={(x.all ? 'all ' : '') + x.key} className="away-row">
-              <div className="grow" style={{ minWidth: 0 }}>
-                <b>{x.title}</b>
-                <div className="small muted">
-                  {x.all ? 'All like this: ' : ''}
-                  {x.text}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => {
-                  act().mutate((d) => bringBack(d, x.key))
-                  act().toastUndo('Brought back')
-                }}
-              >
-                Bring back
-              </button>
-            </div>
-          ))}
-        </>
-      )}
-    </div>
-  )
 }

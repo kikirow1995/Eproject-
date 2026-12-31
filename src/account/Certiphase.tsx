@@ -54,9 +54,9 @@ const eproject: NonNullable<Host['eproject']> = {
   jobs: () => jobsHere(false),
   watch: (told) => useStore.subscribe((s, was) => void (s.index !== was.index && told())),
   client: async (id) => (await jobAt(id))?.client,
-  async open(id) {
+  async open(id, at) {
     await now().openProject(id)
-    if ((now().own ?? now().project)?.id === id) now().setUi({ from: { label: 'Certiphase', ui: { screen: 'certiphase' } } })
+    if ((now().own ?? now().project)?.id === id) now().setUi({ ...(at === 'faults' ? { tab: 'notes', noteShow: 'fault' } : {}), from: { label: 'Certiphase', ui: { screen: 'certiphase' } } })
   },
   async make(job, client) {
     const p = projectFor(job, client)

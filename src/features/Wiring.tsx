@@ -3,7 +3,7 @@ import { workFrom } from '../model/operate'
 import { calcAll } from '../elec/calc'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, mergeSpec } from '../elec/cables'
-import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeKey, routeKind, routeOf, type Route, type RouteIssue, type Where } from '../elec/routes'
+import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, drawnAsRun, nodeItem, nodeName, routeKey, routeKind, routeOf, type Route, type RouteIssue, type Where } from '../elec/routes'
 import {
   CORE_COUNTS,
   JOINTS,
@@ -315,8 +315,7 @@ export function CableWiring({ id }: { id: ID }) {
                 if (!x) return
                 if (v === 'hand') {
                   // start from where it runs now, so nothing jumps
-                  x.via = routeCorners(d, x, d.circuits.find((q) => q.id === x.circuitId))
-                  x.manual = true
+                  Object.assign(x, drawnAsRun(d, x, d.circuits.find((q) => q.id === x.circuitId)))
                 } else clearRoute(x)
               })
             }
@@ -847,7 +846,7 @@ export function RingOffer({ circuitId }: { circuitId: ID | undefined }) {
   const p = useProject()
   const c = p.circuits.find((x) => x.id === circuitId)
   const r = c && calcAll(p).get(c.id)
-  if (!c || !r?.looped || isAway(p, `d:${c.id}:looped`, 'd:looped')) return null
+  if (p.shared || !c || !r?.looped || isAway(p, `d:${c.id}:looped`, 'd:looped')) return null
   const said = 'It goes out from the board and comes back to it, so it is worked out as a ring. Make it a ring final, and r1, rn and r2 go on its tests and its certificate.'
   return (
     <div className="tie-card col gap6">
@@ -878,7 +877,8 @@ export function RingOpen({ circuitId }: { circuitId: ID | undefined }) {
   const c = p.circuits.find((x) => x.id === circuitId)
   const tail = c ? ringTail(p, c.id) : undefined
   const pt = tail ? p.points.find((x) => x.id === tail.id) : undefined
-  if (!c || !tail || !pt || isAway(p, `d:${c.id}:ring-open`, 'd:ring-open')) return null
+  // for whoever is doing the job: a customer is not told what is still to be done to it
+  if (p.shared || !c || !tail || !pt || isAway(p, `d:${c.id}:ring-open`, 'd:ring-open')) return null
   const said = `Its last socket is ${nodeName(p, tail)}: the second leg has to run from there to ${p.boards.find((b) => b.id === c.boardId)?.name ?? 'the board'}.`
   return (
     <div className="tie-card col gap6">

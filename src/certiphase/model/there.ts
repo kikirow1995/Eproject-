@@ -13,7 +13,7 @@ const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one
 const NAME: Record<Paper['kind'], string> = { quote: 'Quote', invoice: 'Invoice' }
 const called = (x: Pick<Paper, 'kind' | 'number' | 'step'>) => `${NAME[x.kind]} ${x.number}`.trim() + ` ${x.step}`
 
-/** What there is on the project of a job: "EICR issued 3 Dec. Quote Q0031 accepted. 4 notes and faults to deal with." */
+/** What there is on the project of a job: "EICR issued 3 Dec. Quote Q0031 accepted. 4 notes and observations to deal with." */
 export function onItSaid(has: OnIt | undefined, now = today()): string {
   const [last, ...more] = has?.certs ?? []
   return [
@@ -21,7 +21,7 @@ export function onItSaid(has: OnIt | undefined, now = today()): string {
     has?.drafts && `${some(has.drafts, 'certificate')} not issued yet`,
     has?.paper && called(has.paper),
     has?.progress && `Work ${has.progress}% complete`,
-    has?.open && `${has.open} ${has.open === 1 ? 'note or fault' : 'notes and faults'} to deal with`,
+    has?.open && `${has.open} ${has.open === 1 ? 'note or observation' : 'notes and observations'} to deal with`,
   ].filter((x) => !!x).map((x) => `${x}.`).join(' ')
 }
 

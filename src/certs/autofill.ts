@@ -3,10 +3,9 @@
 // across: modelled expectations and the figures a new job starts with never are.
 
 import { CABLE_TYPE, deviceShort, OCPD_TYPE } from '../elec/bs7671'
-import { testedLately } from '../model/assets'
 import { circuitRef, uid } from '../model/ops'
 import { ASSET_TYPE } from '../model/site'
-import type { Asset, Board, Certificate, CertTemplate, ID, PatRecord, Project, Settings } from '../model/types'
+import type { Asset, Board, Certificate, CertTemplate, ID, Project, Settings } from '../model/types'
 import { workDone } from '../model/worklog'
 import { whoIsHere } from '../platform/me'
 import { describeCircuits, readingsMark, scheduleBoards, takesCircuits } from './covers'
@@ -18,6 +17,7 @@ import { isDate } from './due'
 import { samePlace } from './life'
 import { certNo, nextNumber } from './numbering'
 import { operatorOf } from './operators'
+import { patDay, patRows } from './patRows'
 import { putTemplate } from './templates'
 import { testersFor } from './testers'
 import { allItems, blank, BOARD_RESULTS, boards, codedSchedule, itemLabel, keepCode, mayBeUnsigned, notHere, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
@@ -97,13 +97,6 @@ export function templateFor(t: CertTemplate, form: FormDef, p: Project, data: Re
   return out.length ? { ...t, data: Object.fromEntries(Object.entries(t.data).filter(([k]) => !out.includes(k))) } : t
 }
 
-/** The test record that counts as an appliance's last: the latest by date, whatever order they were typed in. */
-export function latestPat(a: Pick<Asset, 'pat'>): PatRecord | undefined {
-  let last: PatRecord | undefined
-  for (const r of a.pat) if (!last || r.date > last.date) last = r
-  return last
-}
-
 /** Which certificate is being filled in, where it is there already, and what it was started from. */
 export interface Self {
   id?: ID
@@ -163,27 +156,8 @@ function tableSeeds(form: FormDef, p: Project, self: Self): Record<string, unkno
   /** What is on the register of something drawn. */
   const record = (x: { id: ID }) => p.assets.find((a) => a.pointId === x.id)
   if (form.id === 'pat') {
-    out[tblKey('items')] = p.assets
-      .filter((a) => a.category === 'appliance')
-      .map((a) => {
-        const last = latestPat(a)
-        // the item always, its results only where it has just been tested: an old pass is not a pass today
-        const now = testedLately(a) ? last : undefined
-        return {
-          rid: a.id,
-          tag: a.tag,
-          desc: a.name,
-          make: a.make,
-          model: a.model,
-          serial: a.serial,
-          location: locationOf(p, a),
-          sort: LEAD_NAMED.test(a.name) ? 'Lead' : '',
-          ...Object.fromEntries(['lead', 'fuseNeeded', 'polarity', 'irV', 'leak', 'rcdMs', 'works', 'action', 'label'].map((k) => [k, ''])),
-          ...(now ? testCells(now) : { cls: last?.cls ?? '', date: '', visual: '', earth: '', ir: '', fuse: '', result: '', notes: '' }),
-          // when that test said it is due again, which may not be when the rest are
-          next: now && a.nextDue > now.date ? a.nextDue : '',
-        }
-      })
+    const items = patRows(p, form)
+    Object.assign(out, { [tblKey('items')]: items, visitDate: patDay(items) })
   }
   if (form.id === 'fire-domestic' || form.id === 'fire-domestic-service') {
     const kinds: Record<string, string> = { smoke: 'Optical smoke', heat: 'Heat', co: 'Carbon monoxide' }

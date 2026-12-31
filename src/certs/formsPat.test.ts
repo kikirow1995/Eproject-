@@ -253,6 +253,32 @@ describe('what goes back onto the register', () => {
     expect([kettle.pat.length, lamp.pat.length]).toEqual([1, 1])
   })
 
+  it('is every reading of it, what it was tested with, and what its lead is, which are all there the next time', () => {
+    const { p, kettle, lamp } = office()
+    lamp.elec = { cls: 'II', sort: 'IT', plug: false, lead: { m: 1.8 }, read: { cls: true, lead: true } }
+    // what is usual for a kettle, which nobody has looked at yet
+    kettle.elec = { cls: 'I', fuse: 10, lead: { m: 1, csa: 1 }, watts: 3000 }
+    kettle.pat = [tested('2026-06-01', { plug: true, lead: false })]
+    const c = newCertificate('pat', p, S)
+    expect(rows(c.data, 'items')[0]).toMatchObject({ fuseNeeded: '', lead: '' })
+    expect(rows(c.data, 'items')[1]).toMatchObject({ cls: 'II', sort: 'IT', fuseNeeded: 'N/A', lead: '1.8 m' })
+    Object.assign(c.data, { visitDate: '2026-06-01', nextVisit: '2027-06-01', instMake: 'Seacroft PrimeTest', instMft: '41K' })
+    say(c, { A1: { cls: 'I', sort: 'Portable', lead: '1.5 × 0.75', fuseNeeded: '13', visual: '✓', polarity: '✓', earth: '0.08', irV: '500', ir: '>299', leak: '0.2', fuse: '13', works: '✗', action: 'Taken out of use', label: 'L-7', result: 'Fail' } })
+    expect(issue(p, c)).toEqual([kettle.id])
+    // what was asked of it on the register, and is not on the certificate, is still there
+    expect(kettle.pat).toHaveLength(1)
+    expect(kettle.pat[0]).toMatchObject({ irV: 500, leakMa: 0.2, polarity: true, works: false, plug: true, lead: false, with: 'Seacroft PrimeTest 41K', did: 'Taken out of use', label: 'L-7', result: 'fail' })
+    // what was written down of this one comes before what is usual, and counts as read
+    expect(kettle.elec).toEqual({ cls: 'I', sort: 'portable', lead: { m: 1.5, csa: 0.75 }, fuse: 13, watts: 3000, read: { lead: true, fuse: true } })
+    // what was known already is not changed
+    expect(lamp.elec).toEqual({ cls: 'II', sort: 'IT', plug: false, lead: { m: 1.8 }, read: { cls: true, lead: true } })
+    expect(toRegister(p, p.certificates[0])).toEqual([])
+    kettle.pat = []
+    expect(rows(newCertificate('pat', p, S).data, 'items')[0]).toMatchObject({ sort: 'Portable', lead: '1.5 × 0.75', fuseNeeded: '13', works: '', result: '' })
+    addTest(kettle, tested(TODAY, { irV: 250, leakMa: 0.1, polarity: true, works: true, did: 'Fuse changed', label: 'L-8' }))
+    expect(rows(newCertificate('pat', p, S).data, 'items')[0]).toMatchObject({ irV: '250', leak: '0.1', polarity: '✓', works: '✓', action: 'Fuse changed', label: 'L-8', result: 'Pass' })
+  })
+
   it('is when it is due by the time that was chosen, where no date was given', () => {
     const { p, kettle } = office()
     const c = newCertificate('pat', p, S)

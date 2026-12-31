@@ -5,6 +5,7 @@
 // It answers in the chat as well. What it is asked decides what it does there: see `toDo`.
 import { createServer } from 'node:http'
 import { boardSaid } from '../../src/tour/aBoard.ts'
+import { CHAIR, CHAIR_RIGHT } from '../../src/tour/aChair.ts'
 import { EXAMPLE } from '../ai/agents.mjs'
 
 const PORT = Number(process.env.PORT ?? 5198)
@@ -65,6 +66,13 @@ function toDo(words, s) {
   if (/refuse/i.test(said)) return [{ stop: 'refusal', thinks: /think about it/i.test(said) ? 1500 : undefined }]
   if (/very dear/i.test(said)) return [{ calls: [['read_job', { part: 'overview' }]], cents: 900 }, { say: 'That is all of it.' }]
   if (/what were you told/i.test(said)) return [{ say: JSON.stringify({ words, pictures: s.pictures.length, model: s.agent.model, budget: s.budget?.max_list_cost?.amount }) }]
+  if (/\bmake\b.*\bchair\b/i.test(said))
+    return [
+      { calls: [['make', { do: 'list', words: CHAIR.name }], ['make', { do: 'rules', kind: CHAIR.kind }]] },
+      { thinks: 900, calls: [['make', CHAIR]], cents: 12 },
+      { calls: [['make', CHAIR_RIGHT]], cents: 6 },
+      { say: 'It is in your library, under **Items**. Its back was too low the first time, so I put that right.\n\nThere was no photo to take its sizes from: they are what is usual for one.' },
+    ]
   if (/draw|build/i.test(said))
     return [
       { thinks: 900, calls: [['build', /not? wir|without wir/i.test(said) ? { ...EXAMPLE, wiring: 'items' } : EXAMPLE]], cents: 41 },
@@ -192,13 +200,19 @@ function take(s, events) {
   }
 }
 
-const shown = (s) => ({ id: s.id, type: 'session', status: s.status, title: s.title, created_at: s.made, environment_id: s.place, budget: s.budget ?? null, usage: { list_cost: { amount: String(s.cents), currency: 'USD' }, active_seconds: 9 } })
+const shown = (s) => ({ id: s.id, type: 'session', status: s.status, title: s.title, created_at: s.made, environment_id: s.place, metadata: s.metadata, agent: { type: 'agent', id: s.agent.id ?? s.agent, version: s.agent.version, tools: s.agent.tools ?? [] }, budget: s.budget ?? null, usage: { list_cost: { amount: String(s.cents), currency: 'USD' }, active_seconds: 9 } })
 const page = (data) => ({ data, next_page: null })
 
 function answer(method, path, q, body) {
   let m
-  if (method === 'GET' && path === '/seen') return { body: [...sessions.values()].map((s) => ({ ...shown(s), words: s.words, pictures: s.pictures, told: s.told, agent: s.agent, said: s.said, chat: !!s.chat })) }
+  if (method === 'GET' && path === '/seen') return { body: [...sessions.values()].map((s) => ({ ...shown(s), words: s.words, pictures: s.pictures, told: s.told, agent: s.agent, given: s.given, said: s.said, chat: !!s.chat })) }
   if (method === 'GET' && path === '/kept') return { body: [...kept.keys()] }
+  // a chat as it would be that was begun before the last of its tools was added
+  if (method === 'GET' && (m = /^\/older\/(\w+)$/.exec(path))) {
+    const s = sessions.get(m[1])
+    s.agent = { ...s.agent, version: 0, tools: s.agent.tools.slice(0, 1) }
+    return { body: shown(s) }
+  }
   if (method === 'GET' && (m = /^\/v1\/models\/([\w.-]+)$/.exec(path))) return m[1].startsWith('claude-opus') ? { body: { id: m[1], type: 'model', display_name: m[1], created_at: now() } } : wrong(404, 'not_found_error', 'no such model')
   for (const [name, of, kind] of [['agents', agents, 'agent'], ['environments', places, 'env']]) {
     if (path === `/v1/${name}` && method === 'GET') return { body: page(of.filter((x) => !x.archived_at)) }
@@ -216,9 +230,12 @@ function answer(method, path, q, body) {
   if (path === '/v1/sessions' && method === 'POST') {
     if (!body.agent || !body.environment_id) return wrong(400, 'invalid_request_error', 'agent and environment_id are needed')
     const content = body.initial_events?.[0]?.content ?? []
-    const s = { id: id('sesn'), title: body.title, agent: body.agent, place: body.environment_id, budget: body.budget, made: now(), status: 'idle', cents: 0, goes: 0, events: [], told: [], words: wordsIn(body.initial_events ?? []), heard: new Set(), steps: [], queue: [], said: [] }
+    const s = { id: id('sesn'), title: body.title, agent: body.agent, place: body.environment_id, budget: body.budget, made: now(), status: 'idle', metadata: body.metadata ?? {}, given: 0, cents: 0, goes: 0, events: [], told: [], words: wordsIn(body.initial_events ?? []), heard: new Set(), steps: [], queue: [], said: [] }
     if (typeof body.agent === 'object') {
-      if (!agents.some((a) => a.id === body.agent.id)) return wrong(404, 'not_found_error', 'no such agent')
+      const of = agents.find((a) => a.id === body.agent.id)
+      if (!of) return wrong(404, 'not_found_error', 'no such agent')
+      // it keeps what the assistant can do as it is now, whatever becomes of that
+      s.agent = { version: of.version, tools: of.tools, ...body.agent }
       s.chat = true
       s.pictures = []
       sessions.set(s.id, s)
@@ -246,6 +263,13 @@ function answer(method, path, q, body) {
     if (method === 'GET') return { body: shown(s) }
     if (method === 'POST') {
       if (body.budget && Number(body.budget.max_list_cost.amount) <= s.cents) return wrong(400, 'invalid_request_error', "budget.max_list_cost must be greater than the session's consumed list cost")
+      if (body.agent) {
+        if (s.status !== 'idle') return wrong(400, 'invalid_request_error', 'the tools of a session can only be changed while it is idle')
+        if (Object.keys(body.agent).some((k) => k !== 'tools')) return wrong(400, 'invalid_request_error', 'only the tools of a session can be changed')
+        s.agent = { ...s.agent, tools: body.agent.tools }
+        s.given++
+      }
+      Object.assign(s.metadata, body.metadata)
       const paused = overBudget(s) && s.steps.length && !s.waits?.length
       if ('budget' in body) s.budget = body.budget
       if (paused) go(s)
@@ -284,7 +308,7 @@ createServer((req, res) => {
     try {
       const all = Buffer.concat(got)
       const body = !got.length ? undefined : /^multipart/.test(req.headers['content-type'] ?? '') ? { size: all.length } : JSON.parse(all.toString())
-      out = !['/seen', '/kept'].includes(url.pathname) && key !== 'a-test-key' ? wrong(401, 'authentication_error', 'invalid x-api-key') : answer(req.method, url.pathname, url.searchParams, body)
+      out = !/^\/(seen|kept|older)\b/.test(url.pathname) && key !== 'a-test-key' ? wrong(401, 'authentication_error', 'invalid x-api-key') : answer(req.method, url.pathname, url.searchParams, body)
     } catch (e) {
       out = wrong(500, 'api_error', String(e))
     }

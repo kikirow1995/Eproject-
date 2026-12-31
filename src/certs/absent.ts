@@ -3,6 +3,7 @@
 // offered as N/A with the reason; the rest is listed for the user to say.
 
 import { hasBath } from '../model/catalog'
+import { onRegister } from '../model/library'
 import type { Project } from '../model/types'
 import { supplyState } from './gives'
 import { chkKey, CODED, CODED_FULL, itemLabel, notHere, str, type FormDef, type SectionDef } from './schema'
@@ -20,7 +21,7 @@ interface Thing {
 
 const drawn = (p: Project) => p.buildings.some((b) => b.levels.some((l) => l.rooms.length > 1))
 /** Equipment only counts as missing where equipment has been put in at all. */
-const fitted = (p: Project) => p.circuits.length > 0 && (p.points.length > 0 || p.assets.length > 0)
+const fitted = (p: Project) => p.circuits.length > 0 && (p.points.length > 0 || p.assets.some(onRegister))
 const said = (there: boolean, known: boolean): boolean | undefined => there || (known ? false : undefined)
 
 const isGenerator = (p: Project) => p.points.some((x) => x.kind === 'inverter' || x.kind === 'pv-isolator') || p.assets.some((a) => a.category === 'renewables') || p.certificates.some((c) => c.formId === 'pv')

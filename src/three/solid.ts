@@ -9,6 +9,13 @@ import { ROOF_THICK, endShown, type RoofForm } from '../geom/roof'
 import type { RoofHole } from '../geom/roofwindows'
 import type { ID, JoistDir, Level, Vec2, Vec3 } from '../model/types'
 
+const UP = new THREE.Vector3(0, 1, 0)
+
+/** Where something stands on plan, turned to run along a direction: x is that way, and z is to the right of it as the plan is looked at. */
+export function placed(at: Vec2, d: Vec2, y = 0): THREE.Matrix4 {
+  return new THREE.Matrix4().makeBasis(new THREE.Vector3(d.x, 0, d.y), UP, new THREE.Vector3(-d.y, 0, d.x)).setPosition(at.x, y, at.y)
+}
+
 /** A solid block with a plan outline (building-local x, y) standing from height y0 up to y1. */
 export function prism(poly: Vec2[], y0: number, y1: number): THREE.BufferGeometry | null {
   if (poly.length < 3 || y1 - y0 < 0.005) return null
@@ -44,7 +51,7 @@ export function prism(poly: Vec2[], y0: number, y1: number): THREE.BufferGeometr
   return g
 }
 
-const toShape = (reg: Region) => {
+export const toShape = (reg: Region) => {
   const shape = new THREE.Shape(reg[0].map((q) => new THREE.Vector2(q.x, q.y)))
   for (const h of reg.slice(1)) shape.holes.push(new THREE.Path(h.map((q) => new THREE.Vector2(q.x, q.y))))
   return shape
@@ -238,7 +245,7 @@ export function roofWindowParts(h: RoofHole) {
 export function rafters(form: RoofForm, over: ID, from: number, shown: Region[][]): THREE.BufferGeometry[] {
   const out: THREE.BufferGeometry[] = []
   for (const [face, f] of form.faces.entries()) {
-    if (f.kind !== 'slope' || f.levelId !== over) continue
+    if (f.kind !== 'slope' || f.levelId !== over || form.parts[f.part].room) continue
     const holes = form.holes.filter((x) => x.face === face)
     const [a, b] = f.pts
     const c = f.pts.slice(2).find((x) => Math.abs((b.x - a.x) * (x.y - a.y) - (b.y - a.y) * (x.x - a.x)) > 1e-6)

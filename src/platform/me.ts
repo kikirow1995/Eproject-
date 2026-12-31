@@ -27,3 +27,6 @@ export function whoIsHere(s: Pick<Settings, 'engineers'>): Engineer | undefined 
   }
   return s.engineers[0]
 }
+
+/** Whose note it is, where that is known. On a phone that nobody in the firm has said is theirs, nobody is guessed at. */
+export const writer = (s: Pick<Settings, 'engineers'>): string | undefined => (knownHere(s) ? whoIsHere(s)?.name : undefined)

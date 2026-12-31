@@ -6,9 +6,12 @@ import { findLevel, worldPos } from '../elec/routes'
 import { closestOnSeg, levelWalls, nearestWall, roomsAt, v } from '../geom/geom'
 import { kept } from '../geom/still'
 import { ASSET_CATEGORY, pointKind } from '../model/catalog'
+import { libOf } from '../model/library'
 import { isLinked } from '../model/site'
+import { asDrawn, frontOf } from '../model/stand'
 import type { Asset, Board, Building, ID, Level, Placed, Point, Project, Vec3, Wish } from '../model/types'
 import { OTHER, WISH_COLOR } from '../model/wishes'
+import { modelOf, shapesOf } from './furnish'
 import type { Grip } from './grip'
 import { Heap, rgb, type Form, type Rgb, type Span, type Stand } from './heap'
 import type { Paint } from './paint'
@@ -72,33 +75,6 @@ export function facing(p: Project, it: Placed): { dir: Vec3; turn: number; half:
   return { dir: { x: Math.cos(a), y: 0, z: Math.sin(a) }, turn: Math.PI / 2 - a, half }
 }
 
-type Laid = Pick<Asset, 'x' | 'y' | 'w' | 'd' | 'angle'>
-const fronts = new WeakMap<Level, WeakMap<Laid, number>>()
-/**
- * Which way round an asset stands: its front away from the nearest wall, or else into the room. Only its footprint is
- * drawn on the plan, so it may be either way round in that; a square one can face any of four ways.
- */
-export const frontOf = (l: Level, a: Laid): number => kept(kept(fronts, l, () => new WeakMap<Laid, number>()), a, () => front(l, a))
-function front(l: Level, a: Laid): number {
-  const square = Math.abs(a.w - a.d) < 0.15 * Math.max(a.w, a.d)
-  const room = roomsAt(l, v(a.x, a.y))[0]
-  const mid = room && room.poly.reduce((m, q) => v(m.x + q.x / room.poly.length, m.y + q.y / room.poly.length), v(0, 0))
-  const walls = levelWalls(l)
-  let best = { turn: 0, k: -Infinity }
-  for (const quarter of square ? [0, 2, 1, 3] : [0, 2]) {
-    // the way its front would look on plan: straight down the page before it is turned
-    const at = a.angle + Math.PI / 2 - (quarter * Math.PI) / 2
-    const n = v(Math.cos(at), Math.sin(at))
-    const deep = (quarter % 2 ? a.w : a.d) / 2
-    const near = (side: number) => walls.reduce((m, w) => Math.min(m, closestOnSeg(v(a.x + n.x * side * deep, a.y + n.y * side * deep), w.a, w.b).d - w.thickness / 2), 2)
-    // a wall close at its back is a good sign, one in front of it a bad one; failing both, it looks to the middle of the room
-    const inward = mid ? ((mid.x - a.x) * n.x + (mid.y - a.y) * n.y) / 20 : 0
-    const k = Math.min(1, near(1)) - Math.min(1, near(-1)) + Math.max(-0.2, Math.min(0.2, inward))
-    if (k > best.k + 1e-6) best = { turn: (quarter * Math.PI) / 2, k }
-  }
-  return best.turn
-}
-
 export class Fitted {
   group = new THREE.Group()
   grips: Grip[] = []
@@ -149,14 +125,19 @@ export class Fitted {
   private point(of: ToFit, pt: Point, as: 'point' | 'wish' = 'point') {
     const k = pointKind(pt.kind)
     const w = worldPos(of.p, pt)
-    const t = thingOf(pt.kind, pt.h)
+    // one that has looks of its own out of the library is wired as what it is, and drawn as those
+    const looks = libOf(of.p, pt.lib)
+    const own = modelOf(looks)
+    const t: Thing = own ? { pieces: shapesOf(looks, undefined, undefined, of.p), mid: [0, own.ht / 2, 0], size: [own.w, own.ht, own.d] } : thingOf(pt.kind, pt.h)
     const f = k.mount === 'wall' ? facing(of.p, pt) : undefined
     // What hangs from a ceiling or stands on a floor is square with its building, and what stands on a floor does so
     // whatever height it is wired at. A machine against a wall has its back to it.
-    const down = k.mount === 'floor' || k.tall ? pt.h : CEIL_DROP
+    // One from the library is told where its foot is: on the floor, or as far below the ceiling or the middle of itself as it is high.
+    const foot = !own ? 0 : own.stands === 'wall' ? own.ht / 2 : own.stands === 'ceiling' ? own.ht : pt.h
+    const down = k.mount === 'floor' || k.tall ? pt.h : own && own.stands !== 'ceiling' ? foot : CEIL_DROP + foot
     const round = k.mount === 'floor' && !k.tall && t.size ? frontOf(of.l, { x: pt.x, y: pt.y, w: t.size[0], d: t.size[2], angle: pt.angle }) : 0
     const s: Stand = f
-      ? { x: w.x + f.dir.x * f.half, y: w.y, z: w.z + f.dir.z * f.half, turn: f.turn }
+      ? { x: w.x + f.dir.x * (f.half + (own?.d ?? 0) / 2), y: w.y - foot, z: w.z + f.dir.z * (f.half + (own?.d ?? 0) / 2), turn: f.turn }
       : { x: w.x, y: w.y - down, z: w.z, turn: -((of.b.rotation * Math.PI) / 180) - pt.angle + round }
     const colour = () => (as === 'wish' ? WISH_COLOR : of.plain ? undefined : of.colourOf(pt.circuitId))
     const lit = this.put(t, s, colour, pt.id)
@@ -203,14 +184,11 @@ export class Fitted {
     this.rings.set(`board:${b.id}`, { at: mid, r: Math.max(0.36, half.x * 1.15, half.y * 1.15) })
   }
 
-  private asset(of: ToFit, a: Asset) {
+  private asset(of: ToFit, it: Asset) {
+    const a = asDrawn(of.l, it)
     const w = worldPos(of.p, a)
     const turn = -((of.b.rotation * Math.PI) / 180) - a.angle
-    const round = frontOf(of.l, a)
-    // the other way round it is just as wide; a quarter turn round it is as wide as it was deep
-    const quarter = Math.round(round / (Math.PI / 2)) % 2 === 1
-    const t = assetThing(quarter ? { ...a, w: a.d, d: a.w } : a)
-    this.put(t, { x: w.x, y: w.y, z: w.z, turn: turn + round }, () => (of.plain ? undefined : ASSET_CATEGORY[a.category].color), undefined)
+    this.put(assetThing(a), { x: w.x, y: w.y, z: w.z, turn }, () => (of.plain ? undefined : ASSET_CATEGORY[a.category].color), undefined)
     const at = { x: w.x, y: w.y + a.ht / 2, z: w.z }
     const big = Math.max(a.w, a.ht, a.d)
     // by its own shape: a ball round a long low thing would take in half the wall behind it

@@ -6,8 +6,11 @@
 import { bbox, rectPoly, v } from '../geom/geom'
 import { GROUND_KIND } from '../model/ground'
 import { POINT_KIND, POINT_KINDS, ROOM_TYPE } from '../model/catalog'
-import { ASSET_TYPE } from '../model/site'
+import { isGarageDoor } from '../model/openstyles'
+import { ASSET_TYPE, ASSET_TYPES } from '../model/site'
 import type { GroundKind, RoofKind, RoomType, Vec2, WallFinish } from '../model/types'
+import { lookSaid, styleIn, type Look } from './doors'
+import { glassAsked, type GlassSaid } from './glass'
 
 /** The sides of a room, or of the page: the wall at the top of a room is the one along the top of it as it is drawn. */
 export type Side = 'top' | 'right' | 'bottom' | 'left'
@@ -20,7 +23,11 @@ export interface PlanRoom {
   /** Part of an open space with no walls of its own. */
   area?: boolean
   notes?: string
+  /** What it is finished in, as it was said (see finishes.ts). */
+  finish?: Partial<Record<'floor' | 'walls' | 'ceiling', string>>
 }
+/** What the outside walls are in, as it was said: all of them, and those along one side of the plan or another. */
+export type WallsSaid = Partial<Record<Side | 'all', string>>
 
 export interface PlanDoor {
   /** The two rooms it is between. With one, it is from there to outside. */
@@ -34,6 +41,8 @@ export interface PlanDoor {
   /** The room it opens into. */
   into?: string
   hinge?: Side
+  /** The sort of door it is, its colour and the rest of how it is made, as far as that was said. */
+  look: Look
 }
 
 export interface PlanWindow {
@@ -44,6 +53,7 @@ export interface PlanWindow {
   width?: number
   height?: number
   sill?: number
+  look: Look
 }
 
 export interface PlanStairs {
@@ -90,11 +100,31 @@ export interface PlanItem extends PlanSpot {
 
 export interface PlanAsset extends PlanSpot {
   type: string
+  /** What it was called, for one that comes out of the library and is no type of equipment: a sofa, a kettle. */
+  said?: string
+  n: number
+  /** Which way its front looks. */
+  towards?: Side
+  size?: { w?: number; d?: number; ht?: number }
+  /** One for each part of it that can be coloured. */
+  colours?: string[]
   name?: string
   make?: string
   model?: string
   serial?: string
   notes?: string
+}
+
+/** A conservatory, put up against a wall. */
+export interface PlanGlass extends PlanSpot, GlassSaid {
+  name?: string
+}
+/** Something ready-made, by the name that it has in the library: a porch, a garage, a front door. */
+export interface PlanPart extends PlanSpot {
+  part: string
+  /** The two rooms that an inside door is between. */
+  between?: [string, string]
+  name?: string
 }
 
 export interface PlanFloor {
@@ -106,20 +136,26 @@ export interface PlanFloor {
   walls: [Vec2, Vec2][]
   doors: PlanDoor[]
   windows: PlanWindow[]
+  glass: PlanGlass[]
+  parts: PlanPart[]
   stairs: PlanStairs[]
   boards: PlanBoard[]
   items: PlanItem[]
   assets: PlanAsset[]
   /** The rooms to be given what a room of their kind usually has. */
   usual: string[] | 'all'
+  /** And those to be furnished with what is usual. */
+  furnish: string[] | 'all'
+  /** What the outside of this floor is in, where that is not what the rest of the building is. */
+  outside?: WallsSaid
 }
 
 export interface PlanBuilding {
   name?: string
   at?: Vec2
   turn?: number
-  finish?: WallFinish
-  roof?: { kind: RoofKind | 'none'; pitch?: number; overhang?: number; ridge?: 'across' | 'down' }
+  walls?: WallsSaid
+  roof?: { kind: RoofKind | 'none'; pitch?: number; overhang?: number; ridge?: 'across' | 'down'; cover?: string }
   floors: PlanFloor[]
 }
 
@@ -129,6 +165,7 @@ export interface PlanGround {
   level?: number
   width?: number
   name?: string
+  finish?: string
 }
 
 export interface PlanCircuit {
@@ -184,6 +221,21 @@ export const sideOf = (x: unknown): Side | undefined => {
   if (/^(left|west|w)$/.test(w)) return 'left'
   if (/^(right|east|e)$/.test(w)) return 'right'
   return undefined
+}
+
+/** What the outside walls are to be in: one thing all round, or each side of the plan its own. */
+export function wallsSaid(x: unknown): WallsSaid | undefined {
+  if (typeof x === 'string') return text(x) ? { all: text(x) } : undefined
+  const out: WallsSaid = {}
+  for (const [k, said] of Object.entries(bag(x))) {
+    const side = /^(all|rest|walls|the rest|others?)$/i.test(k) ? 'all' : sideOf(k)
+    if (side && typeof said === 'string' && said.trim()) out[side] = said.trim()
+  }
+  return Object.keys(out).length ? out : undefined
+}
+const roomSaid = (r: Bag): PlanRoom['finish'] => {
+  const all = (['floor', 'walls', 'ceiling'] as const).flatMap((k) => (typeof r[k] === 'string' && text(r[k]) ? [[k, text(r[k])]] : []))
+  return all.length ? Object.fromEntries(all) : undefined
 }
 
 /** The outline somebody gave: a box of [left, top, width, depth], or the corners one after another. */
@@ -276,6 +328,24 @@ export function kindOf(said: unknown): string | undefined {
   return POINT_KINDS.find((k) => plain(k.label).includes(p) || (p.length > 4 && p.includes(plain(k.label))))?.id
 }
 
+/** The type of equipment that is meant, by the app's own word for it or by its name. */
+export const ownType = (said: string): string | undefined => (ASSET_TYPE[said] ? said : ASSET_TYPES.find((t) => plain(t.id) === plain(said) || plain(t.label) === plain(said))?.id)
+/** Or by a name that has that in it: a combi boiler. */
+export const equipmentType = (said: string): string | undefined => ownType(said) ?? ASSET_TYPES.find((t) => t.id !== 'other' && ` ${plain(said)} `.includes(` ${plain(t.label)} `))?.id
+
+/** Whether the library has something by a name: by that very name, by words that could mean it, or nobody can tell, as it has not come. */
+export type OnShelf = (said: string) => 'named' | 'like' | 'unknown' | undefined
+/** How big something is said to be: across, deep and high. */
+function sizeSaid(x: unknown): PlanAsset['size'] {
+  const [a, b, c] = Array.isArray(x) ? x.map(more) : [more(bag(x).w ?? bag(x).width), more(bag(x).d ?? bag(x).depth), more(bag(x).h ?? bag(x).ht ?? bag(x).height)]
+  return a || b || c ? { ...(a && { w: a }), ...(b && { d: b }), ...(c && { ht: c }) } : undefined
+}
+/** What there is to say of a thing besides what it is. */
+export const looksSaid = (x: Bag): Pick<PlanAsset, 'towards' | 'size' | 'colours'> => {
+  const [towards, size, colours] = [sideOf(x.towards ?? x.facing), sizeSaid(x.size), list(x.colours ?? x.colour).flatMap((c) => text(c) ?? [])]
+  return { ...(towards && { towards }), ...(size && { size }), ...(colours.length && { colours }) }
+}
+
 /** Where something is said to go. */
 export const placeSaid = (x: Bag): PlanSpot => {
   const out: PlanSpot = {}
@@ -289,19 +359,28 @@ export const placeSaid = (x: Bag): PlanSpot => {
   return out
 }
 
-const DOORS: Record<string, PlanDoor['kind']> = { door: 'door', single: 'door', double: 'double', pair: 'double', opening: 'opening', gap: 'opening', archway: 'opening', arch: 'opening', garage: 'garage', patio: 'patio', sliding: 'patio', bifold: 'patio', french: 'double' }
+const DOORS: Record<string, PlanDoor['kind']> = { door: 'door', single: 'door', double: 'double', pair: 'double', opening: 'opening', gap: 'opening', archway: 'opening', arch: 'opening', garage: 'garage', 'double garage': 'garage', patio: 'patio' }
+/** The kind of door that was said, and how it is made. The sort that it is may be all that was said of it: "a roller shutter", "sliding doors". */
+function doorSaid(d: Bag): Pick<PlanDoor, 'kind' | 'look' | 'width'> {
+  const called = (text(d.kind)?.toLowerCase() ?? 'door').replace(/\W+doors?$/, '')
+  const look = lookSaid(d, 'door')
+  const style = look.style ?? (DOORS[called] ? undefined : styleIn(called, 'door'))
+  if (style && style !== 'plain') look.style = style
+  const kind = isGarageDoor({ kind: 'door', style: look.style }) ? 'garage' : (DOORS[called] ?? 'door')
+  return { kind: kind === 'opening' && look.style ? 'door' : kind, look, width: more(d.width) ?? (called === 'double garage' ? 4.267 : undefined) }
+}
 const SHAPES = new Set(['straight', 'l-left', 'l-right', 'u-left', 'u-right'])
 const OUTSIDE = /^(outside|outdoors|garden|street|front|back|exterior|drive|none)$/i
 
 /** Reads what was sent into a plan that can be built. `wrong`: what could not be made out, each in words that say how to put it right. */
-export function readPlan(input: unknown): { plan: Plan; wrong: string[] } {
+export function readPlan(input: unknown, shelf?: OnShelf): { plan: Plan; wrong: string[] } {
   const x = bag(input)
   const wrong: string[] = []
   const wiring = text(x.wiring)
   const plan: Plan = {
     scale: yes(x.scale ?? x.to_scale),
     wiring: wiring === 'none' || wiring === 'items' ? wiring : 'wired',
-    buildings: list(x.buildings).map((y) => readBuilding(bag(y), wrong)),
+    buildings: list(x.buildings).map((y) => readBuilding(bag(y), wrong, shelf)),
     outside: list(x.outside).flatMap((y) => readGround(bag(y), wrong)),
     circuits: list(x.circuits).flatMap((y, i) => {
       const c = bag(y)
@@ -315,34 +394,33 @@ export function readPlan(input: unknown): { plan: Plan; wrong: string[] } {
     }),
   }
   // the floors given by themselves are those of the one building there is
-  if (!plan.buildings.length && list(x.floors).length) plan.buildings.push(readBuilding(x, wrong))
+  if (!plan.buildings.length && list(x.floors).length) plan.buildings.push(readBuilding(x, wrong, shelf))
   if (!plan.buildings.length && !plan.outside.length && !plan.circuits.length) wrong.push('There is nothing to build: give at least one building with a floor and its rooms.')
   return { plan, wrong }
 }
 
-function readBuilding(x: Bag, wrong: string[]): PlanBuilding {
+function readBuilding(x: Bag, wrong: string[], shelf?: OnShelf): PlanBuilding {
   const roof = bag(x.roof)
   const kind = text(typeof x.roof === 'string' ? x.roof : roof.kind)?.toLowerCase()
   const kinds: Record<string, RoofKind | 'none'> = { gable: 'gable', pitched: 'gable', hip: 'hip', hipped: 'hip', flat: 'flat', mono: 'mono', 'lean-to': 'mono', none: 'none' }
   if (kind && !kinds[kind]) wrong.push(`There is no roof called "${kind}": it is gable, hip, flat, lean-to or none.`)
-  const finish = text(x.walls ?? x.finish)?.toLowerCase()
   const ridge = text(roof.ridge)
   return {
     name: text(x.name),
     at: spotOf(x.at),
     turn: num(x.turn),
-    finish: finish && ['brick', 'render', 'stone', 'timber', 'metal'].includes(finish) ? (finish as WallFinish) : undefined,
-    roof: kind && kinds[kind] ? { kind: kinds[kind], pitch: more(roof.pitch), overhang: num(roof.overhang), ridge: ridge === 'across' || ridge === 'down' ? ridge : undefined } : undefined,
-    floors: list(x.floors).map((y, i) => readFloor(bag(y), i, wrong)),
+    walls: wallsSaid(x.walls ?? x.finish),
+    roof: kind && kinds[kind] ? { kind: kinds[kind], pitch: more(roof.pitch), overhang: num(roof.overhang), ridge: ridge === 'across' || ridge === 'down' ? ridge : undefined, cover: text(roof.cover) } : undefined,
+    floors: list(x.floors).map((y, i) => readFloor(bag(y), i, wrong, shelf)),
   }
 }
 
 const FLOORS = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor']
 
-function readFloor(x: Bag, n: number, wrong: string[]): PlanFloor {
+function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFloor {
   const name = text(x.name) ?? FLOORS[n] ?? `Level ${n}`
   const on = `on the ${name}`
-  const usual = x.usual === 'all' || x.usual === true ? 'all' : list(x.usual).flatMap((y) => text(y) ?? [])
+  const rooms = (y: unknown) => (y === 'all' || y === true ? ('all' as const) : list(y).flatMap((q) => text(q) ?? []))
   return {
     name,
     height: more(x.height),
@@ -355,7 +433,8 @@ function readFloor(x: Bag, n: number, wrong: string[]): PlanFloor {
         wrong.push(`${called ?? `Room ${i + 1}`} ${on} ${called ? 'has no size: give it a box [left, top, width, depth] or its corners' : 'has no name'}.`)
         return []
       }
-      return { name: called, type: roomTypeOf(r.type, called), poly, area: yes(r.area), notes: text(r.notes) }
+      const finish = roomSaid(r)
+      return { name: called, type: roomTypeOf(r.type, called), poly, area: yes(r.area), notes: text(r.notes), ...(finish && { finish }) }
     }),
     walls: list(x.inside_walls ?? x.walls).flatMap((y): [Vec2, Vec2][] => {
       const q = Array.isArray(y) && y.length === 4 ? [v(num(y[0]) ?? NaN, num(y[1]) ?? NaN), v(num(y[2]) ?? NaN, num(y[3]) ?? NaN)] : spots(y)
@@ -369,7 +448,7 @@ function readFloor(x: Bag, n: number, wrong: string[]): PlanFloor {
         wrong.push(`Door ${i + 1} ${on} does not say which rooms it is between: give between: ["Hall", "Kitchen"], or ["Hall", "outside"].`)
         return []
       }
-      return [{ a: p, b: q, at: spotOf(d.at), wall: sideOf(d.wall), kind: DOORS[text(d.kind)?.toLowerCase() ?? 'door'] ?? 'door', width: more(d.width), height: more(d.height), into: text(d.opens_into), hinge: sideOf(d.hinge) }]
+      return [{ a: p, b: q, at: spotOf(d.at), wall: sideOf(d.wall), ...doorSaid(d), height: more(d.height), into: text(d.opens_into), hinge: sideOf(d.hinge) }]
     }),
     windows: list(x.windows).flatMap((y, i): PlanWindow[] => {
       const w = bag(y)
@@ -378,7 +457,20 @@ function readFloor(x: Bag, n: number, wrong: string[]): PlanFloor {
         wrong.push(`Window ${i + 1} ${on} does not say which room it is in.`)
         return []
       }
-      return [{ room, wall: sideOf(w.wall), at: spotOf(w.at), along: num(w.along), width: more(w.width), height: more(w.height), sill: num(w.sill) }]
+      return [{ room, wall: sideOf(w.wall), at: spotOf(w.at), along: num(w.along), width: more(w.width), height: more(w.height), sill: num(w.sill), look: lookSaid(w, 'window') }]
+    }),
+    glass: list(x.conservatories).flatMap((y): PlanGlass[] => {
+      const [said, called] = [glassAsked(y), text(bag(y).name)]
+      return said ? [{ ...placeSaid(bag(y)), ...said, ...(called && { name: called }) }] : []
+    }),
+    parts: list(x.parts).flatMap((y, i): PlanPart[] => {
+      const c = typeof y === 'string' ? { part: y } : bag(y)
+      const [part, called] = [text(c.part) ?? text(c.name), text(c.part) && text(c.name)]
+      if (!part) wrong.push(`Part ${i + 1} ${on} does not say what it is: give part: its name in the library.`)
+      // from a room to outside is a wall of that room, as it is for any other door
+      const two = list(c.between).map(text).filter((n): n is string => !!n && !OUTSIDE.test(n))
+      const where = two.length > 1 ? { between: [two[0], two[1]] as [string, string] } : two.length && !text(c.room) ? { room: two[0] } : {}
+      return part ? [{ ...placeSaid(c), ...where, part, ...(called && { name: called }) }] : []
     }),
     stairs: list(x.stairs).map((y): PlanStairs => {
       const s = bag(y)
@@ -400,10 +492,22 @@ function readFloor(x: Bag, n: number, wrong: string[]): PlanFloor {
     }),
     assets: list(x.assets).flatMap((y): PlanAsset[] => {
       const a = bag(y)
-      const type = text(a.type) ?? 'other'
-      return [{ ...placeSaid(a), type: ASSET_TYPE[type] ? type : 'other', name: text(a.name), make: text(a.make), model: text(a.model), serial: text(a.serial), notes: text(a.notes) }]
+      const called = text(a.name)
+      const about = { ...placeSaid(a), ...looksSaid(a), n: Math.max(1, Math.min(200, Math.round(num(a.count ?? a.n) ?? 1))), make: text(a.make), model: text(a.model), serial: text(a.serial), notes: text(a.notes) }
+      const said = text(a.type)
+      const own = said && ownType(said)
+      // an appliance that is called Kettle is the one off the shelf, which has its looks, its class and its fuse
+      const thing = !said || own === 'appliance' || own === 'other' ? (called && shelf?.(called) === 'named' ? called : undefined) : own ? undefined : said
+      const there = thing && shelf?.(thing)
+      if (thing && there === 'named') return [{ ...about, type: 'other', said: thing, name: thing === called ? undefined : called }]
+      const type = said ? (own ?? equipmentType(said)) : 'other'
+      if (!type && there) return [{ ...about, type: 'other', said, name: called }]
+      if (!type) wrong.push(`There is no type of equipment called "${said}" (${on}), and nothing of that name to put in: ${called ?? 'it'} went on the register as other equipment. Use one of the types listed, or a name that find gives.`)
+      return [{ ...about, type: type ?? 'other', name: called ?? (type ? undefined : said) }]
     }),
-    usual,
+    usual: rooms(x.usual),
+    furnish: rooms(x.furnish),
+    outside: wallsSaid(x.outside_walls),
   }
 }
 
@@ -424,7 +528,7 @@ function readGround(x: Bag, wrong: string[]): PlanGround[] {
     const bb = bbox(pts)
     const [w, d] = [bb.maxX - bb.minX, bb.maxY - bb.minY]
     const mid = w >= d ? [v(bb.minX, (bb.minY + bb.maxY) / 2), v(bb.maxX, (bb.minY + bb.maxY) / 2)] : [v((bb.minX + bb.maxX) / 2, bb.minY), v((bb.minX + bb.maxX) / 2, bb.maxY)]
-    return [{ kind, pts: mid, width: Math.min(w, d), name: text(x.name) }]
+    return [{ kind, pts: mid, width: Math.min(w, d), name: text(x.name), finish: text(x.finish) }]
   }
-  return [{ kind: kind as PlanGround['kind'], pts, level: num(x.level), width: more(x.width), name: text(x.name) }]
+  return [{ kind: kind as PlanGround['kind'], pts, level: num(x.level), width: more(x.width), name: text(x.name), finish: text(x.finish) }]
 }

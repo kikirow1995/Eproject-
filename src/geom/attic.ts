@@ -5,6 +5,8 @@
 
 import type { Building, Level, Vec2 } from '../model/types'
 import { bbox, dist, pointInPoly, sideAttic, v } from './geom'
+import { openHead } from './glass'
+import { clearRoof, plainly } from './oneroof'
 import { inPieces, inRegions, levelFootprint, merge, subtract, type Region } from './regions'
 import { ROOF_THICK, buried, noOverhang, roofForm, roofLevel, type RoofForm, type RoofPart, type RoofPt } from './roof'
 import { dormerOver, slopeOver } from './roofwindows'
@@ -32,8 +34,8 @@ export const storeys = (b: Building): Level[] => b.levels.filter((l) => !l.attic
 
 /** Height above the site of the underside of the roof of a storey over a place, or undefined where there is none over it. */
 function roofAt(form: RoofForm, q: Vec2, over = form.levelId): number | undefined {
-  let best: number | undefined = slopeOver(form.faces, over, q)?.h
-  for (const f of form.flats) if (f.levelId === over && (best === undefined || f.h > best) && inRegions(q, [f.region])) best = f.h
+  let best: number | undefined = slopeOver(form.over, over, q)?.h
+  for (const f of form.flats) if (f.levelId === over && !form.parts[f.part].room && (best === undefined || f.h > best) && inRegions(q, [f.region])) best = f.h
   for (const d of form.holes) {
     if (d.over !== over) continue
     const h = dormerOver(d, q)
@@ -42,9 +44,9 @@ function roofAt(form: RoofForm, q: Vec2, over = form.levelId): number | undefine
   return best
 }
 
-/** Headroom at a place on a storey: to the ceiling, or in an attic to the slope of the roof there. */
+/** Headroom at a place on a storey: to the ceiling, or to the slope of the roof there in an attic and in a room that has no ceiling. */
 export function headAt(b: Building, l: Level, q: Vec2): number {
-  return l.attic ? headUnder(roofForm(b), l, q) : l.height
+  return l.attic ? headUnder(roofForm(b), l, q) : (openHead(b, l, q) ?? l.height)
 }
 
 /** Headroom in an attic under a roof already worked out: for asking about many places at once. */
@@ -116,7 +118,7 @@ export function underTiles(b: Building, l: Level): Region[] {
     return out
   }
   const over = atticUnder(form, l)
-  const slopes = form.faces.filter((f) => f.kind === 'slope' && f.levelId === over)
+  const slopes = form.over.filter((f) => f.kind === 'slope' && f.levelId === over)
   // the overhang of one roof over the end of another holds nothing up under there
   const low = merge(slopes.map((f) => noOverhang(f, side(f.pts, true))))
   const high = merge(slopes.map((f) => noOverhang(f, side(f.pts, false))))
@@ -131,12 +133,15 @@ export interface RoofSpace {
   height: number
 }
 
+/** Whether an attic can be under a roof: not where the room below is open up to it, as it is under glass. */
+const roofs = (x: RoofPart) => x.roof.kind !== 'flat' && !x.room && !clearRoof(x.roof)
+
 /** The outlines a roof has room under, on the middle of the walls it sits on; and how high it goes. */
 export function roofSpace(b: Building): RoofSpace | null {
   const form = roofForm(b)
   const lv = roofLevel(b)
   if (!form || !lv) return null
-  const parts = form.parts.filter((x) => x.levelId === lv.id && x.roof.kind !== 'flat')
+  const parts = form.parts.filter((x) => x.levelId === lv.id && roofs(x))
   if (!parts.length) return null
   // a storey that has been added but not drawn yet is still underneath the attic
   const over = Math.max(lv.elevation + lv.height, ...storeys(b).map((l) => l.elevation + l.height))
@@ -148,12 +153,12 @@ export function sideSpace(b: Building, lv: Level, least: number): RoofSpace | nu
   const form = roofForm(b)
   if (!form || lv.attic || lv.id === form.levelId) return null
   const base = lv.elevation + lv.height
-  const parts = form.parts.filter((x) => x.levelId === lv.id && x.lower && x.roof.kind !== 'flat' && !x.fixed && x.top - ROOF_THICK - base - ATTIC_FLOOR >= least)
+  const parts = form.parts.filter((x) => x.levelId === lv.id && x.lower && roofs(x) && !x.fixed && x.top - ROOF_THICK - base - ATTIC_FLOOR >= least)
   return parts.length ? spaceUnder(form, lv, parts, base) : null
 }
 
 function spaceUnder(form: RoofForm, lv: Level, parts: RoofPart[], base: number): RoofSpace {
-  const print = levelFootprint(lv)
+  const print = levelFootprint(plainly(lv))
   const rects = parts.map((x) => [v(x.rect.x0, x.rect.y0), v(x.rect.x1, x.rect.y0), v(x.rect.x1, x.rect.y1), v(x.rect.x0, x.rect.y1)])
   // one roof over an awkward outline spans past it: the attic keeps to the walls
   const area: Region[] = merge(rects).flatMap((reg) => {
@@ -191,13 +196,13 @@ export function atticLines(b: Building, l: Level, head: number): { ridges: [Vec2
   const line: [Vec2, Vec2][] = []
   if (!form) return { ridges, head: line }
   const over = atticUnder(form, l)
-  const slopes = form.faces.filter((f) => f.kind === 'slope' && f.levelId === over)
+  const slopes = form.over.filter((f) => f.kind === 'slope' && f.levelId === over)
   /** Whether there is anything to see along a line: not where the roof goes on past it in the same plane, one part of it into the next. */
   const crease = (a: Vec2, b: Vec2) => {
     const L = dist(a, b) || 1
     const side = v((-(b.y - a.y) / L) * 0.03, ((b.x - a.x) / L) * 0.03)
     const fall = (q: Vec2) => {
-      const p = slopeOver(form.faces, over, q)?.plane
+      const p = slopeOver(form.over, over, q)?.plane
       return p && v(p.down.x * p.t, p.down.y * p.t)
     }
     return (q: Vec2) => {

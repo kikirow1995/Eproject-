@@ -5,9 +5,11 @@
 // What is not known is left out of what is handed in, and nothing is said about it.
 
 import { breakerBy, deviceBy, lettersOf } from '../certs/device'
-import type { Basis, Ocpd } from '../model/types'
+import { markOf } from '../model/checked'
+import { saidOf } from '../model/supply'
+import type { Basis, Ocpd, Supply, SupplyBox } from '../model/types'
 import { CABLE_TYPE, CMIN, IR_MIN_MOHM, isOpen, maxZs, OCPD_TYPE, R20, RCD_MAX_MS, RCD_S_MAX_MS, table547, tabulatedIt } from './bs7671'
-import { table548 } from './intake'
+import { intakeIssues, table548 } from './intake'
 import { ringChecks } from './ring'
 
 /** One circuit's figures as plain numbers, however they are kept. Whatever is not known is left out, and never guessed at. */
@@ -309,6 +311,23 @@ export function supplyOdd(x: SupplySays): OddBox[] {
   if (x.demand && x.fuse && x.demand > x.fuse) say('demand', 'warn', 'maxDemand', `The maximum demand is down as ${n(x.demand)} A, and the supply fuse is ${n(x.fuse)} A.`, { n: [x.demand, x.fuse] })
   return out
 }
+
+/**
+ * What there is to say of the supply of a job, by what somebody has put in for it, with the name that each of them goes by there.
+ * A certificate that has the very same figure goes by that name too, so that it is looked at once.
+ */
+export function supplyOnJob(s: Supply): (OddBox & { key: string })[] {
+  const put = <T>(k: SupplyBox, v: T): T | undefined => (saidOf(s, k) ? v : undefined)
+  const rod = s.earthing === 'TT' && s.electrodeRa ? s.electrodeRa : undefined
+  const high = rod !== undefined && rod > 200
+  const sizes = intakeIssues(s).flatMap((x): OddBox[] => (x.code === 'earth' || x.code === 'bond' ? [{ code: x.code, level: 'warn', field: `${x.code}Csa`, text: x.text, reg: x.reg, mark: markOf(x) }] : []))
+  const electrode: OddBox[] = high ? [{ code: 'ra-high', level: 'warn', field: 'electrodeRa', text: `The earth electrode is ${n(rod)} Ω. Over 200 Ω it may not stay steady as the ground dries out: test it again, or add to it.`, reg: '411.5.3', mark: { n: [rod] } }] : []
+  // of an electrode that is over 200 Ω, that is all there is to say
+  const read = supplyOdd({ earthing: put('earthing', s.earthing) ?? '', ze: put('ze', s.ze), ipf: put('pfc', s.pfc), u0: s.u0, ra: rod }).filter((x) => !(high && x.code === 'ze-high'))
+  return [...sizes, ...electrode, ...read].map((x) => ({ ...x, key: `s:${ON_JOB[x.code] ?? x.code}` }))
+}
+/** What goes by another name on a job. */
+const ON_JOB: Record<string, string> = { 'ze-zero': 'ze-low', 'ra-high': 'tt' }
 
 /** The dates on one, each as yyyy-mm-dd. */
 export interface Dates {

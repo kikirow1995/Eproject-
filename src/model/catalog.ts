@@ -176,6 +176,8 @@ export const GARDEN_KINDS: { id: string; name: string }[] = [
 ]
 
 export const POINT_KIND: Record<string, PointKind> = Object.fromEntries(POINT_KINDS.map((k) => [k.id, k]))
+/** What hangs on the loop of a fire alarm panel, which feeds it at 24 volts. With no panel on the circuit, as in a house, each of them is wired to the mains. */
+export const ON_A_LOOP: ReadonlySet<string> = new Set(['smoke', 'heat', 'co', 'call-point', 'sounder'])
 const SITE_LIGHTS = new Set(['lamp-post', 'bollard-light', 'flood-mast', 'sign-light', 'spike-light', 'post-lantern', 'deck-light'])
 /** Something that gives light, indoors or out. */
 export const isLuminaire = (kind: string) => SITE_LIGHTS.has(kind) || (POINT_KIND[kind]?.group === 'Lighting' && kind !== 'ceiling-fan')

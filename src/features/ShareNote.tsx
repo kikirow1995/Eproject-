@@ -65,13 +65,14 @@ export default function ShareNote() {
           <div className="two-lines">{note ? note.text.trim() || 'Nothing written yet' : explainName(steps!)}</div>
           <div className="tiny muted">{note ? place || 'About the job as a whole' : `${stepsOf(steps!)}, with pictures`}</div>
         </div>
-        {ShownTo && (role === 'creator' || role === 'engineer') && (
+        {/* what is on an example is made up, and goes into nobody's account */}
+        {ShownTo && !p.example && (role === 'creator' || role === 'engineer') && (
           <Suspense fallback={<p className="small muted">One moment…</p>}>
             <ShownTo what={what} />
           </Suspense>
         )}
         <div className="col gap8">
-          {role && <div className="section-title">Another way</div>}
+          {role && !p.example && <div className="section-title">Another way</div>}
           <div className="row wrap gap8">
             {canShare && (
               <button className={`btn ${role ? '' : 'primary'}`} disabled={busy} onClick={() => void send()}>

@@ -98,7 +98,7 @@ export function Materials({ rows, t }: { rows: MatRow[]; t: Trade }) {
                 <b>
                   {rows.length} line{rows.length === 1 ? '' : 's'} from the drawing
                 </b>
-                <div className="tiny muted">Put in what you pay for each, and what they cost is added up here.</div>
+                <div className="tiny muted">{p.example ? 'What each costs is in your own price list, and is added up here.' : 'Put in what you pay for each, and what they cost is added up here.'}</div>
               </>
             ) : (
               <b>{toGet ? `${toGet} to order` : 'Nothing to order'}</b>
@@ -132,7 +132,7 @@ export function Materials({ rows, t }: { rows: MatRow[]; t: Trade }) {
       </div>
       {rows.length > 0 && (
         <p className="small muted" style={{ margin: 0 }}>
-          Type what you pay for each, once, and it is used on every job. The prices are yours alone: they never go in a client’s copy.{' '}
+          {p.example ? 'What each costs is from your own price list. On an example it is only shown, so nothing that is tried here changes it.' : 'Type what you pay for each, once, and it is used on every job. The prices are yours alone: they never go in a client’s copy.'}{' '}
           <button className="link" onClick={() => openSettings('prices')}>
             Your whole price list
           </button>
@@ -155,18 +155,22 @@ export function Materials({ rows, t }: { rows: MatRow[]; t: Trade }) {
                     </span>
                     <label className="price-in">
                       <span>£</span>
-                      <NumInput
-                        value={c}
-                        min={0}
-                        allowEmpty
-                        placeholder={g.unit ? `per ${g.unit}` : 'each'}
-                        title={`What you pay for ${r.label}`}
-                        onChange={(v) =>
-                          setTrade((x) => {
-                            x.prices[r.key] = { ...x.prices[r.key], cost: v }
-                          })
-                        }
-                      />
+                      {p.example ? (
+                        <span>{c ?? '—'}</span>
+                      ) : (
+                        <NumInput
+                          value={c}
+                          min={0}
+                          allowEmpty
+                          placeholder={g.unit ? `per ${g.unit}` : 'each'}
+                          title={`What you pay for ${r.label}`}
+                          onChange={(v) =>
+                            setTrade((x) => {
+                              x.prices[r.key] = { ...x.prices[r.key], cost: v }
+                            })
+                          }
+                        />
+                      )}
                     </label>
                     <span className="price-sum">{c === undefined ? '—' : money(c * r.qty)}</span>
                   </div>

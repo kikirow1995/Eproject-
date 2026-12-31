@@ -10,8 +10,9 @@ import { paidBy } from '../model/bonus'
 import { goesOn, nextAt, numberAt } from '../model/jobs'
 import { invoiced } from '../model/charge'
 import { owed, paidInFull, pounds } from '../model/money'
+import { inTurn, rateOn } from '../model/rates'
 import { howOften, peopleFor } from '../model/todos'
-import { type Alert, type All, type AsFiled, type Client, type Done, type Handover, type ID, type Job, type Kit, type Pass, type Row, type Table, TABLES, type Tables, type Todo, type Visit } from '../model/types'
+import { type Alert, type All, type AsFiled, type Bonus, type Client, type Cost, type Done, type Handover, type ID, type Job, type Kit, type Logged, type Moment, type Pass, type Rate, type Row, type Status, type Table, TABLES, type Tables, type Time, type Todo, type Visit, type Withheld } from '../model/types'
 import { between, dayOf, short, timeOf, today } from '../model/when'
 
 export interface Who {
@@ -29,7 +30,9 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   staff: () => ({ name: '', title: '', phone: '', colour: 0, photo: null, boss: false, active: true }),
   people: () => ({ email: '', started_on: null, left_on: null, days: c.day.days, day_start: c.day.start, day_end: c.day.end, break_mins: c.day.break_mins, leave_days: c.leave.days, leave_extra: {}, address: '', postcode: '', kin_name: '', kin_phone: '', kin_is: '', sizes: {} }),
   pay: () => ({ hour_pence: 0, cost_pence: 0, shown: false }),
+  rates: () => ({ staff_id: '', from_on: today(), hour_pence: 0, cost_pence: 0 }),
   clients: () => ({ name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '', archived: false }),
+  client_notes: () => ({ notes: '' }),
   jobs: () => ({ number: '', title: '', kind: '', status: 'new', urgent: false, client_id: null, site: '', address: '', postcode: '', contact: '', contact_phone: '', access: '', about: '', due_on: null, hours: null, staff: [], returns: 0, eproject: null, finished_at: null, finished_by: null, closed_at: null, filed: null, by_id: null }),
   money: () => ({ basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '' }),
   payments: () => ({ job_id: '', on_day: today(), pence: 0, how: 'bank', note: '', by_id: null }),
@@ -44,12 +47,13 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   certs: () => ({ job_id: null, client_id: null, kind: '', number: '', outcome: null, issued_on: null, next_on: null, file_id: null, eproject: null, superseded: false, by_id: null }),
   links: () => ({ kind: 'client', eproject: '', client_id: null, cert_id: null, said: {} }),
   leave: () => ({ staff_id: '', kind: 'holiday', from_on: '', to_on: '', from_half: false, to_half: false, days: null, note: '', state: 'asked', reply: '', decided_by: null, decided_at: null, file_id: null }),
-  bonuses: () => ({ name: '', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, checks: [] }),
+  bonuses: () => ({ name: '', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, off_on: null, sort: 0, checks: [] }),
   targets: () => ({ bonus_id: '', staff_id: '', steps: [] }),
   counts: () => ({ bonus_id: '', staff_id: '', on_day: today(), value: 0, note: '' }),
   answers: () => ({ bonus_id: '', check_id: '', staff_id: '', from_on: today(), said: 'done', note: '', said_at: new Date().toISOString() }),
   ticks: () => ({ bonus_id: '', check_id: '', staff_id: '', from_on: today(), passed: true, reply: '', ticked_at: new Date().toISOString(), by_id: null }),
   awards: () => ({ staff_id: '', bonus_id: null, title: '', note: '', pence: 0, paid_by: 'wages', paid_how: '', from_on: null, to_on: null, paid_on: null, by_id: null }),
+  withheld: () => ({ bonus_id: '', staff_id: '', from_on: '' }),
   reviews: () => ({ job_id: null, staff: [], stars: 5, text: '', who: '', place: '', on_day: today() }),
   todos: () => ({ title: '', about: '', staff: [], every: 'once', days: [], starts_on: today(), ends_on: null, since: {}, photo: true, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '', by_id: null }),
   dones: () => ({ todo_id: '', staff_id: '', due_on: today(), said: 'done', note: '', said_at: new Date().toISOString() }),
@@ -59,9 +63,9 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   quals: () => ({ staff_id: '', name: '', number: '', got_on: null, until_on: null, file_id: null }),
   kit: () => ({ kind: 'tool', name: '', ident: '', staff_id: null, dates: [], note: '', fault: '', fault_by: null, fault_at: null, retired: false }),
   handovers: () => ({ staff_id: '', items: [], words: '', rev: 1, query: '', signed_name: '', signed_rev: null, signed_at: null, signed_by: null, sign_id: null, by_id: null }),
-  costs: () => ({ staff_id: '', kind: 'other', on_day: today(), pence: 0, miles: null, job_id: null, note: '', file_id: null, pages: [], state: 'asked', reply: '', decided_at: null }),
+  costs: () => ({ staff_id: '', kind: 'other', on_day: today(), pence: 0, vat_pence: null, miles: null, job_id: null, note: '', file_id: null, pages: [], state: 'asked', reply: '', decided_at: null, paid_on: null }),
   alerts: () => ({ to_id: '', kind: '', title: '', text: '', page: '', ref: null, at: new Date().toISOString(), read_at: null }),
-  log: () => ({ job_id: '', by_id: null, what: 'made', detail: '' }),
+  log: () => ({ job_id: '', by_id: null, what: 'made', detail: '', was: null, returns: null }),
 }
 /** These say who made them. */
 const SIGNED = new Set<Table>(['jobs', 'payments', 'charges', 'tasks', 'visits', 'notes', 'files', 'bills', 'materials', 'certs', 'ticks', 'awards', 'todos', 'passes', 'handovers', 'posts'])
@@ -75,8 +79,14 @@ export const GOES_BY = {
 /** Each thing that goes by it, and the box that says so. */
 export const goingBy = (all: All, t: keyof typeof GOES_BY, id: ID): { t: Table; id: ID; box: string }[] =>
   GOES_BY[t].flatMap(([x, box]) => (Object.values(all[x]) as Row[]).filter((r) => (r as unknown as Record<string, unknown>)[box] === id).map((r) => ({ t: x, id: r.id, box })))
+/** The messages that are about something, by its own id: they go when it does. */
+const TOLD_OF: { [T in Table]?: readonly string[] } = { jobs: ['job', 'finished', 'unfinished', 'note'], times: ['times'], files: ['paper'], bills: ['bill'], leave: ['leave'], bonuses: ['measure'], answers: ['measure'], ticks: ['measure'], awards: ['award'], reviews: ['review'], todos: ['task'], dones: ['task'], passes: ['task'], posts: ['post'], kit: ['kit'], costs: ['cost'] }
 /** A row with nothing missing. One that came from an account that has not been brought up to date is without what came later. */
 export const whole = <T extends Table>(t: T, row: Tables[T]): Tables[T] => ({ ...BLANK[t](), ...row }) as Tables[T]
+/** What says how much something cost. That is the creator's to know, and whoever's put it in, and everybody's on the job where the creator has said so. */
+export const PRICED: { [T in Table]?: readonly string[] } = { bills: ['net_pence', 'vat_pence'], materials: ['pence'] }
+/** One that has just come. A price that is not for them to see is left out of it, and where there is none that is said, so the page can tell the one from the other. */
+export const arrived = <T extends Table>(t: T, row: Tables[T]): Tables[T] => ({ ...whole(t, row), ...(PRICED[t]?.some((k) => !(k in row)) ? { untold: true } : {}) })
 
 export const newId = (): ID => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)))
 
@@ -131,6 +141,21 @@ type Told = Pick<Done, 'todo_id' | 'staff_id' | 'due_on'>
 const isPassed = (all: All, d: Told | undefined) => !!d && Object.values(all.passes).some((p) => p.passed && p.todo_id === d.todo_id && p.staff_id === d.staff_id && (p.due_on === d.due_on || all.todos[d.todo_id]?.every === 'once'))
 const isTheirs = (t: Todo | undefined, who: ID) => !!t && (!t.staff.length || t.staff.includes(who))
 const NOT_YOURS = 'You do not have permission to make that change, so it has been undone.'
+const REPLIED = 'Your manager has replied to this, so you can change it but not withdraw it.'
+const ago = (then: Moment, now: Moment) => Date.parse(now) - Date.parse(then)
+/** The last time that how a job stands was changed. Of two at the same moment, the one that says how it stands now. */
+export const lastChange = (all: All, j: Job): Logged | undefined =>
+  Object.values(all.log)
+    .filter((l) => l.job_id === j.id && l.what === 'status')
+    .sort((a, b) => ago(a.created_at, b.created_at) || Number(b.detail === j.status) - Number(a.detail === j.status))[0]
+/**
+ * Whether somebody is setting a job back within ten minutes of changing it themselves: to how it stood before that, or, having completed it, to
+ * needing another visit after all. Another day put in the calendar for it is not that: somebody does have to go. The database says the same:
+ * private.cp_sets_back. `l`: that change.
+ */
+const setsBack = (all: All, l: Logged | undefined, j: Job, to: Status, me: Who, now: Moment): l is Logged & { returns: number } =>
+  !!l && l.detail === j.status && l.returns !== null && ago(l.created_at, now) < 600000 && (l.by_id === me.id || (j.status === 'finished' && j.finished_by === me.id)) && (to === l.was || (j.status === 'finished' && to === 'unfinished')) &&
+  (to !== 'booked' || !Object.values(all.visits).some((v) => v.job_id === j.id && ago(l.created_at, v.updated_at) >= 0))
 
 /** Why something cannot be done, in the words that the database would use. The demo and the tests go by it: for real the database says so itself. */
 export function refusal(all: All, op: Op, me: Who): string | undefined {
@@ -143,20 +168,34 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
     if (h && op.do === 'set' && op.row.sign_id && op.row.signed_rev !== h.rev) return 'This equipment list was changed before it was signed. Check the latest version and sign it again.'
   }
   if (op.t === 'files' && op.do !== 'add' && Object.values(all.handovers).some((h) => h.signed_at && h.sign_id === op.key)) return 'This signature belongs to a signed equipment list, so it can no longer be changed.'
+  if (op.t === 'costs' && op.do !== 'del' && typeof op.row.vat_pence === 'number' && op.row.vat_pence !== old?.vat_pence && op.row.vat_pence > Number(op.row.pence ?? old?.pence ?? 0)) return 'The VAT cannot be more than the amount paid.'
   if (me.boss) return undefined
+  if (op.t === 'rates' || op.t === 'client_notes' || op.t === 'withheld') return NOT_YOURS
+  const now = op.at ?? new Date().toISOString()
+  const job = op.t === 'jobs' ? all.jobs[op.key] : undefined
+  if (job && op.do === 'set' && op.row.status && op.row.status !== job.status) {
+    const to = op.row.status as Status
+    if (putAway(job) || (!['going', 'unfinished', 'finished'].includes(to) && !setsBack(all, lastChange(all, job), job, to, me, now))) return 'Only the creator can change that.'
+  }
+  // gone already, on another device
+  if (op.do === 'del' && !old) return undefined
+  if (op.t === 'seen' && op.do === 'del' && ago(all.seen[op.key].updated_at, now) > 86400000 && (all.files[all.seen[op.key].what] ?? all.posts[all.seen[op.key].what])?.must_read) return 'You confirmed that you had read this, so that stays on record.'
   if (op.t === 'todos' || op.t === 'passes' || (op.t === 'handovers' && (op.do !== 'set' || all.handovers[op.key]?.staff_id !== me.id))) return NOT_YOURS
   if (op.t === 'dones') {
     const d = { ...old, ...(op.do === 'del' ? {} : op.row) } as never as Tables['dones']
-    if (op.do === 'del' || d.staff_id !== me.id || !isTheirs(all.todos[d.todo_id], me.id)) return NOT_YOURS
+    if (d.staff_id !== me.id || (op.do !== 'del' && !isTheirs(all.todos[d.todo_id], me.id))) return NOT_YOURS
     if (isPassed(all, d)) return 'This task has been signed off, so it can no longer be changed.'
+    if (op.do === 'del') return Object.values(all.passes).some((p) => p.todo_id === d.todo_id && p.staff_id === d.staff_id && (p.due_on === d.due_on || all.todos[d.todo_id]?.every === 'once')) ? REPLIED : undefined
     if (d.said === 'done' && all.todos[d.todo_id].photo && !Object.values(all.files).some((f) => f.for_id === op.key && f.staff_id === me.id)) return 'This task needs a photo before it can be sent as completed.'
   }
   if (op.t === 'ticks' || op.t === 'payments' || op.t === 'charges' || op.t === 'links') return NOT_YOURS
   if (op.do !== 'add' && ['tasks', 'notes', 'files', 'materials', 'certs', 'bills'].includes(op.t) && old?.job_id && all.jobs[old.job_id]?.status === 'closed') return 'This job has been archived, so its records can no longer be changed. Speak to your manager if something needs correcting.'
   if (op.do !== 'add' && op.t === 'files' && (isTicked(all, old?.for_id ?? null) || isPassed(all, all.dones[old?.for_id ?? '']))) return 'This has been signed off, so its photos can no longer be changed.'
-  if (op.t === 'answers' && op.do !== 'del') {
-    const a = { ...old, ...op.row } as never as Tables['answers']
-    if (Object.values(all.ticks).some((t) => t.passed && sameMark(t, a))) return 'This measure has been signed off, so it can no longer be changed.'
+  if (op.t === 'answers') {
+    const a = { ...old, ...(op.do === 'del' ? {} : op.row) } as never as Tables['answers']
+    const tick = Object.values(all.ticks).find((t) => sameMark(t, a))
+    if (tick?.passed) return 'This measure has been signed off, so it can no longer be changed.'
+    if (op.do === 'del') return a.staff_id !== me.id ? NOT_YOURS : tick ? REPLIED : undefined
     if (!all.bonuses[a.bonus_id]?.checks.some((c) => c.id === a.check_id && !c.metric)) return 'That measure is no longer part of the bonus scheme.'
   }
   return undefined
@@ -180,34 +219,84 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     else d.make('alerts', { to_id: to, kind, title, text, page, ref, at: now } as Partial<Alert>)
   }
   const tellBoss = (kind: string, title: string, text: string, page: string, ref: ID | null) => d.list('staff').forEach((s) => s.boss && s.active && tell(s.id, kind, title, text, page, ref))
-  const noteDown = (job: ID, what: 'made' | 'status' | 'booked' | 'moved' | 'unbooked', detail = '') => {
-    if (!aloud || !d.all.jobs[job]) return
+  const noteDown = (job: ID, what: Logged['what'], detail = '', more: Partial<Logged> = {}) => {
+    // for real the database writes it down. How a job stands is wanted here as well, for something that is taken back before that has come
+    if ((!aloud && what !== 'status') || !d.all.jobs[job]) return
     const last = what === 'moved' ? d.list('log').filter((l) => l.job_id === job && (l.what === 'moved' || l.what === 'booked')).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0] : undefined
     if (last && last.by_id === me.id && Date.parse(now) - Date.parse(last.created_at) < 600000) d.put('log', { ...last, detail })
-    else d.make('log', { job_id: job, by_id: me.id, what, detail })
+    else d.make('log', { ...(aloud ? {} : { id: `${op.id} ${job}` }), job_id: job, by_id: me.id, what, detail, ...more })
   }
-  /** A job's status, with the dates that go with it. */
-  const stand = (id: ID, status: Job['status'], more: Partial<Job> = {}) => {
+  /** What people were told about something goes with it, and so does what they were told about whatever went with that. */
+  const drop = (t: Table, id: ID) => {
+    const r = d.all[t][id] as (Row & { job_id?: ID | null; staff_id?: ID; bonus_id?: ID; text?: string }) | undefined
+    if (!r) return
+    d.drop(t, id)
+    const kinds = TOLD_OF[t]
+    const about = (a: Alert): boolean => {
+      if (t === 'notes') return a.kind === 'note' && a.ref === r.job_id && a.text === r.text
+      if (t === 'handovers') return a.kind === 'handover' && a.ref === r.staff_id && ago(r.created_at, a.at) >= 0
+      if (a.ref === id) return !!kinds?.includes(a.kind)
+      // what is done every day is told of once for all of it: that goes with the last of them
+      if (a.kind !== 'measure') return false
+      if (t === 'answers') return !a.read_at && a.ref === r.staff_id && !d.list('answers').some((x) => x.staff_id === a.ref && x.said === 'done' && isDailyOne(x.bonus_id, x.check_id) && !d.list('ticks').some((k) => k.passed && sameMark(k, x)))
+      return t === 'ticks' && a.ref === r.bonus_id && a.to_id === r.staff_id && !d.list('ticks').some((k) => k.bonus_id === r.bonus_id && k.staff_id === r.staff_id && k.passed)
+    }
+    if (kinds || t === 'notes' || t === 'handovers') for (const a of d.list('alerts')) if (about(a)) d.drop('alerts', a.id)
+  }
+  /** Something has gone out of the calendar. Those who were on it are told that in place of what they had been told of it. Whoever was taken off it before has been told already, and keeps the last word they had. */
+  const visitGone = (v: Visit) => {
+    const about = d.list('alerts').filter((a) => a.kind === 'booked' && a.ref === v.id)
+    for (const a of about) if (v.staff.includes(a.to_id) || about.some((b) => b.to_id === a.to_id && ago(a.at, b.at) > 0)) d.drop('alerts', a.id)
+    for (const s of v.staff) tell(s, 'booked', `${v.job_id ? jobCalled(d.all.jobs[v.job_id]) : v.title || 'Calendar entry'} removed from your calendar`, `Was ${when(v)}`, 'calendar', v.id)
+  }
+  /** A job's status, with the dates that go with it. `was`: how it was before anything else about it was changed. */
+  const stand = (id: ID, status: Status, more: Partial<Job> = {}, was = d.all.jobs[id]) => {
     const j = d.all.jobs[id]
     if (!j || j.status === status) return
     const done = status === 'finished' || status === 'closed'
+    const last = lastChange(d.all, j)
+    const back = setsBack(d.all, last, j, status, me, now)
+    // said to need another visit by mistake, and put right soon after: nobody had to go back
+    const slip = () => j.status === 'unfinished' && status === 'finished' && j.returns > 0 && was.returns > (last?.returns ?? was.returns - 1) && d.list('log').some((l) => l.job_id === id && l.what === 'status' && l.detail === 'unfinished' && ago(l.created_at, now) < 7200000)
     d.change('jobs', id, {
       finished_at: done ? (j.finished_at ?? now) : null,
       finished_by: done ? (j.finished_by ?? me.id) : null,
-      closed_at: status === 'closed' ? now : null,
-      // said to need another visit by mistake, and put right soon after: nobody had to go back
-      returns: status === 'unfinished' ? j.returns + 1 : status === 'finished' && j.status === 'unfinished' && j.returns && d.list('log').some((l) => l.job_id === id && l.what === 'status' && l.detail === 'unfinished' && Date.parse(now) - Date.parse(l.created_at) < 7200000) ? j.returns - 1 : j.returns,
+      // today, or the day that the creator says
+      closed_at: status === 'closed' ? (j.closed_at ?? now) : null,
+      returns: back ? last.returns : status === 'unfinished' ? j.returns + 1 : slip() ? j.returns - 1 : j.returns,
       ...more,
       status,
     })
-    noteDown(id, 'status', status)
+    noteDown(id, 'status', status, { was: was.status, returns: was.returns })
     if (me.boss) return
+    // set back by whoever has just changed it, what the creator has not read of that goes with it, and they were told how it stood before that at the time
+    const unread = back ? d.list('alerts').filter((a) => a.kind === was.status && a.ref === id && !a.read_at && ago(last.created_at, a.at) >= 0) : []
+    unread.forEach((a) => d.drop('alerts', a.id))
+    if (unread.length && status === last?.was) return
     // what they said as they did it goes in with it, rather than in a message of its own
     const told = aloud ? d.list('alerts').filter((a) => a.kind === 'note' && a.ref === id && !a.read_at && Date.parse(now) - Date.parse(a.at) < 300000) : []
     const said = d.list('notes').find((n) => n.job_id === id && n.by_id === me.id && n.outcome === status && told.some((a) => a.text === n.text))?.text
     told.forEach((a) => a.text === said && d.drop('alerts', a.id))
     if (status === 'finished') tellBoss('finished', `${j.number} completed by ${firstName(d, me.id)}`, [j.title, said].filter(Boolean).join(' · '), 'job', id)
     if (status === 'unfinished') tellBoss('unfinished', `${j.number} needs a return visit`, [j.title, said ?? 'another visit is needed'].filter(Boolean).join(' · '), 'job', id)
+  }
+
+  /**
+   * A time that put a job under way has been taken out, or was for another job all along: with nothing else put down on the job since, it goes back to
+   * how it stood, as if that had not been. The database does the same: private.cp_time_off.
+   */
+  const timeOff = (x: Time) => {
+    const j = d.all.jobs[x.job_id ?? '']
+    if (j?.status !== 'going') return
+    const l = lastChange(d.all, j)
+    // something else, or somebody else, had put it under way before that. The clock of a phone can be ahead of the account’s, which put down the two at one moment
+    if (l?.detail !== 'going' || !l.was || !['new', 'booked', 'unfinished'].includes(l.was) || (ago(l.created_at, x.created_at) > 0 && l.created_at !== x.updated_at) || (l.by_id !== x.staff_id && l.by_id !== me.id)) return
+    const since = (r: { job_id: ID | null; updated_at: Moment }) => r.job_id === j.id && ago(l.created_at, r.updated_at) >= 0
+    if (d.list('times').some((y) => y.job_id === j.id && y.id !== x.id && (!y.ends || since(y))) || (['notes', 'files', 'materials', 'certs', 'tasks', 'bills', 'costs'] as const).some((t) => (d.list(t) as { job_id: ID | null; updated_at: Moment }[]).some(since))) return
+    d.drop('log', l.id)
+    // booked in, or taken out of the calendar, in the meantime
+    const other = d.list('log').some((c) => c.job_id === j.id && (c.what === 'booked' || c.what === 'unbooked') && ago(l.created_at, c.created_at) >= 0)
+    d.change('jobs', j.id, { status: !other ? l.was : d.list('visits').some((v) => v.job_id === j.id) ? 'booked' : l.was === 'unfinished' || j.returns > 0 ? 'unfinished' : 'new' })
   }
 
   const measureCalled = (bonus: ID, check: ID) => d.all.bonuses[bonus]?.checks.find((c) => c.id === check)?.name || 'A measure'
@@ -242,16 +331,21 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
   const old = from[t][op.key] as Tables[Table] | undefined
   if (op.do === 'del') {
     if (t in GOES_BY) for (const x of goingBy(d.all, t as keyof typeof GOES_BY, op.key)) d.change(x.t, x.id, { [x.box]: null } as never)
-    d.drop(t, op.key)
+    drop(t, op.key)
+    if (t === 'clients') d.drop('client_notes', op.key)
     if (t === 'jobs') {
-      for (const x of ['tasks', 'visits', 'notes', 'files', 'materials', 'certs', 'payments', 'charges', 'log'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.drop(x, r.id)
+      // what a supplier has charged keeps its scans, for the creator alone
+      for (const page of d.list('bills').flatMap((b) => [b.file_id, ...b.pages])) if (page && d.all.files[page]?.job_id === op.key) d.change('files', page, { job_id: null, hidden: true })
+      for (const x of ['tasks', 'visits', 'notes', 'files', 'materials', 'certs', 'payments', 'charges', 'log'] as const) for (const r of d.list(x)) if (r.job_id === op.key) drop(x, r.id)
+      for (const v of Object.values(from.visits)) if (v.job_id === op.key) visitGone(v)
       d.drop('money', op.key)
       for (const x of ['times', 'bills', 'costs', 'reviews'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.change(x, r.id, { job_id: null })
       for (const l of d.list('links')) if (l.cert_id && !d.all.certs[l.cert_id]) d.change('links', l.id, { cert_id: null })
     }
-    if (t === 'bonuses') for (const x of ['targets', 'counts', 'answers', 'ticks'] as const) for (const r of d.list(x)) if (r.bonus_id === op.key) d.drop(x, r.id)
+    if (t === 'bonuses') for (const x of ['targets', 'counts', 'answers', 'ticks', 'withheld'] as const) for (const r of d.list(x)) if (r.bonus_id === op.key) drop(x, r.id)
     if (t === 'bonuses') for (const r of d.list('todos')) if (r.bonus_id === op.key) d.change('todos', r.id, { bonus_id: null })
-    if (t === 'todos') for (const x of ['dones', 'passes'] as const) for (const r of d.list(x)) if (r.todo_id === op.key) d.drop(x, r.id)
+    // what they have been awarded for it stays theirs
+    if (t === 'todos') for (const x of ['dones', 'passes'] as const) for (const r of d.list(x)) if (r.todo_id === op.key) drop(x, r.id)
   } else if (op.do === 'add') {
     const row = { ...BLANK[t](), id: op.key, created_at: now, ...op.row, updated_at: now } as Record<string, unknown>
     if (SIGNED.has(t) && (!row.by_id || !me.boss)) row.by_id = me.id
@@ -261,6 +355,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
       row.number = s && n ? numberAt(s, n) : ''
       if (s && n) d.put('settings', { ...s, job_next: n + 1, job_counted: new Date().getFullYear() })
     }
+    // they were taken off the job before this got through: what they did and what they paid is kept, without it. The database does the same: private.cp_job_of_mine
+    if (!me.boss && row.job_id && (t === 'times' || t === 'bills' || t === 'costs') && !d.all.jobs[row.job_id as ID]?.staff.includes(me.id)) row.job_id = null
     if (t === 'leave' && !me.boss) row.state = row.kind === 'sick' ? 'agreed' : 'asked'
     if (t === 'times' && !me.boss) Object.assign(row, { state: row.state === 'sent' ? 'sent' : 'open', query: '', agreed_by: null, agreed_at: null })
     if (t === 'times' && row.state === 'agreed') Object.assign(row, { query: '', agreed_by: me.id, agreed_at: now })
@@ -275,6 +371,10 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (!old) return from
     let patch = op.row
     if (t === 'jobs' && !me.boss) patch = 'status' in patch ? { status: patch.status } : {}
+    // counted as a job is said to need another visit. Sent with one that stands as it did, it is nothing new
+    if (t === 'jobs' && 'returns' in patch && (patch.status ?? (old as Job).status) === (old as Job).status) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'returns'))
+    // a price that they were never told of comes back with the rest of the line as none, and that does not take it away
+    if (t === 'materials' && !me.boss && patch.pence === null && (old as Tables['materials']).by_id !== me.id) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'pence'))
     if (t === 'tasks' && 'done_at' in patch) patch = { ...patch, done_by: patch.done_at ? me.id : null }
     if (t === 'answers') patch = { ...patch, said_at: now }
     if (t === 'ticks' || t === 'passes') patch = { ...patch, ticked_at: now }
@@ -295,11 +395,51 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'jobs' && 'status' in patch) {
       const { status, ...rest } = patch as Partial<Job>
       d.change('jobs', op.key, rest)
-      stand(op.key, status!, rest.finished_at ? { finished_at: rest.finished_at } : {})
+      stand(op.key, status!, rest.finished_at ? { finished_at: rest.finished_at } : {}, old as Job)
     } else d.change(t, op.key, patch as never)
   }
 
   // ── what follows ──
+  if (t === 'costs' && d.all.costs[op.key]) {
+    const [is, was] = [d.all.costs[op.key], old as Cost | undefined]
+    // what somebody has changed about their own is to be decided again
+    const state = me.boss ? is.state : 'asked'
+    const again = me.boss && !!was && state !== was.state && (state === 'agreed' || state === 'declined')
+    d.change('costs', op.key, {
+      state,
+      ...(me.boss ? {} : { reply: '' }),
+      decided_at: !me.boss ? null : again ? now : is.decided_at,
+      // the amount has been put right by itself, and what was said of the VAT cannot be true of it
+      vat_pence: Number(is.vat_pence) > Number(is.pence) ? null : is.vat_pence,
+      // today, unless the creator has said another day. An old one that is put back after it was deleted was not paid today
+      paid_on: state !== 'paid' ? null : (is.paid_on ?? ((was ? was.state !== 'paid' : dayOf(is.created_at) === dayOf(now)) ? dayOf(now) : null)),
+    })
+  }
+  // the day that a scheme was switched off. One that was off before that was kept has only the day that it was last changed
+  if (t === 'bonuses' && d.all.bonuses[op.key]) {
+    const [is, was] = [d.all.bonuses[op.key], old as Bonus | undefined]
+    const off_on = is.active ? null : (is.off_on ?? dayOf(was && !was.active ? was.updated_at : now))
+    if (off_on !== is.off_on) d.change('bonuses', op.key, { off_on })
+  }
+  // one for each day: the last that was put in is the one that counts. What holds today is on their profile
+  if (t === 'rates') {
+    const is = d.all.rates[op.key] as Rate | undefined
+    for (const r of d.list('rates')) if (is && r.id !== is.id && r.staff_id === is.staff_id && r.from_on === is.from_on) d.drop('rates', r.id)
+    for (const who of new Set([(old as Rate | undefined)?.staff_id, is?.staff_id])) {
+      const list = inTurn(d.list('rates').filter((r) => r.staff_id === who))
+      if (who && d.all.pay[who]) d.change('pay', who, { hour_pence: rateOn(list, today(), 'hour_pence'), cost_pence: rateOn(list, today(), 'cost_pence') })
+    }
+  }
+  if (t === 'withheld') {
+    const is = d.all.withheld[op.key] as Withheld | undefined
+    for (const r of d.list('withheld')) if (is && r.id !== is.id && r.bonus_id === is.bonus_id && r.staff_id === is.staff_id && r.from_on === is.from_on) d.drop('withheld', r.id)
+  }
+  // a leaving day that was put in beforehand is the day that they left. Nobody stays clocked in after they have gone
+  if (t === 'staff' && old && d.all.staff[op.key].active !== (old as Tables['staff']).active) {
+    const { active } = d.all.staff[op.key]
+    d.change('people', op.key, { left_on: active ? null : (d.all.people[op.key]?.left_on ?? today()) })
+    if (!active) for (const x of d.list('times')) if (x.staff_id === op.key && !x.ends) d.drop('times', x.id)
+  }
   // a job that is put away takes its client's details with it, and gives them up when it is brought back out
   if (t === 'jobs' && d.all.jobs[op.key]) {
     const was = old as Job | undefined
@@ -330,7 +470,7 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     const x = d.all.passes[op.key] as Pass | undefined
     const todo = x && d.all.todos[x.todo_id]
     const award = d.all.awards[op.key]
-    if (!x?.passed && award && !award.paid_on) d.drop('awards', op.key)
+    if (!x?.passed && award && !award.paid_on) drop('awards', op.key)
     if (x?.passed && !(old as Pass | undefined)?.passed && todo && todo.pence > 0 && !award) {
       d.make('awards', { id: op.key, staff_id: x.staff_id, title: `Task: ${todo.title}`.slice(0, 200), note: todo.every === 'once' ? '' : `Due ${short(x.due_on)}`, pence: todo.pence, paid_by: todo.paid_by, paid_how: todo.paid_how, by_id: x.by_id })
       tell(x.staff_id, 'award', `Bonus awarded: ${pounds(todo.pence)}`, `Task: ${todo.title} · ${paidBy(todo)}`, 'bonus', op.key)
@@ -348,14 +488,16 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     const was = old as Visit | undefined
     const is = d.all.visits[op.key] as Visit | undefined
     const moved = !!was && !!is && (was.starts !== is.starts || was.ends !== is.ends || was.all_day !== is.all_day || was.job_id !== is.job_id)
-    if (is?.job_id && d.all.jobs[is.job_id]) {
+    // with only its notes changed, whoever has been taken off the job by hand stays off it
+    if (is?.job_id && d.all.jobs[is.job_id] && (!was || moved || !same(was.staff, is.staff))) {
       const j = d.all.jobs[is.job_id]
       if (!is.staff.every((s) => j.staff.includes(s))) d.change('jobs', j.id, { staff: [...new Set([...j.staff, ...is.staff])] })
       if (j.status === 'new' || (j.status === 'unfinished' && is.starts > now)) stand(j.id, 'booked')
     }
     if (was?.job_id && (!is || is.job_id !== was.job_id)) {
       const j = d.all.jobs[was.job_id]
-      if (j?.status === 'booked' && !d.list('visits').some((v) => v.job_id === j.id)) stand(j.id, j.returns ? 'unfinished' : 'new', { returns: j.returns })
+      // one that needed another visit still does, whether or not it was counted as one
+      if (j?.status === 'booked' && !d.list('visits').some((v) => v.job_id === j.id)) stand(j.id, j.returns || lastChange(d.all, j)?.was === 'unfinished' ? 'unfinished' : 'new', { returns: j.returns })
     }
     if (aloud && (!was || !is || moved || !same(was.staff, is.staff))) {
       const v = (is ?? was)!
@@ -366,17 +508,20 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
         if (!was?.staff.includes(s)) tell(s, 'booked', what, when(v), 'calendar', v.id)
         else if (moved) tell(s, 'booked', `${what} rescheduled`, `Now ${when(v)}`, 'calendar', v.id)
       }
-      for (const s of was?.staff ?? []) if (!is?.staff.includes(s)) tell(s, 'booked', `${what} removed from your calendar`, `Was ${when(was!)}`, 'calendar', v.id)
+      if (is) for (const s of was?.staff ?? []) if (!is.staff.includes(s)) tell(s, 'booked', `${what} removed from your calendar`, `Was ${when(was!)}`, 'calendar', v.id)
     }
+    if (was && !is) visitGone(was)
   }
   if (t === 'times') {
     const was = old as Tables['times'] | undefined
     const is = d.all.times[op.key] as Tables['times'] | undefined
+    if (was && was.job_id !== (is?.job_id ?? null)) timeOff(was)
     const j = is?.job_id ? d.all.jobs[is.job_id] : undefined
     if (is && j) {
       if (!is.ends && (!was || was.job_id !== is.job_id) && (j.status === 'new' || j.status === 'booked' || j.status === 'unfinished')) stand(j.id, 'going')
       const later = d.list('times').some((x) => x.job_id === j.id && x.id !== is.id && x.starts > is.starts && x.outcome)
-      if (is.outcome && is.ends && !later && (!was || was.outcome !== is.outcome || !was.ends) && j.status !== 'closed' && j.status !== 'cancelled') {
+      // how it stands is not for somebody who has been taken off it to say
+      if (is.outcome && is.ends && !later && (me.boss || j.staff.includes(me.id)) && (!was || was.outcome !== is.outcome || !was.ends) && j.status !== 'closed' && j.status !== 'cancelled') {
         const ends = is.ends
         if (is.outcome === 'finished') stand(j.id, 'finished', { finished_at: ends, finished_by: is.staff_id })
         else stand(j.id, goesOn(d.list('visits'), j.id, ends) ? 'going' : 'unfinished')
@@ -423,6 +568,9 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
       const how = { agreed: 'approved', paid: 'paid', declined: 'declined' }[r.state as string] ?? 'updated'
       if (me.boss) tell(r.staff_id, t === 'leave' ? 'leave' : 'cost', `${what} ${how}`, [t === 'leave' ? between(r.from_on, r.to_on) : pounds(r.pence), r.reply].filter(Boolean).join(' · '), t, op.key)
       else if (t === 'leave') tellBoss('leave', `${firstName(d, me.id)} cancelled a leave request`, between(r.from_on, r.to_on), 'leave', op.key)
+    } else if (t === 'leave' && me.boss && r.state === ('agreed' as never) && (['from_on', 'to_on', 'from_half', 'to_half'] as const).some((k) => r[k] !== o[k])) {
+      const l = d.all.leave[op.key]
+      tell(l.staff_id, 'leave', l.kind === 'sick' ? 'Your sickness record has been changed' : 'The dates of your leave have changed', [`Now ${between(l.from_on, l.to_on)}${l.from_half || l.to_half ? ', including a half day' : ''}`, l.reply].filter(Boolean).join(' · '), 'leave', op.key)
     } else if (t === 'leave' && !me.boss && (r.from_on !== o.from_on || r.to_on !== o.to_on)) tellBoss('leave', `${firstName(d, me.id)} ${r.kind === ('sick' as never) ? 'updated a sickness record' : 'changed the dates of a leave request'}`, between(r.from_on, r.to_on), 'leave', op.key)
     if (t === 'answers' && !me.boss && (r.said !== o.said || r.note !== o.note)) answered(d.all.answers[op.key])
     if (t === 'ticks' && (r.passed !== o.passed || r.reply !== o.reply)) ticked(d.all.ticks[op.key])
@@ -466,9 +614,17 @@ export function visibleTo(all: All, me: Who): All {
   const own = (r: { staff_id: ID | null }) => r.staff_id === me.id
   const onJob = (r: { job_id: ID | null }) => !!r.job_id && mine.has(r.job_id)
   const forMe = (r: { staff: ID[] }) => !r.staff.length || r.staff.includes(me.id)
+  /** Without some of what is in each: it is not sent to them at all. */
+  const without = <T extends Table>(t: T, not: (r: Tables[T]) => readonly string[]) => {
+    out[t] = Object.fromEntries(Object.entries(out[t]).map(([id, r]) => [id, Object.fromEntries(Object.entries(r).filter(([k]) => !not(r as Tables[T]).includes(k)))])) as unknown as All[T]
+  }
   keep('people', (r) => r.id === me.id)
   keep('pay', (r) => r.id === me.id && r.shown)
-  for (const t of ['money', 'payments', 'charges', 'links'] as const) keep(t, () => false)
+  // one from a day that is still to come is the creator’s to tell them of
+  keep('rates', (r) => r.staff_id === me.id && !!all.pay[me.id]?.shown && r.from_on <= today())
+  for (const t of ['pay', 'rates'] as const) without(t, () => ['cost_pence'])
+  for (const t of ['money', 'payments', 'charges', 'links', 'client_notes', 'withheld'] as const) keep(t, () => false)
+  out.settings = Object.fromEntries(Object.entries(all.settings).map(([id, s]) => [id, { ...s, data: Object.fromEntries(Object.entries(s.data).filter(([k]) => k !== 'left')) }]))
   const shared = new Set(Object.values(all.bonuses).filter((b) => b.active && b.who === 'team' && forMe(b)).map((b) => b.id))
   for (const t of ['answers', 'ticks'] as const) keep(t, ((r: { staff_id: ID; bonus_id: ID }) => own(r) || shared.has(r.bonus_id)) as never)
   keep('jobs', (r) => mine.has(r.id))
@@ -477,8 +633,12 @@ export function visibleTo(all: All, me: Who): All {
   keep('visits', (r) => r.staff.includes(me.id))
   for (const t of ['times', 'leave', 'targets', 'counts', 'awards', 'seen', 'quals', 'costs', 'dones', 'passes', 'handovers'] as const) keep(t, own as never)
   keep('notes', (r) => !r.hidden && onJob(r))
-  keep('files', (r) => !r.hidden && (onJob(r) || own(r) || (!r.job_id && !r.staff_id)))
+  const told = Object.values(all.settings).some((s) => s.data.costs_seen)
+  // a scan of an invoice or a receipt says what things cost as plainly as the figures do
+  const scans = new Set([...Object.values(all.bills).filter((b) => b.by_id === me.id), ...Object.values(all.costs).filter(own)].flatMap((x) => [x.file_id, ...x.pages]))
+  keep('files', (r) => !r.hidden && ((onJob(r) && (told || (r.kind !== 'invoice' && r.kind !== 'receipt') || r.by_id === me.id || scans.has(r.id))) || own(r) || (!r.job_id && !r.staff_id)))
   keep('bills', (r) => r.by_id === me.id || onJob(r))
+  if (!told) for (const t of ['bills', 'materials'] as const) without(t, (r) => (r.by_id === me.id ? [] : PRICED[t]!.filter((k) => (r as unknown as Record<string, unknown>)[k] !== null)))
   keep('bonuses', (r) => r.active && forMe(r))
   keep('reviews', (r) => r.staff.includes(me.id))
   keep('todos', forMe)

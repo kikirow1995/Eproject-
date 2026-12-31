@@ -1,6 +1,7 @@
 // A job copied for another place. How it is drawn and wired is what is wanted again. What was measured, noted, agreed and
 // written up at the first one belongs to that one, and comes only if it is asked for.
 
+import { unread } from './assets'
 import type { Project } from './types'
 
 export interface Bring {
@@ -21,6 +22,8 @@ export function startAgain(p: Project, bring: Bring): void {
   delete p.share
   // its drawings have a number of their own, and start from the first revision
   delete p.drawings
+  // and what was taken away from the first one leaves no gap here
+  delete p.numbered
   if (!bring.results) leaveResults(p)
   if (!bring.notes) leaveNotes(p)
   if (!bring.log && p.progress) p.progress = { ...p.progress, days: [], stages: p.progress.stages.map((s) => ({ ...s, done: 0 })), start: undefined, due: undefined }
@@ -47,7 +50,11 @@ function leaveResults(p: Project): void {
   const s = p.supply
   Object.assign(s, { said: [], polarityConfirmed: false, mpan: '' })
   for (const k of ['how', 'electrodeRa', 'electrodeWhere', 'earthChecked', 'bondChecked'] as const) delete s[k]
-  for (const a of p.assets) Object.assign(a, { pat: [], serial: '', installed: '', lastService: '', nextDue: '', condition: 'good' })
+  for (const a of p.assets) {
+    Object.assign(a, { pat: [], serial: '', installed: '', lastService: '', nextDue: '', condition: 'good' })
+    delete a.missed
+    if (a.elec) a.elec = unread(a.elec)
+  }
 }
 
 function leaveNotes(p: Project): void {

@@ -3,7 +3,7 @@
 
 import { Copy, Plus, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import { set, theHost, useChoices, useCp, useMe, useRows, useSettings } from '../data/store'
+import { set, theHost, useChoices, useCp, useLatest, useMe, useRows, useSettings } from '../data/store'
 import { choicesOf } from '../model/choices'
 import { bankHolidays, type Closure, closures } from '../model/holidays'
 import { nextAt, numberAt } from '../model/jobs'
@@ -54,6 +54,7 @@ export function SettingsPage() {
 
 function Company() {
   const [c, put] = usePut()
+  const latest = useLatest()
   const [night, flip] = useNight()
   const host = theHost()
   const co = (k: keyof Choices['company']) => ({ value: c.company[k], save: (v: string) => put({ company: { ...c.company, [k]: v } }) })
@@ -76,6 +77,7 @@ function Company() {
         <Card title="Mileage">
           <Field label="Rate per mile for employees’ own vehicles" hint="45p is the HMRC approved rate for the first 10,000 miles in a tax year.">{() => <Stepper label="Pence per mile" value={c.mile_pence} max={100} show={(v) => `${v}p`} set={(mile_pence) => put({ mile_pence })} />}</Field>
         </Card>
+        {latest && <Card title="Cost prices"><Toggle on={!!c.costs_seen} set={(costs_seen) => put({ costs_seen })} hint="On their own jobs, with the supplier invoices and receipts. What you charge the customer is never shown to them.">Employees see what materials cost</Toggle></Card>}
         <Card title="Appearance"><Toggle on={night} set={flip}>Dark mode</Toggle></Card>
         {host.door && <Way to={host.door} />}
         {host.eproject && <p className="cp-2 cp-sm" style={{ padding: '0 4px' }}>Your password and EProject users are managed under Account in EProject.</p>}

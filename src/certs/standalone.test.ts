@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { siteFaults } from '../elec/readings'
+import { siteFaults } from '../elec/faults'
 import { buildDemo } from '../model/demo'
 import { allNotes, certObservations, openCount, setDealt } from '../model/notes'
 import { newProject } from '../model/ops'

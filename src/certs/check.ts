@@ -3,9 +3,10 @@
 // was there: it is right as it is, with their name and the day beside it, and a reason where a figure is over its limit.
 
 import { IR_MIN_MOHM, maxZsRcd, MEASURED_ZS_FACTOR, OPEN_OHMS, RCD_MAX_MS, RCD_S_MAX_MS } from '../elec/bs7671'
-import { rcdOf } from '../elec/calc'
-import { readingMark } from '../elec/odd'
-import { standing } from '../model/checked'
+import { calcAll, rcdOf } from '../elec/calc'
+import { oddReadings, readingMark } from '../elec/odd'
+import { findings } from '../elec/readings'
+import { holds, markOf, standing } from '../model/checked'
 import { today as localToday } from '../model/ops'
 import type { Basis, Certificate, Checked, Project, ReadingKey, Settings } from '../model/types'
 import { TO_PUT_RIGHT } from './autofill'
@@ -15,6 +16,7 @@ import { movedOn, readingsMark, takesCircuits } from './covers'
 import { boxesIn, wayWords, withBoxes } from './device'
 import { verdictOf } from './front'
 import { supplyOffer, supplyState } from './gives'
+import { lineOn } from './line'
 import { asksLeft } from './lists'
 import { boardIs, boxesOn, boxKey, itemSaid, jobKey, lineKey, lineOf, linesOfJob, looks, minorLine, placed, short, type Look } from './looks'
 import { isSheet, REMEDIAL_DONE } from './names'
@@ -599,13 +601,35 @@ export interface Looked {
 }
 
 /**
+ * What is found on a line that came from a circuit of the job goes by the job's own name for it, so that it is looked at once, there or
+ * here. Where the job has the same to say of another figure that is two things to look at, and this one is the certificate's own: what was
+ * said of the one would be taken for the other, or asked again of each of them in turn.
+ */
+function itsOwn(p: Project, cert: Certificate, r: Look): Look {
+  const [t, id] = r.job ? r.key.split(':') : []
+  const on = t === 't' ? calcAll(p).get(id) : undefined
+  if (!on) return r
+  const line = lineOn(p, on)
+  const odd = oddReadings(line).find((o) => o.code === r.code)
+  if (!odd && !findings(p, on).some((f) => f.code === r.code)) return r
+  if (holds(odd?.mark ?? readingMark(r.code, line), markOf(r))) return r
+  const { job: _job, ...rest } = r
+  const [, b, i] = /^b(\d+):r(\d+):/.exec(r.field ?? '') ?? []
+  if (b === undefined) return { ...rest, key: boxKey(cert, r.field ?? r.section, r.code) }
+  const all = boards(cert.data)
+  const key = lineKey(cert, all, Number(b), Number(i), r.code)
+  return { ...rest, key, mark: placed(key, markOf(r), all[Number(b)].circuits[Number(i)].desc) }
+}
+
+/**
  * Everything the check has to say. `gaps` false: only what looks out of place, and nothing of what is missing or still to be done
  * to it, which is all that there is to say of one copied from another app.
  */
 export function lookOver(form: FormDef, cert: Certificate, p: Project, today = localToday(), company?: Settings['company'], gaps = true): Looked {
   const out: Record<keyof Looked, Look[]> = { open: [], know: [], fine: [] }
-  for (const r of oncePerBox([...rules(form, cert, p, today, company), ...looks(form, cert, p, today)])) {
-    if (r.gap && !gaps) continue
+  for (const x of oncePerBox([...rules(form, cert, p, today, company), ...looks(form, cert, p, today)])) {
+    if (x.gap && !gaps) continue
+    const r = itsOwn(p, cert, x)
     const on = r.job ? p : cert
     const was = on.checked?.[r.key]
     const how = r.can && was ? standing(on, r) : 'open'

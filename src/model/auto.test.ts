@@ -438,6 +438,15 @@ describe('an item changed for another sort', () => {
     swapKind(p, pt, 'socket2')
     expect(pt.h).toBe(1.05)
   })
+  it('has the looks that it had out of the library for as long as it is what it was', () => {
+    const { p, at } = house(false)
+    const pt = addPoint(p, 'light', at(1, 1, 2.4))
+    pt.lib = 'pendant'
+    swapKind(p, pt, 'light')
+    expect(pt.lib).toBe('pendant')
+    swapKind(p, pt, 'downlight')
+    expect(pt).not.toHaveProperty('lib')
+  })
 })
 
 describe('a ring that something is taken out of', () => {

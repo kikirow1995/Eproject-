@@ -1,16 +1,17 @@
 // What goes with a room or a wall when it is moved: the doors in it, what is
 // fixed to it, the cables run in it, the walls that stop against it, and the
 // room on the other side of it. A wall between two rooms is one wall, whichever
-// of them it is moved from.
+// of them it is moved from. What has its back to a wall is as good as fixed to it.
 import { add, centroid, closestOnSeg, dist, goneWithLine, hasOwnWalls, interiorPoint, mul, norm, pointInPoly, polyArea, soundOutline, stairCount, stairLayout, stairRise, sub, v } from '../geom/geom'
 import { pointKind } from './catalog'
 import { shiftItem } from './notes'
 import { uid } from './ops'
-import type { Building, ID, Level, Project, Room, Vec2 } from './types'
+import type { Building, ID, Level, Project, Room, Vec2, Wall } from './types'
+import { looksAlong, stoodOn } from './stand'
 
 /** Something that is on a wall, or a corner of a cable run in one. */
 interface Fixed {
-  t: 'opening' | 'point' | 'board' | 'via' | 'bend'
+  t: 'opening' | 'point' | 'board' | 'asset' | 'via' | 'bend'
   id: ID
   /** Which corner, of a cable ('via') or of a loose end ('bend'). */
   n?: number
@@ -18,6 +19,8 @@ interface Fixed {
   angle: number
   /** How much of the wall it takes up, either side of its middle. */
   half: number
+  /** What is stood on it, and goes where it does. */
+  on?: { id: ID; at: Vec2; angle: number }[]
 }
 
 export interface Carried {
@@ -58,6 +61,35 @@ export function isWithin(big: Vec2[], small: Vec2[]): boolean {
   return Math.abs(polyArea(small)) < Math.abs(polyArea(big)) - 0.01 && small.every(on) && pointInPoly(interiorPoint(small), big)
 }
 
+/** The back of a thing is against a wall when it is this near to the middle of that: half of the thickest there is, and a little more. */
+const BACKED = 0.3
+
+/** What has its back to one of these walls, and to which: a wardrobe or a picture. Of what does not say where its front is, nobody knows. */
+function backedOn(p: Project, l: Level, walls: { a: Vec2; b: Vec2 }[], within?: (q: Vec2) => boolean): (Fixed & { i: number })[] {
+  const here = p.assets.flatMap((a) => (a.levelId === l.id ? [{ ...a }] : []))
+  const out = here.flatMap((a) => {
+    if (!(a.lib || a.front) || a.pointId || a.boardId || (within && !within(a))) return []
+    const looks = looksAlong(a)
+    const back = v(a.x - (looks.x * a.d) / 2, a.y - (looks.y * a.d) / 2)
+    let i = -1
+    let near = BACKED
+    walls.forEach((w, k) => {
+      const q = closestOnSeg(back, w.a, w.b)
+      const way = norm(sub(w.b, w.a))
+      // it stands square to the wall, and that is behind it
+      if (dist(w.a, w.b) < 0.05 || q.d > near || Math.abs(looks.x * way.x + looks.y * way.y) > 0.1 || (back.x - q.pt.x) * looks.x + (back.y - q.pt.y) * looks.y < -0.15) return
+      near = q.d
+      i = k
+    })
+    if (i < 0) return []
+    const on = stoodOn({ assets: here, lib: p.lib }, a.id).map((x) => ({ id: x.id, at: v(x.x, x.y), angle: x.angle }))
+    // clear of the wall that it comes to at the end of this one
+    return [{ t: 'asset' as const, id: a.id, i, at: v(a.x, a.y), angle: a.angle, half: a.w / 2 + 0.08, ...(on.length ? { on } : {}) }]
+  })
+  const stood = new Set(out.flatMap((x) => (x.on ?? []).map((y) => y.id)))
+  return out.filter((x) => !stood.has(x.id))
+}
+
 /** Work out what belongs to a room, before it is moved. */
 export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carried {
   const poly = room.poly
@@ -66,6 +98,9 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   const others = l.rooms.filter((r) => r.id !== room.id && hasOwnWalls(r))
   /** Another room has a wall of its own at the same place: what faces that room stays with it. */
   const shared = (q: Vec2) => others.some((r) => r.poly.some((a, i) => closestOnSeg(q, a, r.poly[(i + 1) % r.poly.length]).d < 0.06)) || (l.walls ?? []).some((w) => closestOnSeg(q, w.a, w.b).d < 0.06)
+
+  /** A conservatory or a porch is put up against a wall that was there before it: what is in that wall, or fixed to it, is the house's, and stays where it is. */
+  const house = (q: Vec2) => !!(room.make || room.roof) && shared(q)
 
   const onEdge = (q: Vec2, angle: number, tol: number, faces: boolean): number => {
     let best = -1
@@ -90,7 +125,7 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   if (hasOwnWalls(room)) {
     for (const o of l.openings) {
       const i = onEdge(v(o.x, o.y), o.angle, 0.15, false)
-      if (i < 0) continue
+      if (i < 0 || house(o)) continue
       out.edges.push({ t: 'opening', id: o.id, i, at: v(o.x, o.y), angle: o.angle, half: o.width / 2 })
       held.add(o.id)
     }
@@ -100,16 +135,20 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
       const i = onEdge(q, it.angle, 0.06, true)
       if (i < 0) return
       const inward = pointInPoly(v(q.x + Math.cos(it.angle) * 0.12, q.y + Math.sin(it.angle) * 0.12), poly)
-      if (!inward && shared(q)) return
+      if ((!inward && shared(q)) || house(q)) return
       out.edges.push({ t, id: it.id, i, at: q, angle: it.angle, half: 0.05 })
       held.add(it.id)
     }
     for (const pt of p.points) if (pointKind(pt.kind).mount === 'wall') fixed('point', pt)
     for (const bd of p.boards) fixed('board', bd)
+    for (const x of backedOn(p, l, poly.map((a, k) => ({ a, b: poly[(k + 1) % n] })), (q) => pointInPoly(q, poly))) {
+      out.edges.push(x)
+      held.add(x.id)
+    }
     for (const x of bends) {
       const i = nearestOf(poly.map((a, k) => ({ a, b: poly[(k + 1) % n] })), x.at)
       const corner = poly.findIndex((q) => dist(q, x.at) < IN_CORNER)
-      if (i >= 0) out.edges.push({ t: x.t, id: x.id, n: x.n, i, at: x.at, angle: 0, half: 0, ...(corner >= 0 ? { corner } : {}) })
+      if (i >= 0 && !house(x.at)) out.edges.push({ t: x.t, id: x.id, n: x.n, i, at: x.at, angle: 0, half: 0, ...(corner >= 0 ? { corner } : {}) })
     }
   }
 
@@ -133,10 +172,10 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   }
   for (const pt of p.points) {
     // one fixed to the far side of a wall it shares belongs to the room it faces
-    if (pointKind(pt.kind).mount === 'wall' && !within(v(pt.x + Math.cos(pt.angle) * 0.12, pt.y + Math.sin(pt.angle) * 0.12))) continue
+    if (pointKind(pt.kind).mount === 'wall' && (house(pt) || !within(v(pt.x + Math.cos(pt.angle) * 0.12, pt.y + Math.sin(pt.angle) * 0.12)))) continue
     stand('point', pt.id, pt.levelId, pt.x, pt.y)
   }
-  for (const bd of p.boards) stand('board', bd.id, bd.levelId, bd.x, bd.y)
+  for (const bd of p.boards) if (!house(bd)) stand('board', bd.id, bd.levelId, bd.x, bd.y)
   for (const a of p.assets) stand('asset', a.id, a.levelId, a.x, a.y)
   for (const o of p.observations) stand('obs', o.id, o.levelId, o.x, o.y)
   for (const n of p.notebook ?? []) if (n.at) stand('note', n.id, n.at.levelId, n.at.x, n.at.y)
@@ -147,6 +186,8 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
 
 /** What goes with a room when the whole of it is dragged: not with the name of part of one, which is only a name. */
 export const goesWith = (p: Project, b: Building, l: Level, room: Room): Carried => (room.source === 'zone' ? { building: b.id, poly: room.poly, edges: [], inside: [], vias: [], roofs: [] } : carriedBy(p, b, l, room))
+
+const mm = (n: number) => Math.round(n * 1000) / 1000 + 0
 
 /** A cable corner this near the corner of a room is in it. */
 const IN_CORNER = 0.08
@@ -204,14 +245,28 @@ export function carryAll(p: Project, l: Level, c: Carried, by: Vec2) {
   for (const q of c.roofs) if (parts?.[q.i]) parts[q.i].at = add(q.at, by)
 }
 
+/** What has its back to a wall goes to another place, turned so far, and so does what is stood on it. */
+function standAt(p: Project, it: Fixed, to: Vec2, turn: number) {
+  const [c, s] = [Math.cos(turn), Math.sin(turn)]
+  for (const x of [it, ...(it.on ?? [])]) {
+    const a = p.assets.find((q) => q.id === x.id)
+    if (!a) continue
+    const q = sub(x.at, it.at)
+    shiftItem(p, 'asset', a, v(mm(to.x + q.x * c - q.y * s), mm(to.y + q.x * s + q.y * c)))
+    a.angle = x.angle + turn
+  }
+}
+
 /** A wall has gone from `a0`–`b0` to `a1`–`b1`: what is fixed to it goes too. */
 function follow(p: Project, l: Level, it: Fixed, a0: Vec2, b0: Vec2, a1: Vec2, b1: Vec2) {
   const x = itemOf(p, l, it.t, it.id, it.n)
   const to = x && goneWithLine(it.at, { a: a0, b: b0 }, { a: a1, b: b1 }, it.half)
   if (!to) return
+  const turn = Math.atan2(b1.y - a1.y, b1.x - a1.x) - Math.atan2(b0.y - a0.y, b0.x - a0.x)
+  if (it.t === 'asset') return standAt(p, it, to, turn)
   if (it.t === 'point' || it.t === 'board') shiftItem(p, it.t, x as { id: ID; x: number; y: number }, to)
   else Object.assign(x, to)
-  if (it.t !== 'via' && it.t !== 'bend') x.angle = it.angle + Math.atan2(b1.y - a1.y, b1.x - a1.x) - Math.atan2(b0.y - a0.y, b0.x - a0.x)
+  if (it.t !== 'via' && it.t !== 'bend') x.angle = it.angle + turn
 }
 
 /** The outline of a hand-drawn room has changed shape: what is fixed to its walls goes with them. */
@@ -457,6 +512,9 @@ interface Line {
   a: Vec2
   b: Vec2
 }
+/** What a wall is, apart from where it runs: how thick, and what it is made of and faced with. Each piece of one that is cut is still that. */
+type Made = Omit<Wall, keyof Line>
+const madeOf = ({ thickness, make, clad }: Made): Made => ({ ...(thickness ? { thickness } : {}), ...(make ? { make: { ...make } } : {}), ...(clad ? { clad } : {}) })
 
 /** Walls taken hold of, and all that has to go with them, as it was when they were. */
 export interface Held {
@@ -470,9 +528,9 @@ export interface Held {
   /** Hand-drawn rooms along them. */
   beside: Beside[]
   /** Corners where a wall goes on in the same line and stays where it is: once the other has gone, a wall joins them. */
-  steps: { corner: number; id: ID; thickness?: number }[]
+  steps: ({ corner: number; id: ID } & Made)[]
   /** Walls that go on past the end of a room's side: cut there, so that only what is along it goes. */
-  cuts: { id: ID; a: Vec2; b: Vec2; rest: (Line & { thickness?: number })[] }[]
+  cuts: { id: ID; a: Vec2; b: Vec2; rest: (Line & Made)[] }[]
 }
 
 const plainly = (q: Vec2): Vec2 => ({ x: q.x, y: q.y })
@@ -493,7 +551,7 @@ function holdSides(p: Project, b: Building, l: Level, sides: { a: Vec2; b: Vec2 
   const cuts: Held['cuts'] = []
   const at: Vec2[] = sides.flatMap((s) => [s.a, s.b])
   const walls = (l.walls ?? []).flatMap((w): Held['cuts'][number]['rest'] => {
-    const me = { id: w.id, a: plainly(w.a), b: plainly(w.b), ...(w.thickness ? { thickness: w.thickness } : {}) }
+    const me = { id: w.id, a: plainly(w.a), b: plainly(w.b), ...madeOf(w) }
     const s = sides.find((x) => along(me.a, me.b, x.a, x.b))
     if (!s) return [me]
     const o = along(me.a, me.b, s.a, s.b)!
@@ -513,8 +571,8 @@ function holdSides(p: Project, b: Building, l: Level, sides: { a: Vec2; b: Vec2 
   return { ...hold(p, b, l, [...walls, ...own], spots, true), cuts }
 }
 
-function hold(p: Project, b: Building, l: Level, from: (Line & { thickness?: number })[], at: Vec2[], bodily: boolean): Held {
-  const all = from.map((w) => ({ id: w.id, a: plainly(w.a), b: plainly(w.b), thickness: w.thickness }))
+function hold(p: Project, b: Building, l: Level, from: (Line & Made)[], at: Vec2[], bodily: boolean): Held {
+  const all = from.map((w) => ({ id: w.id, a: plainly(w.a), b: plainly(w.b), ...madeOf(w) }))
   const corners: Held['corners'] = at.map((q) => ({ at: plainly(q), ends: [] }))
   for (const c of corners)
     for (const w of all) {
@@ -533,7 +591,7 @@ function hold(p: Project, b: Building, l: Level, from: (Line & { thickness?: num
       if (!on || !goes.length) return
       c.ends = goes
       if (goes.every((e) => e.id.startsWith('side '))) return
-      steps.push({ corner, id: uid(), ...(wall.get(on.id)!.thickness ? { thickness: wall.get(on.id)!.thickness } : {}) })
+      steps.push({ corner, id: uid(), ...madeOf(wall.get(on.id)!) })
     })
   }
   const inHand = new Set(corners.flatMap((c) => c.ends.map((e) => e.id)))
@@ -570,6 +628,7 @@ function hold(p: Project, b: Building, l: Level, from: (Line & { thickness?: num
   for (const o of l.openings) find('opening', o.id, v(o.x, o.y), o.angle, 0.15, o.width / 2)
   for (const pt of p.points) if (pt.levelId === l.id && pointKind(pt.kind).mount === 'wall') find('point', pt.id, v(pt.x, pt.y), pt.angle, 0.06, 0.05)
   for (const bd of p.boards) if (bd.levelId === l.id) find('board', bd.id, v(bd.x, bd.y), bd.angle, 0.06, 0.05)
+  for (const { i, ...x } of backedOn(p, l, real)) if (goes.has(real[i].id)) fixed.push({ ...x, wall: real[i].id })
   for (const x of bendsOf(p, b, l)) {
     const corner = corners.findIndex((c) => dist(c.at, x.at) < IN_CORNER)
     const i = nearestOf(real, x.at)
@@ -637,7 +696,7 @@ function goneWith(poly: Vec2[], h: Held, now: Map<ID, { a: Vec2; b: Vec2 }>): Ve
 }
 
 /** Move the walls themselves. Gives back which of them have gone anywhere, and the walls it takes to join what went to what stayed. */
-function shiftWalls(p: Project, l: Level, h: Held, to: Vec2[], slide: boolean): { shifts: Shift[]; steps: (Line & { thickness?: number })[]; went: Went } {
+function shiftWalls(p: Project, l: Level, h: Held, to: Vec2[], slide: boolean): { shifts: Shift[]; steps: (Line & Made)[]; went: Went } {
   for (const c of h.cuts) {
     const w = l.walls.find((x) => x.id === c.id)
     if (!w) continue
@@ -709,6 +768,7 @@ function shiftWalls(p: Project, l: Level, h: Held, to: Vec2[], slide: boolean): 
     if (it.corner !== undefined) {
       if (x) Object.assign(x, add(it.at, sub(gone(it.corner), h.corners[it.corner].at)))
     } else if (o && n && (dist(o.a, n.a) > 1e-9 || dist(o.b, n.b) > 1e-9)) follow(p, l, it, o.a, o.b, n.a, n.b)
+    else if (it.t === 'asset') standAt(p, it, it.at, 0)
     else if (x && (x.x !== it.at.x || x.y !== it.at.y || (x.angle ?? it.angle) !== it.angle)) Object.assign(x, { x: it.at.x, y: it.at.y, ...(it.t === 'via' || it.t === 'bend' ? {} : { angle: it.angle }) })
   }
   return {
@@ -729,7 +789,7 @@ function shiftWalls(p: Project, l: Level, h: Held, to: Vec2[], slide: boolean): 
 }
 
 /** A wall from the end of the part that stayed to the end of the part that went, unless there is one all that way already. */
-function addSteps(l: Level, steps: (Line & { thickness?: number })[]) {
+function addSteps(l: Level, steps: (Line & Made)[]) {
   const covers = (a: Vec2, b: Vec2, s: Line) => closestOnSeg(s.a, a, b).d < JOINED && closestOnSeg(s.b, a, b).d < JOINED
   for (const s of steps) {
     if (dist(s.a, s.b) < JOINED || l.walls.some((w) => covers(w.a, w.b, s)) || l.rooms.some((r) => hasOwnWalls(r) && r.poly.some((q, i) => covers(q, r.poly[(i + 1) % r.poly.length], s)))) continue

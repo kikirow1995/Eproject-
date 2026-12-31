@@ -1,12 +1,13 @@
 // What there is on a job beside its drawing: who it is for and where, its prices, its files and photos, and sending it to
 // somebody. And the tools, which belong to no job at all.
 
-import { Calculator, ChevronLeft, CirclePlay, ClipboardList, DraftingCompass, FolderInput, FolderOpen, Images, ListChecks, MessageSquareWarning, Package, PoundSterling, Printer, Send, SlidersHorizontal, Workflow } from 'lucide-react'
+import { Armchair, Calculator, ChevronLeft, CirclePlay, ClipboardList, DraftingCompass, FolderInput, FolderOpen, Images, ListChecks, MessageSquareWarning, Package, PoundSterling, Printer, Send, SlidersHorizontal, Workflow } from 'lucide-react'
 import { type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { JobThere } from '../account/Sides'
 import { useAccount } from '../account/state'
 import { inOneLine } from '../model/address'
+import { equipmentOf } from '../model/assets'
 import { invoiceStep, paperId, papersOf, setStage, sumsFor } from '../model/papers'
 import { JOB_STATUSES, overall } from '../model/progress'
 import { emptyPages } from '../model/share'
@@ -89,6 +90,7 @@ export function MoreTab() {
   const pct = p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined
   const days = p.progress?.days.length ?? 0
   const papers = papersOf(p).length
+  const kit = equipmentOf(p).length
   const title = view === 'menu' ? p.name : view === 'prices' && p.only === 'paper' ? 'Quote and invoice' : VIEW_TITLE[view]
 
   return (
@@ -115,7 +117,7 @@ export function MoreTab() {
                 {!none.includes('progress') && !(ro && bare) && <Tile phone={!bare} icon={<ClipboardList size={20} />} title={ro ? 'Progress' : 'Progress and daily log'} text={pct !== undefined ? `${pct}% of the job done` : days ? `${days} day${days === 1 ? '' : 's'} in the log` : 'How far on it is, and what was done each day'} onClick={() => jump({ tab: 'progress' })} tone="var(--blue)" tour="tile-progress" />}
                 <Tile icon={<FolderOpen size={20} />} title="Files" text={ro ? 'Certificates, photos and drawings, all in one place' : 'Certificates, quotes, photos and drawings, all in one place'} onClick={() => setView('files')} tone="var(--accent)" tour="tile-files" />
                 {!none.includes('photos') && <Tile icon={<Images size={20} />} title="Photos" text={p.photos?.length ? 'Each with what it is of' : 'Boards, cable runs and faults, kept with what they are of'} badge={p.photos?.length} onClick={() => setView('photos')} tone="#38bdf8" tour="tile-photos" />}
-                {!none.includes('assets') && (!bare || p.assets.length > 0) && <Tile phone={!bare} icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => jump({ tab: 'assets' })} badge={p.assets.length} tone="var(--blue)" tour="tile-assets" />}
+                {!none.includes('assets') && (!bare || p.assets.length > 0) && <Tile phone={!bare} icon={<Package size={20} />} title="Assets" text={p.assets.length && !kit ? 'Each piece of furniture, its number and where it is' : 'Every piece of equipment, its number, service dates and where it is'} onClick={() => jump({ tab: 'assets' })} badge={kit} tone="var(--blue)" tour="tile-assets" />}
                 {!bare && <Tile icon={<Printer size={20} />} title="Drawings to print" text="A plan of each floor, and the chart for the board door" onClick={() => setView('drawings')} tour="tile-drawings" />}
                 {!ro && <Tile icon={<Send size={20} />} title={VIEW_TITLE.share} text={accountsOn ? 'Pick them from your list, and see who has it' : 'A read-only copy they can walk round and search'} onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
                 {bare && !ro && (
@@ -134,6 +136,7 @@ export function MoreTab() {
                 {!ro && <Tile icon={<FolderInput size={20} />} title="Copy it, back it up, file it away" text="And its folder, its stage, or deleting it" onClick={() => jobMenu([p.id])} tour="tile-job" />}
               </Tiles>
               <Tiles title={ro ? 'And' : 'Tools and settings'}>
+                {!customer && <Tile icon={<Armchair size={20} />} title="Library" text="Furniture, equipment, finishes and pieces of a building, and your own" onClick={() => jump({ screen: 'things', thingId: undefined })} />}
                 {!customer && <Tile icon={<Calculator size={20} />} title="Calculators" text="Cable size, volt drop, highest Zs, maximum demand and more" onClick={() => jump({ screen: 'tools' })} />}
                 <Tile icon={<Workflow size={20} />} title="Working diagrams" text="Lighting and control circuits you can switch on and watch" onClick={() => jump({ tab: 'circuits', labId: 'home' })} tone="#f472b6" tour="tile-lab" />
                 {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Settings" text="Your company, engineers, instruments and prices. Light or dark" onClick={() => openSettings()} tour="tile-settings" />}

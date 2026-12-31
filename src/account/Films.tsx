@@ -1,12 +1,14 @@
-// The creator's own films about the app, one for each sort of person it is for. They can be played here, or sent to anybody:
-// whoever is sent one opens a page with only the film on it (films/page.ts), and needs no account. Nobody else has this page.
+// The creator's own films about the app, one for each sort of person it is for, and with each the build that is in it, finished, to
+// walk round in. A film can be played here, or sent to anybody: whoever is sent one opens a page with only the film on it
+// (films/page.ts), and needs no account. A build is only opened here (model/examples). Nobody else has this page.
 
-import { Copy, Download, Play, RotateCcw, Send, Settings2 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Box, Copy, Download, Eye, Play, RotateCcw, Send, Settings2 } from 'lucide-react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { openSettings } from '../features/jobs'
 import { WhoBox } from '../features/Who'
 import { SendWords } from '../features/Words'
 import { BEST, called, type Film, filmFile, FILMS, howLong } from '../films/films'
+import { type Example, EXAMPLES } from '../model/examples'
 import { useStore } from '../model/store'
 import type { Party } from '../model/types'
 import { canSend, sendFile } from '../platform/send'
@@ -29,11 +31,11 @@ export default function FilmsScreen() {
   return (
     <>
       <div className="topbar">
-        <div className="title">Films</div>
+        <div className="title">Films and builds</div>
       </div>
       <div className="page">
         <div className="page-inner col gap16">
-          <p className="muted">A short film for each sort of customer. Play them yourself, or send them to anybody: they need no account to watch.</p>
+          <p className="muted">A film for each sort of customer, and the job that is in it, finished. A film can be sent to anybody: they need no account to watch it. The jobs are made up, to walk round or to show on your own screen.</p>
           <div className="films" data-tour="films">
             {FILMS.map((f) => (
               <article key={f.id} className="card film-card" data-film={f.id}>
@@ -54,6 +56,7 @@ export default function FilmsScreen() {
                 <button className="btn primary" onClick={() => setSending(f)}>
                   <Send size={16} /> Send it…
                 </button>
+                <TheBuild x={EXAMPLES.find((x) => x.id === f.id)!} />
               </article>
             ))}
           </div>
@@ -72,6 +75,34 @@ export default function FilmsScreen() {
       )}
       {sending && <SendFilm f={sending} onClose={() => setSending(undefined)} />}
     </>
+  )
+}
+
+/** The job that the film is about: opened to look round, or as whoever it is for would see it. */
+function TheBuild({ x }: { x: Example }) {
+  const [busy, setBusy] = useState<'open' | 'they'>()
+  const open = (how: 'open' | 'they') => {
+    setBusy(how)
+    void tryTo(async () => {
+      const { openExample } = await import('../model/examples/open')
+      await openExample(x.id, { asThey: how === 'they' })
+    }).finally(() => setBusy(undefined))
+  }
+  const way = (how: 'open' | 'they', icon: ReactNode, words: string) => (
+    <button className="btn" disabled={!!busy} onClick={() => open(how)}>
+      {icon} {busy === how ? 'Getting it ready…' : words}
+    </button>
+  )
+  return (
+    <div className="film-build" data-build={x.id}>
+      <b>{x.name}</b>
+      <p className="small muted">{x.say}</p>
+      <div className="row wrap gap8">
+        {way('open', <Box size={16} />, 'Open the build')}
+        {/* the engineers' own is the one where “they” would be whoever is looking */}
+        {way('they', <Eye size={16} />, x.id === 'trade' ? 'As the customer sees it' : 'As they see it')}
+      </div>
+    </div>
   )
 }
 

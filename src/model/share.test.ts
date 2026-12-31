@@ -150,6 +150,15 @@ describe('a copy for the client', () => {
     expect(Object.keys(p.checked)).toEqual(['t:c1:zs'])
   })
 
+  it('has nothing of what was put away either, not even that there was anything: only that the drawing is not to scale', () => {
+    const p = job()
+    p.away = { one: { 'd:c1:zs': { title: 'Cooker', text: 'Zs 1.9 Ω is above the maximum of 1.37 Ω.', at: '2027-03-01T12:00:00.000Z' } }, kinds: { 'd:volt-drop': { title: 'Everywhere on this job', text: 'Volt drop is over.', at: '2027-03-01T12:00:00.000Z' } } }
+    expect(clientCopy(p, by)).not.toHaveProperty('away')
+    p.away.loose = true
+    expect(clientCopy(p, by).away).toEqual({ loose: true })
+    expect(Object.keys(p.away.one!)).toEqual(['d:c1:zs'])
+  })
+
   it('never carries the drawing a floor was traced from', () => {
     const p = job()
     p.buildings[0].levels[0].underlay = { photoId: 'plan', x: 0, y: 0, scale: 0.01, opacity: 0.6, w: 100, h: 100 }

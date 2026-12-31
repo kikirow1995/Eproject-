@@ -120,15 +120,17 @@ export interface Leaf {
 
 /**
  * How a door stands open, just as it is drawn on the plan: hung on the side and swung the way it is shown there. A wide
- * one is a pair, half each. One without the room to stand right open is left part of the way.
+ * one is a pair, half each. One without the room to stand right open is left part of the way. `open`: how much of that way
+ * one that can be worked has gone, from 0 to 1.
  */
-export function leavesOf(o: Opening, thick: number, walls: WallSeg[]): Leaf[] {
+export function leavesOf(o: Opening, thick: number, walls: WallSeg[], open?: number): Leaf[] {
   const along = v(Math.cos(o.angle), Math.sin(o.angle))
   const side = o.swing === 'other' ? -1 : 1
   const out = v(-along.y * side, along.x * side)
-  return hungOn(o).map(({ end: s, long: whole }) => {
-    // it is in its frame, and stops short of the one across from it
-    const long = whole - 0.045
+  const all = hungOn(o)
+  return all.map(({ end: s, long: whole }) => {
+    // it is in its frame, and stops short of the one across from it, or of the other side of the frame where it can be shut
+    const long = whole - (open === undefined || all.length > 1 ? 0.045 : 0.083)
     const edge = s * (o.width / 2 - 0.04)
     const hinge = v(o.x + along.x * edge + out.x * (thick / 2), o.y + along.y * edge + out.y * (thick / 2))
     const back = v(along.x * -s, along.y * -s)
@@ -139,7 +141,8 @@ export function leavesOf(o: Opening, thick: number, walls: WallSeg[]): Leaf[] {
       const far = meets(hinge, out, w.a, w.b)
       if (far !== undefined && far > 0) free = Math.min(free, far - w.thickness / 2)
     }
-    const lift = Math.max(0.35, Math.min(1, (free - 0.03) / long))
+    const most = Math.max(0.35, Math.min(1, (free - 0.03) / long))
+    const lift = open === undefined ? most : Math.sin(Math.asin(most) * Math.max(0, Math.min(1, open || 0)))
     const flat = Math.sqrt(1 - lift * lift)
     return { hinge, dir: v(out.x * lift + back.x * flat, out.y * lift + back.y * flat), long, back }
   })

@@ -3,7 +3,7 @@
 // it kept on the device (public/older.js), and a line says that there is a newer one.
 
 import { create } from 'zustand'
-import { useStore } from '../model/store'
+import { isAside, useStore } from '../model/store'
 
 /** `ready`: a newer version is on the device, to be loaded. */
 export const useNewer = create<{ ready: boolean; loading?: boolean }>(() => ({ ready: false }))
@@ -29,7 +29,7 @@ const last = () => {
     return Infinity
   }
 }
-const somethingOpen = () => !!document.querySelector('[role="dialog"]') || useStore.getState().ui.screen === 'project'
+const somethingOpen = () => isAside() || !!document.querySelector('[role="dialog"]') || useStore.getState().ui.screen === 'project'
 
 function newer(): void {
   useNewer.setState({ ready: true })

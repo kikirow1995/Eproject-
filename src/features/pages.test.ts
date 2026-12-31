@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildDemo } from '../model/demo'
 import { buildIndex, find, tally } from '../model/search'
 import { useStore } from '../model/store'
+import { useTry } from '../try/state'
 import { pageCalled, pagesFound } from './pages'
 
 const p = buildDemo()
@@ -27,6 +28,8 @@ describe('finding the app’s own pages', () => {
       calibration: 'Test instruments',
       'board door': 'Drawings to print',
       pme: 'Supply and earthing',
+      settee: 'Furniture and appliances',
+      racking: 'Furniture and appliances',
     }
     for (const [q, title] of Object.entries(want)) {
       const got = find(pool, q).slice(0, 4).map((f) => f.title.replace('Back up, and this device', 'This device'))
@@ -52,6 +55,18 @@ describe('finding the app’s own pages', () => {
     expect(certs).not.toContain('Drawings to print')
     const keys = pagesFound('creator', p).map((f) => f.key)
     expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it('has the page that everything is tried out from for whoever the app belongs to, and for nobody else', () => {
+    const titles = (...a: Parameters<typeof pagesFound>) => pagesFound(...a).map((f) => f.title)
+    expect(titles('creator')).toContain('Try it out')
+    for (const who of ['engineer', 'customer', 'employee', undefined] as const) expect(titles(who)).not.toContain('Try it out')
+    // as somebody made up they are already there, and a demo has a made-up world of its own
+    useTry.setState({ on: 'boss' })
+    expect(titles('creator')).not.toContain('Try it out')
+    expect(titles('creator')).not.toContain('Demos')
+    useTry.setState({ on: undefined })
+    expect(titles('creator')).toContain('Demos')
   })
 
   it('gives a customer what a customer has, and nothing of the trade’s', () => {

@@ -4,14 +4,14 @@ import { Clock, Download } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { remember, remembered } from '../data/kv'
-import { set, useChoices, useCp } from '../data/store'
+import { set, useChoices, useCp, useLatest } from '../data/store'
 import { TIME_KIND } from '../model/choices'
 import { PAID_BY } from '../model/bonus'
 import { TIME_STATE, worked } from '../model/hours'
 import { days } from '../model/leave'
 import { pounds } from '../model/money'
 import type { Award, Cost, Day } from '../model/types'
-import { adds, type Due, wageSheet, wagesFor } from '../model/wages'
+import { adds, type Due, unpriced, wageSheet, wagesFor } from '../model/wages'
 import { addDays, addMonths, brief, dayOf, firstOf, full, lastOf, monday, timeOf, today } from '../model/when'
 import { Btn, Card, Empty, Face, Field, firstName, Note, Seg, Sheet, Toggle } from '../ui/kit'
 import { LiveDay } from '../ui/liveday'
@@ -42,6 +42,7 @@ export function Wages() {
   const [at, setAt] = useState(kept)
   const [earlier, setEarlier] = useState(true)
   const all = useCp((s) => s.all)
+  const latest = useLatest()
   const choices = useChoices()
   const turnTo = (x: Partial<typeof at>) => {
     const next = { ...at, ...x }
@@ -113,7 +114,7 @@ export function Wages() {
       ) : (
         <Card className="none"><Empty icon={<Clock />} title={to < from ? 'No period selected' : 'Nobody to pay in this period'} /></Card>
       )}
-      <p className="cp-hint">Pay is approved hours multiplied by the hourly rate that is on each employee’s profile now. Days off are listed, but pay for them is not worked out here and is not in the total. This summary is for reference and is not a payslip.</p>
+      <p className="cp-hint">Pay is approved hours multiplied by {latest ? 'the hourly rate that each employee had on the day' : 'the hourly rate that is on each employee’s profile now'}. Days off are listed, but pay for them is not worked out here and is not in the total. This summary is for reference and is not a payslip.</p>
     </Sheet>
   )
 }
@@ -124,11 +125,13 @@ function Row({ r, from, earlier }: { r: Due; from: Day; earlier: boolean }) {
   const sheet = () => go('times', { id: s.id, day: r.see ?? r.odd ?? from })
   const onLeave = r.off.some((x) => x.kind !== 'bank' && x.kind !== 'shut')
   const ways = [...new Set(r.apart.map((a) => PAID_BY[a.paid_by].toLowerCase()))].join(', ')
+  const none = unpriced(r)
   return (
     <Card title={<span className="cp-row"><Face who={s.id} size="s" />{s.name || 'Name not entered'}</span>}>
       <dl className="cp-dl cp-sums">
-        <dt>{r.hours ? `${tidy(r.hours)} approved ${tidy(r.hours) === '1' ? 'hour' : 'hours'}${r.rate ? ` at ${pounds(r.rate)}` : ''}` : 'No approved hours'}</dt>
-        <dd>{r.hours && !r.rate ? '–' : pounds(r.pay)}</dd>
+        {/* a line for each rate, where it has changed */}
+        {r.parts.map((x) => <Fragment key={x.rate}><dt>{tidy(x.hours)} approved {tidy(x.hours) === '1' ? 'hour' : 'hours'}{x.rate > 0 && ` at ${pounds(x.rate)}`}</dt><dd>{x.rate ? pounds(x.pay) : '–'}</dd></Fragment>)}
+        {!r.parts.length && <><dt>No approved hours</dt><dd>{pounds(0)}</dd></>}
         {r.bonuses.map((a) => <Fragment key={a.id}><dt>{a.title}</dt><dd>{pounds(a.pence)}</dd></Fragment>)}
         {r.costs.length > 0 && <><dt>{many(r.costs.length, 'expense')}</dt><dd>{pounds(adds(r.costs))}</dd></>}
         {was.length > 0 && <><dt>From before {brief(from)}: {both(r.older.bonuses, r.older.costs)}</dt><dd>{pounds(adds(was))}</dd></>}
@@ -140,7 +143,7 @@ function Row({ r, from, earlier }: { r: Due; from: Day; earlier: boolean }) {
         {r.paid > 0 && <p className="cp-2 cp-sm">{pounds(r.paid)} of bonuses and expenses already paid</p>}
         {r.waiting > 0 && <Note more={<Btn small onClick={sheet}>Timesheet</Btn>}>{tidy(r.waiting)} {tidy(r.waiting) === '1' ? 'hour is' : 'hours are'} not approved and not in the total.</Note>}
         {r.asked.length > 0 && <Note more={<Btn small onClick={() => go('costs', { tab: 'asked' })}>Expenses</Btn>}>{many(r.asked.length, 'expense')} ({pounds(adds(r.asked))}) not approved and not in the total.</Note>}
-        {r.hours > 0 && !r.rate && !s.boss && <Note more={<Btn small onClick={() => go('person', { id: s.id, tab: 'details' })}>Set rate</Btn>}>No hourly rate is set, so there is no pay in the total.</Note>}
+        {none > 0 && !s.boss && <Note more={<Btn small onClick={() => go('person', { id: s.id, tab: 'details' })}>Set rate</Btn>}>{none < r.hours ? `No hourly rate is set for ${tidy(none)} of the hours, so they are not in the total.` : 'No hourly rate is set, so there is no pay in the total.'}</Note>}
         {r.look.length > 0 && <Note as="info" more={r.odd && !r.waiting ? <Btn small onClick={() => go('times', { id: s.id, day: r.odd })}>Timesheet</Btn> : undefined}>{r.look.map((x) => <div key={x}>{x}</div>)}</Note>}
         {!r.hours && !r.see && !onLeave && !s.boss && <Note as="info" more={<Btn small onClick={sheet}>Timesheet</Btn>}>{firstName(s)} has no time recorded.</Note>}
       </div>

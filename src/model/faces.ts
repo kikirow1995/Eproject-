@@ -189,25 +189,31 @@ export interface FaceRun {
  * The parts of a 3D run that are in (or on) this wall, flattened onto it. A
  * run through the joists right over the wall, or under the floor at its foot,
  * counts: it is drawn in the strip above the ceiling line or below the floor.
+ *
+ * `head`: how high the wall goes at a place along it, where the room has no
+ * ceiling and is open up to its roof. Up there it is a wall like the rest of it.
+ * What is over the ceiling of the room behind is hidden by it, up to where the
+ * cable comes through.
  */
-export function faceRuns(path: Route['path'], b: Building, l: Level, f: Frame, tol = 0.2): FaceRun[] {
+export function faceRuns(path: Route['path'], b: Building, l: Level, f: Frame, tol = 0.2, head?: (s: number) => number): FaceRun[] {
   const H = l.height
   const pts = path.map((q) => {
     const t = toFace(f, fromSite(b, v(q.x, q.z)))
     const z = q.y - l.elevation
-    return { s: t.s, z, on: Math.abs(t.off) <= tol && t.s >= -0.06 && t.s <= f.L + 0.06 && z >= -0.3 && z <= H + 0.3 }
+    const hidden = !!head && t.off < -0.05 && z > H - 0.03
+    return { s: t.s, z, on: !hidden && Math.abs(t.off) <= tol && t.s >= -0.06 && t.s <= f.L + 0.06 && z >= -0.3 && z <= (head ? head(t.s) + 0.1 : H + 0.3) }
   })
-  const how = (z: number): 'up' | 'down' | 'out' => (z >= H - 0.03 ? 'up' : z <= 0.03 ? 'down' : 'out')
+  const how = ({ s, z }: FacePt): 'up' | 'down' | 'out' => (z >= (head ? head(s) - 0.1 : H - 0.03) ? 'up' : z <= 0.03 ? 'down' : 'out')
   const runs: FaceRun[] = []
   let cur: FaceRun | null = null
   pts.forEach((q, i) => {
     if (!q.on) {
-      if (cur) cur.to = how(cur.pts[cur.pts.length - 1].z)
+      if (cur) cur.to = how(cur.pts[cur.pts.length - 1])
       cur = null
       return
     }
     if (!cur) {
-      cur = { pts: [], from: i > 0 ? how(q.z) : undefined }
+      cur = { pts: [], from: i > 0 ? how(q) : undefined }
       runs.push(cur)
     }
     const last = cur.pts[cur.pts.length - 1]

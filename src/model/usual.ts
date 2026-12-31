@@ -4,14 +4,16 @@
 // that is what the next room of the kind is given.
 
 import { headAt } from '../geom/attic'
-import { PAIR } from '../geom/doors'
-import { bbox, closestOnSeg, dist, dot, interiorPoint, levelBelow, levelWalls, pointInPoly, roomAt, roomForItem, stairCount, stairLayout, stairRise, v } from '../geom/geom'
+import { hungOn, PAIR } from '../geom/doors'
+import { bbox, closestOnSeg, dist, dot, interiorPoint, levelBelow, levelWalls, pointInPoly, polyArea, roomAt, roomForItem, stairCount, stairLayout, stairRise, v } from '../geom/geom'
+import { glassWalls, solidTo } from '../geom/glass'
 import { floorArea } from '../geom/regions'
 import { stairWells } from '../geom/stairs'
 import { placeAuto } from './auto'
 import { POINT_KIND, POINT_KINDS, pointKind } from './catalog'
 import { faceAngle, faceOpenings, frame, fromFace, onFace, roomSides, toFace, type Frame } from './faces'
 import { count, said } from './included'
+import { swings } from './openstyles'
 import { addPoint, inWords } from './ops'
 import { headOver } from './place'
 import type { Board, Building, ID, Level, Opening, Placed, Point, Project, Room, RoomType, Settings, Vec2 } from './types'
@@ -104,8 +106,10 @@ export interface UsualLine {
 /** What somebody has changed on the lists: for each kind of room, how many more or fewer of a thing, and whether it is ticked. */
 export type UsualOwn = NonNullable<Settings['usual']>
 
+/** A bay that came ready made is the end of the room that it opens off, and has no light or sockets to itself. */
+const isBay = (r: Room) => !!r.built && r.type === 'other' && Math.abs(polyArea(r.poly)) < 3
 /** Whether a room is one that has a list: not a garden or a yard. */
-export const hasUsual = (r: Room) => !r.open && r.poly.length >= 3 && !!HOME[r.type]
+export const hasUsual = (r: Room) => !r.open && r.poly.length >= 3 && !!HOME[r.type] && !isBay(r)
 
 /** The list for a room: what one of its kind and size usually has, with whatever has been changed for that kind before. */
 export function usualFor(p: Pick<Project, 'premises' | 'points' | 'buildings'>, l: Level, r: Room, own?: UsualOwn): UsualLine[] {
@@ -326,10 +330,11 @@ function lookRound(b: Building, l: Level, r: Room) {
       // from its hinges to its handle, and the way it opens, as it is drawn
       const u = v(Math.cos(o.angle) * (o.hinge ? -1 : 1), Math.sin(o.angle) * (o.hinge ? -1 : 1))
       const w = v(-Math.sin(o.angle) * (o.swing ? -1 : 1), Math.cos(o.angle) * (o.swing ? -1 : 1))
-      const pair = o.width > PAIR
+      // one that slides, folds or goes up has no side that its handle is on, and nothing is ever behind it
+      const pair = !swings(o) || hungOn(o).length > 1
       const edge = (k: number) => v(at.x + u.x * k * o.width, at.y + u.y * k * o.width)
       doors.push({ o, side, s, at, edges: o.kind === 'door' && !pair ? [edge(0.5)] : [edge(-0.5), edge(0.5)], rank })
-      if (o.kind === 'door' && dot(w, f.n) > 0) for (const k of pair ? [-0.5, 0.5] : [-0.5]) leaves.push({ a: edge(k), b: v(edge(k).x + w.x * o.width * (pair ? 0.5 : 1), edge(k).y + w.y * o.width * (pair ? 0.5 : 1)) })
+      if (swings(o) && dot(w, f.n) > 0) for (const k of pair ? [-0.5, 0.5] : [-0.5]) leaves.push({ a: edge(k), b: v(edge(k).x + w.x * o.width * (pair ? 0.5 : 1), edge(k).y + w.y * o.width * (pair ? 0.5 : 1)) })
     }
   })
   doors.sort((x, y) => x.rank - y.rank)
@@ -343,6 +348,8 @@ function lookRound(b: Building, l: Level, r: Room) {
   const landing = doors[0] && doors[0].rank <= 0 ? undefined : below.map((x) => x.head).find((q) => pointInPoly(q, r.poly) || r.poly.some((a, i) => closestOnSeg(q, a, r.poly[(i + 1) % r.poly.length]).d < 0.1))
   // a label over part of an open space has walls on some of its sides only
   const walls = r.source === 'zone' ? levelWalls(l) : undefined
+  // and nothing is fixed to glass, only to the wall that is under it
+  const glass = glassWalls(l)
 
   const open = (side: number, s: number, h: number, taken: readonly Taken[]): boolean => {
     const { f, ways } = sides[side]
@@ -353,6 +360,7 @@ function lookRound(b: Building, l: Level, r: Room) {
     if (stairs.some((x) => pointInPoly(inside, x))) return false
     if (l.attic && headAt(b, l, inside) < h + 0.15) return false
     if (walls && !walls.some((w) => closestOnSeg(q, w.a, w.b).d < 0.12)) return false
+    if (glass.some((w) => h > solidTo(w, l.height) - 0.1 && closestOnSeg(q, w.a, w.b).d < 0.12)) return false
     return !taken.some((x) => h > x.lo && h < x.hi && dist(q, x) < x.r - 1e-6)
   }
   const spots = (h: number, taken: readonly Taken[], corner = CORNER): Spot[] =>
@@ -481,9 +489,11 @@ export function usualPlaces(p: Project, b: Building, l: Level, r: Room, lines: U
       if (near && at.length > x.add) at.splice(at.indexOf(near), 1)
     }
     const floor = pointKind(kind).mount === 'floor'
+    // an alarm goes 300 mm or more from a wall, or 500 mm at work, and the edge of a room is the middle of its walls
+    const wall = isLight(kind) || floor ? 0 : p.premises === 'domestic' ? 0.42 : 0.62
     const others = all().filter((o) => pointKind(o.kind).mount === pointKind(kind).mount)
     for (const q of at) {
-      const to = clearOf(q, { others, poly: r.poly, wall: isLight(kind) || floor ? 0 : 0.3, apart: isLight(kind) ? 0.3 : 0.45, stairs })
+      const to = clearOf(q, { others, poly: r.poly, wall, apart: isLight(kind) ? 0.3 : 0.45, stairs })
       put(kind, to, floor ? pointKind(kind).h : headOver(b, l, to))
     }
   }
@@ -602,18 +612,19 @@ function middleOf(spots: readonly Spot[]): Spot | undefined {
 /** The nearest place to `q` that is this far from the walls and from the others and not over the stairs, or `q` itself where there is none. */
 function clearOf(q: Vec2, { others, poly, wall, apart, stairs = [] }: { others: readonly Vec2[]; poly: Vec2[]; wall: number; apart: number; stairs?: Vec2[][] }): Vec2 {
   const off = (x: Vec2, ring: Vec2[]) => Math.min(...ring.map((a, i) => closestOnSeg(x, a, ring[(i + 1) % ring.length]).d))
-  const ok = (x: Vec2, over: boolean) => pointInPoly(x, poly) && others.every((o) => dist(o, x) >= apart - 1e-6) && off(x, poly) >= wall - 1e-6 && (over || stairs.every((st) => !pointInPoly(x, st) && off(x, st) >= 0.4))
+  const ok = (x: Vec2, by: number, over: boolean) => pointInPoly(x, poly) && others.every((o) => dist(o, x) >= apart * (by < 1 ? 0.7 : 1) - 1e-6) && off(x, poly) >= wall * by - 1e-6 && (over || stairs.every((st) => !pointInPoly(x, st) && off(x, st) >= 0.4))
   const bb = bbox(poly)
   // along the length of the room for choice
   const long = bb.maxX - bb.minX >= bb.maxY - bb.minY
-  // where the stairs take up all there is, over them it has to be
-  for (const over of stairs.length ? [false, true] : [true])
-    for (let r = 0; r <= 30; r++) {
-      const ring: Vec2[] = []
-      for (let i = -r; i <= r; i++) for (const j of Math.abs(i) === r ? Array.from({ length: 2 * r + 1 }, (_, k) => k - r) : [-r, r]) ring.push(v(q.x + i * 0.1, q.y + j * 0.1))
-      const at = least(ring.filter((x) => ok(x, over)), (x) => dist(x, q) + (long ? Math.abs(x.y - q.y) : Math.abs(x.x - q.x)) * 0.01)
-      if (at) return at
-    }
+  // where the stairs take up all there is, over them it has to be; and in a small place, nearer to all of it
+  for (const by of wall ? [1, 0.95, 0.85, 0.7, 0.35] : [1])
+    for (const over of stairs.length ? [false, true] : [true])
+      for (let r = 0; r <= 30; r++) {
+        const ring: Vec2[] = []
+        for (let i = -r; i <= r; i++) for (const j of Math.abs(i) === r ? Array.from({ length: 2 * r + 1 }, (_, k) => k - r) : [-r, r]) ring.push(v(q.x + i * 0.1, q.y + j * 0.1))
+        const at = least(ring.filter((x) => ok(x, by, over)), (x) => dist(x, q) + (long ? Math.abs(x.y - q.y) : Math.abs(x.x - q.x)) * 0.01)
+        if (at) return at
+      }
   return q
 }
 

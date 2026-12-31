@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeDevice, openApp } from '../platform/fakeDevice'
 import { bothChanged, threeWays, tookIn, words } from './settle'
+import type { LibThing } from './library'
 import type { Settings } from './types'
 
 const base = (): Settings => ({
@@ -20,6 +21,8 @@ const change = (fn: (s: Settings) => void) => {
   fn(s)
   return s
 }
+
+const made = (id: string, updated: string, name = 'Mine') => ({ id, v: 1, kind: 'item', name, group: 'Seating', updated, spec: { t: 'model', w: 1, d: 1, ht: 1, stands: 'floor', code: 'CHR', parts: [] } }) as LibThing
 
 describe('settings changed on two devices', () => {
   it('has what was changed on each, part by part', () => {
@@ -47,6 +50,23 @@ describe('settings changed on two devices', () => {
       expect(got.engineers[0]).toMatchObject({ position: 'Owner', signature: 'y' })
       expect([...got.trades!].sort()).toEqual(['Plumber', 'Roofer', 'Tiler'])
     }
+  })
+
+  it('has what somebody has made on each, the later of two that are the same, and what was used lately on both', () => {
+    const was = { ...base(), myThings: [made('a', '1'), made('b', '1')], recentThings: ['stool'] }
+    const mine = { ...was, myThings: [made('a', '3', 'Mine later'), made('b', '1'), made('c', '2')], recentThings: ['desk', 'stool'] }
+    const theirs = { ...was, myThings: [made('a', '2', 'Theirs'), made('b', '2', 'Theirs later'), made('d', '2')], recentThings: ['armchair', 'stool'] }
+    for (const [m, t] of [
+      [mine, theirs],
+      [theirs, mine],
+    ]) {
+      const got = bothChanged(was, m, t)
+      expect(Object.fromEntries(got.myThings!.map((x) => [x.id, x.name]))).toEqual({ a: 'Mine later', b: 'Theirs later', c: 'Mine', d: 'Mine' })
+      expect([...got.recentThings!].sort()).toEqual(['armchair', 'desk', 'stool'])
+      expect(threeWays(was, m, t).myThings).toHaveLength(4)
+    }
+    // one that was thrown away stays away
+    expect(bothChanged(was, { ...was, myThings: [made('a', '1')] }, { ...was, theme: 'light' }).myThings?.map((x) => x.id)).toEqual(['a'])
   })
 
   it('has nothing back that was taken out, unless somebody has worked on it since', () => {
@@ -79,6 +99,16 @@ describe('settings from a backup', () => {
   it('brings in an engineer who is not here, once', () => {
     const got = tookIn(base(), { engineers: [{ id: 'z', name: ' ann ' }, { id: 'c', name: 'Cat' }] as never })
     expect(got.engineers.map((e) => e.name)).toEqual(['Ann', 'Bill', 'Cat'])
+  })
+  it('has the things that somebody has made put with those that are here, and what they used lately only where nothing has been used here', () => {
+    const got = tookIn({ ...base(), myThings: [made('a', '2027-01-02')] }, { myThings: [made('a', '2027-01-03', 'Later'), made('b', '')], recentThings: ['office-chair', 7 as never] })
+    expect(got.myThings?.map((t) => [t.id, t.name])).toEqual([['a', 'Later'], ['b', 'Mine']])
+    expect(got.recentThings).toEqual(['office-chair'])
+    expect(tookIn({ ...base(), recentThings: ['stool'] }, { recentThings: ['office-chair'] }).recentThings).toEqual(['stool'])
+    for (const wrong of [undefined, null, 'x', [null, 7]]) {
+      const same = tookIn(base(), { myThings: wrong as never, recentThings: wrong as never })
+      expect([same.myThings, (same.recentThings ?? []).length]).toEqual([undefined, 0])
+    }
   })
 })
 

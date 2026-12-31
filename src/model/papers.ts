@@ -4,13 +4,14 @@
 
 import { fillJob, type JobStart } from './jobstart'
 import { uid } from './ops'
+import { type PaperKind, type PaperRow, STATE_WORD } from './paperrows'
 import { localToday, moveOn } from './progress'
 import { who } from '../platform/who'
 import { produce } from 'immer'
 import { addDays, byOthers, goesOn, heldOf, hold, isOut, makeInvoice, newQuote, numberFor, priceUp, type Sums } from './quote'
 import type { ID, JobStatus, PaperLine, Project, ProjectMeta, Quote, Trade } from './types'
 
-export type PaperKind = 'quote' | 'invoice'
+export { owing, paperRows, STATE_WORD, type PaperKind, type PaperRow, type PaperState } from './paperrows'
 
 /** One made before a job could have more than one has no id of its own. */
 const FIRST = 'main'
@@ -322,60 +323,6 @@ export function linesOf(p: Project, t: Trade): PaperLine[] {
   })
 }
 
-export type PaperState = 'draft' | 'waiting' | 'accepted' | 'invoiced' | 'declined' | 'old' | 'owed' | 'late' | 'paid'
-export const STATE_WORD: Record<PaperState, string> = { draft: 'Not sent', waiting: 'Waiting for an answer', accepted: 'Accepted', invoiced: 'Invoiced', declined: 'They said no', old: 'Out of date', owed: 'To be paid', late: 'Overdue', paid: 'Paid' }
-
-export interface PaperRow {
-  key: string
-  kind: PaperKind
-  job: ProjectMeta
-  line: PaperLine
-  no: string
-  /** What it is for, in the words on it. */
-  title: string
-  who: string
-  date: string
-  total: number
-  /** Still to come in, for an invoice. */
-  left: number
-  state: PaperState
-}
-
-const stateOf = (l: PaperLine, kind: PaperKind, today: string): PaperState => {
-  if (kind === 'invoice') return l.invoice!.step === 'paid' ? 'paid' : l.invoice!.step === 'draft' ? 'draft' : l.invoice!.due < today ? 'late' : 'owed'
-  // it has been charged for: whatever was or was not said to it, nothing is waited for
-  if (l.invoice && l.step !== 'declined') return 'invoiced'
-  return l.step === 'sent' ? (l.until < today ? 'old' : 'waiting') : l.step
-}
-
-/** Every quote and every invoice on the device, the newest first. */
-export function paperRows(index: readonly ProjectMeta[], today = localToday()): PaperRow[] {
-  const out: PaperRow[] = []
-  for (const job of index) {
-    if (job.sharedBy) continue
-    for (const line of job.papers ?? []) {
-      const title = line.title || job.name
-      const comes = (kind: PaperKind) => (kind === 'invoice' ? (line.invoice!.total ?? line.total) : line.total)
-      const row = (kind: PaperKind): PaperRow => ({
-        key: `${job.id}:${line.id}:${kind}`,
-        kind,
-        job,
-        line,
-        title,
-        who: job.clientName,
-        no: kind === 'invoice' ? line.invoice!.no : line.no,
-        date: kind === 'invoice' ? line.invoice!.date : line.date,
-        total: comes(kind),
-        left: kind === 'invoice' ? Math.max(0, Math.round((comes(kind) - line.invoice!.paid) * 100) / 100) : 0,
-        state: stateOf(line, kind, today),
-      })
-      if (line.invoice) out.push(row('invoice'))
-      if (!line.direct) out.push(row('quote'))
-    }
-  }
-  return out.sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no, 'en', { numeric: true }))
-}
-
 export function findPapers(rows: PaperRow[], typed: string): PaperRow[] {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return rows
@@ -398,10 +345,4 @@ export function freeSeq(index: readonly ProjectMeta[], kind: PaperKind, from: nu
   let n = from
   while (has.has(numberFor(kind, n).toLowerCase())) n++
   return n
-}
-
-/** What is out there: asked for and not answered, whether or not it still stands, owed, and owed for too long. */
-export function owing(rows: readonly PaperRow[]): { waiting: number; owed: number; late: number } {
-  const sum = (s: PaperState[], f: (r: PaperRow) => number) => Math.round(rows.filter((r) => s.includes(r.state)).reduce((a, r) => a + f(r), 0) * 100) / 100
-  return { waiting: sum(['waiting', 'old'], (r) => r.total), owed: sum(['owed', 'late'], (r) => r.left), late: sum(['late'], (r) => r.left) }
 }

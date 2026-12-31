@@ -3,7 +3,7 @@
 import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave, wayOf } from '../data/acts'
-import { listOf, useCp, useFull, useHourly, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { listOf, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { isOwn } from '../model/bonus'
 import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
@@ -32,9 +32,10 @@ export function BossHome() {
   const staff = useRows('staff')
   const team = useMemo(() => staff.filter((s) => s.active).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff])
   const hands = team.filter((s) => !s.boss)
-  const full = useFull()
-  const newest = useNewest()
-  const hourly = useHourly()
+  const [full, newest, hourly, latest] = [useFull(), useNewest(), useHourly(), useLatest()]
+  // how far it has been brought up to date is known once it has answered
+  const heard = useCp((s) => !!s.heard)
+  const wants = !heard ? '' : !full ? 'The job archive, customer payments, linked clients and bonus measures need' : !newest ? 'Tasks and signed equipment lists need' : !hourly ? 'Jobs charged at an hourly rate plus materials need' : !latest ? 'Pay rates that start on a chosen day, private client notes and VAT on expenses need' : ''
   return (
     <div className="cp-page">
       <Head title="Dashboard" under={long(today())}>
@@ -47,9 +48,7 @@ export function BossHome() {
           New job
         </Btn>
       </Head>
-      {!full && <Note as="info"><b className="cp-b">Account update required</b><div>The job archive, customer payments, linked clients and bonus measures need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
-      {full && !newest && <Note as="info"><b className="cp-b">Account update required</b><div>Tasks and signed equipment lists need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
-      {full && newest && !hourly && <Note as="info"><b className="cp-b">Account update required</b><div>Jobs charged at an hourly rate plus materials need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
+      {wants && <Note as="info"><b className="cp-b">Account update required</b><div>{wants} one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
       <Month />
       {!hands.length && (
         <Card>

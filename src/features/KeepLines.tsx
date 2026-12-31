@@ -3,11 +3,11 @@
 import { HardDriveDownload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAccount } from '../account/state'
-import { backupAll } from '../model/backup'
 import { useStore } from '../model/store'
 import { install, thisDevice, useInstall } from '../platform/install'
 import { useKept } from '../platform/kept'
 import { fmtDate } from '../ui/kit'
+import { fetched } from '../ui/lazy'
 import { whatWentWrong } from './feedback'
 
 /** How long a backup is good for before the app suggests a new one, days. */
@@ -64,7 +64,8 @@ export function KeepLines() {
             disabled={busy}
             onClick={() => {
               setBusy(true)
-              void backupAll()
+              void fetched(() => import('../model/backup'))
+                .then((m) => m.backupAll())
                 .catch((e: unknown) => toast(`The backup did not work. ${whatWentWrong(e, '')}`.trim(), 7000))
                 .finally(() => setBusy(false))
             }}

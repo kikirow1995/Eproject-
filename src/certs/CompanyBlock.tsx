@@ -26,10 +26,12 @@ export const companyDone = (co: Company): boolean => !!(co.name.trim() && co.add
 
 export function CompanyBlock({ co, locked, viewer, open, onOpen }: { co: Company; locked: boolean; viewer: boolean; open: boolean; onOpen: () => void }) {
   const set = (k: keyof Company, v: string) => useStore.getState().setSettings((s) => void (s.company[k] = v))
-  // a job that belongs to another firm goes out in that firm's name; in a firm with an account, whoever set it up keeps the details
-  const theirs = useProject().from?.company
+  // a job that belongs to another firm goes out in that firm's name; in a firm with an account, whoever set it up keeps the details.
+  // On an example they are only shown, so that nothing that is tried there is at the top of a real one
+  const { from, example } = useProject()
+  const theirs = from?.company
   const kept = useAccount((x) => !!x.me?.firm && !x.me.firm.owner)
-  const shut = locked || !!theirs || kept
+  const shut = locked || !!theirs || kept || !!example
   const head = (
     <PartHead
       title="Company details"
@@ -55,7 +57,9 @@ export function CompanyBlock({ co, locked, viewer, open, onOpen }: { co: Company
             ? `This job belongs to ${theirs.name?.trim() || 'another company'}, so the certificate goes out with their details on it, not yours.`
             : kept
               ? 'These print at the top of every certificate. They are kept by whoever set up your company’s account, and are the same for everyone in it.'
-              : 'These print at the top of every certificate. They are kept in Settings, so you only type them once: a change here is a change for every certificate not issued yet.'}
+              : example
+                ? 'These print at the top of every certificate. They are kept in Settings, and on an example they are only shown.'
+                : 'These print at the top of every certificate. They are kept in Settings, so you only type them once: a change here is a change for every certificate not issued yet.'}
         </p>
       )}
       {shut ? (

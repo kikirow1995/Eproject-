@@ -5,7 +5,7 @@ import { bankHolidays, closures, daysOfWork, easter } from './holidays'
 import { breakFor, expected, lookAt, total, weekFor, worked } from './hours'
 import { inTurn, jobMatches, mapTo, matches, midway, nextNumber, placeOf, toPick, whatsappTo } from './jobs'
 import { balance, comesTo, covers, daysIll, half, holidayLeft, illIn, inTheWay, leaveYear, needsFitNote, takes, within, workingDays } from './leave'
-import { amountIn, atRate, leftAfter, penceOf, pounds, poundsShort, rateOf, vatAt } from './money'
+import { amountIn, atRate, leftAfter, penceOf, pounds, poundsShort, rateOf, vatAt, vatOver } from './money'
 import type { Bonus, Client, Job, Leave, Money, Person, Settings, Time, Visit } from './types'
 import { addMonths, ago, at, between, daysBetween, monday, monthOf, near, range, saying, span, weekday } from './when'
 
@@ -284,7 +284,7 @@ describe('bonuses', () => {
     expect(worth({ pays: 'per', per_pence: 150, at_least: 0, metric: 'hours' }, [{ at: 1, pence: 150 }], 3.35).pence).toBe(150 + 353)
   })
   const none = { targets: [], counts: [], answers: [], ticks: [] }
-  const b = (x: Partial<Bonus>): Bonus => ({ id: 'b', created_at: '', updated_at: '', name: 'Jobs', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 20, pence: 17500 }, { at: 12, pence: 5000 }, { at: 16, pence: 10000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, checks: [], ...x })
+  const b = (x: Partial<Bonus>): Bonus => ({ id: 'b', created_at: '', updated_at: '', name: 'Jobs', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 20, pence: 17500 }, { at: 12, pence: 5000 }, { at: 16, pence: 10000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, off_on: null, sort: 0, checks: [], ...x })
   it('pays the highest step reached', () => {
     expect([0, 11, 12, 15.9, 16, 40].map((v) => worth(b({}), b({}).steps, v).pence)).toEqual([0, 0, 5000, 5000, 10000, 17500])
     expect(worth(b({}), b({}).steps, 14)).toMatchObject({ step: 0, toGo: 2, next: { at: 16 } })
@@ -388,6 +388,13 @@ describe('jobs', () => {
 })
 
 describe('money', () => {
+  it('sees a slip of the finger in the VAT, which cannot be more than the whole', () => {
+    expect([vatOver(99900, 2400), vatOver(400, 2400), vatOver(2400, 2400), vatOver(0, 0)]).toEqual([true, false, false, false])
+    // a credit note: £120 back, £20 of it VAT
+    expect([vatOver(-2000, -12000), vatOver(-13000, -12000)]).toEqual([false, true])
+    // nothing to say until both are there
+    expect([vatOver(null, 2400), vatOver(500, null)]).toEqual([false, false])
+  })
   it('says it, and reads it', () => {
     expect([0, 1250, 124000, -500, 123456789].map(pounds)).toEqual(['£0', '£12.50', '£1,240', '−£5', '£1,234,567.89'])
     expect([124000, 1240000, 12400000].map(poundsShort)).toEqual(['£1,240', '£12.4k', '£124k'])

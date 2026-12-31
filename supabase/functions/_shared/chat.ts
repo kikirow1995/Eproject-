@@ -67,7 +67,9 @@ const WATCHED = ['user.message', 'agent.message', 'agent.custom_tool_use', 'sess
 const AGENTS: Partial<Record<Person['role'], string>> = { creator: 'CHAT_CREATOR', engineer: 'CHAT_ENGINEER', customer: 'CHAT_CUSTOMER' }
 const setUp = (k: Kit, who: Person) => {
   const [key, place, agent] = ['ANTHROPIC_API_KEY', 'BOARD_PLACE', AGENTS[who.role] ?? ''].map((x) => (x ? k.env(x)?.trim() : undefined))
-  return key && agent && place ? { key, agent, place } : undefined
+  // which of the assistant's versions it was that was put in last. With none said, nobody knows whether a chat is from before that
+  const version = k.env(`${AGENTS[who.role]}_V`)?.trim()
+  return key && agent && place ? { key, agent, place, version } : undefined
 }
 function claudeOf(k: Kit, who: Person) {
   const set = setUp(k, who)
@@ -75,6 +77,14 @@ function claudeOf(k: Kit, who: Person) {
   return { ...set, claude: new Claude({ apiKey: set.key, baseURL: k.env('ANTHROPIC_API'), maxRetries: 2, timeout: 60000 }) }
 }
 type Its = ReturnType<typeof claudeOf>['claude']
+
+/** A chat keeps the tools that it was begun with. One from before there were others is given what there is now, once: what it was told at the start stays as it was. */
+async function newTools(claude: Its, is: Awaited<ReturnType<Its['beta']['sessions']['retrieve']>>, agent: string, version: string | undefined) {
+  if (!version || String(is.agent.version) === version || is.metadata?.tools === version) return undefined
+  const now = await claude.beta.agents.retrieve(agent).catch(() => undefined)
+  const tools = now?.tools.flatMap((t) => (t.type === 'custom' ? [t] : []))
+  return tools?.length ? { agent: { tools }, metadata: { tools: version } } : undefined
+}
 
 /** What went wrong at the other end, in words. The rest of it is for the log. */
 function inWords(e: unknown): string {
@@ -367,7 +377,7 @@ async function letGo(k: Kit, claude: Its, c: Chat, why: string): Promise<void> {
 
 /** Say something in a chat, or begin one with it. What comes back is what Claude says, as it says it. */
 export async function send(k: Kit, who: Person, body: Record<string, unknown>): Promise<Response> {
-  const { claude, agent, place } = claudeOf(k, who)
+  const { claude, agent, place, version } = claudeOf(k, who)
   const a = await allowed(k, who)
   if (!a.may) throw new Fail('The AI has not been switched on for you.', 403)
   if ((a.room ?? 0) < LEAST) throw new Fail(shut(a), 402)
@@ -430,7 +440,10 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
       } else {
         const is = await claude.beta.sessions.retrieve(c.session)
         await settle(k, c, centsOf(is), null)
-        await claude.beta.sessions.update(c.session, { budget: { type: 'limit', max_list_cost: { amount: String(centsOf(is) + room), currency: 'USD' } } })
+        const budget = { type: 'limit' as const, max_list_cost: { amount: String(centsOf(is) + room), currency: 'USD' as const } }
+        const tools = await newTools(claude, is, agent, version)
+        // it goes on with what it had if it will not have them: only then is there anything to say about it
+        if (!tools || !(await claude.beta.sessions.update(c.session, { budget, ...tools }).catch((e) => void console.error(e)))) await claude.beta.sessions.update(c.session, { budget })
       }
       await follow(k, claude, c, a, write, gone, {
         say: async () => {
@@ -489,7 +502,7 @@ export async function results(k: Kit, who: Person, body: Record<string, unknown>
       await patch(k, c.id, { status: 'working', last_at: new Date().toISOString() }, '&status=eq.asking')
       // put down only now that it is there: one that is not down as done is asked for again
       for (const r of fresh) {
-        const line = await put(k, c.id, 'did', r.did, r.id, { name: names.get(r.id) ?? '', ...(r.wrong ? { wrong: true } : {}) })
+        const line = await put(k, c.id, 'did', r.did, r.id, { name: names.get(r.id) ?? '', ...(r.wrong ? { wrong: true } : {}), ...(r.made ? { made: r.made } : {}) })
         if (line) write({ t: 'said', m: line })
       }
     }

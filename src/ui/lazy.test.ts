@@ -32,6 +32,32 @@ describe('fetching the pages before they are opened', () => {
     expect(asked).toEqual(['plan', 'tests', 'booking', 'new job'])
   })
 
+  it('begins with what nearly all of them want, whenever that was spoken of, and a sheet does not come up before that is here', async () => {
+    const asked: string[] = []
+    let come = () => {}
+    const work = new Promise<void>((done) => (come = done))
+    lazy.soon(() => (asked.push('plan'), Promise.resolve(page)))
+    lazy.fetchFirst(() => (asked.push('the work'), work), () => false)
+    const all = lazy.fetchTheRest()
+    const up = vi.fn()
+    const sheet = lazy.withFirst(Promise.resolve('sheet')).then(up)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(up).not.toHaveBeenCalled()
+    come()
+    await sheet
+    expect(up).toHaveBeenCalledWith('sheet')
+    await all
+    expect([...new Set(asked)]).toEqual(['the work', 'plan'])
+  })
+
+  it('tries twice for a part that something waits for, and says what to do where it will not come', async () => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+    const load = vi.fn(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')))
+    await expect(lazy.fetched(load)).rejects.toThrow(lazy.NOT_DOWNLOADED)
+    expect(load).toHaveBeenCalledTimes(2)
+    await expect(lazy.fetched(() => Promise.resolve('here'))).resolves.toBe('here')
+  })
+
   it('looks again once somebody has signed in, and asks for nothing twice', async () => {
     const asked: string[] = []
     let who: string | undefined

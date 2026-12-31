@@ -1,0 +1,200 @@
+/* ───────── Going round what the app has pointed out ───────── */
+/* Under the drawing, and not over it: the tools along the bottom of that stay where they are. It is as high at every one of
+   them, so that the drawing does not change its size with each. */
+.look-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  box-shadow: inset 3px 0 0 var(--line-2);
+}
+.look-bar.fail {
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+.look-bar.warn {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.look-bar.fine {
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+.look-say {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+div.look-say {
+  cursor: default;
+}
+.look-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.look-what b {
+  color: var(--text);
+}
+.look-what i {
+  margin-right: 5px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.look-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-height: 2.6em;
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+/* there is more of it than there is room for, and a press shows that */
+.look-more {
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+  color: var(--muted);
+}
+.look-say:has(> .look-more) > .look-words {
+  padding-right: 20px;
+}
+/* pressed, it says all of it */
+.look-say.all {
+  max-height: calc(var(--app-h) * 0.4);
+  overflow: auto;
+}
+.look-say.all > .look-what {
+  white-space: normal;
+}
+.look-say.all > .look-words {
+  display: block;
+}
+.look-do {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+}
+.look-do > span {
+  display: contents;
+}
+.look-do .btn {
+  flex-shrink: 0;
+  height: 40px;
+}
+/* what puts it right may be said in a good many words */
+.look-do .look-fix {
+  flex-shrink: 1;
+  line-height: 1.15;
+  white-space: normal;
+}
+.look-bar > .icon-btn {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+}
+/* the way back to where they came from is on this bar, and there is little enough height without a second strip for it */
+body:has(.look-bar) .back-bar {
+  display: none;
+}
+
+/* on a phone what is said has the whole width, with the buttons under it and the cross at the top */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .look-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 4px;
+    padding: 4px 4px 8px 12px;
+  }
+  .look-bar:has(> .look-back) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-left: 4px;
+  }
+  .look-bar > :not(.look-do) {
+    grid-row: 1;
+    align-self: start;
+  }
+  .look-do {
+    grid-column: 1 / -1;
+    padding: 2px 4px 0 0;
+  }
+  .look-bar:has(> .look-back) > .look-do {
+    padding-left: 8px;
+  }
+  .look-do .btn {
+    flex-grow: 1;
+    padding-inline: 9px;
+  }
+}
+/* a phone on its side: one row, and as little of the height as will do */
+@media (max-height: 520px) and (min-width: 520px) {
+  .look-bar {
+    padding-block: 3px;
+    gap: 6px;
+  }
+  .look-what,
+  .look-words {
+    font-size: 12.5px;
+  }
+  .look-do .btn {
+    min-width: 40px;
+    padding-inline: 9px;
+  }
+  .look-do .look-fix {
+    max-width: 124px;
+  }
+  .look-do .look-wide {
+    display: none;
+  }
+}
+
+/* ───────── What is looked at, on the plan ───────── */
+.look-room {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+.look-ring circle {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3.5;
+}
+.look-ring circle:first-child {
+  fill: var(--accent-soft);
+  stroke: var(--plan-bg);
+  stroke-width: 7;
+  opacity: 0.85;
+}
+/* it draws the eye as it comes up, and is then still */
+.look-ring {
+  animation: look-ring 0.55s ease-out 2;
+}
+@keyframes look-ring {
+  from {
+    transform: scale(1.9);
+    opacity: 0.2;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .look-ring {
+    animation: none;
+  }
+}

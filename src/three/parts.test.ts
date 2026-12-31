@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { levelWalls, toSite, v } from '../geom/geom'
 import { defaultRoof, roofForm, setRoofEach } from '../geom/roof'
 import { addAttic, addRoofWindow } from '../model/attic'
+import { asStyle } from '../model/openstyles'
 import { addLevel, addOpening, addRoom, addStair, addWall, newProject, syncSpaces } from '../model/ops'
 import type { Building, Vec2 } from '../model/types'
 import type { Ray } from './grip'
 import { leavesOf } from './inside'
-import { partOn, roofOn, roofWindowOn, wallAlong, wallOn } from './parts'
+import { doorwayOn, partOn, roofOn, roofWindowOn, wallAlong, wallOn } from './parts'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 type P3 = [x: number, up: number, y: number]
@@ -53,6 +54,45 @@ describe('what of a building a tap is meant for', () => {
       expect(at([1, 1, 2.3], [4, 1, 2.3])).toBe(`opening:${gap.id}`)
       expect(at([1, 1, 3], [4, 1, 3])).toBeUndefined()
     })
+  it('is a door anywhere in it while that is shut, and what there is of it once it is open', () => {
+    const { b, g, door } = house()
+    const at = (o: object, a: P3, c: P3) => {
+      Object.assign(door, { x: 2, width: 0.9, height: 2, style: undefined, panels: undefined, open: undefined, hinge: undefined }, o)
+      return partOn({ ...b, levels: [{ ...g, openings: g.openings.map((x) => ({ ...x })) }] }, from(b, a, c), all)?.hit
+    }
+    const mine = `opening:${door.id}`
+    const middle = [[2, 1, -3], [2, 1, 0]] as [P3, P3]
+    expect(at({ open: 0 }, ...middle)).toBe(mine)
+    expect(at({ open: 1 }, ...middle)).toBeUndefined()
+    const roller = { ...asStyle('roller'), width: 2.4 }
+    expect(at(roller, ...middle)).toBe(mine)
+    expect(at({ ...roller, open: 1 }, ...middle)).toBeUndefined()
+    // rolled up, it is over the way in; and what has folded or slid away stands at the side that it is hung on
+    expect(at({ ...roller, open: 1 }, [2, 2, -3], [2, 2, 0])).toBe(mine)
+    for (const style of ['bifold', 'sliding'] as const) {
+      const o = { ...asStyle(style), width: 2.4, open: 1 }
+      expect(at(o, [1, 1, -3], [1, 1, 0]), style).toBe(mine)
+      expect(at(o, [2.6, 1, -3], [2.6, 1, 0]), style).toBeUndefined()
+      expect(at({ ...o, hinge: 'other' }, [1.4, 1, -3], [1.4, 1, 0]), style).toBeUndefined()
+    }
+    // the upper half of a stable door is opened first, and there is no getting in by that alone
+    const stable = { ...asStyle('stable'), width: 0.9, open: 0.5 }
+    expect(at(stable, [2, 1.6, -3], [2, 1.6, 0])).toBeUndefined()
+    expect(at(stable, [2, 0.6, -3], [2, 0.6, 0])).toBe(mine)
+  })
+  it('is the doorway itself for whoever has a door in hand, open or shut, and never a window', () => {
+    const { b, door, gap } = house()
+    Object.assign(b, { rotation: 37, origin: v(30, -12) })
+    const at = (a: P3, c: P3, shown = all) => doorwayOn(b, from(b, a, c), shown)?.hit
+    expect(at([2, 1.6, -3], [2, 0, 2.2])).toBe(`opening:${door.id}`)
+    expect(at([1, 1, 3], [4, 1, 3])).toBe(`opening:${gap.id}`)
+    // the nearest of two in a row; and none where it goes by on one side or over the top
+    expect(at([1.2, 1.2, -0.5], [4.4, 1.2, 3.4])).toBe(`opening:${door.id}`)
+    expect(at([2.4, 1.2, 0.95], [4.4, 1.2, 3.4])).toBe(`opening:${gap.id}`)
+    expect(at([6, 1.4, -5], [6, 1.4, 0])).toBeUndefined()
+    expect(at([2, 2.3, -3], [2, 2.3, 0])).toBeUndefined()
+    expect(at([2, 1.6, -3], [2, 0, 2.2], () => false)).toBeUndefined()
+  })
   it('is nothing on a storey that is not on show, and on one upstairs is as far up as that', () => {
     const { p, b } = house()
     const up = addLevel(p, b.id)!

@@ -9,23 +9,25 @@ import { andAttics, storeys } from '../geom/attic'
 import { roomForItem, roomNameAt } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { inOneLine } from './address'
-import { ASSET_CATEGORY, BOARD_KIND_LABEL, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
+import { catOf, iconOf, typeName } from './assets'
+import { BOARD_KIND_LABEL, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
 import { otherNames } from './itemsearch'
+import { libOf, shelfNow } from './library'
 import { coreLetters, switchWays, type Way } from './lighting'
-import { NOTE_KIND, allNotes, placeWords } from './notes'
+import { NOTE_KIND, allNotes, boxOnCert, placeWords } from './notes'
 import { circuitRef } from './ops'
 import { paperRows, STATE_WORD } from './papers'
 import { photoSubject } from './photos'
 import { fmtDate, JOB_STATUS } from './progress'
 import { money } from './quote'
-import { ASSET_TYPE, ROAD_KIND, buildingCode, isLinked } from './site'
+import { ROAD_KIND, answersTo, buildingCode, isLinked, numberTyped, type Typed } from './site'
 import type { Target } from './store'
 import { certName } from './today'
 import type { CertLine, Circuit, ID, NodeRef, Party, Project, ProjectMeta } from './types'
 
 export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'quote' | 'invoice' | 'day' | 'photo' | 'job' | 'page'
-export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'outside' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
+export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'furniture' | 'outside' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
 
 export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'jobs', label: 'Jobs' },
@@ -33,6 +35,7 @@ export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'circuits', label: 'Circuits' },
   { id: 'items', label: 'Electrical' },
   { id: 'assets', label: 'Assets' },
+  { id: 'furniture', label: 'Furniture' },
   { id: 'outside', label: 'Outside' },
   { id: 'notes', label: 'Notes' },
   { id: 'issues', label: 'Observations' },
@@ -66,6 +69,8 @@ export interface Found {
   hay: string
   /** How early it comes among equals: places before items, items before cables. */
   rank: number
+  /** The certificate that it is written on, and the box: it is opened there. */
+  cert?: { id: ID; at: string }
   /** Of a job: what its picture goes by. */
   job?: { only?: ProjectMeta['only']; kind?: ProjectMeta['kind']; certs?: readonly Pick<CertLine, 'formId' | 'old'>[]; counts?: Pick<ProjectMeta['counts'], 'certificates'> }
   /** Set when searching every build: the one it is in. */
@@ -145,16 +150,19 @@ export function lineFound(m: ProjectMeta): Found[] {
   return [...out, ...papersFound(m)]
 }
 
-const cache = new WeakMap<Project, Found[]>()
+const cache = new WeakMap<Project, { shelf: unknown; list: Found[] }>()
 
-/** Everything on a job that can be looked up. Worked out once for each state of the job. */
+/** Everything on a job that can be looked up. Worked out once for each state of the job, and again when the library has come: what is out of it is found by what else it is called. */
 export function buildIndex(p: Project): Found[] {
   const hit = cache.get(p)
-  if (hit) return hit
+  const shelf = shelfNow()
+  if (hit?.shelf === shelf) return hit.list
   const out: Found[] = []
   const push = into(out)
   const nodeName = (n: NodeRef) => (n.t === 'b' ? p.boards.find((x) => x.id === n.id)?.name : p.points.find((x) => x.id === n.id)?.label || kindName(p.points.find((x) => x.id === n.id)?.kind ?? '')) ?? '—'
   const circuitOf = new Map(p.circuits.map((c) => [c.id, c]))
+  /** The code of the record of something that is drawn. */
+  const codeOf = new Map(p.assets.flatMap((a) => (a.pointId || a.boardId ? [[a.pointId ?? a.boardId, a.tag] as const] : [])))
   const site = p.kind === 'site'
 
   // which room every item is in, and what each room holds
@@ -231,7 +239,7 @@ export function buildIndex(p: Project): Found[] {
       sub: [BOARD_KIND_LABEL[b.kind] ?? 'Board', `${n} circuit${n === 1 ? '' : 's'}`, b.mainRating ? `${b.mainRating} A main switch` : '', b.make].filter(Boolean).join(' · '),
       where: whereBd.get(b.id) ?? '',
       target: { t: 'board', id: b.id },
-      code: p.assets.find((a) => a.boardId === b.id)?.tag,
+      code: codeOf.get(b.id),
       words: lower(b.notes, 'board db cu consumer unit fuse box fuseboard distribution', b.spd && 'spd surge'),
     })
   }
@@ -271,7 +279,7 @@ export function buildIndex(p: Project): Found[] {
       kind: pt.kind,
       way: ways.get(pt.id),
       color: c?.color,
-      code: p.assets.find((a) => a.pointId === pt.id)?.tag,
+      code: codeOf.get(pt.id),
       words: lower(pt.notes, k.label, k.short, k.group, otherNames(k), kindName(pt.kind), pt.test.note),
     })
   }
@@ -297,18 +305,20 @@ export function buildIndex(p: Project): Found[] {
   for (const a of p.assets) {
     // the record kept for a wired item goes to that item
     const target: Target = a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id: a.id }
+    const [is, own] = [typeName(a, p), libOf(p, a.lib)]
     push({
       type: 'asset',
-      group: 'assets',
+      group: a.plain ? 'furniture' : 'assets',
       id: a.id,
       title: a.name,
-      sub: [(a.kind && ASSET_TYPE[a.kind]?.label) || ASSET_CATEGORY[a.category]?.label, [a.make, a.model].filter(Boolean).join(' '), a.serial && `s/n ${a.serial}`, a.nextDue && `due ${a.nextDue}`].filter(Boolean).join(' · '),
+      // nobody has to be told twice that a chair is a chair
+      sub: [is !== a.name && is, [a.make, a.model].filter(Boolean).join(' '), a.serial && `s/n ${a.serial}`, a.nextDue && `due ${a.nextDue}`].filter(Boolean).join(' · '),
       where: isLinked(a) ? (a.pointId ? wherePt.get(a.pointId) : whereBd.get(a.boardId!)) ?? '' : place({ ...a, id: `asset:${a.id}` }),
       code: a.tag,
       target,
-      kind: a.kind && ASSET_TYPE[a.kind] ? a.kind : a.category,
-      color: ASSET_CATEGORY[a.category]?.color,
-      words: lower(a.notes, a.condition, 'asset equipment register', a.installed, a.lastService),
+      kind: iconOf(a),
+      color: catOf(a).color,
+      words: lower(a.notes, own?.words, own?.group, a.plain ? 'furniture fittings' : lower(a.condition, 'asset equipment register'), a.installed, a.lastService),
     })
   }
 
@@ -330,6 +340,7 @@ export function buildIndex(p: Project): Found[] {
       where: [n.about, n.where].filter(Boolean).join(' · '),
       code: (issue && n.code) || undefined,
       target: n.target,
+      ...(n.source === 'cert' ? { cert: { id: n.id, at: boxOnCert(n)! } } : {}),
       color: issue ? undefined : kind?.color,
       words: lower(issue ? 'observation issue defect fault' : 'note', n.who, n.by, n.source === 'day' && 'hold-up daily log', n.source === 'remark' && 'remark'),
     })
@@ -382,7 +393,7 @@ export function buildIndex(p: Project): Found[] {
 
   // where nothing is drawn, the empty building every job starts with is not somewhere to go
   const found = p.only ? out.filter((f) => f.type !== 'building' && f.type !== 'level') : out
-  cache.set(p, found)
+  cache.set(p, { shelf, list: found })
   return found
 }
 
@@ -432,15 +443,30 @@ function forms(w: string): { w: string; other?: boolean }[] {
 
 const startsWord = (text: string, w: string) => {
   let i = text.indexOf(w)
+  const figures = /^\d+$/.test(w)
   while (i >= 0) {
-    // two letters such as EV or WC have to stand on their own, or they are found in the middle of half the language
-    if ((i === 0 || !/[a-z0-9]/.test(text[i - 1])) && (w.length > 2 || !/[a-z0-9]/.test(text[i + w.length] ?? ''))) return true
+    const after = text.slice(i + w.length, i + w.length + 2)
+    // two letters such as EV or WC have to stand on their own, or they are found in the middle of half the language; and a 1 in 1.8 is not a number one
+    if ((i === 0 || !/[a-z0-9]/.test(text[i - 1])) && (w.length > 2 || !/^[a-z0-9]/.test(after)) && !(figures && (/^\.\d/.test(after) || /\d\.$/.test(text.slice(0, i))))) return true
     i = text.indexOf(w, i + 1)
   }
   return false
 }
 
-function scoreWord(f: Found, title: string, code: string | undefined, w: string, other?: boolean): number {
+/** How well the number that a thing goes by is the one that was typed. `alone`: it is all that was typed. */
+const scoreNumber = (code: string, typed: Typed, alone: boolean): number => [0, alone ? 120 : 70, 125, 135][answersTo(code, typed)]
+
+/** What was typed, made out once for all that is looked at. */
+interface Asked {
+  words: { number?: Typed; ways: ReturnType<typeof forms> }[]
+  /** The whole of it, where that is one number: "B1 och no. 3". */
+  number?: Typed
+}
+const madeOut = (q: string): Asked => ({ words: terms(q).map((w) => ({ number: numberTyped(w), ways: forms(w) })), number: numberTyped(q) })
+
+function scoreWord(f: Found, title: string, code: string | undefined, w: string, typed: Typed | undefined, alone: boolean, other?: boolean): number {
+  const number = code && code !== w && typed && !other ? scoreNumber(code, typed, alone) : 0
+  if (number) return number
   if (!f.hay.includes(w)) return 0
   // another name for what was typed has to be a word of its own
   if (other && !startsWord(f.hay, w)) return 0
@@ -448,34 +474,56 @@ function scoreWord(f: Found, title: string, code: string | undefined, w: string,
   if (title === w) return 130
   if (title.startsWith(w)) return 100
   if (startsWord(title, w)) return 70
-  if (title.includes(w)) return 45
-  if (code && code.includes(w)) return 40
+  // a 3 in the middle of 435 is nothing that anybody was looking for
+  const bare = /^\d{1,2}$/.test(w)
+  if (title.includes(w) && !bare) return 45
+  if (code && code.includes(w) && !bare) return 40
   const sub = f.sub.toLowerCase()
   const where = f.where.toLowerCase()
   if (startsWord(sub, w)) return 18
   if (startsWord(where, w)) return 12
   // another word for it comes before the middle of one: VAT is not in observations, nor PME in equipment
   if (startsWord(f.hay, w)) return 8
+  if (bare) return 0
   return sub.includes(w) ? 3 : where.includes(w) ? 2 : 1
 }
 
+const PLACES = new Set<FoundType>(['room', 'level', 'building'])
+/** Whether a name begins as what was typed does, word for word: "bed 2" is Bedroom 2. */
+const beginsAs = (title: string, words: Asked['words']): boolean => {
+  const own = title.split(/[^a-z0-9]+/)
+  return words.every(({ ways: [{ w }] }, i) => (/^\d+$/.test(w) ? own[i] === w : own[i]?.startsWith(w)))
+}
+
 /** How well one thing answers what was typed: 0 is not at all. Every word has to be found somewhere. */
-export function score(f: Found, words: string[]): number {
+function score(f: Found, asked: Asked): number {
+  const code = f.code?.toLowerCase()
+  const n = asked.words.length
+  let best = scoreWords(f, code, asked.words)
+  if (code && asked.number) {
+    // a number with gaps in it is one thing that was asked for, and not so many words to be found here and there: "bin 5" is no waste bin with a 5 to it
+    const exact = answersTo(code, asked.number) === 3
+    best = Math.max(best, scoreNumber(code, asked.number, true) * (exact ? n : 1))
+  }
+  // the room that is called so is meant before the bed that has that number
+  if (best && n > 1 && PLACES.has(f.type) && beginsAs(f.title.toLowerCase(), asked.words)) best = Math.max(best, 140 * n)
+  return best * (WEIGHT[f.type] ?? 1)
+}
+
+function scoreWords(f: Found, code: string | undefined, words: Asked['words']): number {
   let total = 0
   const title = f.title.toLowerCase()
-  const code = f.code?.toLowerCase()
-  for (const w of words) {
+  for (const { number, ways } of words) {
     let best = 0
-    const fs = forms(w)
-    for (let i = 0; i < fs.length; i++) {
+    for (let i = 0; i < ways.length; i++) {
       // the word as it was typed counts for a little more than a guess at what was meant
-      const s = scoreWord(f, title, code, fs[i].w, fs[i].other) - (i ? 0.5 : 0)
+      const s = scoreWord(f, title, code, ways[i].w, number, words.length === 1, ways[i].other) - (i ? 0.5 : 0)
       if (s > best) best = s
     }
     if (best <= 0) return 0
     total += best
   }
-  return total * (WEIGHT[f.type] ?? 1)
+  return total
 }
 
 /** What is looked for less often gives way to what is looked for more: a socket before the cable that feeds it. */
@@ -488,16 +536,16 @@ export interface FindOpts {
 
 /** The things that answer what was typed, best first. With nothing typed: everything in the group asked for. */
 export function find(index: Found[], q: string, opts: FindOpts = {}): Found[] {
-  const words = terms(q)
+  const asked = madeOut(q)
   const pool = opts.group ? index.filter((f) => f.group === opts.group) : index
   const limit = opts.limit ?? 200
-  if (!words.length) {
+  if (!asked.words.length) {
     if (!opts.group) return []
     return [...pool].sort((a, b) => a.rank - b.rank || a.where.localeCompare(b.where) || natural(a.title, b.title)).slice(0, limit)
   }
   const scored: { f: Found; s: number }[] = []
   for (const f of pool) {
-    const s = score(f, words)
+    const s = score(f, asked)
     if (s > 0) scored.push({ f, s })
   }
   scored.sort((a, b) => b.s - a.s || a.f.rank - b.f.rank || natural(a.f.title, b.f.title))
@@ -506,9 +554,9 @@ export function find(index: Found[], q: string, opts: FindOpts = {}): Found[] {
 
 /** How many things in each group answer what was typed. */
 export function tally(index: Found[], q: string): Record<FindGroup, number> {
-  const words = terms(q)
+  const asked = madeOut(q)
   const n = Object.fromEntries(FIND_GROUPS.map((g) => [g.id, 0])) as Record<FindGroup, number>
-  for (const f of index) if (!words.length || score(f, words) > 0) n[f.group]++
+  for (const f of index) if (!asked.words.length || score(f, asked) > 0) n[f.group]++
   return n
 }
 

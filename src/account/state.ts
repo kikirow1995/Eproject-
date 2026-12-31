@@ -9,6 +9,9 @@ import type { LinkTo } from './SendLink'
 /** `employee`: works for the creator, and is only let into the Certiphase part of the app. */
 export type Role = 'creator' | 'engineer' | 'customer' | 'employee'
 
+/** What the number of everything in a made-up account begins with. The real one never gives out a number like it, so none of it can be taken for anybody's or be sent there. */
+export const MADE_UP = '00000000-0000-4000-8000-'
+
 export interface Standing {
   id: string
   role: Role
@@ -34,6 +37,12 @@ export interface Standing {
 
 /** Whether the Certiphase part is theirs to go into. The creator always can: before it has been set up, it says there how to. */
 export const onTeam = (me: Standing | undefined): boolean => !!me && !me.madeUp && (me.role === 'creator' || me.role === 'employee' || !!me.team)
+
+/** Whether the lessons are for them: the creator, and whoever works with him. Nobody else is told that there are any. */
+export const learns = (me: Standing | undefined): boolean => !!me && me.role !== 'customer' && (me.role === 'creator' || !!me.ours || !!me.team)
+
+/** An electrician who has not paid can look at and print all they have, and change none of it. */
+export const onlyLooks = (me: Pick<Standing, 'role' | 'may'>): boolean => me.role !== 'customer' && me.role !== 'employee' && !me.may
 
 /** Whether the pages of EProject are theirs to go into. A customer who has not paid has only the one page that says so. */
 export const inEProject = (me: Pick<Standing, 'role' | 'may'> | undefined): boolean => !!me && me.role !== 'employee' && (me.role !== 'customer' || me.may)
@@ -79,6 +88,10 @@ export interface AccountState {
   shown?: number
   /** For the creator: notes and explained jobs that somebody else has written since they last looked at everybody's. */
   written?: number
+  /** For the creator, how many things out of somebody's library everybody is to have, if the creator says so. For anybody else, how many of theirs there is an answer about that they have not read. */
+  things?: number
+  /** For the creator: lessons that wait for a yes or a no. For anybody else, what has been said to one of theirs that they have not seen. */
+  lessons?: number
   /** When everything here was last the same as in the account. */
   synced?: number
   /** Something to send to somebody yourself, that is up over the page now. */

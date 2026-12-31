@@ -16,7 +16,7 @@ import { AiPrices } from './AiMoney'
 import { ask, db } from './api'
 import { startOf } from './contacts'
 import { NewPerson } from './LetIn'
-import { isNewTest, lastTest } from './packs'
+import { isNewTest, lastTest, lookForDue } from './packs'
 import { type All, type Firm, isOff, type Job, jobsOf, lookAtPeople, noAccount, type Person, usePeople, type View } from './people'
 import { CompanyCard, CustomerCard, type Doing } from './PersonCard'
 import { paidUp, pounds, type Prices, useAccount } from './state'
@@ -35,11 +35,12 @@ export default function PeopleScreen() {
   const [adding, setAdding] = useState<{ role: 'engineer' | 'customer'; email?: string; name?: string; fixed?: boolean }>()
   // back from one of somebody's jobs, their card is up as it was
   const [open, setOpen] = useState(() => useStore.getState().ui.person)
-  const again = useCallback(() => lookAtPeople(), [])
+  // after a change here, what is due on Home may be different as well, and it looks for that by itself only now and then
+  const again = useCallback(async () => void (await Promise.all([lookAtPeople(), lookForDue(true)])), [])
   useEffect(() => {
-    void again()
+    void lookAtPeople()
     useStore.getState().setUi({ person: undefined })
-  }, [again])
+  }, [])
   const all = who === me?.id ? got : undefined
   const ours = me?.firm?.id
   // the same lists until something new comes in: how everybody stands is worked out from them, which with hundreds of people is too much for each letter typed

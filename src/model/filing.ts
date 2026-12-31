@@ -2,7 +2,7 @@
 // whoever is using the app likes to keep things, and no part of any job: moving one does not count as working
 // on it, and nothing here goes to a client or to another engineer.
 
-import { nowIso, uid } from './ops'
+import { nowIso, uid } from './basics'
 import type { Filed, Filing, Folder, ID, Settings } from './types'
 
 type Kept = Pick<Settings, 'filing'>

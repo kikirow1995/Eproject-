@@ -3,12 +3,12 @@
 
 import { worldPos } from '../elec/routes'
 import { headAt } from '../geom/attic'
+import { collisionSegs } from '../geom/doors'
 import {
   bbox,
   buildingBounds,
   centroid,
   closestOnSeg,
-  collisionSegs,
   dist,
   fromSite,
   levelBelow,
@@ -32,7 +32,9 @@ import { wellOf } from '../geom/stairs'
 import { kept } from '../geom/still'
 import { pointKind } from '../model/catalog'
 import { GROUND_KIND, groundAt, groundHeight, isArea, isLine } from '../model/ground'
-import { isLinked } from '../model/site'
+import { isGarageDoor } from '../model/openstyles'
+import { showsAsset, withFurniture } from '../model/site'
+import { libOf } from '../model/library'
 import type { Building, Ground, ID, Level, Project, Stair, Vec2 } from '../model/types'
 
 /** The height of the eye over the floor. */
@@ -218,18 +220,30 @@ export const fencesOf = ({ ground }: Pick<Project, 'ground'>): Barrier[] =>
       )
     : []
 
-/** Things that stand on the floor or the ground and are big enough to walk into: lamp posts, pillars, machines, cylinders. */
-export function solidsOf(p: Project, show: { points: boolean; assets: boolean }, seen: (levelId: ID, circuitId?: ID) => boolean): Barrier[] {
+/** Something with a foot so wide and so deep, to walk into: along its longer side, as thick as the shorter, and `room` all round. */
+function round(x: number, z: number, y0: number, tall: number, w: number, d: number, turn: number, room: number): Barrier {
+  const long = Math.max(w, d)
+  const half = (long - Math.min(w, d)) / 2
+  const a = w >= d ? turn : turn + Math.PI / 2
+  const dx = Math.cos(a) * half
+  const dz = Math.sin(a) * half
+  return { a: v(x - dx, z - dz), b: v(x + dx, z + dz), y0, y1: y0 + tall, r: Math.min(w, d) / 2 + room }
+}
+
+/** All that stands on a storey and is more than ankle high, and what hangs there no higher than a head: a chair can be walked through, and nobody is to be set down in one. */
+export const standsAbout = (p: Project, b: Building, l: Level): Barrier[] =>
+  p.assets
+    .filter((a) => a.levelId === l.id && a.h < EYE && a.h + a.ht > 0.25)
+    .map((a) => {
+      const w = worldPos(p, a)
+      return round(w.x, w.z, w.y, a.ht, a.w, a.d, (b.rotation * Math.PI) / 180 + a.angle, 0.05)
+    })
+
+/** Things that stand on the floor or the ground and are big enough to walk into: lamp posts, pillars, machines, cylinders, and the furniture that is walked round and not over or under. */
+export function solidsOf(p: Project, show: { points: boolean; assets: boolean; furniture: boolean }, seen: (levelId: ID, circuitId?: ID) => boolean): Barrier[] {
   const out: Barrier[] = []
-  const add = (x: number, z: number, y0: number, tall: number, w: number, d: number, turn: number) => {
-    if (tall < KNEE + 0.05) return
-    // along its longer side, as thick as the shorter
-    const long = Math.max(w, d)
-    const half = (long - Math.min(w, d)) / 2
-    const a = w >= d ? turn : turn + Math.PI / 2
-    const dx = Math.cos(a) * half
-    const dz = Math.sin(a) * half
-    out.push({ a: v(x - dx, z - dz), b: v(x + dx, z + dz), y0, y1: y0 + tall, r: Math.min(w, d) / 2 + 0.2 })
+  const add = (x: number, z: number, y0: number, tall: number, w: number, d: number, turn: number, room = 0.2) => {
+    if (tall >= KNEE + 0.05) out.push(round(x, z, y0, tall, w, d, turn, room))
   }
   const turned = (it: { buildingId: ID; angle: number }) => (((p.buildings.find((b) => b.id === it.buildingId)?.rotation ?? 0) * Math.PI) / 180) + it.angle
   if (show.points)
@@ -245,12 +259,15 @@ export function solidsOf(p: Project, show: { points: boolean; assets: boolean },
     const w = worldPos(p, b)
     add(w.x, w.z, w.y - b.h, 1.17, 0.9, 0.45, turned(b))
   }
-  if (show.assets)
-    for (const a of p.assets) {
-      if (isLinked(a) || a.h > 0.3 || !seen(a.levelId)) continue
-      const w = worldPos(p, a)
-      add(w.x, w.z, w.y, a.ht, a.w, a.d, turned(a))
-    }
+  for (const a of p.assets) {
+    if (a.h > 0.3 || !showsAsset(a, show) || !seen(a.levelId)) continue
+    // one that nobody knows the looks of, as they are all for a moment on a slow line, may be a rug: it stops nobody
+    const spec = a.lib ? libOf(p, a.lib)?.spec : undefined
+    if (a.lib && !(spec?.t === 'model' && spec.solid)) continue
+    const w = worldPos(p, a)
+    // furniture stands close together, and there is a way between two desks for anybody
+    add(w.x, w.z, w.y, a.ht, a.w, a.d, turned(a), withFurniture(a) ? 0.05 : 0.2)
+  }
   return out
 }
 
@@ -359,11 +376,15 @@ export function outsideOf(p: Project, b: Building, barriers: Barrier[]): Spot | 
   if (!ground || !isFinite(bb.minX)) return undefined
   const mid = v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2)
   const dirs: Vec2[] = []
+  /** The sides that have nothing but a way in for a car: looked at from there only where there is no door to come to. */
+  const drives: Vec2[] = []
   for (const w of levelWalls(ground)) {
-    if (!w.out || !openingsOnWall(ground, w).some((x) => x.o.kind === 'door')) continue
+    const doors = w.out ? openingsOnWall(ground, w).filter((x) => x.o.kind === 'door') : []
+    if (!w.out || !doors.length) continue
     const along = norm(sub(w.b, w.a))
-    dirs.push(v(-along.y * w.out, along.x * w.out))
+    ;(doors.every((x) => isGarageDoor(x.o)) ? drives : dirs).push(v(-along.y * w.out, along.x * w.out))
   }
+  dirs.push(...drives)
   // with no way in drawn yet, the bottom edge of the plan; the other sides only if there is no room there
   dirs.push(v(0, 1), v(0, -1), v(1, 0), v(-1, 0))
   const top = b.levels.reduce((m, l) => Math.max(m, l.elevation + l.height), 0)

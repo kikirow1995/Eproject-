@@ -4,7 +4,7 @@
 
 import { CalendarClock, Camera, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, ListTodo, Pencil, Plus, Repeat, RotateCcw, Send, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
-import { add, change, del, set, useCp, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { add, change, del, set, useCp, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { paidBy } from '../model/bonus'
 import { onlyChanged } from '../model/jobs'
 import { pounds } from '../model/money'
@@ -197,6 +197,7 @@ function Own({ t }: { t: Turn }) {
 /** For whoever is doing it. */
 function Say({ t }: { t: Turn }) {
   const me = useMe()
+  const latest = useLatest()
   const { todo, done, pass } = t
   const id = done?.id ?? turnId('done', todo, me.id, t.due)
   const [said, setSaid] = useState<'done' | 'not' | undefined>(t.state === 'back' ? undefined : done?.said)
@@ -213,8 +214,8 @@ function Say({ t }: { t: Turn }) {
     if (done) set('dones', id, { said, note: note.trim() })
     else add('dones', { id, todo_id: todo.id, staff_id: me.id, due_on: t.due, said, note: note.trim() })
     close()
-    // a first answer is there for good, though it can be changed until it is signed off
-    say(said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', done && { name: 'Undo', act: () => set('dones', id, { said: done.said, note: done.note }) })
+    // in an account that has not been brought up to date a first answer is there for good, and can only be changed
+    say(said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', done || latest ? { name: 'Undo', act: () => (done ? set('dones', id, { said: done.said, note: done.note }) : del('dones', id)) } : undefined)
   }
   return (
     <Sheet mid title={todo.title} foot={locked ? <Btn as="lead" big onClick={close}>Done</Btn> : <Btn as="lead" big disabled={!said || short} onClick={send}><Send size={17} />{done ? 'Update' : 'Send to manager'}</Btn>}>
@@ -415,7 +416,7 @@ export function TodoSheet({ id }: { id: ID }) {
     set('todos', t.id, { ends_on: addDays(day, -1) })
     say('Task ended', { name: 'Undo', act: () => set('todos', t.id, { ends_on: t.ends_on }) })
   }
-  const remove = () => sure({ title: `Delete ${t.title}?`, children: `${own ? 'It is removed with its notes and photos.' : 'It is removed for everyone, with every answer, photo and sign-off.'}${t.every === 'once' ? '' : ' To keep the record and stop it repeating, end it instead.'}${own ? '' : ' Amounts already awarded and paid are kept.'}`, yes: 'Delete task', as: 'stop', act: () => (close(), dropLater('todos', [t.id], 'Task deleted')) })
+  const remove = () => sure({ title: `Delete ${t.title}?`, children: `${own ? 'It is removed with its notes and photos.' : 'It is removed for everyone, with every answer, photo and sign-off.'}${t.every === 'once' ? '' : ' To keep the record and stop it repeating, end it instead.'}${own ? '' : ' Amounts already awarded are kept.'}`, yes: 'Delete task', as: 'stop', act: () => (close(), dropLater('todos', [t.id], 'Task deleted')) })
   return (
     <Sheet title={t.title} more={<Btn small onClick={() => open(<TodoForm was={t} />)}><Pencil size={16} />Edit</Btn>}>
       <dl className="cp-dl">

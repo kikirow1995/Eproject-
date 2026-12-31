@@ -3,6 +3,7 @@
 // can sign for a part of it.
 
 import { uid } from '../model/ops'
+import { useStore } from '../model/store'
 import type { Engineer, Settings } from '../model/types'
 import { blank, FIRM_PARTS, mayBeUnsigned, rolesOn, sigKey, str, WHO_PARTS, type SectionDef, type SignRole } from './schema'
 
@@ -42,7 +43,8 @@ export function signAs(d: Data, roles: readonly string[], e: Engineer, company: 
 
 /** Whether there is anything about whoever signed this that is not kept yet: that there is such a person, or how they sign. */
 export function worthKeeping(s: Pick<Settings, 'engineers'>, name: string, signature: string): 'person' | 'signature' | undefined {
-  if (!plain(name)) return undefined
+  // whoever signs on an example is as made up as the rest of it, and is not to be offered on a real one
+  if (!plain(name) || useStore.getState().project?.example) return undefined
   const e = s.engineers.find((x) => plain(x.name) === plain(name))
   if (!e) return 'person'
   return signature && !e.signature ? 'signature' : undefined

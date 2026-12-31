@@ -4,16 +4,19 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { atticOf } from '../geom/attic'
-import { centroid, fromSite, lerp, sideAtticOver, toSite, v } from '../geom/geom'
+import { add, centroid, fromSite, lerp, mul, sideAtticOver, toSite, v } from '../geom/geom'
 import { roofForm } from '../geom/roof'
+import { justPut } from '../model/atHand'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
 import { aboutHit } from '../model/notes'
 import type { Hit3D } from '../model/place'
 import { ARROWS, nudge, paceOf } from '../model/placing'
+import { looksAlong, under } from '../model/stand'
 import { readOnly, useStore, type Tool } from '../model/store'
 import type { ID, Vec2, Vec3 } from '../model/types'
 import { OTHER } from '../model/wishes'
+import { specOf } from '../plan/Things'
 import { DRAGGED, usePlanTools, type Spot, type Surface, type Tools } from '../plan/tools'
 import { dialogOpen } from '../ui/kit'
 import { wallAlong } from './parts'
@@ -25,6 +28,8 @@ import { homeOf, picked, placeOf } from './where'
 export const ON_FLOOR = new Set<Tool>(['wall', 'room', 'poly', 'stairs', 'area', 'label', 'trace'])
 /** Tools for the slope of a roof, which has to be on show. */
 export const ON_ROOF = new Set<Tool>(['rooflight', 'dormer'])
+/** And those that go into a wall. */
+const IN_WALL = new Set<Tool>(['door', 'garage', 'window'])
 
 /** What is small enough to be taken hold of by any part of it, once it has been picked. */
 const SMALL = new Set(['point', 'board', 'asset', 'obs', 'note', 'wish'])
@@ -37,10 +42,11 @@ const MEANT: Partial<Record<Tool, RegExp>> = {
   wish: /^(point|board|asset|wish):/,
   connect: /^(point|board|tail):/,
   select: /^point:/,
+  asset: /^asset:/,
 }
 
-/** What something in hand is moved along: the flat at a height, a wall, a slope, or whatever surface it is held over. */
-type Way = { on: 'flat'; high: number } | { on: 'floor' | 'slope' | 'face' | 'run' } | { on: 'wall'; own: Vec2 }
+/** What something in hand is moved along: the flat at a height, the floor with its foot so far from the finger, a wall, a slope, or whatever surface it is held over. `small`: it is this, which stands on tables. */
+type Way = { on: 'flat'; high: number } | { on: 'foot'; high: number; by: Vec2; small?: ID } | { on: 'floor' | 'slope' | 'face' | 'run' } | { on: 'wall'; own: Vec2 }
 
 /** How high over the site the floor being worked on is at a place: out of doors, the ground. */
 export const floorOf = (t: Tools) => (q: Vec2) => (t.onGrounds ? groundHeight(t.p, q) : t.level.elevation)
@@ -88,7 +94,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
       if (!b) return undefined
       const part = roofForm(b)?.parts[Number(i)]
       const under = b.levels.find((l) => l.id === (part?.levelId ?? own?.levelId))
-      return { b, under, attic: part?.lower && under ? sideAtticOver(b, under) : atticOf(b) }
+      return { b, under, attic: part?.room ? undefined : part?.lower && under ? sideAtticOver(b, under) : atticOf(b) }
     }
     /** What the mark of a note or a fault goes on: a wall, a floor or a ceiling; and a roof as well, which is part of whatever is under it. */
     const markOn = (f: Found): Hit3D | null => {
@@ -113,6 +119,24 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
       return q ? { ...on, ...fromSite(b, q), up: high! - l.elevation } : on
     }
 
+    /** Where on top of something it is being pointed at, for what stands on tables: the nearest of those there are, and none that is further off than `floor`, the floor or the foot of a wall that is seen there. */
+    const topAt = (x: number, y: number, not: ID, floor: Vec2 | undefined): Vec3 | undefined => {
+      const { p, building: b, level: l } = now.current
+      const { from, way } = vw.line(x, y)
+      let best: Vec3 | undefined
+      let far = floor ? Math.hypot(floor.x - from.x, floor.y - from.z) : Infinity
+      if (way.y < 0)
+        for (const a of p.assets) {
+          if (a.levelId !== l.id || a.id === not || !specOf(p, a)?.top) continue
+          const high = floorOf(now.current)(toSite(b, v(a.x, a.y))) + a.h + a.ht
+          const k = (high - from.y) / way.y
+          const q = v(from.x + way.x * k, from.z + way.z * k)
+          const off = k > 0 ? Math.hypot(q.x - from.x, q.y - from.z) : Infinity
+          if (off < far && under(a, fromSite(b, q))) [best, far] = [{ x: q.x, y: high, z: q.y }, off]
+        }
+      return best
+    }
+
     /** Where a place on the view is, for something that goes along a floor, a wall or a slope: nowhere, when it is over none of it. */
     const along = (x: number, y: number, w: Way): Omit<Spot, 'hit'> | undefined => {
       const { building: b, level: l, onGrounds } = now.current
@@ -125,6 +149,12 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
       switch (w.on) {
         case 'flat':
           return flat(w.high)
+        case 'foot': {
+          const [fx, fy] = [x - w.by.x, y - w.by.y]
+          const floor = walk ? vw.foot(fx, fy, l.id, w.high) : vw.flat(fx, fy, w.high)
+          const top = w.small ? topAt(fx, fy, w.small, floor) : undefined
+          return top ? say(top) : say(floor && { x: floor.x, y: w.high, z: floor.y })
+        }
         case 'floor':
           return onGrounds ? say(vw.find(x, y).at) : flat(l.elevation, walk ? vw.foot(x, y, l.id, l.elevation) : undefined)
         case 'slope':
@@ -168,8 +198,11 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
           const onWall = it && !onGrounds && (ht === 'point' ? pointKind(it.kind).mount === 'wall' : it.kind !== 'feeder-pillar')
           return onWall ? { on: 'wall', own: v(it.x, it.y) } : held()
         }
-        case 'asset':
-          return held()
+        case 'asset': {
+          // what hangs on a wall is slid along the face of that
+          const a = p.assets.find((q) => q.id === id)
+          return a && !onGrounds && specOf(p, a)?.stands === 'wall' ? { on: 'wall', own: add(a, mul(looksAlong(a), -a.d / 2)) } : held()
+        }
         case 'wish': {
           const w = p.wishes?.find((q) => q.id === id)
           if (!w || w.kind === OTHER) return { on: 'face' }
@@ -201,6 +234,21 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
           // rooms, walls and stairs are moved about on their floor, and taken hold of down there
           return flat()
       }
+    }
+    /**
+     * The same for what has been taken hold of there. On foot a thing is seen from the side, and it is moved by its foot: the level that
+     * its middle is at is as good as edge on. And what stands on tables is taken from one to another, and down to the floor between them.
+     */
+    const heldBy = (hit: string, x: number, y: number): Way => {
+      const w = wayOf(hit)
+      const { p, building: b } = now.current
+      const a = w.on === 'flat' && hit.startsWith('asset:') ? p.assets.find((q) => q.id === hit.slice(6)) : undefined
+      const stands = a && specOf(p, a)?.stands
+      if (!a || (stands !== 'top' && (!walk || stands === 'ceiling'))) return w
+      const at = toSite(b, v(a.x, a.y))
+      const floor = floorOf(now.current)(at)
+      const foot = surface.screen(at, floor + a.h)
+      return foot ? { on: 'foot', by: v(x - foot.x, y - foot.y), ...(stands === 'top' ? { high: floor, small: a.id } : { high: floor + a.h }) } : w
     }
     /** Whatever part of a building a place comes to, to the Site tool it is that building. */
     const whole = (hit: string | null) => {
@@ -251,7 +299,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         }
         if (handle) {
           const hit = handle.replace(/^hold:/, '')
-          if (!take(hit, wayOf(hit))) return false
+          if (!take(hit, heldBy(hit, x, y))) return false
           if (hit !== handle) poked = v(x, y)
           return true
         }
@@ -270,9 +318,16 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
           const hit = whole(vw.find(x, y, { solid: true }).hit)
           return !!hit && take(hit, wayOf(hit))
         }
+        if (tool === 'asset' && ui.placeLib) {
+          // the last that was put in can be moved with the next in hand. If it goes nowhere it was a tap on what is there
+          const { hit } = vw.find(x, y)
+          if (!hit || hit !== `asset:${justPut()?.id}` || !take(hit, heldBy(hit, x, y))) return false
+          poked = v(x, y)
+          return true
+        }
         if ((tool !== 'select' && !(tool === 'wish' && sel?.t === 'wish')) || ui.pickGroup || !sel || !SMALL.has(sel.t)) return false
         const { hit } = vw.find(x, y)
-        return hit === `${sel.t}:${sel.id}` && take(hit, wayOf(hit))
+        return hit === `${sel.t}:${sel.id}` && take(hit, heldBy(hit, x, y))
       },
       move(x, y) {
         if (poked && Math.hypot(x - poked.x, y - poked.y) < 6) return
@@ -315,7 +370,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
           return mouse.move(q ? fromSite(building, q) : null)
         }
         const f = vw.find(x, y, { solid: true })
-        mouse.move(f.at ? fromSite(building, siteOf(f.at)) : null, ui.tool === 'connect' ? onRun(x, y, f.on) : f.on)
+        mouse.move(f.at ? fromSite(building, siteOf(f.at)) : null, ui.tool === 'connect' ? onRun(x, y, f.on) : f.on, f.hit, f.at?.y)
       },
       tap(x, y, wide) {
         const { ui, p } = now.current
@@ -346,6 +401,9 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
           const run = vw.find(x, y, { wide })
           if (run.hit?.startsWith('cable:')) f = run
         }
+        if (tool === 'conservatory' || tool === 'part') f = vw.wallFirst(x, y, f)
+        // a door off the shelf goes in the doorway that is tapped, though the one there stands open and what is seen is the room beyond it
+        if (ui.placePart && (tool === 'door' || tool === 'garage')) f = vw.doorway(x, y, f) ?? f
         if (tool === 'site') {
           now.current.tapAt({ x, y, site: f.at ? siteOf(f.at) : v(0, 0), hit: whole(f.hit) })
           return true
@@ -360,12 +418,12 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         }
         const hit = meant(f, tool)
         // each thing goes on the storey it is tapped on, in whichever building; and what it is to do with is on its own
-        const on = hit ? homeOf(p, picked(hit)) : tool === 'door' || tool === 'window' || tool === 'connect' ? f.on : undefined
+        const on = hit ? homeOf(p, picked(hit)) : IN_WALL.has(tool) ? (f.glass ?? f.on) : tool === 'connect' ? f.on : undefined
         if (on) surface.goTo(on.buildingId, on.levelId)
-        if ((tool === 'door' || tool === 'window') && !f.on) useStore.getState().toast('Tap on a wall to add it there.')
+        if (IN_WALL.has(tool) && !f.on) useStore.getState().toast('Tap on a wall to add it there.')
         else {
           const mark = tool === 'obs' || tool === 'note' ? markOn(f) : undefined
-          now.current.tapAt({ x, y, site: siteOf(f.at), hit, on: mark ?? (tool === 'connect' ? onRun(x, y, f.on) : tool === 'obs' || tool === 'note' ? null : f.on), high: f.at.y, about: mark ? aboutHit(f.hit, mark.surface) : undefined })
+          now.current.tapAt({ x, y, site: siteOf(f.at), hit, on: mark ?? (tool === 'connect' ? onRun(x, y, f.on) : tool === 'obs' || tool === 'note' ? null : IN_WALL.has(tool) ? (f.glass ?? f.on) : f.on), high: f.at.y, about: mark ? aboutHit(f.hit, mark.surface) : undefined })
         }
         return true
       },

@@ -5,10 +5,12 @@ import { cablePath, worldPos } from '../elec/routes'
 import { type Put, bbox, centroid, closestOnSeg, dist, dot, fromSite, goingUp, levelPoints, levelWalls, norm, polyArea, roomForItem, roomsAt, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
 import { roomMiddle } from '../geom/regions'
 import { roofForm } from '../geom/roof'
+import { lotName, lots } from '../model/assets'
 import { findRoofWindow } from '../model/attic'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
 import { MARK_H, noteAt, subjectOf } from '../model/notes'
+import { openingName } from '../model/openstyles'
 import { findOpening, findRoom, findStair, findWall } from '../model/ops'
 import { paperOf } from '../model/quotefor'
 import { wishName } from '../model/wishes'
@@ -45,12 +47,18 @@ function upOnRoof(b: Building, at: { x: number; y: number; high: number }, level
   return { pos: { x: q.x, y: at.high, z: q.y }, levelId, buildingId: b.id, out: toSite(b, sides.sort((a, c) => a[0] - c[0])[0][1]) }
 }
 
+/** What takes up a whole room or more: there is no one spot in it to mark, but where something in particular there is meant. */
+const WIDE = new Set<Target['t']>(['room', 'level', 'building'])
+export const hasSpot = (t: Target): boolean => !!t.at || !WIDE.has(t.t)
+
 export function placeOf(p: Project, t: Target): Place | null {
   const of = (it: Placed | undefined, lift = 0): Place | null => {
     if (!it) return null
     const w = worldPos(p, it)
     return { pos: { ...w, y: w.y + lift }, item: it, levelId: it.levelId, buildingId: it.buildingId }
   }
+  // somewhere in particular on it
+  if (t.at) return of({ ...t.at, angle: 0 })
   switch (t.t) {
     case 'point':
       return of(p.points.find((x) => x.id === t.id))
@@ -202,8 +210,8 @@ export function targetName(p: Project, t: Target): string {
     case 'wall':
       return 'Wall'
     case 'opening': {
-      const kind = findOpening(p, t.id)?.o.kind
-      return kind === 'window' ? 'Window' : kind === 'gap' ? 'Archway' : 'Door'
+      const o = findOpening(p, t.id)?.o
+      return o ? openingName(o) : 'Door'
     }
     case 'roof': {
       const b = p.buildings.find((x) => x.id === t.id)
@@ -301,14 +309,15 @@ export function roundOf(p: Project): Stop[] {
   return out
 }
 
-/** What there is in a room: what has a name of its own, then the rest, whatever there is most of first ("4 × Double socket"). */
+/** What there is in a room: what has a name of its own, then the rest, whatever there is most of first ("4 × Double socket"), and what it is furnished with. */
 export function whatIsIn(p: Project, s: Stop): string[] {
   const here = (it: Partial<Put> & { levelId?: ID }) => it.levelId === s.l.id && it.x !== undefined && it.y !== undefined && roomForItem(s.l, it as Put)?.id === s.r.id
   const count = new Map<string, number>()
   const add = (k: string) => count.set(k, (count.get(k) ?? 0) + 1)
   for (const x of p.points) if (here(x)) add(pointKind(x.kind).label)
-  const named = [...p.boards.filter(here).map((x) => x.name), ...p.assets.filter((x) => !x.pointId && !x.boardId && here(x)).map((x) => x.name)]
-  return [...named, ...[...count].sort((a, b) => b[1] - a[1]).map(([k, n]) => (n > 1 ? `${n} × ${k}` : k))]
+  const things = p.assets.filter((x) => !x.pointId && !x.boardId && here(x))
+  const said = (plain: boolean) => lots(things.filter((x) => !!x.plain === plain)).map(lotName)
+  return [...p.boards.filter(here).map((x) => x.name), ...said(false), ...[...count].sort((a, b) => b[1] - a[1]).map(([k, n]) => (n > 1 ? `${n} × ${k}` : k)), ...said(true)]
 }
 
 /** The room at a place on the site. */

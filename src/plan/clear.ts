@@ -78,11 +78,12 @@ export function roomLeft(w: number, h: number, over: Box[]): Box {
  * Where a message can come up over a drawing without lying on a button: `m` says where it would have been (its middle,
  * and its top), and undefined is that that will do. Otherwise it goes in what is left between the bars: just above the
  * ones along the bottom, just under the ones along the top, or as near to either as there is a clear place.
+ * `see`: what is being looked at just now, that it is not to come up over either.
  */
-export function messagePlace(m: { x: number; y: number; w: number; h: number }, w: number, h: number, over: Box[]): { x: number; y: number } | undefined {
+export function messagePlace(m: { x: number; y: number; w: number; h: number }, w: number, h: number, over: Box[], see: Box[] = []): { x: number; y: number } | undefined {
   const off = 8
   const covers = (x: number, y: number) =>
-    over.reduce((n, r) => n + Math.max(0, Math.min(x + m.w / 2, r.right) - Math.max(x - m.w / 2, r.left)) * Math.max(0, Math.min(y + m.h, r.bottom) - Math.max(y, r.top)), 0)
+    [...over, ...see].reduce((n, r) => n + Math.max(0, Math.min(x + m.w / 2, r.right) - Math.max(x - m.w / 2, r.left)) * Math.max(0, Math.min(y + m.h, r.bottom) - Math.max(y, r.top)), 0)
   if (!covers(m.x, m.y)) return undefined
   const r = roomLeft(w, h, over)
   const low = h - r.bottom - m.h - off

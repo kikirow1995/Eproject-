@@ -17,6 +17,7 @@ const ASKED: [As, Record<string, string>][] = [
       'wire a ring': 'job/board', 'close the ring': 'job/board', 'move a socket': 'job/board', 'work a light from two switches': 'job/lights',
       'record test results': 'job/test', 'find a fault': 'job/test', 'work out cable size': 'office/sums', 'voltage drop calculator': 'office/sums',
       'make a certificate': 'job/certs', 'sign a certificate': 'job/certs', 'issue an EICR': 'job/certs', 'import old certificates': 'office/certs', 'certificate templates': 'office/certs', 'read a board from a photo': 'office/board',
+      'put in a sofa': 'job/things', 'add a desk and chairs': 'job/things', 'furnish a room': 'job/things', 'where are the wardrobes': 'job/things', 'hide the furniture': 'job/things', 'find a chair by its number': 'job/things', 'change the colour of the couch': 'job/things', 'test the kettle': 'job/assets', 'test what plugs in': 'job/assets',
       'add a note': 'job/assets', 'asset tags': 'job/assets', 'share a note with another engineer': 'job/progress', 'explain a job step by step': 'job/progress', 'print the circuit chart': 'job/progress', 'share it with the client': 'job/progress',
       'send a list to the wholesaler': 'office/drawn', 'price list': 'office/drawn', 'company logo': 'office/once', 'my signature': 'office/once', 'propose work': 'office/shown',
       'archive a job': 'office/find', 'put a job in a folder': 'office/find', 'find a job by postcode': 'office/find',

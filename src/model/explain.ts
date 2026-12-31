@@ -2,6 +2,7 @@
 // needs doing there. Made in whichever view suits, and gone through one after another by whoever is to do the work.
 
 import { kindName } from './catalog'
+import { openingWord } from './inwall'
 import { nowIso, uid } from './ops'
 import type { About, Explain, ExplainStep, ID, Looked, Mark, Note, Project } from './types'
 
@@ -265,7 +266,7 @@ function nounOf(p: Project, on: About | undefined): string {
   }
   if (on?.t === 'opening') {
     const o = p.buildings.flatMap((b) => b.levels.flatMap((l) => l.openings)).find((x) => x.id === id)
-    return o ? (o.kind === 'gap' ? 'opening' : o.kind) : ''
+    return o ? (o.kind === 'gap' ? 'opening' : openingWord(o)) : ''
   }
   return ''
 }

@@ -6,6 +6,7 @@ import { OUTSIDE_RUN, nodeItem, nodeName, routeIssues, routeOf } from '../elec/r
 import { headAt } from '../geom/attic'
 import { closestOnSeg, dist, dot, fromSite, levelWalls, mul, sub, toSite, v } from '../geom/geom'
 import { onRegister } from './actions'
+import { putting } from './atHand'
 import { assignCircuit, loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './auto'
 import { kindName, pointKind } from './catalog'
 import { faceOf, frame } from './faces'
@@ -132,8 +133,9 @@ export function placeAsset(kind: string, at: Placed) {
   const it = st.project && drawnThere(st.project, kind, at)
   if (it) return onRegister(it)
   let id = ''
-  st.mutate((d) => void (id = addAssetOfType(d, at, kind).id))
+  st.mutate((d) => void (id = addAssetOfType(d, at, kind, { front: true }).id))
   if (!id) return
+  if (!st.ui.layers.assets) st.setLayers({ assets: true })
   if (st.ui.selection) st.select(null)
   st.toastWith('Asset placed', { label: 'Add its details', run: () => openIt({ t: 'asset', id }) })
 }
@@ -192,9 +194,12 @@ export function nudge(dx: number, dy: number, step: number): boolean {
       const to = onWall ? (way.x || way.y ? alongWall(l, it, way, step, kind) : it) : moved(it)
       const h = raised(it.h, headAt(b, l, it) - (t === 'asset' ? (it as Asset).ht : 0.05), t === 'asset' ? 0 : 0.05)
       if (!to) return true
+      const own = t === 'asset' ? putting() : undefined
       return edit((d) => {
         const x = list(d).find((q) => q.id === sel.id)
         if (!x) return
+        // what is stood on a table goes along with it
+        if (own) return own.shiftThing(d, sel.id, to, h)
         shiftItem(d, t, x, to)
         x.h = h
       })

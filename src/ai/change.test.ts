@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { bbox, toSite } from '../geom/geom'
+import { OVERHANG, PITCH } from '../geom/roof'
 import { buildDemo } from '../model/demo'
 import { defaultSettings } from '../model/store'
 import { groupOfLight, groupsOfSwitch } from '../model/lighting'
 import { addCircuit, addPoint, isRingClosed } from '../model/ops'
+import { addAssetOfType, putOnRegister } from '../model/site'
 import type { Project } from '../model/types'
 import { applyChanges } from './change'
 import { describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeRegister } from './describe'
@@ -72,6 +75,27 @@ describe('small changes', () => {
     expect(r.wrong).toEqual([])
     expect(pt.y).toBeCloseTo(Math.min(...to.poly.map((q) => q.y)), 2)
   })
+  it('moves a machine, and says of the record of something wired that it goes where that goes', () => {
+    const p = house()
+    const { b, l } = floor(p)
+    const to = l.rooms.find((r) => r.type === 'kitchen')!
+    const from = l.rooms.find((r) => r.type === 'living')!
+    const centre = (r: typeof to) => ({ x: r.poly.reduce((s, q) => s + q.x, 0) / r.poly.length, y: r.poly.reduce((s, q) => s + q.y, 0) / r.poly.length })
+    const motor = addPoint(p, 'motor', { buildingId: b.id, levelId: l.id, ...centre(from), h: 0.3, angle: 0 })
+    const of = [putOnRegister(p, { pointId: motor.id })!, putOnRegister(p, { boardId: p.boards[0].id })!]
+    const loose = addAssetOfType(p, { buildingId: b.id, levelId: l.id, x: centre(from).x + 1, y: centre(from).y, h: 0, angle: 0 }, 'machine')
+    const was = structuredClone(of)
+    const ref = refsOf(p)
+    const r = applyChanges(p, [...of, loose].map((a) => ({ id: ref('asset', a.id), move: { room: to.name, wall: 'top' } })))
+    expect(r.wrong).toEqual([
+      `${ref('asset', of[0].id)}: it is the record of an item on the plan and is where that is: move the item`,
+      `${ref('asset', of[1].id)}: it is the record of a board on the plan and is where that is: move the board`,
+    ])
+    expect(of).toEqual(was)
+    expect(r.done).toHaveLength(1)
+    expect(r.done[0]).toMatch(/moved/)
+    expect(loose.y).toBeLessThan(centre(to).y)
+  })
   it('changes the device, the cable and the readings of a circuit', () => {
     const p = house()
     const c = p.circuits.find((x) => x.kind === 'ring')!
@@ -137,6 +161,55 @@ describe('small changes', () => {
     expect(r.wrong.join('\n')).toContain('colour')
     expect(r.wrong.join('\n')).toContain('nothing on the job called "i:nothere"')
     expect(r.wrong.join('\n')).toContain('3 mm² is not a size of cable')
+  })
+  it('turns a building about its own middle, wherever on the site that is', () => {
+    const p = house()
+    const { b, l } = floor(p)
+    const middle = () => {
+      const q = bbox(b.levels.flatMap((x) => x.rooms.flatMap((r) => r.poly)))
+      return toSite(b, { x: (q.minX + q.maxX) / 2, y: (q.minY + q.maxY) / 2 })
+    }
+    const was = middle()
+    const r = applyChanges(p, [{ id: refsOf(p)('building', b.id), set: { turn: 90 } }])
+    expect(r.wrong).toEqual([])
+    expect(b.rotation).toBe(90)
+    expect(l.rooms.length).toBeGreaterThan(2)
+    expect(middle().x).toBeCloseTo(was.x, 1)
+    expect(middle().y).toBeCloseTo(was.y, 1)
+  })
+  it('makes a door a window of the size that was asked for, in one go', () => {
+    const p = house()
+    const { l } = floor(p)
+    const o = l.openings.find((x) => x.kind === 'door')!
+    const tell = (set: object) => applyChanges(p, [{ id: refsOf(p)('opening', o.id), set }]).wrong
+    expect(tell({ height: 1.4, sill: 0.6, kind: 'window' })).toEqual([])
+    expect([o.kind, o.height, o.sill]).toEqual(['window', 1.4, 0.6])
+    // and no higher than there is wall for
+    expect(tell({ height: 5, sill: 1 })).toEqual([])
+    expect(o.sill + o.height).toBeCloseTo(l.height)
+    expect(tell({ sill: 0 })).toEqual([])
+    expect(tell({ height: 20 })).toEqual([])
+    expect([o.sill, o.height]).toEqual([0, l.height])
+  })
+  it('gives a roof the slope and the eaves that it can be built with', () => {
+    const p = house()
+    const { b } = floor(p)
+    expect(applyChanges(p, [{ id: refsOf(p)('building', b.id), set: { roof: { kind: 'flat', overhang: 4 } } }]).wrong).toEqual([])
+    expect(b.roof).toMatchObject({ kind: 'flat', overhang: 4 })
+    applyChanges(p, [{ id: refsOf(p)('building', b.id), set: { roof: { kind: 'gable', pitch: 73, overhang: 40 } } }])
+    expect(b.roof).toMatchObject({ kind: 'gable', pitch: 73, overhang: OVERHANG })
+    applyChanges(p, [{ id: refsOf(p)('building', b.id), set: { roof: { pitch: 2 } } }])
+    expect(b.roof!.pitch).toBe(PITCH.least)
+  })
+  it('takes a date as it is written on a job, and says so of one that it cannot read', () => {
+    const p = house()
+    const { b, l } = floor(p)
+    const a = addAssetOfType(p, { buildingId: b.id, levelId: l.id, x: 1, y: 1, h: 0, angle: 0 }, 'boiler')
+    const id = refsOf(p)('asset', a.id)
+    expect(applyChanges(p, [{ id, set: { next_due: '2027-03-01' } }]).wrong).toEqual([])
+    expect(a.nextDue).toBe('2027-03-01')
+    expect(applyChanges(p, [{ id, set: { next_due: 'next March', installed: '2020-05-05' } }]).wrong.join()).toContain('next_due')
+    expect(a).toMatchObject({ nextDue: '2027-03-01', installed: '2020-05-05' })
   })
   it('takes out a floor, but never the last one', () => {
     const p = house()

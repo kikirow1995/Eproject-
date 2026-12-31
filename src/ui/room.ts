@@ -23,6 +23,9 @@ const LOW = 272
 const FLAT = 196
 /** Next to nothing: the tools have it all, until their drawer is shut. */
 const NONE = 60
+/** Less than this between the tools and the edge, and what a tool can be set to goes under them instead of beside them, if there is the height for it there. */
+const BESIDE = 200
+const UNDER = 58
 /** Less than this between the tools and the edge, with no height either, and what a tool is for does not fit in words. */
 const THIN = 300
 /** The same on foot, with the small map up there as well. */
@@ -38,11 +41,19 @@ const PAIR = 350
 
 /** Say it again. `gone`: tools that are on their way off the screen, and are not to be counted. */
 export function sayRoom(ws: HTMLElement, gone?: Element): void {
-  const dock = [...ws.children].find((e) => e !== gone && e.classList.contains('dock')) as HTMLElement | undefined
+  const over = ([...ws.children] as HTMLElement[]).filter((e) => e !== gone)
+  const dock = over.find((e) => e.classList.contains('dock'))
+  /** The menu of furniture, wherever it has not been moved out of the way: beside the tools, or on a phone in place of them. */
+  const menu = over.find((e) => e.classList.contains('things') && !e.hasAttribute('data-moved'))
   /** Along the bottom, on a phone; or down the side. */
   const bar = !!dock?.classList.contains('dk-bar')
   const put = (name: string, px?: number) => (px === undefined ? ws.style.removeProperty(name) : ws.style.setProperty(name, `${px}px`))
-  const [across, down] = [dock && !bar ? dock.offsetWidth + 2 * GAP : undefined, dock && bar ? dock.offsetHeight + 8 : undefined]
+  const own = dock && !bar ? dock.offsetWidth + 2 * GAP : undefined
+  let [across, down] = [own, dock && bar ? dock.offsetHeight + 8 : undefined]
+  put('--dock-w', own)
+  if (menu?.classList.contains('foot')) down = menu.offsetHeight + 4
+  else if (menu?.classList.contains('side')) [across, down] = menu.classList.contains('shut') ? [GAP, menu.offsetHeight + 4] : [menu.offsetWidth + GAP, undefined]
+  else if (menu) across = (own ?? GAP) + menu.offsetWidth + GAP
   put('--dock-l', across)
   put('--dock-b', down)
   put('--room-h', ws.clientHeight)
@@ -50,6 +61,7 @@ export function sayRoom(ws: HTMLElement, gone?: Element): void {
   // the words of the switch; the switch itself beside the details of something; and even the storeys beside them
   ws.toggleAttribute('data-tight', left - STOREYS - GAP < WORDS)
   ws.toggleAttribute('data-cramped', left - STOREYS - DETAILS < PICTURES)
+  ws.toggleAttribute('data-under', across !== undefined && left < BESIDE && ws.clientHeight - dock!.offsetTop - dock!.offsetHeight >= UNDER)
   ws.toggleAttribute('data-jammed', left - STOREYS - DETAILS < 0)
   // a small phone, or any with a strip over the page: the demo, or the way back to where somebody was. In 3D what there is of it is what is over the tools
   const upright = window.matchMedia(PHONE).matches

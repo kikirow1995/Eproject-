@@ -1,0 +1,57 @@
+// The colours that the shelf is made in, so that what stands together in a room goes together: a room of them looks like one room, and
+// not like a page of samples. A thing of a colour that is not here is fine where it is what that thing is known by: a fire bucket is red.
+
+/** Woods, from light to dark. */
+export const BIRCH = '#dcc7a0'
+export const PINE = '#d2b183'
+export const OAK = '#b98d5b'
+export const TEAK = '#96643c'
+export const WALNUT = '#6f4d35'
+export const DARK_WOOD = '#3f2c20'
+/** Painted wood and board. */
+export const WHITE = '#ebe9e4'
+export const CREAM = '#e0d8c6'
+export const GREY_PAINT = '#9aa0a3'
+export const DEEP_GREEN = '#46584c'
+export const NAVY_PAINT = '#34435a'
+/** Metals. */
+export const STEEL = '#8d9297'
+export const CHROME = '#c3c8cc'
+export const STAINLESS = '#aeb3b7'
+export const BRASS = '#b08d4f'
+export const COPPER = '#b0704b'
+export const IRON = '#2f3134'
+/** Plastics, rubber, glass and pot. */
+export const BLACK = '#232427'
+export const RUBBER = '#1b1c1e'
+export const CHARCOAL = '#3b3f45'
+export const GREY = '#7c8287'
+export const LIGHT_GREY = '#c6cacd'
+export const WHITE_GOODS = '#eceeef'
+export const CERAMIC = '#f2f3f1'
+export const GLASS = '#b9cdd6'
+export const DARK_GLASS = '#1a2731'
+/** Cloth and leather. */
+export const SAGE = '#7d8f86'
+export const NAVY = '#3b4a63'
+export const STONE = '#a7a196'
+export const OATMEAL = '#cfc3ae'
+export const RUST = '#a65f3e'
+export const MUSTARD = '#b98f3c'
+export const TEAL = '#3f6f73'
+export const BLUSH = '#c9a59b'
+export const TAN = '#9c6b42'
+export const LINEN = '#e6dfd1'
+/** Out of doors. */
+export const LEAF = '#5b7a4a'
+export const DEEP_LEAF = '#466b3f'
+export const FERN = '#7f9a56'
+export const SOIL = '#4b3a2b'
+export const TERRACOTTA = '#b5694a'
+export const CONCRETE = '#a8a69f'
+/** What has to be seen: safety yellow, orange, red, blue and green. */
+export const YELLOW = '#e0b52e'
+export const ORANGE = '#d9702b'
+export const RED = '#b63a32'
+export const BLUE = '#2f5f9e'
+export const GREEN = '#3c7f4e'

@@ -24,11 +24,11 @@ export async function buildChartPdf(p: Project, s: Settings, o: ChartOpts): Prom
   const k = o.paper === 'a5' ? 0.82 : 1
   const M = o.paper === 'a5' ? 8 : 12
   const boards = p.boards.filter((b) => b.kind !== 'meter' && (!o.boards || o.boards.includes(b.id)))
-  const { last, next } = lastInspection(p)
 
   boards.forEach((b, n) => {
     if (n) doc.addPage(o.paper, 'portrait')
     const mine = p.circuits.filter((c) => c.boardId === b.id)
+    const { last, next } = lastInspection(p, b.id)
     let right = W - M
     if (logo) {
       const f = Math.min((34 * k) / logo.w, (15 * k) / logo.h)

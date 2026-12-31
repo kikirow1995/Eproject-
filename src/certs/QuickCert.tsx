@@ -19,7 +19,7 @@ import './editor.css'
 import type { SetFn } from './EditorParts'
 import { certNo } from './numbering'
 import { AGAIN } from './once'
-import type { At } from './parts'
+import { WANTED, type At } from './parts'
 import { takesLetters } from './Presses'
 import { comeTo, FINE, finish, Here, hush, isAnswer, isEmpty, isTyping, saysNext, stops, type Foot, type Quick } from './QuickBits'
 import { BoxesStep, LookStep, ResultStep, SignStep, StartsLine, WhoStep } from './QuickBoxes'
@@ -39,6 +39,8 @@ export interface QuickProps {
   cert: Certificate
   form: FormDef
   setCert: SetCert
+  /** What somebody has been brought here for: it is gone to once. */
+  first?: At
   /** Back to the whole form, and to the part of it that was being done here. */
   onClose: (part?: string) => void
   /** Back to the list of certificates. */
@@ -70,6 +72,17 @@ function placeFor({ row }: At, steps: readonly Step[]): [step: string, open: str
 }
 /** What is read at a board, and of a circuit: the rest of a schedule is what it is made of. */
 const READ = new Set(['zdb', 'ipf', 'polarity', 'phaseSeq', 'spdStatus', 'r1', 'rn', 'r2', 'r1r2', 'r2only', 'irV', 'irLL', 'irLE', 'pol', 'zs', 'rcdMs', 'rcdBtn', 'afdd', 'remarks'])
+
+/** The box that goes by this name: on the page itself, or in the sheet that has been opened over it for what a circuit or a board is made of. The two sizes of a cable are in one box. */
+function boxOf(page: HTMLElement, name: string): HTMLElement | undefined {
+  const sheet = [...document.querySelectorAll<HTMLElement>('.scrim .modal-body')].pop()
+  for (const f of [name, name.replace(/:cpc$/, ':live')])
+    for (const at of [page, sheet]) {
+      const box = at?.querySelector<HTMLElement>(`[data-box="${CSS.escape(f)}"], [data-f="${CSS.escape(f)}"]`)
+      if (box) return box
+    }
+  return undefined
+}
 
 /** The next one after this with nothing in it. */
 function ahead(at: HTMLElement | null, from: Element): HTMLElement | undefined {
@@ -110,7 +123,7 @@ function answerFor(key: string, row: Element): HTMLElement | undefined {
   return begin.length === 1 ? begin[0] : all[Number(key) - 1]
 }
 
-export default function QuickCert({ cert, form, setCert: change, onClose, onLeave, onBox, onIssue }: QuickProps) {
+export default function QuickCert({ cert, form, first, setCert: change, onClose, onLeave, onBox, onIssue }: QuickProps) {
   const p = useProject()
   const own = useStore((x) => x.settings)
   const s = useMemo(() => settingsOn(p, own), [p, own])
@@ -159,8 +172,8 @@ export default function QuickCert({ cert, form, setCert: change, onClose, onLeav
   const [at, setAt] = useState(() => backTo(steps, before).id)
   const [start] = useState(() => (before ? '' : at))
   const [trail, setTrail] = useState<string[]>([])
-  const [{ open, nth }, setTo] = useState({ open: '', nth: 0 })
-  const setOpen = useCallback((to: string) => setTo((x) => ({ open: to, nth: x.nth + 1 })), [])
+  const [{ open, want, nth }, setTo] = useState<{ open: string; want?: string; nth: number }>({ open: '', nth: 0 })
+  const setOpen = useCallback((to: string, thing?: string) => setTo((x) => ({ open: to, want: thing, nth: x.nth + 1 })), [])
   const [foot, setFoot] = useState<Foot>()
   const [all, setAll] = useState(false)
   const i = stepAt(steps, at)
@@ -183,7 +196,7 @@ export default function QuickCert({ cert, form, setCert: change, onClose, onLeav
   }, [step.kind, found])
 
   const go = useCallback(
-    (to: string, box = '') => {
+    (to: string, box = '', thing?: string) => {
       finish()
       // what a box does once it is left is done before it goes from the screen
       const on = document.activeElement
@@ -192,7 +205,7 @@ export default function QuickCert({ cert, form, setCert: change, onClose, onLeav
       hush()
       if (to !== step.id) setTrail((x) => [...x, step.id])
       setAt(to)
-      setOpen(box)
+      setOpen(box, thing)
       setAll(false)
     },
     [step.id, setOpen],
@@ -200,11 +213,15 @@ export default function QuickCert({ cert, form, setCert: change, onClose, onLeav
   const look = useCallback(
     (to: At) => {
       const place = placeFor(to, steps)
-      if (place) go(...place)
+      if (place) go(...place, WANTED[to.row.code])
       else onBox(to)
     },
     [steps, go, onBox],
   )
+  useEffect(() => {
+    if (first) look(first)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it is asked for
+  }, [first])
 
   // ───── the bottom of the page: what comes next, and what was before ─────
   const seenNow = beenTo(steps, [...seen.current, step.id])
@@ -247,23 +264,26 @@ export default function QuickCert({ cert, form, setCert: change, onClose, onLeav
     const el = room.current
     if (!el) return
     if (!open) el.scrollTo({ top: 0 })
-    const t = window.setTimeout(() => {
-      const to = open && el.querySelector<HTMLElement>(`[data-box="${CSS.escape(open)}"], [data-f="${CSS.escape(open)}"]`)
+    let t = 0
+    const come = (tries: number) => {
+      const to = open ? boxOf(el, open) : undefined
       if (to) {
-        to.scrollIntoView({ block: 'center' })
+        const wanted = want ? to.querySelector<HTMLElement>(want) : undefined
+        ;(wanted ?? to).scrollIntoView({ block: 'center' })
         to.classList.remove('cx-flash')
         void to.offsetWidth
         to.classList.add('cx-flash')
         window.setTimeout(() => to.classList.remove('cx-flash'), 1700)
-        const first = to.querySelector<HTMLElement>('input, textarea, select, .outcomes > button[tabindex="0"]')
+        const first = wanted ?? to.querySelector<HTMLElement>('input, textarea, select, .outcomes > button[tabindex="0"]')
         if (first) comeTo(first, true)
       } else if (!open && window.matchMedia(FINE).matches) {
         // on a phone the keyboard would come up over what is there to be pressed. Where nothing is empty Tab goes to the first thing on the page, and Enter goes on
         comeTo(stops(el).find(isEmpty) ?? el, true)
-      }
-    }, 30)
+      } else if (open && tries) t = window.setTimeout(come, 90, tries - 1)
+    }
+    t = window.setTimeout(come, 30, 8)
     return () => window.clearTimeout(t)
-  }, [at, open, nth])
+  }, [at, open, want, nth])
 
   /** Enter goes to the next box, and from the last of them to what comes next; with Ctrl it goes there at once. An answer is chosen by its letter, or by going to it, and that goes on as well. */
   const keys = (e: ReactKey<HTMLDivElement>) => {

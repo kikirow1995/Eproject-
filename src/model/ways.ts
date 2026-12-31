@@ -36,7 +36,7 @@ export function waysOf(p: Project, b: Board): Way[] {
 }
 
 /** A line put in to say that a way is blank, by its name: there is nothing on it. */
-export const isBlank = (p: Project, c: Circuit): boolean => /^(spare|blank)\b/i.test(c.name.trim()) && !p.points.some((x) => x.circuitId === c.id)
+export const isBlank = (p: Project, c: Circuit): boolean => /^(spare|blank)\b/i.test((c.name ?? '').trim()) && !p.points.some((x) => x.circuitId === c.id)
 
 /** The sorts of circuit there are to start from, in the order somebody would look for them. */
 export const SORTS: readonly { title: string; ids: readonly string[] }[] = [

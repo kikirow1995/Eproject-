@@ -11,6 +11,14 @@ export const twice = <T>(load: () => Promise<T>): Promise<T> =>
         setTimeout(() => load().then(resolve, reject), 900)
       }),
   )
+/** What is said of a part that would not come the second time either. */
+export const NOT_DOWNLOADED = 'That part of the app did not download. Check your signal, then load the app again.'
+/** A part that is no page of its own, for whatever was pressed to wait for. One that cannot be fetched fails with those words. */
+export const fetched = <T>(load: () => Promise<T>): Promise<T> =>
+  twice(load).catch((e: unknown) => {
+    console.error('Part of the app did not download:', e)
+    throw new Error(NOT_DOWNLOADED)
+  })
 
 interface Part {
   get: () => Promise<unknown>
@@ -20,6 +28,14 @@ interface Part {
 /** The parts that are not here yet, in the order they were spoken of: the ones used most come first. What comes up over a page comes after all the pages. */
 const pages: Part[] = []
 const sheets: Part[] = []
+const first: Part['get'][] = []
+/** What is no page itself, and is wanted by nearly all of them: it is fetched ahead of them. */
+export function fetchFirst(get: Part['get'], here: Part['here']): void {
+  first.push(get)
+  pages.unshift({ get, here })
+}
+/** A sheet that something is typed in does not come up before that is here: what was typed could come to nothing if it was fetched only then, and could not be. */
+export const withFirst = <T>(coming: Promise<T>): Promise<T> => Promise.all([coming, ...first.map((get) => get())]).then(([c]) => c)
 
 const Waiting = () => createElement('div', { className: 'page muted' }, 'Loading…')
 
@@ -54,7 +70,7 @@ export const soon = <P extends object = object>(load: () => Promise<ComponentTyp
  * Put it in a `PopUp`, so that one which cannot be fetched leaves the page under it as it was. `shut`: what puts it away, for one that is not given an `onClose`.
  */
 export const sheet = <P extends object = object>(load: () => Promise<ComponentType<P>>, wanted?: () => boolean, shut?: () => void): ComponentType<P> =>
-  part(sheets, load, (props: P) => createElement(OnItsWay, { onClose: shut ?? (props as { onClose?: () => void }).onClose }), wanted)
+  part(sheets, () => withFirst(load()), (props: P) => createElement(OnItsWay, { onClose: shut ?? (props as { onClose?: () => void }).onClose }), wanted)
 
 function part<P extends object>(list: Part[], load: () => Promise<ComponentType<P>>, meanwhile: ComponentType<P>, wanted?: () => boolean): ComponentType<P> {
   let got: ComponentType<P> | undefined

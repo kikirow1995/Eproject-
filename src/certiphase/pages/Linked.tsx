@@ -1,7 +1,7 @@
 // What there is of EProject on the pages here: how customers and certificates are getting on with being kept the same in both,
 // the project that a job is linked to, and what a customer has there.
 
-import { CircleCheck, DraftingCompass, Link2Off, RefreshCw } from 'lucide-react'
+import { CircleCheck, DraftingCompass, Link2Off, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { set, theHost, useCp, useMe, useRows } from '../data/store'
 import type { Linked, Stuck } from '../host'
@@ -146,6 +146,7 @@ export function InEProject({ job }: { job: Job }) {
         <p className="cp-2 cp-sm" style={{ marginBottom: 12 }}>{onItSaid(there.has) || 'Drawings, test results and certificates for this job are held in EProject.'}</p>
         <div className="cp-btns">
           <Btn onClick={() => openThere(there.id)}><DraftingCompass size={16} />Open in EProject</Btn>
+          {!!there.has?.look && <Btn onClick={() => openThere(there.id, 'faults')}><TriangleAlert size={16} />{some(there.has.look, 'thing')} to look at</Btn>}
           {me.boss && <Btn as="plain" onClick={unlink}><Link2Off size={16} />Unlink</Btn>}
         </div>
       </Card>

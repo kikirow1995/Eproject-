@@ -7,7 +7,7 @@ import { buildSiteDemo } from './demo'
 import { addBoard, addBuilding, addRoom, closeRing, connect, newProject, removePoint, ringTail } from './ops'
 import { forecast, groups, logDay, overall, percent, startProgress } from './progress'
 import { swapKind } from './place'
-import { addAssetOfType, addRoad, buildingCode, codeAssets, ensureGrounds, keepRegister, nextAssetCode, notOnRegister, putOnRegister, roadsCrossed, setBuildingCode, staysOn } from './site'
+import { addAssetOfType, addRoad, answersTo, buildingCode, codeAssets, codeParts, codeWhereItIs, ensureGrounds, keepRegister, nextAssetCode, notOnRegister, numbersFor, numberTyped, putOnRegister, roadsCrossed, setBuildingCode, staysOn, typeCode, uncoded, whoHas } from './site'
 import type { Placed, Project } from './types'
 
 function site() {
@@ -54,6 +54,120 @@ describe('building and asset codes', () => {
     setBuildingCode(p, a.id, 'A')
     expect(codeAssets(p, true)).toBe(3)
     expect([x1.tag, x2.tag, y1.tag, f1.tag]).toEqual(['A-DB-001', 'LANDLORD-7', 'B02-DB-001', 'A-FAP-001'])
+  })
+
+  it('numbers a thing out of the library with letters of its own, and keeps them where the library is not here to ask', () => {
+    const { p, a, on } = site()
+    const sofa = { id: 'our-sofa', v: 1, kind: 'item', name: 'Our sofa', group: 'Seating', spec: { t: 'model', w: 2, d: 0.9, ht: 0.8, stands: 'floor', code: 'SOF', parts: [] } }
+    const put = (tag: string) => Object.assign(addAssetOfType(p, on(a, 1, 1), 'other', { lib: 'our-sofa', plain: true }), { tag })
+    // nothing has been read, so nobody is told what it is: only its number says so
+    p.lib = [sofa] as unknown as Project['lib']
+    const [one, two, mine] = [put('B01-SOF-001'), put('B01-SOF-002'), put('Reception sofa')]
+    expect([typeCode(one, p), typeCode(mine, p), typeCode({ category: 'other' }), typeCode({ kind: 'boiler', category: 'hvac' }, p)]).toEqual(['SOF', 'EQ', 'EQ', 'BLR'])
+    setBuildingCode(p, a.id, 'A')
+    codeAssets(p, true)
+    expect([one.tag, two.tag, mine.tag]).toEqual(['A-SOF-001', 'A-SOF-002', 'Reception sofa'])
+  })
+})
+
+describe('the numbers of furniture and of what plugs in', () => {
+  const things = (...tags: string[]) => {
+    const s = site()
+    const put = (tag: string, b = s.a) => Object.assign(addAssetOfType(s.p, s.on(b, 1, 1), 'other', { lib: 'gone', plain: true }), { tag })
+    return { ...s, put, list: tags.map((t) => put(t)) }
+  }
+  /** A change to the job as the app makes one. */
+  const change = (p: Project, fn: (d: Project) => void) => produce(p, (d) => {
+    fn(d)
+    keepRegister(d)
+  })
+
+  it('runs through the whole job, each set of letters by itself', () => {
+    const { p, a, b, put } = things('B01-OCH-001', 'B01-OCH-2')
+    put('B02-OCH-007', b)
+    expect(nextAssetCode(p, a.id, 'OCH')).toBe('B01-OCH-008')
+    expect(nextAssetCode(p, b.id, 'SOF')).toBe('B02-SOF-001')
+    expect(nextAssetCode(p, b.id, 'APP')).toBe('B02-APP-001')
+    // what the app lists itself starts again in every building
+    addAssetOfType(p, { buildingId: a.id, levelId: a.levels[0].id, x: 1, y: 1, h: 0, angle: 0 }, 'boiler')
+    expect([nextAssetCode(p, a.id, 'BLR'), nextAssetCode(p, b.id, 'BLR')]).toEqual(['B01-BLR-002', 'B02-BLR-001'])
+    // many at once, the job looked through once
+    const next = numbersFor(p)
+    expect([next(a.id, 'OCH'), next(b.id, 'OCH'), next(a.id, 'SOF'), next(a.id, 'OCH')]).toEqual(['B01-OCH-008', 'B02-OCH-009', 'B01-SOF-001', 'B01-OCH-010'])
+  })
+
+  it('is not given again once the thing that had it has gone', () => {
+    const { p, a } = things('B01-OCH-001', 'B01-OCH-002', 'B01-OCH-003')
+    // one from the middle, which nothing would be given anyway, and then the last
+    const one = change(p, (d) => void (d.assets = d.assets.filter((x) => x.tag !== 'B01-OCH-002')))
+    const two = change(one, (d) => void d.assets.splice(d.assets.findIndex((x) => x.tag === 'B01-OCH-003'), 1))
+    expect(two.assets.map((x) => x.tag)).toEqual(['B01-OCH-001'])
+    expect(nextAssetCode(two, a.id, 'OCH')).toBe('B01-OCH-004')
+    const none = change(two, (d) => void (d.assets = []))
+    expect(nextAssetCode(none, a.id, 'OCH')).toBe('B01-OCH-004')
+    // nothing is kept for a change that takes nothing away
+    expect(change(p, (d) => void (d.assets[0].x = 5)).numbered).toBeUndefined()
+    // one put in and another taken out in the one change
+    const swapped = change(p, (d) => {
+      d.assets = d.assets.filter((x) => x.tag !== 'B01-OCH-003')
+      d.assets.push({ ...d.assets[0], id: 'new', tag: 'B01-SOF-001' })
+    })
+    expect(nextAssetCode(swapped, a.id, 'OCH')).toBe('B01-OCH-004')
+  })
+
+  it('goes with the thing to another building, and gives way where somebody has it there', () => {
+    const { p, b, list, put } = things('B01-OCH-001', 'B01-OCH-002', 'Chair by the door')
+    list.forEach((x) => (x.buildingId = b.id))
+    put('B02-OCH-002', b)
+    list.forEach((x) => codeWhereItIs(p, x))
+    expect(list.map((x) => x.tag)).toEqual(['B02-OCH-001', 'B02-OCH-003', 'Chair by the door'])
+  })
+
+  it('is found in use however it is written, so that none is there twice', () => {
+    const { p, list } = things('B01-OCH-001', 'B01-OCH-012', 'Chair by the door')
+    expect(whoHas(p, ' b01-och-1 ')?.id).toBe(list[0].id)
+    expect(whoHas(p, 'chair by the DOOR')?.id).toBe(list[2].id)
+    expect(whoHas(p, 'B01-OCH-001', list[0].id)).toBeUndefined()
+    expect([whoHas(p, ''), whoHas(p, 'B01-OCH-002')]).toEqual([undefined, undefined])
+    // there is one run of them for the whole job, so it is the same number in whatever building it is said to be, or in none
+    for (const t of ['B02-OCH-001', 'och-1', 'OCH 001', 'B01–OCH–001', 'och—1']) expect(whoHas(p, t)?.id, t).toBe(list[0].id)
+    expect(codeParts('ua-app-0040')).toEqual({ building: 'UA', letters: 'APP', n: 40, run: 'APP' })
+    expect([codeParts('B01-DB-3')?.run, codeParts('LANDLORD-7'), codeParts('')]).toEqual(['B01-DB', undefined, undefined])
+  })
+
+  it('is made out however it is typed', () => {
+    const och = { building: undefined, letters: 'och', n: 3 }
+    for (const q of ['OCH-003', 'och3', ' Och 3 ', 'och.3', 'och/3', 'och_3', 'och#3', 'OCH–003', 'och—3', 'och no 3', 'och no. 3', 'och number 3', 'OCH-OO3', '“och 3”', 'och3.']) expect(numberTyped(q), q).toEqual(och)
+    for (const q of ['3', '#3', 'no. 3', 'No3', '(3)', '003', 'O3']) expect(numberTyped(q), q).toEqual({ n: 3 })
+    for (const q of ['B01-OCH-003', 'b01och3', 'B01 – OCH – 003']) expect(numberTyped(q), q).toEqual({ building: 'b01', letters: 'och', n: 3 })
+    expect(numberTyped('b1 och 3')).toEqual({ building: 'b1', letters: 'och', n: 3 })
+    // a breaker, a cable, a phone number and a fraction are what they are
+    expect(numberTyped('b16')).toEqual({ letters: 'b', n: 16 })
+    for (const q of ['', 'och', '2.5', '2.5mm', '16a', '01632 960123', '1/2', 'och 3 4', 'BS 7671:2018']) expect(numberTyped(q), q).toBeUndefined()
+
+    const how = (tag: string, q: string) => answersTo(tag, numberTyped(q)!)
+    expect(['och3', 'ochr 3', 'oc3', '3', 'b1och3', 'b01-och-3'].map((q) => how('B01-OCH-003', q))).toEqual([3, 2, 2, 1, 3, 3])
+    expect(['och13', 'och30', 'o3', 'sof3', 'b2 och 3', '30'].map((q) => how('B01-OCH-003', q))).toEqual([0, 0, 1, 0, 0, 0])
+    // and one that was typed in by hand
+    expect([how('K-07', 'k7'), how('2024/0017', '17'), how('Chair by the door', '3'), how('', '3')]).toEqual([3, 1, 0, 0])
+    // all of it in one, in a building that has letters of its own, with or without a figure in them
+    expect(['hhoch003', 'HHOCH3', 'hhochr3', 'ho och 3', 'hhoch30', 'hhsof3'].map((q) => how('HH-OCH-003', q))).toEqual([3, 3, 0, 0, 0, 0])
+    expect(['PLOT1OCH003', 'plot1och3', 'plot2och3'].map((q) => how('PLOT1-OCH-003', q))).toEqual([3, 3, 0])
+    expect(['och-o1o', 'och 1o', 'OCH-O10'].map((q) => how('B01-OCH-010', q))).toEqual([3, 3, 3])
+  })
+
+  it('is put right where two have the same one, and stays as it is where the rest are numbered again', () => {
+    const { p, a, b, put } = things('B01-OCH-001', 'B01-OCH-001', '', 'Chair by the door', 'B01-OCH-005', 'Chair by the door')
+    expect(uncoded(p)).toHaveLength(2)
+    expect(codeAssets(p)).toBe(2)
+    // what somebody typed in is left as it was, twice or not
+    expect(p.assets.map((x) => x.tag)).toEqual(['B01-OCH-001', 'B01-OCH-006', 'B01-EQ-001', 'Chair by the door', 'B01-OCH-005', 'Chair by the door'])
+    expect(codeAssets(p)).toBe(0)
+    // the letters of a building are changed: every one keeps its number, and only one that is there twice in the run has another
+    setBuildingCode(p, a.id, 'North')
+    put('B02-OCH-005', b)
+    codeAssets(p, true)
+    expect(p.assets.map((x) => x.tag)).toEqual(['NORTH-OCH-001', 'NORTH-OCH-006', 'NORTH-EQ-001', 'Chair by the door', 'NORTH-OCH-005', 'Chair by the door', 'B02-OCH-007'])
   })
 })
 

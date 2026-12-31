@@ -1,0 +1,335 @@
+/* A round of the appliances: the list of them, and the boxes of one test. */
+.pat-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+}
+.pat-line > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.pat-line small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pat-top {
+  display: grid;
+  gap: 8px;
+}
+.pat-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13.5px;
+}
+.pat-rows {
+  display: grid;
+  gap: 6px;
+}
+.pat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pat-row:hover {
+  background: var(--panel-2);
+}
+.pat-row .grow {
+  min-width: 0;
+}
+.pat-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.pat-row .chip {
+  flex: 0 0 auto;
+}
+.pat-row.more {
+  border-style: dashed;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+.pat-row > svg {
+  flex: 0 0 auto;
+}
+@media (min-width: 900px) {
+  .pat-rows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* one test */
+.pat .modal {
+  width: min(520px, 100%);
+}
+.pat-boxes {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pat-pick {
+  display: grid;
+  grid-template-columns: 44px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.pat-pick .seg {
+  flex-wrap: nowrap;
+}
+.pat-pick .seg button {
+  height: 36px;
+  min-width: 40px;
+  padding: 0 10px;
+}
+.pat-pick small {
+  font-weight: 500;
+  line-height: 1.15;
+}
+.pat-looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pat-looks > .btn {
+  height: auto;
+  min-height: 40px;
+}
+.pat-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.pat-tick i {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+.pat-tick.ok {
+  border-color: var(--ok);
+}
+.pat-tick.ok i {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.pat-tick.bad {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+.pat-tick.bad i {
+  background: none;
+  color: var(--bad);
+}
+.pat-read {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.pat-read label > span:first-child {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.pat-read small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+}
+.pat-read .guide-box input {
+  height: 52px;
+  padding: 0 38px;
+  font-size: 24px;
+}
+.pat-read .guide-box .unit {
+  right: 12px;
+  font-size: 15px;
+}
+.pat-quick {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 5px;
+  min-width: 46px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pat-says {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.pat-says > svg {
+  flex: 0 0 auto;
+}
+.pat-says > span {
+  flex: 1 1 160px;
+}
+.pat-says.pass {
+  color: var(--ok);
+}
+.pat-says.fail {
+  color: var(--bad);
+  font-weight: 600;
+}
+/* worth a look, and nothing against it */
+.pat-says > .look {
+  flex: 1 1 100%;
+  color: var(--warn);
+  font-weight: 600;
+}
+.pat-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pat-lead .input {
+  width: 78px;
+  min-width: 0;
+}
+.pat-lead select.input {
+  width: 104px;
+}
+/* where it is on the way round, and what was done with the one before */
+.pat-at {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pat-at > .grow {
+  min-width: 0;
+  text-align: center;
+  font-size: 13px;
+}
+.pat-was {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  font-size: 12.5px;
+}
+.pat-was .grow {
+  min-width: 0;
+}
+.pat-why {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.pat-why .btn {
+  height: 44px;
+}
+.pat .modal-foot .btn.pass {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--bg);
+}
+.pat .modal-foot .btn.fail {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--bg);
+}
+@media (max-width: 360px) {
+  .pat-read .guide-box input {
+    font-size: 20px;
+  }
+}
+/* pressed with a thumb, and the tester in the other hand */
+@media (pointer: coarse) {
+  :is(.pat-says, .pat-lead, .pat-was) .btn.sm {
+    height: 40px;
+  }
+}
+@media (max-height: 520px) and (min-width: 520px) {
+  .pat .modal {
+    width: min(660px, 100%);
+  }
+  .pat-boxes {
+    grid-template: 'set read' 'looks looks' 'says says' / auto minmax(0, 1fr);
+    gap: 8px 14px;
+  }
+  .pat-set {
+    grid-area: set;
+  }
+  .pat-looks {
+    grid-area: looks;
+  }
+  .pat-read {
+    grid-area: read;
+  }
+  .pat-says {
+    grid-area: says;
+  }
+  .pat-pick {
+    grid-template-columns: 36px auto;
+  }
+  .pat-pick .seg button {
+    min-width: 34px;
+    padding: 0 7px;
+  }
+  .pat-pick small {
+    display: none;
+  }
+  .pat-why {
+    grid-template-columns: repeat(4, auto);
+  }
+  .pat-why .btn {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+  .pat .modal-foot {
+    padding-block: 8px;
+  }
+}

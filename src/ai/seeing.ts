@@ -7,6 +7,7 @@ import { groundLevel } from '../three/walk'
 import { useStore, type Target, type UI } from '../model/store'
 import type { Building, Level, Project, Room } from '../model/types'
 import type { Picture } from '../platform/pictures'
+import { useTry } from '../try/state'
 import { buildingNamed, floorNamed } from './build'
 import { sideOf, text } from './plan'
 import { refTo, type RefKind } from './refs'
@@ -37,7 +38,20 @@ function roomOf(p: Project, l: Level, said: string): { l: Level; r: Room } | und
 const plain = { selection: null, operate: false, panel: 'none', diagram: false, explorer: false, pickWall: false, solo: undefined, tool: 'select', round: false } satisfies Partial<UI>
 
 export async function look(p: Project, x: Bag): Promise<{ text: string; pic?: Picture }> {
+  // what there is to try is being gone through by itself, with the page put away: no drawing is going to come up
+  if (useTry.getState().busy) return late
   const { jump } = st()
+  if (text(x.id)) {
+    const ref = refTo(p, x.id)
+    const t = ref && TARGET[ref.t]
+    if (!ref) return { text: `There is nothing on the job with the reference ${text(x.id)}.` }
+    if (!t || !STANDS.has(ref.t)) return { text: 'That is not one thing that can be stood in front of. Look at its room or its floor instead.' }
+    st().goTo({ t, id: ref.id } as Target, true)
+    const pic = await pictureOf('walk')
+    // it was lit up for the picture, and is not what they had chosen themselves
+    st().setUi({ selection: null })
+    return pic ? { text: 'Stood in front of it. It is the one that is lit up.', pic } : late
+  }
   const at = floorOf(p, x)
   if (typeof at === 'string') return { text: at }
   const { b } = at
@@ -93,6 +107,9 @@ export async function look(p: Project, x: Bag): Promise<{ text: string; pic?: Pi
 const late = { text: 'The view did not come up in time, so there is no picture. Go by the words instead (read_job), or try once more.' }
 
 const TARGET: Partial<Record<RefKind, Target['t']>> = { building: 'building', floor: 'level', room: 'room', opening: 'opening', stairs: 'stair', wall: 'wall', item: 'point', board: 'board', circuit: 'circuit', asset: 'asset', ground: 'ground', road: 'road', note: 'note', observation: 'obs' }
+
+/** What somebody can be stood in front of. */
+const STANDS = new Set<RefKind>(['room', 'opening', 'stairs', 'wall', 'item', 'board', 'asset', 'ground', 'road'])
 
 /** Take whoever is asking to something: on the plan, in 3D, or stood in front of it. */
 export function show(p: Project, x: Bag): string {

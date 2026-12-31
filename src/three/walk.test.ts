@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
 import { addAsset, addLevel, addOpening, addPoint, addRoom, addStair, newProject } from '../model/ops'
 import { addGround } from '../model/ground'
+import { asStyle } from '../model/openstyles'
+import { assetFrom, type LibThing, loadShelf, type ModelSpec, shelfNow } from '../model/library'
 import { ensureGrounds } from '../model/site'
-import type { Building, Project, Vec2 } from '../model/types'
+import type { Building, Opening, Project, Vec2 } from '../model/types'
 import { CRAWL, STEP, fenceBays, fencesOf, inTheWay, nearest, outsideOf, solidsOf, standingAt, startOnGrounds, stepTo, underFlight, wallsOf, type Barrier, type Walker } from './walk'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
@@ -17,7 +19,7 @@ function house() {
   addRoom(p, b.id, up.id, box(0, 0, 8, 6), 'bedroom')
   return { p, b, g, up }
 }
-const barriers = (p: Project): Barrier[] => [...p.buildings.flatMap((b) => b.levels.flatMap((l) => wallsOf(b, l))), ...fencesOf(p), ...solidsOf(p, { points: true, assets: true }, () => true)]
+const barriers = (p: Project): Barrier[] => [...p.buildings.flatMap((b) => b.levels.flatMap((l) => wallsOf(b, l))), ...fencesOf(p), ...solidsOf(p, { points: true, assets: true, furniture: true }, () => true)]
 /** Walk straight towards a place in short steps, as the viewer does. */
 function walk(p: Project, w: Walker, to: Vec2, steps = 200): Walker {
   const all = barriers(p)
@@ -90,6 +92,31 @@ describe('what is in the way', () => {
     expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z).toBeCloseTo(9, 1)
   })
 
+  it('stops at a door that is shut, and goes through what is open of one', () => {
+    const { p, b, g } = house()
+    const door = addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 6, angle: 0, width: 0.9, height: 2, sill: 0 })!
+    /** Whether anybody walking straight at it, so far along the wall, is out of doors at the end of it. */
+    const out = (o: Partial<Opening>, x = 4) => {
+      for (const k of ['style', 'open', 'panels', 'hinge'] as const) delete door[k]
+      // as it is in the app, where a job that has been changed is another one
+      const now = { ...g, openings: [Object.assign(door, o)] }
+      b.levels = [now, ...b.levels.slice(1)]
+      return walk(p, outdoors(b, x, 3), v(x, 9)).z > 6.5
+    }
+    expect([out({ open: 0 }), out({ open: 0.1 }), out({ open: 0.6 }), out({ open: 1 })]).toEqual([false, false, true, true])
+    // a garage door is shut when it goes in, and has to be over their heads
+    const garage = asStyle('upover')
+    expect([out(garage), out({ ...garage, open: 0.5 }), out({ ...garage, open: 1 })]).toEqual([false, false, true])
+    // of a door that slides half of it is glass still, at the side that it is hung on
+    const sliding = asStyle('sliding')
+    expect([out(sliding, 3.4), out(sliding, 4.6), out({ ...sliding, open: 0 }, 4.6), out({ ...sliding, hinge: 'other' }, 3.4), out({ ...sliding, hinge: 'other' }, 4.6)]).toEqual([false, true, false, true, false])
+    // one that folds is out of the way but for what stands at the side
+    const bifold = asStyle('bifold')
+    expect([out(bifold, 3.2), out(bifold, 5.2), out({ ...bifold, open: 0 }, 5.2)]).toEqual([true, true, false])
+    const stable = asStyle('stable')
+    expect([out(stable), out({ ...stable, open: 0.5 }), out({ ...stable, open: 1 })]).toEqual([true, false, true])
+  })
+
   it('does not let anyone squeezed between a wall and something stood askew by it out through the wall', () => {
     // each of these went through: a machine by the wall at y = 6, and somebody making for the gap behind it
     for (const [w, d, y, angle, turn, x, z] of [
@@ -107,6 +134,26 @@ describe('what is in the way', () => {
       // the longest paces a walk is ever taken in
       for (let i = 0; i < 50; i++) at = stepTo(p, at, at.x + Math.cos(turn) * 0.12, at.z + Math.sin(turn) * 0.12, all) ?? at
       expect(at.z).toBeLessThan(6)
+    }
+  })
+
+  it('goes round a bookcase and past the end of a sofa, and round neither when they are not to be seen', async () => {
+    await loadShelf()
+    for (const [id, stops] of [['bookcase-tall', true], ['sofa-3', false]] as const) {
+      const { p, b, g } = house()
+      const { name, kind, ...as } = assetFrom(shelfNow().get(id) as LibThing & { spec: ModelSpec })
+      addAsset(p, { buildingId: b.id, levelId: g.id, x: 4, y: 3, h: 0, angle: 0 }, name, kind, as)
+      const show = { points: true, assets: true, furniture: true }
+      expect(solidsOf(p, show, () => true), id).toHaveLength(stops ? 1 : 0)
+      const w = walk(p, outdoors(b, 4, 1.5), v(4, 5))
+      if (stops) expect(w.z, id).toBeLessThan(3)
+      else expect(w.z, id).toBeCloseTo(5, 1)
+      expect(solidsOf(p, { ...show, furniture: false }, () => true)).toEqual([])
+      // two of them stood close leave a way between for somebody to get through
+      if (stops) expect(solidsOf(p, show, () => true)[0].r).toBeLessThan(0.21)
+      // before the library has come it may be anything, and nobody is to be shut in by a rug
+      p.assets[0].lib = 'not-here-yet'
+      expect(solidsOf(p, show, () => true)).toEqual([])
     }
   })
 
@@ -175,6 +222,15 @@ describe('where to start', () => {
     const s = outsideOf(p, b, barriers(p))!
     expect(s.at.y).toBeLessThan(b.origin.y)
     expect(s.y).toBe(1.5)
+  })
+
+  it('steps out to the side with a door for people, and to a garage door only where there is no other', () => {
+    const { p, b, g } = house()
+    addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 0, angle: 0, ...asStyle('sectional') })
+    expect(outsideOf(p, b, barriers(p))!.at.y).toBeLessThan(b.origin.y)
+    b.levels = [{ ...g }, ...b.levels.slice(1)]
+    addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 6, angle: 0, width: 0.9, height: 2, sill: 0 })
+    expect(outsideOf(p, b, barriers(p))!.at.y).toBeGreaterThan(b.origin.y + 6)
   })
 
   it('does not step out into the house next door', () => {

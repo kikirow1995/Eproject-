@@ -4,15 +4,15 @@
 // closed: it asks again for what it missed, and nothing that has been done is ever done twice.
 
 import type { Effort } from '../../supabase/functions/_shared/models'
-import { ask, askLive, db, Refused, sorry } from '../account/api'
+import { ask, askLive, db, Refused, sorry, whichAccount } from '../account/api'
 import { useAccount } from '../account/state'
 import { lookFrom, lookingFrom } from '../features/explaining'
 import { uid } from '../model/ops'
-import { useStore } from '../model/store'
+import { isAside, type Layers, useStore } from '../model/store'
 import type { Looked, Project } from '../model/types'
 import { goToPlace, placeOf, type Place } from '../platform/back'
 import { idleFor } from '../platform/beside'
-import { keep, kept } from '../platform/kept'
+import { keep as keepOn, kept } from '../platform/kept'
 import { keepSmall, readSmall } from '../platform/small'
 import { storage } from '../platform/storage'
 import { groundLevel } from '../three/walk'
@@ -28,6 +28,8 @@ const set = useAi.setState
 const app = () => useStore.getState()
 const whose = () => useAccount.getState().me?.id ?? ''
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))
+/** What is remembered on the device is about the person's own chats: nothing of a made-up one is. */
+const keep = (key: string, v: unknown) => void (isAside() || keepOn(key, v))
 
 // ───────────────────────── who is asking, and what they can have ─────────────────────────
 
@@ -133,6 +135,8 @@ interface Call {
 }
 interface Run {
   chat?: string
+  /** Which account was being asked as it was begun: what is wanted by one is never done as anybody of another. */
+  of: number
   /** The line that is open to the server. */
   line: AbortController
   /** When it was begun, whether anything has gone to the server, and whether what was written is known to have got there. */
@@ -145,14 +149,29 @@ interface Run {
   take?: boolean
   wake?: () => void
   /** Where they were before anything was looked at, to be put back there. */
-  was?: { place: Place; from?: Looked; back?: unknown }
+  was?: { place: Place; from?: Looked; back?: unknown; layers: Pick<Layers, 'allLevels' | 'roof'> }
   /** The last thing done took them somewhere on purpose, and that is where they stay. */
   took?: boolean
   /** A building was put up, so it is that which they want to see. */
   built?: boolean
+  /** The floor that it was put on, where all of it is on the one. */
+  floor?: string
 }
 let run: Run | undefined
 export const atWork = (): boolean => !!run
+/** It is still the one that is being waited for, by whoever began it. */
+const still = (r: Run): boolean => run === r && r.of === whichAccount()
+let asking = whichAccount()
+// whoever it was for has gone, or is there again with everything as it was at first: it is let go of where it is, and nothing more is done here for it
+useAccount.subscribe((s, was) => {
+  if (s.me?.id === was.me?.id && asking === whichAccount()) return
+  asking = whichAccount()
+  run?.line.abort()
+  run = undefined
+  begun = ''
+  done.clear()
+  set({ busy: undefined, doing: undefined, coming: undefined, gone: undefined })
+})
 
 type Heard = { t: 'calls'; calls: Call[]; device?: string | null } | { t: 'end'; why: string; pence?: number } | { t: 'again' } | { t: 'lost'; e: unknown }
 
@@ -161,7 +180,7 @@ async function once(r: Run, body: Record<string, unknown>): Promise<Heard> {
   let got: Heard | undefined
   r.line = new AbortController()
   const hear = (x: Record<string, unknown>) => {
-    if (run !== r) return
+    if (!still(r)) return
     switch (x.t) {
       case 'chat': {
         const c = x.chat as { id: string; title: string }
@@ -228,7 +247,7 @@ async function follow(r: Run, first: Record<string, unknown>, alone: boolean): P
   const listen = () => ({ do: 'listen', chat: r.chat, after: lastSaid(), ...(r.take && alone ? { take: true, device: device() } : {}) })
   for (;;) {
     const got = await once(r, body)
-    if (run !== r) return
+    if (!still(r)) return
     if (got.t === 'end') return r.sent ? finish(r, got.why, got.pence) : giveUp(r, 'The line dropped before that got there. Press Send to try again.')
     if (r.stop) return
     if (got.t === 'again') {
@@ -241,7 +260,7 @@ async function follow(r: Run, first: Record<string, unknown>, alone: boolean): P
       if (!alone || (got.device && got.device !== device())) {
         set({ busy: 'there', doing: undefined })
         await Promise.race([wait(4000), new Promise<void>((ok) => (r.wake = ok))])
-        if (run !== r || r.stop) return
+        if (!still(r) || r.stop) return
         if (!alone) {
           // the other window may have been closed since: whether it has is found out by beginning again
           run = undefined
@@ -254,7 +273,7 @@ async function follow(r: Run, first: Record<string, unknown>, alone: boolean): P
       const results: Done[] = []
       for (const c of got.calls) {
         results.push(await oneCall(r, c))
-        if (run !== r || r.stop) return
+        if (!still(r) || r.stop) return
       }
       set({ busy: 'thinking', doing: undefined })
       body = { do: 'results', chat: r.chat, results }
@@ -263,12 +282,12 @@ async function follow(r: Run, first: Record<string, unknown>, alone: boolean): P
     // turned away, or never got there
     if (got.e instanceof Refused && (!r.sent || (got.e.status !== 409 && got.e.status < 500))) return giveUp(r, got.e.message, got.e.status === 409 && !!r.chat)
     if (!r.chat && !(await wasItHeard(r))) return giveUp(r, sorry(got.e))
-    if (run !== r || r.stop) return
+    if (!still(r) || r.stop) return
     if (++fails > 8) return giveUp(r, 'The line keeps dropping. It may still be going on, so look again when you have signal.', true)
     set((s) => (s.busy === 'stopping' ? {} : { busy: 'line' }))
     await inSight()
     await wait(Math.min(15000, 700 * 2 ** (fails - 1)))
-    if (run !== r || r.stop) return
+    if (!still(r) || r.stop) return
     // whether the last thing done was heard about is the server's to say: if not, it asks for it again
     body = listen()
   }
@@ -277,7 +296,7 @@ async function follow(r: Run, first: Record<string, unknown>, alone: boolean): P
 async function wasItHeard(r: Run): Promise<boolean> {
   for (const ms of [0, 1500, 4000]) {
     await wait(ms)
-    if (run !== r || r.stop) return false
+    if (!still(r) || r.stop) return false
     const { data, error } = await db.from('ai_chats').select(COLS).eq('device', device()).gt('made_at', new Date(r.at - 30000).toISOString()).order('made_at', { ascending: false }).limit(1)
     if (error) continue
     const c = (data as unknown as ChatLine[])[0]
@@ -292,7 +311,7 @@ async function wasItHeard(r: Run): Promise<boolean> {
 }
 /** `again`: it may be going on all the same, and can be looked for. */
 function giveUp(r: Run, words: string, again = false): void {
-  if (run !== r) return
+  if (!still(r)) return
   run = undefined
   set({ busy: undefined, doing: undefined, coming: undefined, gone: undefined, trouble: words || undefined, again })
 }
@@ -315,7 +334,7 @@ export async function send(): Promise<void> {
   const words = draft.words.trim()
   if (run || (!words && !draft.pics.length)) return
   const p = app().project
-  const r: Run = { chat, line: new AbortController(), at: Date.now() }
+  const r: Run = { chat, of: whichAccount(), line: new AbortController(), at: Date.now() }
   run = r
   set({ busy: 'sending', since: r.at, trouble: undefined, coming: undefined, gone: draft.pics.length ? [0, draft.pics.length] : undefined, turn: { job: p?.id, steps: 0 }, spent: spent && { all: spent.all } })
   void stayOn()
@@ -324,11 +343,11 @@ export async function send(): Promise<void> {
     if (!first) return giveUp(r, 'The AI is at work in another window of the app. Go to that one, or wait for it to finish.')
     let files
     try {
-      files = await handOver(draft.pics, (n) => run === r && set({ gone: [n, draft.pics.length] }), r.line.signal)
+      files = await handOver(draft.pics, (n) => still(r) && set({ gone: [n, draft.pics.length] }), r.line.signal)
     } catch (e) {
       return r.stop ? undefined : giveUp(r, sorry(e))
     }
-    if (run !== r || r.stop) return
+    if (!still(r) || r.stop) return
     set({ gone: undefined })
     r.posted = true
     await follow(r, { do: 'send', chat, model, effort, words, files, app: appSays(), ...(p ? { job: { id: p.id, name: p.name } } : {}), device: device() }, true)
@@ -338,7 +357,7 @@ export async function send(): Promise<void> {
 /** Go on with one that was left in the middle of something. `take`: it was another device's to do, and is this one's from now on. */
 export async function goOn(chat: string, take = false): Promise<void> {
   if (run) return
-  const r: Run = { chat, line: new AbortController(), at: Date.now(), posted: true, sent: true, take }
+  const r: Run = { chat, of: whichAccount(), line: new AbortController(), at: Date.now(), posted: true, sent: true, take }
   run = r
   void stayOn()
   const at = kept<{ chat: string; job?: string }>(AT_IT())
@@ -361,11 +380,11 @@ async function stayOn(): Promise<void> {
   const r = run
   const lit = await navigator.wakeLock?.request('screen').catch(() => undefined)
   if (!lit) return
-  while (r && run === r && !lit.released) await wait(1000)
+  while (r && still(r) && !lit.released) await wait(1000)
   if (!lit.released) return void lit.release().catch(() => {})
   // the app was put away in the middle of it, and it went out by itself
   await inSight()
-  if (r && run === r) void stayOn()
+  if (r && still(r)) void stayOn()
 }
 
 /** That is enough: nothing more is done, here or there. */
@@ -381,8 +400,8 @@ export async function stop(): Promise<void> {
   }
   set({ busy: 'stopping', doing: undefined })
   // it may be on its way to being begun, and cannot be stopped until it has been
-  for (let i = 0; i < 40 && !r.chat && run === r; i++) await wait(250)
-  if (run !== r) return
+  for (let i = 0; i < 40 && !r.chat && still(r); i++) await wait(250)
+  if (!still(r)) return
   if (!r.chat) return giveUp(r, '')
   try {
     const got = await ask<{ pence?: number }>('chat', { do: 'stop', id: r.chat })
@@ -396,7 +415,7 @@ export async function stop(): Promise<void> {
 
 /** That is the end of it. They are put back where they were, unless they were taken somewhere for a reason. */
 function finish(r: Run, why: string, pence?: number): void {
-  if (run !== r) return
+  if (!still(r)) return
   run = undefined
   r.line.abort()
   keep(AT_IT(), undefined)
@@ -422,13 +441,17 @@ function finish(r: Run, why: string, pence?: number): void {
 }
 async function putBack(r: Run, made: boolean): Promise<void> {
   const p = app().project
-  if (!r.was || r.took) return
-  const { place, from, back } = r.was
+  if (!r.was) return
+  const { place, from, back, layers } = r.was
+  // a look from above has the roof on or off and one floor or all of them, which is for them to choose
+  app().setLayers(layers)
+  if (r.took) return
   // something was put up on the job they have open: that is what they want to see next
   if (made && p && (r.built || place.project !== p.id || place.ui.screen !== 'project' || place.ui.tab !== 'model')) {
     const { ui, setUi } = app()
     const b = p.buildings.find((x) => x.id === ui.buildingId)
-    const l = b && groundLevel(b)
+    // two sockets in a bedroom are upstairs, and a house is looked at from the ground up
+    const l = b?.levels.find((x) => x.id === r.floor) ?? (b && groundLevel(b))
     return setUi({ screen: 'project', tab: 'model', mode: '2d', face: 'plan', selection: null, ...(l ? { levelId: l.id } : {}), fitNonce: (ui.fitNonce ?? 0) + 1, from: undefined })
   }
   if (place.project !== p?.id) return
@@ -440,7 +463,7 @@ async function putBack(r: Run, made: boolean): Promise<void> {
 // ───────────────────────── one thing done ─────────────────────────
 
 /** What can be done whatever job is open, or with none. */
-const ANY = new Set(['job', 'find', 'work_out', 'open_page', 'feedback', 'ask_for_job'])
+const ANY = new Set(['job', 'find', 'how', 'work_out', 'make', 'open_page', 'feedback', 'ask_for_job'])
 /** What is done on the screen, in front of whoever is looking. */
 const SEEN = new Set(['look', 'show', 'build', 'open_page', 'suggest', 'ask_for_job', 'feedback'])
 /** What takes somebody somewhere on purpose. */
@@ -453,31 +476,34 @@ interface Done {
   pics: string[]
   wrong: boolean
   did: string
+  /** Which one in the library it was about. */
+  made?: string
 }
 /** What has been done in this window, with its pictures, in case the line drops before it has got there. */
 const done = new Map<string, Done>()
 type Noted = Record<string, { out?: Omit<Done, 'pics'>; pics?: number }>
 const NOTED = 'ai-done'
 /** The same on the device, without the pictures, in case the app is closed. */
-async function note(id: string, x: Noted[string]): Promise<void> {
+async function note(r: Run, id: string, x: Noted[string]): Promise<void> {
   const kv = await storage()
-  await kv.set(NOTED, { ...(await kv.get<Noted>(NOTED).catch(() => undefined)), [id]: x })
+  const all = await kv.get<Noted>(NOTED).catch(() => undefined)
+  if (still(r)) await kv.set(NOTED, { ...all, [id]: x })
 }
 const bare = (data: string) => data.slice(data.indexOf(',') + 1)
 
 async function oneCall(r: Run, c: Call): Promise<Done> {
   const had = done.get(c.id)
   if (had) return had
-  const out = (t: Told): Done => ({ id: c.id, name: c.name, text: t.text, pics: (t.pics ?? []).map((q) => bare(q.data)), wrong: !!t.wrong, did: t.did ?? '' })
+  const out = (t: Told): Done => ({ id: c.id, name: c.name, text: t.text, pics: (t.pics ?? []).map((q) => bare(q.data)), wrong: !!t.wrong, did: t.did ?? '', ...(t.made ? { made: t.made } : {}) })
   const was = (await (await storage()).get<Noted>(NOTED).catch(() => undefined))?.[c.id]
   if (was?.out) return { ...was.out, pics: [], text: was.pics ? `${was.out.text}\n(The app was closed since, and the picture that went with this is gone. Look again if you need it.)` : was.out.text }
   if (was) return out({ wrong: true, text: 'The app was closed while this was being done. It may have been done, or only in part, or not at all. Read the job again to see before you do anything else to it.' })
-  await note(c.id, {}).catch(() => {})
+  await note(r, c.id, {}).catch(() => {})
   set((s) => (s.busy === 'stopping' ? {} : { busy: 'doing', doing: DOING[c.name] ?? 'Working on it' }))
   const { pics, ...words } = out(await doIt(r, c))
   const got = { ...words, pics }
   done.set(c.id, got)
-  await note(c.id, { out: words, pics: pics.length }).catch(() => {})
+  await note(r, c.id, { out: words, pics: pics.length }).catch(() => {})
   return got
 }
 
@@ -505,15 +531,20 @@ async function doIt(r: Run, c: Call): Promise<Told> {
               : 'NOT done: they are in the middle of something else on the screen. Tell them what you have ready, and to say "carry on" when they are.',
         }
       const s = app()
-      r.was ??= { place: placeOf(s), from: s.ui.screen === 'project' && s.ui.tab === 'model' ? lookingFrom() : undefined, back: s.ui.from }
+      r.was ??= { place: placeOf(s), from: s.ui.screen === 'project' && s.ui.tab === 'model' ? lookingFrom() : undefined, back: s.ui.from, layers: { allLevels: s.ui.layers.allLevels, roof: s.ui.layers.roof } }
     }
     // there is not the room for both of them, and what is about to be done is to be seen
     if (c.name !== 'look' && !besidePage()) stripAi()
   }
+  // it was waited for, and it may be somebody else who is there by now, with a job of their own open
+  if (!still(r)) return { wrong: true, text: 'NOT done: whoever asked for it has gone.' }
   const before = app().project
   const told = await runTool(c.name, c.input)
   if (TAKES.has(c.name)) r.took = !told.wrong || r.took
-  if (c.name === 'build' && told.changed) r.built = true
+  if (c.name === 'build' && told.changed) {
+    r.built = true
+    r.floor = oneFloor(before, app().project)
+  }
   if (c.name === 'look' || c.name === 'build') {
     r.took = false
     // somebody who was on another page is back on it at once: it was only looked at
@@ -535,6 +566,14 @@ async function doIt(r: Run, c: Call): Promise<Told> {
   return told
 }
 
+/** The floor that has all of what is new on it. None, where more than one of them has something. */
+function oneFloor(was: Project | null, now: Project | null): string | undefined {
+  if (!was || !now) return undefined
+  const levels = (p: Project) => p.buildings.flatMap((b) => b.levels)
+  const had = new Set<unknown>([...levels(was), ...[...was.points, ...was.boards].map((x) => x.id)])
+  const on = new Set([...levels(now).filter((l) => !had.has(l)).map((l) => l.id), ...[...now.points, ...now.boards].filter((x) => !had.has(x.id)).map((x) => x.levelId)])
+  return on.size === 1 ? [...on][0] : undefined
+}
 /** How many steps back it is to how the job was, as long as nobody else has done anything to it in between. */
 function count(before: Project | null): void {
   const { turn } = ai()

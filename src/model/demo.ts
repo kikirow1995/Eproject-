@@ -22,15 +22,18 @@ import {
 import { placeAuto } from './auto'
 import { addGround } from './ground'
 import { addGang, rewireLighting, setLightGroup } from './lighting'
+import { asStyle } from './openstyles'
 import { logDay, startProgress } from './progress'
 import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, putOnRegister } from './site'
 import { say, SUPPLY_BOXES } from './supply'
-import type { Asset, ID, Placed, Project } from './types'
+import type { Asset, Circuit, ID, Placed, Project } from './types'
 
 const N = Math.PI / 2 // faces +y (item on a wall along the top of a room)
 const S = -Math.PI / 2
 const E = 0
 const W = Math.PI
+/** What stands on the floor looks a quarter turn on from its angle, which is the way that its width runs. */
+const QUARTER = Math.PI / 2
 
 function shiftDate(days: number): string {
   const d = new Date()
@@ -49,21 +52,50 @@ function workdaysAgo(n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+const r2 = (n: number) => Math.round(n * 100) / 100
+
 /**
  * Fill in a set of test results as if the job had been tested: every reading
  * close to what the model expects, and — to have something to find — one item
- * reading high, as a loose termination would.
+ * reading high, as a loose termination would. `on` is the day it was done, and
+ * `some` says which circuits were: the others are left as they are. The boards
+ * that they are on have been looked at as well.
  */
-export function fillReadings(p: Project, faultId?: ID) {
-  const wobble = [0.0, 0.01, -0.01, 0.02, 0.0, -0.02, 0.01]
-  let wi = 0
-  const r2 = (n: number) => Math.round(n * 100) / 100
+export function fillReadings(p: Project, faultId?: ID, on = today(), some: (c: Circuit) => boolean = () => true) {
   // the readings go in as they are worked out, but nothing they are worked out from changes
   const all = calcAll(p)
+  const these = p.circuits.filter(some)
+  readCircuits(p, all, these, on, faultId)
+  for (const c of these) {
+    const res = all.get(c.id)!
+    const fed = p.boards.find((b) => b.fedBy === c.id)
+    // a sub-main has nothing on it but the board at its far end, and one with only its length typed in has nothing at all
+    if (c.test.r1r2 === undefined && (fed || c.lengthOverride)) {
+      c.test.r1r2 = Math.max(0.01, r2(res.r1r2))
+      c.test.zs = r2(res.zdb + c.test.r1r2 + 0.02)
+    }
+    // what was read at the end of the cable is what is there at the board
+    if (fed) fed.zdb = c.test.zs
+    if (c.afdd) c.test.afddButton = true
+  }
+  // each board is looked at when the first of its circuits is tested. How much could flow at one further on follows from what was read up to there
+  const now = calcAll(p)
+  for (const b of p.boards) {
+    const one = p.circuits.find((c) => c.boardId === b.id && c.test.date)
+    if (!one) continue
+    Object.assign(b, { said: true, polarity: true, ...(b.phases === 3 ? { phaseSeq: true } : {}), ...(b.spd ? { spdOk: true } : {}) })
+    if (b.fedBy !== 'origin') b.ipf = r2(now.get(one.id)!.ipf)
+  }
+}
+
+/** What is read at the items of some of the circuits. It is all that the example house has: of its boards nothing has been said yet. */
+function readCircuits(p: Project, all: ReturnType<typeof calcAll>, these: Circuit[], on: string, faultId?: ID) {
+  const wobble = [0.0, 0.01, -0.01, 0.02, 0.0, -0.02, 0.01]
+  let wi = 0
   // the supply is measured before any of them
   say(p.supply, ...SUPPLY_BOXES)
   p.supply.how = 'Measurement'
-  for (const c of p.circuits) {
+  for (const c of these) {
     const res = all.get(c.id)!
     const exp = pointExpectations(p, res)
     let maxR = 0
@@ -93,7 +125,7 @@ export function fillReadings(p: Project, faultId?: ID) {
       zs: maxR ? r2(res.zdb + maxR + 0.02) : undefined,
       rcdMs: c.rcd ? 24 + (wi % 9) : undefined,
       rcdButton: c.rcd ? true : undefined,
-      date: today(),
+      date: on,
     }
     if (res.ring) {
       c.test.r1 = r2(res.ring.r1 + 0.01)
@@ -141,9 +173,9 @@ export function buildDemo(): Project {
   const win = (lvl: ID, x: number, y: number, angle: number, width = 1.2) =>
     addOpening(p, house.id, lvl, { kind: 'window', x, y, angle, width, height: 1.2, sill: 0.9 })
   // a straight flight up the side of the hall, facing the front door
-  addStair(p, house.id, g.id, { x: 4.975, y: 1.0, angle: Math.PI / 2, going: 0.2, width: 0.85 })
+  addStair(p, house.id, g.id, { x: 4.975, y: 0.93, angle: Math.PI / 2, going: 0.22, width: 0.85 })
 
-  door(g.id, 5.4, 0, 0, 0.9)
+  door(g.id, 5.75, 0, 0, 0.9)!.hinge = 'other'
   door(g.id, 4.5, 0.5, N)
   door(g.id, 5.4, 4, 0)
   door(g.id, 6.3, 1.2, N)
@@ -177,7 +209,7 @@ export function buildDemo(): Project {
   garage.finish = 'render'
   const gg = garage.levels[0]
   addRoom(p, garage.id, gg.id, rectPoly(v(0, 0), v(3.6, 6)), 'garage', 'Garage')
-  addOpening(p, garage.id, gg.id, { kind: 'gap', x: 1.8, y: 6, angle: 0, width: 2.4, height: 2.1, sill: 0 })
+  addOpening(p, garage.id, gg.id, { kind: 'door', x: 1.8, y: 6, angle: 0, ...asStyle('upover'), width: 2.438 })
   addOpening(p, garage.id, gg.id, { kind: 'door', x: 0, y: 1.2, angle: N, width: 0.84, height: 2.0, sill: 0 })
 
   // ── Garden: a patio along the back of the house, a lawn and a bed beyond it, and a path to the drive ──
@@ -321,21 +353,22 @@ export function buildDemo(): Project {
   const gs3 = addPoint(p, 'socket2', GA(2.6, 0, 1.1, N), gs.id, undefined, { label: 'Workbench socket' })
   const gl = addCircuit(p, gcu.id, 'lights', { name: 'Garage lights', method: 'C' })
   addPoint(p, 'batten', GA(1.8, 1.6, 2.4, 0), gl.id, undefined, { label: 'Garage batten 1' })
-  addPoint(p, 'batten', GA(1.8, 4.4, 2.4, 0), gl.id, undefined, { label: 'Garage batten 2' })
+  // clear of where the garage door comes to rest when it is open
+  addPoint(p, 'batten', GA(1.8, 3.6, 2.4, 0), gl.id, undefined, { label: 'Garage batten 2' })
   addPoint(p, 'switch1', GA(0, 1.85, 1.2, E), gl.id, undefined, { label: 'Garage light switch' })
   addPoint(p, 'floodlight', GA(1.8, 6, 2.5, N), gl.id, undefined, { label: 'Driveway floodlight' })
   const ev = addCircuit(p, gcu.id, 'ev', { name: 'EV charge point', cable: 'te', csa: 6, cpc: 2.5, method: 'C', rcdType: 'B' })
   const charger = addPoint(p, 'ev', GA(3.6, 5.4, 1.2, E), ev.id, undefined, { label: 'EV charge point 7.4 kW' })
 
   // ── Assets: what is drawn is on the register as itself, and what is not wired stands where it was put ──
-  addAssetOfType(p, G(8.95, 6.3, 1.4, W), 'boiler', { name: 'Gas combi boiler', make: 'Example Heating', model: 'Combi 30', serial: 'CB30-221904', installed: '2021-03-12', lastService: shiftDate(-340), nextDue: shiftDate(25), w: 0.45, d: 0.35, ht: 0.75, circuitId: ring1.id })
-  addAssetOfType(p, G(8.6, 6.7, 0, 0), 'appliance', {
-    name: 'Washing machine', make: 'Example', model: 'WM-8kg', serial: 'WM8-55102', w: 0.6, d: 0.6, ht: 0.85, lastService: shiftDate(-200), nextDue: shiftDate(165),
+  addAssetOfType(p, G(8.715, 6.3, 1.4, W - QUARTER), 'boiler', { front: true, name: 'Gas combi boiler', make: 'Example Heating', model: 'Combi 30', serial: 'CB30-221904', installed: '2021-03-12', lastService: shiftDate(-340), nextDue: shiftDate(25), w: 0.45, d: 0.35, ht: 0.75, circuitId: ring1.id })
+  addAssetOfType(p, G(8.59, 6.59, 0, W - QUARTER), 'appliance', {
+    front: true, name: 'Washing machine', make: 'Example', model: 'WM-8kg', serial: 'WM8-55102', w: 0.6, d: 0.6, ht: 0.85, lastService: shiftDate(-200), nextDue: shiftDate(165),
     pat: [{ date: shiftDate(-200), cls: 'I', visual: true, earthOhm: 0.08, irMOhm: 199, fuse: '13', result: 'pass', by: 'TB', note: '' }],
   })
   for (const x of alarms) Object.assign(putOnRegister(p, { pointId: x.id })!, { make: 'Example', model: x.kind === 'heat' ? 'Mains heat, linked' : 'Mains smoke, linked', installed: '2021-03-10', lastService: shiftDate(-30), nextDue: shiftDate(335) })
   Object.assign(putOnRegister(p, { pointId: charger.id })!, { name: 'EV charge point', make: 'Example EV', model: '7.4 kW tethered', serial: 'EV74-009812', installed: '2023-06-01', lastService: shiftDate(-400), nextDue: shiftDate(-35), condition: 'fair' })
-  addAssetOfType(p, GA(1.2, 0.2, 0, 0), 'machine', { name: 'Air compressor', make: 'Example', model: '50 L 2.2 kW', serial: 'AC50-7731', w: 0.8, d: 0.4, ht: 0.7, lastService: shiftDate(-90), nextDue: shiftDate(275), circuitId: gs.id })
+  addAssetOfType(p, GA(1.2, 0.31, 0, N - QUARTER), 'machine', { front: true, name: 'Air compressor', make: 'Example', model: '50 L 2.2 kW', serial: 'AC50-7731', w: 0.8, d: 0.4, ht: 0.7, lastService: shiftDate(-90), nextDue: shiftDate(275), circuitId: gs.id })
 
   // ── Observations ──
   addObservation(p, { code: 'C2', text: 'Socket-outlet faceplate cracked, live parts accessible.', where: 'Bedroom 2, socket 2', buildingId: house.id, levelId: f.id, x: 2.0, y: 6.9, h: 0.45, circuitId: ring2.id })
@@ -344,7 +377,7 @@ export function buildDemo(): Project {
 
   // ── Test results: values close to the model, with one deliberate fault ──
   // a loose termination between socket 2 and the workbench socket
-  fillReadings(p, gs3.id)
+  readCircuits(p, calcAll(p), p.circuits, today(), gs3.id)
   void gs1
   void gs2
   return p
@@ -385,7 +418,9 @@ export function buildSiteDemo(): Project {
   addRoom(p, ua.id, ua0.id, rectPoly(v(0, 0), v(9, 8)), 'commercial', 'Workshop')
   addRoom(p, ua.id, ua0.id, rectPoly(v(9, 0), v(13, 4)), 'office', 'Office')
   addRoom(p, ua.id, ua0.id, rectPoly(v(9, 4), v(13, 8)), 'plant', 'Intake room')
-  addOpening(p, ua.id, ua0.id, { kind: 'door', x: 4.5, y: 8, angle: 0, width: 3, height: 2.8, sill: 0 })
+  // shutters, up for the day
+  const shutter = { ...asStyle('roller'), width: 3, height: 2.8, open: 1 }
+  addOpening(p, ua.id, ua0.id, { kind: 'door', x: 4.5, y: 8, angle: 0, ...shutter })
   addOpening(p, ua.id, ua0.id, { kind: 'door', x: 11, y: 8, angle: 0, width: 0.9, height: 2.0, sill: 0 })
   addOpening(p, ua.id, ua0.id, { kind: 'door', x: 9, y: 2, angle: N, width: 0.84, height: 2.0, sill: 0 })
   addOpening(p, ua.id, ua0.id, { kind: 'window', x: 11, y: 0, angle: 0, width: 1.5, height: 1.2, sill: 0.9 })
@@ -400,7 +435,7 @@ export function buildSiteDemo(): Project {
   const ub0 = ub.levels[0]
   ub0.height = 3.2
   addRoom(p, ub.id, ub0.id, rectPoly(v(0, 0), v(10, 8)), 'commercial', 'Unit B')
-  addOpening(p, ub.id, ub0.id, { kind: 'door', x: 5, y: 8, angle: 0, width: 3, height: 2.8, sill: 0 })
+  addOpening(p, ub.id, ub0.id, { kind: 'door', x: 5, y: 8, angle: 0, ...shutter })
 
   // ── Gatehouse ──
   const gh = addBuilding(p, 'Gatehouse')
@@ -433,7 +468,7 @@ export function buildSiteDemo(): Project {
   const k1 = connect(p, sFp.id, { t: 'b', id: msb.id }, { t: 'b', id: fp.id }, 'feed')
   if (k1) Object.assign(k1, { outside: 'duct', outsideAt: 0.6 })
   const sUb = sub('Unit B', 100)
-  sUb.csa = 25
+  sUb.csa = 35
   const dbB = addBoard(p, at(ub.id, ub0.id, 0, 6, 1.5, E), { name: 'DB-B', kind: 'distribution-board', phases: 3, ways: 12, fedBy: sUb.id, mainRating: 100 })
   const k2 = connect(p, sUb.id, { t: 'b', id: msb.id }, { t: 'b', id: dbB.id }, 'feed')
   if (k2) Object.assign(k2, { outside: 'duct', outsideAt: 0.75 })
@@ -488,11 +523,11 @@ export function buildSiteDemo(): Project {
   placeAuto(p, 'heater', H(0, 2.6, 0.3, E))
 
   // ── Assets: each building has its own, coded for it ──
-  addAssetOfType(p, A(9.2, 0.4, 1.4, 0), 'fire-panel', { name: 'Fire alarm panel', make: 'Example Fire', installed: '2021-04-02', lastService: shiftDate(-120), nextDue: shiftDate(60) })
-  addAssetOfType(p, A(1.5, 4, 0, 0), 'machine', { name: 'Compressor', make: 'Example Air', serial: 'AC-44871', installed: '2019-08-20', nextDue: shiftDate(-12), condition: 'fair' })
-  addAssetOfType(p, A(5, 4, 0, 0), 'machine', { name: 'Pillar drill' })
-  addAssetOfType(p, B(8.6, 0.6, 0, 0), 'ahu', { name: 'Extract fan unit', nextDue: shiftDate(30) })
-  addAssetOfType(p, H(2.6, 2.6, 1.2, 0), 'access-panel', { name: 'Gate and barrier controller' })
+  addAssetOfType(p, A(9.11, 0.4, 1.4, E - QUARTER), 'fire-panel', { front: true, name: 'Fire alarm panel', make: 'Example Fire', installed: '2021-04-02', lastService: shiftDate(-120), nextDue: shiftDate(60) })
+  addAssetOfType(p, A(1.5, 4, 0, 0), 'machine', { front: true, name: 'Compressor', make: 'Example Air', serial: 'AC-44871', installed: '2019-08-20', nextDue: shiftDate(-12), condition: 'fair' })
+  addAssetOfType(p, A(5, 4, 0, 0), 'machine', { front: true, name: 'Pillar drill' })
+  addAssetOfType(p, B(8.6, 0.56, 0, N - QUARTER), 'ahu', { front: true, name: 'Extract fan unit', nextDue: shiftDate(30) })
+  addAssetOfType(p, H(2.84, 2.6, 1.2, W - QUARTER), 'access-panel', { front: true, name: 'Gate and barrier controller' })
   addAssetOfType(p, G(16.5, 16.2, 0), 'draw-pit', { name: 'Draw pit, yard road crossing' })
   addAssetOfType(p, G(-9.5, 17, 0), 'draw-pit', { name: 'Draw pit, main gate' })
   keepRegister(p)

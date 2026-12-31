@@ -38,6 +38,17 @@ export const ASSET_KINDS = ['lighting-column', 'bollard-light', 'floodlight-mast
 export const GROUND_KINDS = ['lawn', 'patio', 'decking', 'gravel', 'paving', 'bed', 'pond', 'steps', 'fence', 'hedge', 'gwall', 'road', 'path', 'parking']
 export const CIRCUIT_TYPES = ['ring', 'radial20', 'radial32', 'lights', 'lights10', 'cooker', 'shower', 'immersion', 'smoke', 'heating', 'ev', 'submain', 'motor', 'heat-pump', 'solar', 'battery', 'emergency', 'outside', 'garden', 'garden-power', 'street', 'site-power']
 export const CABLES = ['te', 'singles70', 'singles90', 'multi70', 'multi90', 'swa70', 'swa90', 'fp', 'flex']
+/** The sorts of door and of window that there are, by the names that the app has for them (src/model/openstyles.ts). */
+export const DOOR_STYLES = ['panel', 'flush', 'half', 'glazed', 'french', 'stable', 'bifold', 'sliding', 'steel', 'shopdoor', 'roller', 'upover', 'sectional', 'sidehung']
+export const WINDOW_STYLES = ['casement', 'sash', 'fixed', 'tilt', 'louvre', 'shopfront', 'bay', 'bow']
+/** The four conservatories, what their roofs are covered with and the doors out of them (src/model/conservatory.ts). */
+export const GLASS = { styles: ['leanto', 'edwardian', 'gable', 'victorian'], roofs: ['glass', 'poly', 'solid'], doors: ['french', 'bifold', 'sliding', 'single', 'none'] }
+/** One finish of each sort that the app has, by its name there: what is said of finishes here is said by these. */
+export const FINISHES = { outside: 'White render', floor: 'Oak boards', inside: 'Sage green', ceiling: 'Oak beams, white plaster', roof: 'Slates', ground: 'Sandstone paving' }
+const WALLS = {
+  description: `What the outside walls are in: brick, render, stone, timber, metal or any other finish by its name, such as "${FINISHES.outside}". Or by the sides of the plan: { "all": "brick", "top": "${FINISHES.outside}" }.`,
+  anyOf: [text(), box({ all: text(), top: text(), right: text(), bottom: text(), left: text() })],
+}
 export const DEVICES = ['MCB', 'RCBO', 'MCCB', 'BS88-2', 'BS88-3', 'BS3036', 'BS1361', 'BS3871', 'BS1362']
 
 const ITEM = box(
@@ -57,6 +68,7 @@ const FLOOR = box(
   {
     name: text('"Ground floor", "First floor", "Basement", "Loft". One that is there already is added to; any other is a new storey.'),
     height: number('Floor to ceiling, metres. Left out: 2.4.'),
+    outside_walls: { ...WALLS, description: 'As walls of the building, for this floor alone: only where it is not in what the rest of it is.' },
     replace: yes('True to clear that floor first and start it again.'),
     rooms: list(
       box(
@@ -67,6 +79,9 @@ const FLOOR = box(
           corners: CORNERS,
           area: yes('True for a part of a bigger room that has no walls of its own.'),
           notes: text(),
+          floor: text(`What it is finished in, where that was said or can be seen: "${FINISHES.floor}". Any words will do, and find says what there is.`),
+          walls: text(`The same: "${FINISHES.inside}". Left out: plain white.`),
+          ceiling: text(`The same: "${FINISHES.ceiling}".`),
         },
         ['name'],
       ),
@@ -77,14 +92,36 @@ const FLOOR = box(
         between: list(text(), 'The two rooms, or a room and "outside".'),
         at,
         wall: one(SIDE, 'For a door to outside: which wall of the room.'),
-        kind: one(['door', 'double', 'opening', 'patio', 'bifold', 'garage'], 'opening: a gap with no door in it. patio and bifold: wide glazed doors.'),
-        width: number('Metres. Left out: 0.76 inside, 0.9 outside.'),
-        height: number(),
+        kind: one(['door', 'double', 'opening', 'patio', 'bifold', 'garage'], 'opening: a gap with no door in it. patio and bifold: wide glazed doors. garage: a garage door, up and over unless style says otherwise.'),
+        style: one(DOOR_STYLES, 'The sort of door, where it can be seen or was said. half: half glazed. roller, upover, sectional and sidehung are garage doors. Left out: a plain one.'),
+        colour: text('Such as #383e42, where it was said or can be seen.'),
+        width: number('Metres. Left out: 0.76 inside, 0.9 outside, or as one of its style is sold.'),
+        height: number('Left out: as they usually are. For a roller door that goes from the floor right up to the ceiling, the height of the floor to its ceiling.'),
         opens_into: text('The room it swings into.'),
         hinge: one(SIDE, 'The side its hinges are on.'),
       }, ['between']),
     ),
-    windows: list(box({ room: text(), wall: one(SIDE), at, along: SPOT.along, width: number(), height: number(), sill: number('Floor to the bottom of it, metres. Left out: 0.9.') }, ['room'])),
+    windows: list(box({ room: text(), wall: one(SIDE), at, along: SPOT.along, width: number(), height: number(), sill: number('Floor to the bottom of it, metres. Left out: 0.9.'), style: one(WINDOW_STYLES, 'Where it can be seen or was said.'), colour: text('Of its frame.'), frosted: yes() }, ['room'])),
+    conservatories: list(
+      box({
+        room: text('The room it opens off. Left out: it goes over the door to the garden.'),
+        wall: one(SIDE),
+        at,
+        style: one(GLASS.styles),
+        width: number('Along the house, 4 if left out.'),
+        depth: number('Out from it, 3 if left out.'),
+        low_wall: number('The height of the brick under the glass, 0.6 if left out. 0: glass down to the floor.'),
+        roof: one(GLASS.roofs, 'solid: tiles.'),
+        doors: one(GLASS.doors),
+        colour: text('Of its frames.'),
+        name: text(),
+      }),
+      'Rooms of glass against an outside wall, each with its own roof and doors. Do not give one under rooms as well. What is in the wall of the house behind it stays.',
+    ),
+    parts: list(
+      box({ part: text('Its name in the library: find says what there is.'), room: SPOT.room, wall: one(SIDE), at, between: list(text(), 'For an inside door: the two rooms. With no rooms, all the inside doors of the floor are changed to it.'), name: text('What to call it here, where that is something else.') }, ['part']),
+      'Ready-made pieces of building: a porch, a bay, a carport, an orangery, an extension, a garage, a shed, a garden room, or a door or window such as "Red front door", which takes the place of the one there. With no place given, each goes where one usually does.',
+    ),
     stairs: list(
       box({ room: text('The room they start in.'), at: { ...PAIR, description: 'The middle of the bottom step, [x, y].' }, towards: one(SIDE, 'Which way they climb.'), shape: one(['straight', 'l-left', 'l-right', 'u-left', 'u-right']), width: number(), steps: number() }),
       'On the floor they go up FROM.',
@@ -93,7 +130,23 @@ const FLOOR = box(
     boards: list(box({ name: text(), ...SPOT, ways: number(), make: text(), main: number('Its main switch, amps.'), phases: number('1 or 3.'), fed_by: text('The name of the circuit that feeds it, where it is not straight off the supply.') })),
     items: list(ITEM, 'What was seen, or asked for, by name. Do not list what usual puts in.'),
     usual: { description: '"all", or the names of rooms: puts in what a room like that usually has, with the sockets, lights, switches and alarms where they normally go. Where items has sockets, lights or switches for a room, that is how many it gets: usual adds no more of them.', anyOf: [text(), list(text())] },
-    assets: list(box({ type: one(ASSET_KINDS), name: text(), ...SPOT, make: text(), model: text(), serial: text(), notes: text() }, ['type']), 'For the register of equipment: a boiler, a heat pump, a fire panel, an appliance.'),
+    assets: list(
+      box({
+        type: text('A kind of equipment out of your instructions, such as boiler, or any furniture or appliance by its name: "three-seat sofa", "office chair", "kettle".'),
+        name: text('Left out: what it is called in the library.'),
+        ...SPOT,
+        towards: one(SIDE, 'The way its front looks. Left out: into the room from the wall it is against.'),
+        count: number('That many of them, side by side or in rows. Left out: 1.'),
+        size: { ...PAIR, maxItems: 3, description: '[width, depth, height] in metres, where it was measured.' },
+        colours: list(text(), 'Such as #8a5a3c, the main one first.'),
+        make: text(),
+        model: text(),
+        serial: text(),
+        notes: text(),
+      }, ['type']),
+      'Equipment for the register, and furniture and appliances, that were seen or asked for by name. Do not list what furnish puts in.',
+    ),
+    furnish: { description: '"all", or the names of rooms: puts in the furniture and appliances that a room like that usually has, each where it would stand, clear of doors and boards. What the room has already counts towards it.', anyOf: [text(), list(text())] },
   },
   ['name'],
 )
@@ -102,20 +155,20 @@ const build = tool(
   'build',
   'Draw a property, or add to the one that is drawn, all in one go. This is how anything new is put in: floors, rooms, doors, windows, stairs, boards, items, equipment, garden, circuits. What is already there stays, unless a floor is given replace: true. It comes back saying what was made, what to look at again, and with a picture of each floor. Give a whole property in one call where you can: it is one step for them to undo, and the app fits the rooms to one another. All sizes are in metres on one plan shared by every floor of a building: x to the right, y DOWN the page, the top left inside corner of the house near [0, 0].',
   {
-    wiring: one(['wired', 'items', 'none'], 'wired: everything is put on circuits and cabled. items: everything is put in its place but nothing is wired. none: the building alone.'),
+    wiring: one(['wired', 'items', 'none'], 'wired: everything is put on circuits and cabled. items: everything is put in its place but nothing is wired. none: the building with its equipment and furniture, and no boards, items or cables.'),
     scale: yes('False where the sizes are only guessed or the drawing is not to scale, so that cable lengths are not trusted. True where they were measured or given.'),
     buildings: list(
       box({
         name: text('Left out: the building that is there.'),
         at: { ...PAIR, description: 'Where on the site its [0, 0] goes, for a second building such as a garage.' },
         turn: number('Degrees it is turned.'),
-        walls: one(['brick', 'render', 'stone', 'timber', 'metal']),
-        roof: box({ kind: one(['gable', 'hip', 'lean-to', 'flat', 'none']), pitch: number('Degrees.'), overhang: number(), ridge: one(['across', 'down'], 'Which way the ridge runs on the plan.') }),
+        walls: WALLS,
+        roof: box({ kind: one(['gable', 'hip', 'lean-to', 'flat', 'none']), pitch: number('Degrees.'), overhang: number(), ridge: one(['across', 'down'], 'Which way the ridge runs on the plan.'), cover: text(`What it is covered in: "${FINISHES.roof}".`) }),
         floors: list(FLOOR, 'From the bottom up.'),
       }),
     ),
     outside: list(
-      box({ kind: one(GROUND_KINDS), box: { ...BOX, description: '[left, top, width, depth] in metres.' }, corners: list(PAIR), line: list(PAIR, 'For a fence, hedge, wall, road or path: the line it runs along.'), level: number('How high it stands above the ground; for a fence, hedge or wall, how tall it is.'), width: number('Of a road or path.'), name: text() }, ['kind']),
+      box({ kind: one(GROUND_KINDS), box: { ...BOX, description: '[left, top, width, depth] in metres.' }, corners: list(PAIR), line: list(PAIR, 'For a fence, hedge, wall, road or path: the line it runs along.'), level: number('How high it stands above the ground; for a fence, hedge or wall, how tall it is.'), width: number('Of a road or path.'), name: text(), finish: text(`What it is laid with, or built of: "${FINISHES.ground}".`) }, ['kind']),
       'The garden and the drive, on the same plan.',
     ),
     circuits: list(
@@ -134,12 +187,12 @@ const change = tool(
         {
           id: text('The reference of the thing, such as i:x3k9. Or "job" for the details of the job, "supply" for the supply, or "unwired" to wire everything that has no circuit.'),
           delete: yes('True to take it out.'),
-          move: box({ ...SPOT, floor: text(), building: text(), towards: one(SIDE, 'For stairs.') }, [], 'Where to. For a room, at is its top left corner. Only h: it stays where it is at another height.'),
+          move: box({ ...SPOT, floor: text(), building: text(), towards: one(SIDE, 'For stairs, the way they climb. For equipment and furniture, the way its front looks.') }, [], 'Where to. For a room, at is its top left corner. Only h: it stays where it is at another height.'),
           wire: text('For an item: the name or reference of a circuit, "usual" for the usual one, or "off".'),
           set: {
             type: 'object',
             description:
-              'What to change, by name. Item: kind, label, kw, amps, notes, works (the references of the lights a switch works. One that another switch works already is worked by both from then on, two-way. For a plate with more than one switch on it, a list for each, as [["i:a1"], ["i:b2"]]; an empty list: nothing). Board: name, ways, make, main, main_type (switch rcd mcb mccb fuse), main_rcd_ma, phases, spd, zdb, ipf, fed_by, notes. Circuit: name, way, board, device, curve, rating, ka, rcd, rcd_ma, rcd_type, afdd, cable (te singles70 singles90 multi70 multi90 swa70 swa90 fp flex), csa, cpc, method, grouped, ambient, insulation_mm, ib, length (0: as drawn), close (true: takes a ring that is open back to the board), notes, readings { r1, rn, r2, r1r2, r2_only, ir_ll, ir_le, ir_volts, zs, rcd_ms, polarity, rcd_button, remarks }. Room: name, type, notes, box, corners. Door or window: kind (door window gap), width, height, sill, hung_other_side, opens_other_way. Stairs: shape, width, steps, going. Asset: type, name, make, model, serial, installed, last_service, next_due, condition (good fair poor defective), notes. Building: name, turn, walls, roof { kind, pitch, overhang, turned }. Floor: name, height. Garden: name, level, width, box, corners. Note: text, kind, who, due, done. Observation: text, code, done. Job: name, ref, premises (domestic commercial industrial other), site_address, site_postcode, notes, to_scale, client { name, address, postcode, phone, email }. Supply: earthing, phases, ze, ipf, main_fuse, tails, earthing_conductor, bonding_conductor. Dates are yyyy-mm-dd.',
+              `What to change, by name. Item: kind, label, kw, amps, notes, works (the references of the lights a switch works. One that another switch works already is worked by both from then on, two-way. For a plate with more than one switch on it, a list for each, as [["i:a1"], ["i:b2"]]; an empty list: nothing). Board: name, ways, make, main, main_type (switch rcd mcb mccb fuse), main_rcd_ma, phases, spd, zdb, ipf, fed_by, notes. Circuit: name, way, board, device, curve, rating, ka, rcd, rcd_ma, rcd_type, afdd, cable (te singles70 singles90 multi70 multi90 swa70 swa90 fp flex), csa, cpc, method, grouped, ambient, insulation_mm, ib, length (0: as drawn), close (true: takes a ring that is open back to the board), notes, readings { r1, rn, r2, r1r2, r2_only, ir_ll, ir_le, ir_volts, zs, rcd_ms, polarity, rcd_button, remarks }. Room: name, type, notes, box, corners, floor, walls, ceiling (a finish each, by its name; "usual" puts back what it had by itself, here and wherever a finish goes), conservatory ({ style, width, depth, low_wall, roof, doors, colour }: makes the room one, or changes the one that it is; "none": solid walls again). Door or window: part (a ready-made one by its name), kind (door window gap), style (a door: ${DOOR_STYLES.join(' ')}; a window: ${WINDOW_STYLES.join(' ')}; plain), colour (#rrggbb), frosted, panels (how many leaves, or lights in a window), bars (glazing bars, 0 to 6), open (a door: 0 shut to 1 open), width, height, sill, hung_other_side, opens_other_way. Stairs: shape, width, steps, going. Asset, which is equipment, an appliance or furniture: type (as in build: it is then one of those), name, number, size [width, depth, height], colours, make, model, serial, installed, last_service, next_due, condition (good fair poor defective), notes. Building: name, turn, walls (as in build), roof { kind, pitch, overhang, turned, cover }. Floor: name, height, outside_walls (as walls, for that floor alone). Wall: outside (a finish). Garden: name, level, width, box, corners, finish. Note: text, kind, who, due, done. Observation: text, code, done. Job: name, ref, premises (domestic commercial industrial other), site_address, site_postcode, notes, to_scale, client { name, address, postcode, phone, email }. Supply: earthing, phases, ze, ipf, main_fuse, tails, earthing_conductor, bonding_conductor. Dates are yyyy-mm-dd.`,
           },
         },
         ['id'],
@@ -152,7 +205,7 @@ const change = tool(
 const read_job = (parts) =>
   tool(
     'read_job',
-    `Read the job that is open, a part at a time. overview: what there is, in outline. floor: one floor in full, with every room, door, item and its reference. ${parts.includes('electrics') ? 'electrics: every board and circuit. circuit: one circuit with its sums, readings and what is on it. ' : ''}garden: outside. ${parts.includes('materials') ? 'materials: what to buy. details: who it is for, where, and how to reach them: only when what was asked needs it. ' : ''}Read only the part you need.`,
+    `Read the job that is open, a part at a time. overview: what there is, in outline. floor: one floor in full, with every room, door, item and its reference. ${parts.includes('electrics') ? 'electrics: every board and circuit. circuit: one circuit with its sums, readings and what is on it. ' : ''}garden: outside. register: the equipment, and the furniture by room, with their numbers. ${parts.includes('materials') ? 'notes: what has been noted, and everything that looks wrong, with who has said that it is fine. materials: what to buy. details: who it is for, where, and how to reach them: only when what was asked needs it. ' : ''}Read only the part you need.`,
     { part: one(parts), building: text(), floor: text('For floor. Left out: the one on their screen.'), id: text('For circuit: its reference, or that of something on it.') },
     ['part'],
   )
@@ -169,11 +222,27 @@ const look = tool(
     from: one(SIDE, 'For 3d: the side of the plan to look from.'),
     whole: yes('For 3d: the whole building with its roof on.'),
     ceiling: yes('For plan: the ceiling, with its lights.'),
+    id: text('In place of all the rest: one thing by its reference, stood in front of it.'),
   },
-  ['view'],
+)
+const make = tool(
+  'make',
+  'What there is to put in a build, and whatever they want that is not among it, made and kept in their library: furniture, fittings and appliances (item, asset), finishes for walls, floors, roofs and the ground (texture), and doors, windows, conservatories and porches (part). list: look there first, for there are well over a thousand. rules: how one of a kind is written: read it before the first of each kind. new: a picture of what you wrote comes back: hold it against what they asked for. change: put it right, sending only what is different. look: its picture again, and how it is written. offer: only when they ask for everybody to have it: whoever runs the app decides. delete: only when they ask. Nothing goes on the drawing by this: that is for build and change, by its name.',
+  {
+    do: one(['rules', 'list', 'new', 'change', 'look', 'offer', 'delete']),
+    kind: one(['item', 'asset', 'texture', 'part'], 'asset is what plugs in.'),
+    id: text('The one in the library: its reference from list, or its name. For new: one to begin from, with only what is different in spec.'),
+    name: text('What it is, and what sets it apart.'),
+    group: text('What it is filed under.'),
+    words: text('For list: what to look for. Else what it is, and what else it is called.'),
+    spec: { type: 'object', description: 'As rules has it.' },
+  },
+  ['do'],
 )
 const show = tool('show', 'Take them to something: it comes up on their screen, picked out. For when they ask where something is, or to finish by showing them what you have done.', { id: text('Its reference. Left out: the floor that is named.'), building: text(), floor: text(), view: one(['plan', '3d', 'walk']) })
-const find = tool('find', 'Look for anything by words: things on the job that is open, and the pages, settings and calculators of the app. Gives their references, or the name of the page for open_page.', { words: text() }, ['words'])
+/** `trade`: for somebody who can put things in, and so has a use for what the library has. */
+const find = (trade) =>
+  tool('find', `Look for anything by words or by its number, such as OCH-003: things on the job that is open, and the pages, settings and calculators of the app. Gives their references, or the name of the page for open_page.${trade ? ' And what there is in the library by name: furniture and appliances with their sizes, for assets; ready-made pieces of building, for parts; and finishes for walls, floors, ceilings, roofs and the ground.' : ''}`, { words: text() }, ['words'])
 const how = tool('how', 'How something is done in the app, step by step: what to press, and what comes of it. It comes from the app\'s own demos. Use it whenever they ask how to do something and your instructions do not say all of it.', { words: text('What they want to do, in a few words: "send a quote".') }, ['words'])
 const work_out = tool(
   'work_out',
@@ -256,6 +325,6 @@ const ask_for_job = tool('ask_for_job', 'Fill in the form that asks their electr
 
 const PARTS = ['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'materials', 'progress', 'details']
 /** For whoever has jobs of their own: the creator and the engineers. */
-export const TRADE = [read_job(PARTS), build, change, look, show, find, how, work_out, note, undo, certificate, quote, job(true), open_page, feedback]
+export const TRADE = [read_job(PARTS), build, change, make, look, show, find(true), how, work_out, note, undo, certificate, quote, job(true), open_page, feedback]
 /** For a customer, who has only the copies they were sent. */
-export const CUSTOMER = [read_job(['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'progress']), look, show, find, how, suggest, ask_for_job, job(false), open_page, feedback]
+export const CUSTOMER = [read_job(['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'progress']), look, show, find(false), how, suggest, ask_for_job, job(false), open_page, feedback]

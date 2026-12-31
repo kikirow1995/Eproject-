@@ -160,6 +160,17 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'try',
+    title: 'Try it out yourself',
+    blurb: 'Be any of the people the app is for, and press everything',
+    pages: ['screen:try'],
+    set: async () => ({ screen: 'try' }),
+    steps: [
+      { title: 'Be anybody', say: 'Every sort of person who uses the app, all of them made up. Be one of them, press everything, then be the next one along. None of it reaches anybody real.', at: T('try-people') },
+      { title: 'Or check the lot', say: 'This goes through all of it by itself, from both sides, and says what went through.', at: T('try-check') },
+    ],
+  },
+  {
     id: 'prices',
     title: 'What you charge',
     blurb: 'Your prices, and what comes in each month',

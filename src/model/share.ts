@@ -157,12 +157,17 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   else delete d.wishes
   delete d.share
   delete d.from
-  // what was put away stays out of sight, but not the words it had
-  for (const m of [d.away?.one, d.away?.kinds]) for (const k of Object.keys(m ?? {})) m![k] = { title: '', text: '', at: '' }
+  // nothing that was pointed out is shown to them, so there is nothing to keep put away: only that the drawing is not to scale still counts
+  if (d.away?.loose) d.away = { loose: true }
+  else delete d.away
   // what somebody looked at and said was right, with their name and why, is for the firm
   delete d.checked
+  // and so is which of the notes the app itself had pointed out
+  for (const x of [...d.observations, ...(d.notebook ?? [])]) delete x.from
   // the drawing a floor was traced from is usually someone else's, and has done its job
   for (const b of d.buildings) for (const l of b.levels) delete l.underlay
+  // what was made for the job goes, so that it looks as it should, but not who made it or what was said of it
+  for (const t of Array.isArray(d.lib) ? d.lib : []) for (const k of ['made', 'by', 'state', 'answer'] as const) delete t?.[k]
   // only what was marked for the client to see
   d.notebook = (d.notebook ?? []).filter((n) => n.client)
   const told = (d.explains ?? []).filter((e) => e.client)
@@ -198,7 +203,10 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
       delete k.test
     }
     for (const b of d.boards) for (const k of ['zdb', 'ipf', 'polarity', 'phaseSeq', 'spdOk'] as const) delete b[k]
-    for (const a of d.assets) a.pat = []
+    for (const a of d.assets) {
+      a.pat = []
+      delete a.missed
+    }
     // the design figures still need something to start from: what a supplier usually declares
     d.supply.ze = d.supply.earthing === 'TN-S' ? 0.8 : defaultSupply().ze
     d.supply.pfc = defaultSupply().pfc

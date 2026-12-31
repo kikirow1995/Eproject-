@@ -40,6 +40,25 @@ describe('the height of a storey', () => {
     expect(socket.h).toBeCloseTo(0.45)
   })
 
+  it('takes glass that went right up to the ceiling with it, and leaves a door as it was', () => {
+    const { p, b, ground } = house()
+    const put = (kind: 'door' | 'window', height: number, sill: number) => addOpening(p, b.id, ground.id, { kind, x: 3, y: 0, angle: 0, width: 1, height, sill })!
+    const front = put('window', ground.height, 0)
+    const over = put('window', 0.5, ground.height - 0.52)
+    const lift = put('door', ground.height, 0)
+    const plain = put('window', 1.2, 0.9)
+    setStoreyHeight(p, b, ground, 3)
+    expect(front.height).toBeCloseTo(3)
+    expect(over.sill + over.height).toBeCloseTo(3)
+    expect(lift.height).toBeCloseTo(3)
+    expect(plain.height).toBe(1.2)
+    // under a low ceiling it is an ordinary door, that only just went in
+    setStoreyHeight(p, b, ground, 2)
+    const low = put('door', 2, 0)
+    setStoreyHeight(p, b, ground, 2.6)
+    expect(low.height).toBe(2)
+  })
+
   it('closes up when a storey in the middle is taken out, by as much as it took up', () => {
     const { p, b, ground, first, second } = house()
     const gap = second.elevation - first.elevation

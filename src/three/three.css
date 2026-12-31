@@ -98,6 +98,17 @@
   bottom: calc(var(--over) + 4px);
   width: min(380px, calc(100% - 6px - var(--acts, 68px) - var(--past)));
 }
+/* with the menu of furniture up on a phone the room is wanted for the drawing: the stick is smaller, and the buttons wait until it is put away */
+.workspace:has(> .things:is(.foot, .side):not(.shut)) {
+  --acts: 8px;
+}
+.workspace:has(> .things:is(.foot, .side):not(.shut)) .hud-actions {
+  display: none;
+}
+.workspace:has(> .things:is(.foot, .side):not(.shut)) .joystick {
+  transform: scale(0.72);
+  transform-origin: 0 100%;
+}
 /* what has just been tapped, and what can be done about it */
 .near-chips {
   position: absolute;

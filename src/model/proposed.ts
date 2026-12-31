@@ -3,6 +3,7 @@
 // what goes on the quote, its cable and any new circuit with it. So the figures are the ones there will be once it is on.
 
 import { current, isDraft } from 'immer'
+import { whileStill } from '../geom/still'
 import { placeAuto } from './auto'
 import { takeOff, type MatRow } from './materials'
 import { removeCircuit, removePoint } from './ops'
@@ -43,8 +44,10 @@ export function proposedRows(as: Project, ids: readonly ID[]): MatRow[] {
   if (on.length) for (const c of [...without.circuits]) if (!without.points.some((x) => x.circuitId === c.id) && p.points.some((x) => x.circuitId === c.id)) removeCircuit(without, c.id)
   const withAll = trial(p)
   for (const { kind, buildingId, levelId, x, y, h, angle } of off) placeAuto(withAll, kind, { buildingId, levelId, x, y, h, angle })
-  const was = new Map(takeOff(without, undefined, true).map((r) => [r.key, r.qty]))
-  const rows = takeOff(withAll, undefined, true).flatMap((r) => {
+  // neither of them changes while it is counted, so the way round the walls is worked out once and not for every cable
+  const count = (x: Project) => whileStill(() => takeOff(x, undefined, true))
+  const was = new Map(count(without).map((r) => [r.key, r.qty]))
+  const rows = count(withAll).flatMap((r) => {
     const n = r.qty - (was.get(r.key) ?? 0)
     return n > 0.05 ? [{ ...r, qty: r.group === 'cable' ? Math.ceil(n - 1e-6) : Math.round(n) }] : []
   })

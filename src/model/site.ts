@@ -4,6 +4,7 @@
 import { original, isDraft } from 'immer'
 import { closestOnSeg, fromSite, pointInPoly, v } from '../geom/geom'
 import { kindName, pointKind } from './catalog'
+import { lettersOf } from './library'
 import { addAsset, newBuilding, uid } from './ops'
 import type { Asset, AssetCategory, Board, Building, ID, Placed, Point, Project, Road, Vec2 } from './types'
 
@@ -143,19 +144,107 @@ const CATEGORY_CODE: Record<AssetCategory, string> = {
   other: 'EQ',
 }
 
-/** The letters in the middle of an asset's code: those of its type, else of its category. */
-export const typeCode = (a: Pick<Asset, 'kind' | 'category'>): string => (a.kind && ASSET_TYPE[a.kind]?.code) || CATEGORY_CODE[a.category] || 'EQ'
+/** The letters in the middle of an asset's code: those that it has in the library, or those of its type, else of its category. `p`: the job, which may have the thing with it. */
+export const typeCode = (a: Pick<Asset, 'kind' | 'category' | 'lib'> & { tag?: string }, p?: Pick<Project, 'lib'>): string => lettersOf(a, p) || (a.kind && ASSET_TYPE[a.kind]?.code) || CATEGORY_CODE[a.category] || 'EQ'
+
+/** The letters that start again at 001 in every building: those of what the app lists itself. What is out of the library, and whatever plugs in, has one run of numbers for the whole job, and so keeps its number wherever it is taken. */
+const BY_BUILDING = new Set([...ASSET_TYPES.map((t) => t.code), ...Object.values(CATEGORY_CODE)].filter((c) => c !== 'APP'))
+
+/** A code in capitals, with a plain dash for each of those that a phone puts in by itself. */
+const inCapitals = (tag: string): string => tag.trim().toUpperCase().replace(/[‐-―−]/g, '-')
+/** A code in its parts, however many noughts it was typed with: the building, the letters, the number, and the run of numbers that it is one of. Nothing, for one that was made up by hand. */
+export function codeParts(tag: string): { building: string; letters: string; n: number; run: string } | undefined {
+  const m = /^([A-Z0-9]{1,8})-([A-Z]{1,4})-0*(\d{1,6})$/.exec(inCapitals(tag))
+  return m ? { building: m[1], letters: m[2], n: Number(m[3]), run: BY_BUILDING.has(m[2]) ? `${m[1]}-${m[2]}` : m[2] } : undefined
+}
+/** The run of numbers that one is of, and how far along it is: one that somebody typed without its building as well, "OCH-7" or "och 007", where there is one run for the whole job. */
+function inRun(tag: string): { run: string; n: number } | undefined {
+  const c = codeParts(tag)
+  if (c) return c
+  const m = /^([A-Z]{1,4})[\s-]*0*(\d{1,6})$/.exec(inCapitals(tag))
+  return m && !BY_BUILDING.has(m[1]) ? { run: m[1], n: Number(m[2]) } : undefined
+}
+/** What a number comes to, however it was written: two that come to the same are one number. */
+const comesTo = (tag: string): string => ((c) => (c ? `${c.run} ${c.n}` : inCapitals(tag)))(inRun(tag))
+
+/** The number of something as somebody typed it, to look for it by. */
+export interface Typed {
+  building?: string
+  letters?: string
+  n: number
+}
+/**
+ * What was typed as a number, in any way that people write one: "OCH-003", "och3", "B1 och no. 3", "#3", or only "3". A dash may be any
+ * of those that a phone puts in, and a letter O may stand for a nought. Without any dashes the letters of the building are in front of
+ * those of the thing: "HHOCH003" of the building HH, which only the number itself can tell from a thing with five letters.
+ */
+export function numberTyped(q: string): Typed | undefined {
+  const said = q
+    .toLowerCase()
+    .replace(/[\s.,:;/\\#_()'"‘’“”\-‐-―−]+/g, ' ')
+    .replace(/\b[o\d]*\d[o\d]*\b/g, (x) => x.replace(/o/g, '0'))
+    .replace(/\b(?:no|nr|number) ?(?=\d)/g, '')
+    .trim()
+  const m = /^(?:(b\d{1,3}) ?(?=[a-z]+ ?\d)|([a-z0-9]{1,8}) (?=[a-z]+ ?\d))?(?:([a-z]{1,8}) ?)?0*(\d{1,6})$/.exec(said)
+  if (m) return { building: m[1] ?? m[2], letters: m[3], n: Number(m[4]) }
+  const run = /^([a-z]+\d+[a-z]{1,4})0*(\d{1,6})$/.exec(said)
+  return run ? { letters: run[1], n: Number(run[2]) } : undefined
+}
+/** How well the number of a thing is the one that was typed: 3 with its letters, 2 with letters that are nearly those ("ochr 3"), 1 where only a number was typed, and 0 if it is another. */
+export function answersTo(tag: string, q: Typed): 0 | 1 | 2 | 3 {
+  const code = tag.trim().toLowerCase()
+  const m = /([a-z]*)[^a-z0-9]*0*(\d{1,6})$/.exec(code)
+  if (!m || Number(m[2]) !== q.n) return 0
+  // "b1" is B01
+  const short = (x: string) => x.replace(/[^a-z0-9]+/g, '').replace(/([a-z])0+(?=\d)/g, '$1')
+  if (q.building && short(q.building) !== short(code.slice(0, m.index))) return 0
+  if (!q.letters) return 1
+  if (q.letters === m[1] || (!q.building && m.index > 0 && short(q.letters) === short(code.slice(0, m.index) + m[1]))) return 3
+  return m[1].length > 1 && q.letters.length > 1 && (q.letters.startsWith(m[1]) || m[1].startsWith(q.letters)) ? 2 : 0
+}
+const inFull = (building: string, letters: string, n: number): string => `${building}-${letters}-${String(n).padStart(3, '0')}`
+
+/** The next free codes, one after another, for as many as are put in at once: every asset of the job is looked at once. A number is not given out again after the thing that had it has gone, since there may be a label with it on somewhere. */
+export function numbersFor(p: Project, except?: ID): (buildingId: ID, letters: string) => string {
+  const tops = new Map(Object.entries(p.numbered ?? {}).map(([run, n]) => [run, Number(n) || 0]))
+  for (const a of p.assets) {
+    const c = a.id === except ? undefined : inRun(a.tag)
+    if (c && c.n > (tops.get(c.run) ?? 0)) tops.set(c.run, c.n)
+  }
+  return (buildingId, letters) => {
+    const building = buildingCode(p, p.buildings.find((b) => b.id === buildingId))
+    const run = BY_BUILDING.has(letters) ? `${building}-${letters}` : letters
+    const n = (tops.get(run) ?? 0) + 1
+    tops.set(run, n)
+    return inFull(building, letters, n)
+  }
+}
 
 /** The next free code for an asset of a type in a building: B01-LC-003. */
-export function nextAssetCode(p: Project, buildingId: ID, code: string, except?: ID): string {
-  const prefix = `${buildingCode(p, p.buildings.find((b) => b.id === buildingId))}-${code}-`
-  let top = 0
-  for (const a of p.assets) {
-    if (a.id === except || !a.tag.startsWith(prefix)) continue
-    const n = Number(a.tag.slice(prefix.length))
-    if (Number.isInteger(n)) top = Math.max(top, n)
+export const nextAssetCode = (p: Project, buildingId: ID, code: string, except?: ID): string => numbersFor(p, except)(buildingId, code)
+
+/** The other one on the job that has this number already, if there is one: none is ever given twice. */
+export function whoHas(p: Pick<Project, 'assets'>, tag: string, but?: ID): Asset | undefined {
+  const want = comesTo(tag)
+  return want ? p.assets.find((a) => a.id !== but && comesTo(a.tag) === want) : undefined
+}
+
+/** The code of something that is in another building now. Its number goes with it where there is one run of them for the whole job, and only the letters of the building change. One that was typed in by hand is left alone. */
+export function codeWhereItIs(p: Project, a: Asset): void {
+  if (!isAutoCode(a.tag)) return
+  const c = codeParts(a.tag)
+  const letters = typeCode(a, p)
+  const same = c && c.run === c.letters && c.letters === letters ? inFull(buildingCode(p, p.buildings.find((b) => b.id === a.buildingId)), letters, c.n) : undefined
+  a.tag = same && !whoHas(p, same, a.id) ? same : nextAssetCode(p, a.buildingId, letters, a.id)
+}
+
+/** Remember how far the numbers had got when what had the last of them is taken away. `was`: the assets as they were before the change. */
+function keepNumbers(p: Project, was: readonly Asset[]) {
+  const left = new Set(p.assets.map((a) => a.id))
+  for (const a of was) {
+    const c = left.has(a.id) ? undefined : inRun(a.tag)
+    if (c && c.n > (Number(p.numbered?.[c.run]) || 0)) (p.numbered ??= {})[c.run] = c.n
   }
-  return `${prefix}${String(top + 1).padStart(3, '0')}`
 }
 
 /** Whether a tag was made by `nextAssetCode` (or by the old A001 numbering), rather than typed in. */
@@ -327,6 +416,11 @@ function sameMaker(b: Board, a: Asset, before?: Project) {
 /** Whether an asset is the record of something wired — a point or a board — and so is drawn and moved as that thing. */
 export const isLinked = (a: Pick<Asset, 'pointId' | 'boardId'>): boolean => !!(a.pointId || a.boardId)
 
+/** Whether it is furniture and the like, or equipment, that it is put out of sight with. A television goes with the stand that it is on, though it is tested and the stand is not. */
+export const withFurniture = (a: Pick<Asset, 'lib' | 'plain'>): boolean => !!(a.lib || a.plain)
+/** Whether something on the register, or furniture, is on show as things are set. One that is the record of a column or a board is drawn as that, and never here. */
+export const showsAsset = (a: Asset, on: { assets: boolean; furniture: boolean }): boolean => !isLinked(a) && (withFurniture(a) ? on.furniture : on.assets)
+
 /** Keep each such record in step with what it is the record of: same place, same circuit, same name; gone when that has gone. */
 export function syncPointAssets(p: Project) {
   if (!p.assets.some(isLinked)) return
@@ -340,11 +434,9 @@ export function syncPointAssets(p: Project) {
     if (a.buildingId !== it.buildingId) {
       // moved to another building: it takes that building's code, unless its code was typed in by hand
       a.buildingId = it.buildingId
-      if (isAutoCode(a.tag)) {
-        const was = a.tag
-        a.tag = nextAssetCode(p, a.buildingId, typeCode(a), a.id)
-        if (a.pointId && 'label' in it && it.label === was) it.label = a.tag
-      }
+      const was = a.tag
+      codeWhereItIs(p, a)
+      if (a.pointId && was !== a.tag && 'label' in it && it.label === was) it.label = a.tag
     }
     if (a.levelId !== it.levelId || a.x !== it.x || a.y !== it.y) {
       a.levelId = it.levelId
@@ -361,22 +453,42 @@ export function syncPointAssets(p: Project) {
   }
 }
 
+/** Those with no code of their own: none at all, one of the old sort, or one that another before it in the list has too, as older copies of the app allowed. */
+export function uncoded(p: Pick<Project, 'assets'>): Asset[] {
+  const had = new Set<string>()
+  return p.assets.filter((a) => {
+    if (!isAutoCode(a.tag)) return false
+    const own = !!codeParts(a.tag) && !had.has(comesTo(a.tag))
+    had.add(comesTo(a.tag))
+    return !own
+  })
+}
+
 /**
  * Give every asset a code for the building it is in. With `all`, codes that
  * were made by the app are made again (after a building's code has been
- * changed, say); codes typed in by hand are always left alone.
+ * changed, say); codes typed in by hand are always left alone, and so are the
+ * numbers of a run that goes through the whole job, which are for good.
  */
 export function codeAssets(p: Project, all = false): number {
-  let n = 0
-  const todo = p.assets.filter((a) => (all ? isAutoCode(a.tag) : !a.tag || /^A\d{3,}$/.test(a.tag)))
-  for (const a of todo) a.tag = ''
-  for (const a of todo) {
-    a.tag = nextAssetCode(p, a.buildingId, typeCode(a), a.id)
-    const pt = a.pointId ? p.points.find((x) => x.id === a.pointId) : undefined
+  const had = new Set(all ? p.assets.filter((a) => !isAutoCode(a.tag)).map((a) => comesTo(a.tag)) : [])
+  // the letters are had before the code is taken off: they may be known by nothing else
+  const todo = (all ? p.assets.filter((a) => isAutoCode(a.tag)) : uncoded(p)).map((a) => {
+    const [letters, c] = [typeCode(a, p), codeParts(a.tag)]
+    const keeps = all && c && c.run === c.letters && c.letters === letters && !had.has(comesTo(a.tag))
+    if (keeps) had.add(comesTo(a.tag))
+    return { a, letters, code: keeps ? inFull(buildingCode(p, p.buildings.find((b) => b.id === a.buildingId)), letters, c.n) : '' }
+  })
+  for (const { a, code } of todo) a.tag = code
+  if (all) for (const run of Object.keys(p.numbered ?? {})) if (run.includes('-')) delete p.numbered![run]
+  const next = numbersFor(p)
+  const pts = todo.some((x) => x.a.pointId) ? new Map(p.points.map((x) => [x.id, x])) : undefined
+  for (const { a, letters } of todo) {
+    a.tag ||= next(a.buildingId, letters)
+    const pt = a.pointId ? pts?.get(a.pointId) : undefined
     if (pt && (!pt.label || isAutoCode(pt.label))) pt.label = a.tag
-    n++
   }
-  return n
+  return todo.length
 }
 
 // ───────────────────────── Roads, paths and hard-standings ─────────────────────────
@@ -440,4 +552,7 @@ export function keepRegister(p: Project) {
     for (const b of p.boards) if (!have.has(b.id)) registerBoard(p, b)
   }
   syncPointAssets(p)
+  // a list with something taken out of it is a new list, or a shorter one: any other change has no number to remember
+  const was = isDraft(p) ? original(p)?.assets : undefined
+  if (was?.length && (p.assets.length < was.length || !isDraft(p.assets))) keepNumbers(p, was)
 }

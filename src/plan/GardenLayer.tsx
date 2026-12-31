@@ -4,6 +4,7 @@
 import { memo, useMemo } from 'react'
 import { GROUND_KIND, isLine, slopes } from '../model/ground'
 import type { Ground, GroundKind, ID, Vec2 } from '../model/types'
+import type { Tints } from './tints'
 import { climbOf, gardenNames, risers, roomy } from './garden'
 import type { Ink } from './ink'
 import { bandOf, roughWidth, rowsOf, scalesOf } from './names'
@@ -81,7 +82,7 @@ function Climb({ g, px }: { g: Ground; px: (n: number) => number }) {
 }
 
 /** Drawn again only when something in it has changed, and not for every move of an item. `over`: the buildings that stand on it. */
-export const GardenLayer = memo(function GardenLayer({ list, over, selId, hit, k, labels, dim }: { list: Ground[]; over: Vec2[][]; selId?: ID; hit: boolean; k: number; labels: boolean; dim?: boolean }) {
+export const GardenLayer = memo(function GardenLayer({ list, over, selId, hit, k, labels, dim, tints }: { list: Ground[]; over: Vec2[][]; selId?: ID; hit: boolean; k: number; labels: boolean; dim?: boolean; tints?: Tints }) {
   const band = bandOf(k)
   const names = useMemo(() => {
     const size = LETTERS / scalesOf(band)[0]
@@ -105,7 +106,7 @@ export const GardenLayer = memo(function GardenLayer({ list, over, selId, hit, k
               {/* a wide band to tap on */}
               <path d={d} fill="none" stroke="transparent" strokeWidth={Math.max(w, px(18))} />
               {isSel && <path d={d} fill="none" stroke="var(--accent)" strokeWidth={w + px(6)} strokeLinejoin="round" opacity={0.7} />}
-              <path d={d} fill="none" stroke={info.color} strokeWidth={w} strokeLinejoin="round" strokeLinecap={g.kind === 'hedge' ? 'round' : 'butt'} />
+              <path d={d} fill="none" stroke={tints?.(g.look) ?? info.color} strokeWidth={w} strokeLinejoin="round" strokeLinecap={g.kind === 'hedge' ? 'round' : 'butt'} />
               {g.kind === 'fence' && g.pts.map((q, i) => <rect key={i} x={q.x - px(2.5)} y={q.y - px(2.5)} width={px(5)} height={px(5)} fill="#5f4628" />)}
               {g.kind === 'hedge' && <path d={d} fill="none" stroke="#6fa35c" strokeWidth={w * 0.35} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={`${px(3)} ${px(7)}`} />}
             </g>
@@ -116,7 +117,7 @@ export const GardenLayer = memo(function GardenLayer({ list, over, selId, hit, k
         const sloping = slopes(g)
         return (
           <g key={g.id} data-hit={hitName} style={style}>
-            <path d={d} fill={FILL[g.kind] ?? info.color} className={`plan-ground ${g.kind} ${isSel ? 'sel' : ''}`} strokeWidth={px(isSel ? 2.5 : 1)} />
+            <path d={d} fill={tints?.(g.look) ?? FILL[g.kind] ?? info.color} className={`plan-ground ${g.kind} ${isSel ? 'sel' : ''}`} strokeWidth={px(isSel ? 2.5 : 1)} />
             {/* a raised edge is drawn heavier on the side that would cast a shadow */}
             {g.level > 0.05 && !sloping && <path d={d} fill="none" stroke="rgba(0,0,0,.35)" strokeWidth={px(2.2)} transform={`translate(${px(1.4)} ${px(1.4)})`} pointerEvents="none" opacity={0.5} />}
             {g.kind === 'steps' && sloping && <path d={lines(risers(g))} stroke="#5d5a52" strokeWidth={px(1.2)} fill="none" />}

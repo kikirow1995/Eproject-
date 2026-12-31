@@ -4,6 +4,9 @@
 // which tool to pick up, and the change to make to the job — so the same list
 // plays forwards on screen, rebuilds the job to any step, and is run by a test.
 
+import { original } from 'immer'
+import { sortFaults } from '../elec/faults'
+import { tickOff } from '../model/checked'
 import { faceAt } from '../model/faces'
 import { atticOf } from '../geom/attic'
 import { defaultRoof, roofOver, setPartRoof } from '../geom/roof'
@@ -15,8 +18,10 @@ import { addGround } from '../model/ground'
 import { addGang, setLightGroup } from '../model/lighting'
 import { addRoofWindow } from '../model/attic'
 import { addNote } from '../model/notes'
+import { asStyle } from '../model/openstyles'
 import { allTo, gangKey } from '../model/operate'
 import { addArea, addAsset, addBoard, addCircuit, addLevel, addObservation, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
+import { loadShelf } from '../model/library'
 import { logDay, startProgress } from '../model/progress'
 import { newQuote, tradeOf } from '../model/quote'
 import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, registerBoard } from '../model/site'
@@ -24,8 +29,9 @@ import { defaultLayers } from '../model/store'
 import type { GroundKind, Project, Settings, Vec2 } from '../model/types'
 import { newCertificate } from '../certs/autofill'
 import { pricesFor } from './firm'
+import { DOWNSTAIRS, TABLE, UPSTAIRS } from './furniture'
 import { DEMO_ID, DEMO_NAME } from './house'
-import { door, E, F, G, hit, house, level, N, on, pick, put, room, S, scene, W, win } from './making'
+import { door, E, F, furnish, G, hit, house, level, N, on, pick, put, room, S, scene, W, win } from './making'
 import { pointOut } from './point'
 import { box as boxOf, CLEAR, first, makeShow, nav, resolve, T, type Ctx, type Section, type UiPatch } from './step'
 
@@ -220,14 +226,22 @@ const SECTIONS: Section[] = [
         },
       },
       {
-        title: 'Any width you need',
-        say: 'Select a door to set its width and height. Patio doors 1.8 m wide at the back, and a 2.4 m door on the garage.',
+        title: 'Any style and size',
+        say: 'Select a door to pick another style from the pictures, or to set its width and height. These are patio doors 1.8 m wide, at the back.',
         at: '.inspector',
-        run: (p, c) => {
-          door(p, c, 'g', 'patioDoor', 2.5, 7.6, 0, 1.8, 2.05)
-          door(p, c, 'g', 'garageDoor', 10.5, 0, 0, 2.4, 2.1)
-        },
+        run: (p, c) => door(p, c, 'g', 'patioDoor', 2.5, 7.6, 0, 1.8, 2.05),
         after: pick('opening', 'patioDoor'),
+      },
+      {
+        title: 'A garage door',
+        say: 'Garage door has a tool of its own: roller, up and over, sectional or side hung, in the sizes they are sold in. Tap the wall and it goes in, shut. Its panel opens it, and so does a tap when you are walking round.',
+        at: T('tool-garage'),
+        ui: { tool: 'garage', selection: null },
+        run: (p, c) => {
+          door(p, c, 'g', 'garageDoor', 10.5, 0, 0)
+          Object.assign(level(p, c, 'g').openings.find((x) => x.id === c.id.garageDoor)!, asStyle('sectional'))
+        },
+        then: hit('opening', 'garageDoor'),
       },
       {
         title: 'Windows',
@@ -669,7 +683,7 @@ const SECTIONS: Section[] = [
         say: 'To wire by hand instead, select an item and choose Wire on, then place the next one: a fused spur for the boiler, taken off the utility socket.',
         ui: scene('g', { tool: 'point', placeKind: 'fcu' }),
         run: (p, c) => {
-          c.id.fcu = addPoint(p, 'fcu', G(c, 9, 2.4, 1.2, W), c.id.ringG, { t: 'p', id: c.id.sUtil2 }, { label: 'Boiler spur' }).id
+          c.id.fcu = addPoint(p, 'fcu', G(c, 9, 2.6, 1.2, W), c.id.ringG, { t: 'p', id: c.id.sUtil2 }, { label: 'Boiler spur' }).id
         },
         then: hit('point', 'fcu'),
       },
@@ -837,7 +851,7 @@ const SECTIONS: Section[] = [
         say: 'The boiler supply and the room thermostat share a heating circuit.',
         ui: { placeKind: 'boiler' },
         run: (p, c) => {
-          put(p, c, 'boiler', 'boiler', G(c, 9, 2.9, 1.4, W), 'Boiler')
+          put(p, c, 'boiler', 'boiler', G(c, 9, 2.15, 1.4, W), 'Boiler')
           put(p, c, 'stat', 'thermostat', G(c, 4.2, 2.6, 1.5, E), 'Room thermostat')
         },
         then: hit('point', 'boiler'),
@@ -1082,9 +1096,19 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Every fault in one place',
-        say: 'Notes, observations and faults are on one page. Go to one on the plan, walk to it in 3D, or write a fault up as an observation. If one does not matter on this job, press its × and it is gone. You can bring it back.',
+        say: 'Notes, observations and faults are on one page. Under Faults is whatever looks out of place in the build, the readings or a certificate. Go to one on the plan or in 3D, put it right, or write it up as an observation.',
         at: T('nav-notes'),
         ui: { tab: 'notes', noteShow: 'fault' },
+      },
+      {
+        title: 'Right as it is',
+        say: 'If one is right as it is, press It is fine. These stairs were there before the work, so it goes under Checked, with who said so and when. It is asked about again if they change, and your customer sees none of it.',
+        at: '.fault{These stairs} .fault-fine',
+        run: (p) => {
+          const f = sortFaults(original(p)!).on.find((x) => x.target?.t === 'stair')
+          if (f) tickOff(p, f, 'J. Carter', 'They were there before this work')
+        },
+        then: T('faults-checked'),
       },
       {
         title: 'Find it on the plan',
@@ -1144,6 +1168,59 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'things',
+    title: 'Furniture and appliances',
+    blurb: 'Over a thousand things to put in, each with a number',
+    steps: [
+      {
+        title: 'The furniture',
+        say: 'Furniture is among the tools: over a thousand things by picture, for homes, offices, shops, workshops and gardens. Find one by its name or by its group, and choose it.',
+        at: first(T('tool-things'), '.things-find'),
+        ui: scene('g', { panel: 'things' }),
+      },
+      {
+        title: 'Tap where it goes',
+        say: 'A sofa stands back to the wall and faces the room. What belongs on a table goes on the table, and what hangs goes on the wall. Each tap puts in another, until something else is chosen.',
+        ui: scene('g', { tool: 'asset', placeLib: 'sofa-3', panel: 'things' }),
+        run: (p, c) => {
+          c.id.sofa = furnish(p, c, 'g', [['sofa-3', 2.16, 0.56, 0]])!
+        },
+        then: hit('asset', 'sofa'),
+        fit: true,
+      },
+      {
+        title: 'Move it, turn it, and another beside it',
+        say: 'Drag it to move it. The button beside it, or R on a keyboard, turns it. Same again puts the next one beside it: chairs go round their table, and kitchen units along the wall and round the corner.',
+        at: '.turn-thing',
+        ui: pick('asset', 'sofa', { panel: 'none', placeLib: undefined }),
+        run: (p, c) => {
+          c.id.table = furnish(p, c, 'g', TABLE)!
+        },
+        after: pick('asset', 'table'),
+        then: hit('asset', 'table'),
+      },
+      {
+        title: 'Or all of it at once',
+        say: 'Furnish it all puts what is usual into every room, where it would stand, and Undo takes it all out again. The panel of a room does the same for that room. Layers has a switch to put furniture out of sight.',
+        at: '.things-group .btn',
+        ui: scene('g', { mode: '3d', panel: 'things', layers: { ...defaultLayers, roof: false, ceilings: false, allLevels: false } }),
+        shot: { from: [4.5, 19, 15.5], to: [5.2, 0, 3.9] },
+        run: (p, c) => {
+          furnish(p, c, 'g', DOWNSTAIRS)
+          furnish(p, c, 'f', UPSTAIRS)
+          addAssetOfType(p, G(c, 4.49, 7.17, 0, Math.PI), 'appliance', { front: true, name: 'Electric cooker', w: 0.6, d: 0.6, ht: 0.91 })
+        },
+        after: { panel: 'none' },
+      },
+      {
+        title: 'Every one has a number',
+        say: 'The number is on its card, with its colours, its size, the room it is in, a note and photos. Type it into Find to be taken to it, on the drawing or on foot. The sofa here is the first of its kind.',
+        at: '.inspector .thing-top',
+        ui: scene('g', pick('asset', 'sofa')),
+      },
+    ],
+  },
+  {
     id: 'assets',
     title: 'Assets and notes',
     blurb: 'Equipment to look after, and defects found',
@@ -1155,9 +1232,9 @@ const SECTIONS: Section[] = [
         at: T('tool-asset'),
         ui: scene('g', { tool: 'asset', placeAsset: 'boiler', dockGroup: 'more' }),
         run: (p, c) => {
-          c.id.aBoiler = addAssetOfType(p, G(c, 8.95, 2.9, 1.4, W), 'boiler', { name: 'Gas combi boiler', make: 'Example Heating', model: 'Combi 30', serial: 'CB30-221904', installed: '2022-03-12', lastService: shiftDate(-340), nextDue: shiftDate(25) }).id
-          c.id.aWash = addAssetOfType(p, G(c, 7.0, 4.0, 0, 0), 'appliance', { name: 'Washing machine', make: 'Example', model: 'WM-8kg', lastService: shiftDate(-200), nextDue: shiftDate(165) }).id
-          c.id.aEv = addAsset(p, G(c, 8.6, -0.1, 1.2, S), 'EV charge point', 'ev', { make: 'Example EV', model: '7.4 kW tethered', serial: 'EV74-009812', installed: shiftDate(-30), nextDue: shiftDate(335), w: 0.25, d: 0.15, ht: 0.4, circuitId: c.id.ev }).id
+          c.id.aBoiler = addAssetOfType(p, G(c, 8.69, 2.15, 1.4, W - Math.PI / 2), 'boiler', { front: true, name: 'Gas combi boiler', make: 'Example Heating', model: 'Combi 30', serial: 'CB30-221904', installed: '2022-03-12', lastService: shiftDate(-340), nextDue: shiftDate(25) }).id
+          c.id.aWash = addAssetOfType(p, G(c, 7.0, 4.1, 0, Math.PI), 'appliance', { front: true, name: 'Washing machine', make: 'Example', model: 'WM-8kg', lastService: shiftDate(-200), nextDue: shiftDate(165) }).id
+          c.id.aEv = addAsset(p, G(c, 8.6, -0.185, 1.2, S - Math.PI / 2), 'EV charge point', 'ev', { front: true, make: 'Example EV', model: '7.4 kW tethered', serial: 'EV74-009812', installed: shiftDate(-30), nextDue: shiftDate(335), w: 0.25, d: 0.15, ht: 0.4, circuitId: c.id.ev }).id
           // the consumer unit goes on the register as itself
           const cu = p.boards.find((b) => b.id === c.id.cu)
           if (cu) registerBoard(p, cu)
@@ -1171,6 +1248,12 @@ const SECTIONS: Section[] = [
         say: 'Assets lists everything to look after, with what is due or overdue: here the boiler, the washing machine, the car charger and the consumer unit.',
         at: nav('assets'),
         ui: { tab: 'assets', tool: 'select' },
+      },
+      {
+        title: 'Test what plugs in',
+        say: 'Go round and test, on the same page, takes what plugs in room by room: the television, the kettle, the fridge. Put in the readings for each: it says whether they pass, and goes on to the next.',
+        at: first('.pat-row', '.pat-top'),
+        ui: { tab: 'assets', pat: 'round' },
       },
       {
         title: 'Notes and defects',
@@ -1335,5 +1418,6 @@ export const JOB = makeShow({
   blurb: 'A three-bed house with a garage and a garden is drawn, wired, tested and certified, one thing at a time.',
   sections: SECTIONS,
   fresh,
+  needs: loadShelf,
   keptAs: 'Demo house',
 })

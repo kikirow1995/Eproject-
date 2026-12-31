@@ -2,12 +2,13 @@
 // draft. It cannot sign, issue or send anything: those are pressed by whoever answers for them.
 
 import { startCertificate } from '../certs/actions'
-import { lookOver } from '../certs/check'
 import { takesCircuits } from '../certs/covers'
+import { checkOf, goneOver } from '../certs/faults'
 import { formOf, pickId, PICKS, pickOf } from '../certs/forms'
-import { allItems, askedFor, askKey, blank, boards, chkKey, observations, partsOn, remKey, rolesOn, rowsOf, sigKey, str, tblKey, type FieldDef, type FormDef } from '../certs/schema'
+import { allItems, askedFor, askKey, blank, boards, chkKey, observations, partsOn, remKey, rolesOn, rowsOf, sigKey, str, tblKey, type FormDef } from '../certs/schema'
 import { certShort } from '../certs/names'
 import { startPaper } from '../features/papers'
+import { settingsOn } from '../model/company'
 import { inWords, uid } from '../model/ops'
 import { invoiceStep, paperId, papersOf, quoteStep } from '../model/papers'
 import { isOut, money, priceUp, tradeOf } from '../model/quote'
@@ -15,6 +16,7 @@ import { useStore } from '../model/store'
 import type { Certificate, ID, Project, Quote } from '../model/types'
 import { num, text } from './plan'
 import { refTo, refsOf } from './refs'
+import { whoLooked } from './wrong'
 
 type Bag = Record<string, unknown>
 const st = () => useStore.getState()
@@ -49,10 +51,11 @@ function told(p: Project, c: Certificate): string {
     else if (s.kind === 'observations') out.push(`OBSERVATIONS: ${observations(c.data).map((o) => `${o.code} ${o.text}${o.where ? `, ${o.where}` : ''}`).join('\n  ') || 'none'}`)
     else if (s.kind === 'signatures') out.push(`SIGNATURES: ${rolesOn(s, c.data).map((r) => `${r.label}: ${str(c.data[sigKey(r.id, 'signature')]) ? 'signed' : 'not signed'}`).join('; ')}`)
   }
-  if (c.status === 'draft') {
-    const { open: list, fine } = lookOver(form, c, p, undefined, st().settings.company)
-    if (fine.length) out.push(`LOOKED AT BY THEM, AND RIGHT AS IT IS: ${fine.slice(0, 40).map((r) => `${r.text}${r.was ? ` (${[r.was.by, r.was.at.slice(0, 10), r.was.why].filter(Boolean).join(', ')})` : ''}`).join('; ')}`)
-    out.push(list.length ? `STILL TO PUT RIGHT: ${list.slice(0, 40).map((r) => `${r.level === 'error' ? 'needed' : 'to look at'}: ${r.text}${r.field ? ` [${r.field}]` : ''}`).join('; ')}` : 'The check before issuing finds nothing missing.')
+  // one that has been issued here is as it is. One that came from another app may have been read wrong, and can still be put right
+  if (goneOver(c) && !p.shared) {
+    const { open: list, fine } = checkOf(form, c, p, undefined, settingsOn(p, st().settings).company)
+    if (fine.length) out.push(`LOOKED AT BY THEM, AND RIGHT AS IT IS: ${fine.slice(0, 40).map((r) => `${r.text}${r.was ? whoLooked(r, false) : ''}`).join('; ')}`)
+    out.push(list.length ? `STILL TO PUT RIGHT: ${list.slice(0, 40).map((r) => `${r.level === 'error' ? 'needed' : 'to look at'}: ${r.text}${r.field ? ` [${r.field}]` : ''}`).join('; ')}` : c.from ? 'Nothing on it looks out of place.' : 'The check before issuing finds nothing missing.')
   }
   return out.join('\n')
 }

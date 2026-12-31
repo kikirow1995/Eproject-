@@ -1,9 +1,10 @@
 import { ChevronRight, CircuitBoard, Play, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { CABLE_TYPE, deviceShort, STANDARD } from '../elec/bs7671'
-import { boardDemand, boardZdb, calcAll, incomingRating, turnedDown, type Demand } from '../elec/calc'
+import { boardDemand, boardZdb, calcAll, incomingRating, type Demand } from '../elec/calc'
+import { boardChecks } from '../elec/looks/boards'
 import { isAway } from '../model/away'
-import { circuitRef, sameWay, waysUsed } from '../model/ops'
+import { circuitRef, waysUsed } from '../model/ops'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import { boardSaid } from '../model/supply'
 import type { Board, ID } from '../model/types'
@@ -19,15 +20,6 @@ import { Heed } from '../ui/Heed'
 import { FuseBoard } from './FuseBoard'
 import { UndoRedo } from '../ui/Undo'
 import './circuits.css'
-
-/** What the chargers with load management come down to, in a line. */
-function managedLine(d: Demand): string | undefined {
-  const t = turnedDown(d)
-  if (!t) return undefined
-  const what = t.count > 1 ? 'Car chargers' : 'Car charger'
-  // below 6 A a charger cannot run at all: it waits
-  return t.to < 6 ? `${what} paused when everything else is on, to stay within the supply.` : `${what} turned down to ${Math.floor(t.to)} A${t.count > 1 ? ' between them' : ''} when everything else is on.`
-}
 
 /** The load on each phase of a three-phase board, to see how evenly it is shared. */
 function PhaseLoad({ d, limit }: { d: Demand; limit?: number }) {
@@ -106,7 +98,7 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
     <>
       <div className="topbar">
         <div className="title grow ellipsis">Circuits</div>
-        {p.circuits.length > 0 && (
+        {p.circuits.length > 0 && !onPlain && (
           <span className="row desk-only" style={{ gap: 6 }}>
             {fails > 0 && <span className="chip bad">{fails} failing</span>}
             {warns > 0 && <span className="chip warn">{warns} to check</span>}
@@ -145,14 +137,12 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
 
           {p.boards.map((b) => {
             const cs = p.circuits.filter((c) => c.boardId === b.id).sort((a, c) => a.way - c.way)
-            const twice = [...new Set(cs.filter((c) => sameWay(p, c).length).map((c) => circuitRef(p, c)))]
+            const checks = boardChecks(p, b)
             const z = boardZdb(p, b)
             const dem = boardDemand(p, b.id)
             const most = incomingRating(p, b.id)
             const limit = most !== undefined && isFinite(most) ? most : undefined
-            const over = limit !== undefined && dem.diversified > limit + 0.5
             const ways = waysUsed(p, b)
-            const managed = managedLine(dem)
             // a meter or an isolator on its own only stands on the way to a board
             const holds = cs.length > 0 || (b.kind !== 'meter' && b.kind !== 'isolator')
             const facts = [
@@ -164,7 +154,7 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
               boardSaid(b) && b.spd ? `surge protection ${b.spdType}` : '',
             ].filter(Boolean)
             // the warning under it says the same, for as long as it has not been put away
-            const told = over && !isAway(p, `b:demand:${b.id}`, 'b:demand')
+            const told = checks.some((x) => x.kind === 'b:demand' && !isAway(p, x.key, x.kind))
             return (
               <div key={b.id} className="col gap8">
                 <div className="board-head">
@@ -184,28 +174,16 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
                     </button>
                   )}
                 </div>
-                {b.phases === 3 && cs.length > 0 && <PhaseLoad d={dem} limit={limit} />}
-                {over && (
-                  <Heed k={`b:demand:${b.id}`} kind="b:demand" level="warn" title={b.name} text={`Estimated demand ${dem.diversified.toFixed(0)} A is above the ${limit} A that feeds this board.`}>
-                      <b>Estimated demand {dem.diversified.toFixed(0)} A is above the {limit} A that feeds this board.</b> The estimate uses simple On-Site Guide style diversity, which is cautious. Assess the real load.
-                      {dem.plainEv ? ' The car charger is counted in full: load management would bring this down. If it has it, switch it on in the charger’s circuit.' : ''}
-                      {managed ? ` ${managed}` : ''}
+                {b.phases === 3 && cs.length > 0 && !onPlain && <PhaseLoad d={dem} limit={limit} />}
+                {checks.map((x) => (
+                  <Heed key={x.key} k={x.key} kind={x.kind} level={x.level} reg={x.reg} title={b.name} text={x.text}>
+                    {x.more ? (
+                      <>
+                        <b>{x.text}</b> {x.more}
+                      </>
+                    ) : undefined}
                   </Heed>
-                )}
-                {!over && managed && (
-                  <Heed k={`b:managed:${b.id}`} level="info" title={b.name} text={managed} />
-                )}
-                {ways.used > ways.of && (
-                  <Heed k={`b:ways:${b.id}`} kind="b:ways" level="warn" title={b.name} text={`${ways.used} ways are used, and this board has ${ways.of}.`}>
-                      <b>{ways.used} ways are used, and this board has {ways.of}.</b> {b.phases === 3 ? `That is ${b.ways} ways on each of three phases. ` : ''}Fit a bigger board, or put the number of ways right on it.
-                  </Heed>
-                )}
-                {!b.spd && b.fedBy === 'origin' && cs.length > 0 && (
-                  <Heed k={`b:spd:${b.id}`} kind="b:spd" level="info" reg="443.4.1" title={b.name} text="No surge protection (SPD) on this board. New work needs it unless the customer accepts the risk of damage: note down what was decided." />
-                )}
-                {twice.length > 0 && (
-                  <Heed k={`b:twice:${b.id}`} level="info" title={b.name} text={`${twice.length === 1 ? `Way ${twice[0]} has` : `Ways ${twice.slice(0, -1).join(', ')} and ${twice[twice.length - 1]} have`} more than one circuit. Open a circuit to give it a number of its own.`} />
-                )}
+                ))}
                 {!holds ? null : cs.length === 0 ? (
                   <div className="card row wrap">
                     <span className="muted small grow">No circuits on this board yet. Put sockets, lights and the rest on the plan and they appear by themselves, or start one here.</span>
@@ -226,7 +204,7 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
                             <b className="grow ellipsis">
                               {circuitRef(p, c)}. {c.name}
                             </b>
-                            <StatusChip status={r.status} />
+                            {!onPlain && <StatusChip status={r.status} />}
                           </div>
                           <div className="small muted">
                             {deviceShort(c.ocpd)} · {CABLE_TYPE[c.cable].short} {c.csa}/{c.cpc} mm² · {c.method} · {r.lengthSource === 'none' ? 'no length' : `${r.totalLength.toFixed(0)} m`}
@@ -253,7 +231,7 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
                           <th className="num">Ib / In / Iz</th>
                           <th className="num">VD</th>
                           <th className="num">Zs / max</th>
-                          <th>Status</th>
+                          {!onPlain && <th>Status</th>}
                         </tr>
                       </thead>
                       <tbody>
@@ -282,15 +260,17 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
                               <td className="num">
                                 {r.Ib.toFixed(0)} / {r.In} / {r.Iz?.toFixed(0) ?? '—'}
                               </td>
-                              <td className="num" title={r.vdUpPct > 0.005 ? `${r.vdUpPct.toFixed(2)} % of this is lost before the board` : undefined} style={{ color: r.vdPct !== undefined && r.vdPct > r.vdLimit ? 'var(--bad)' : undefined }}>
+                              <td className="num" title={r.vdUpPct > 0.005 ? `${r.vdUpPct.toFixed(2)} % of this is lost before the board` : undefined} style={{ color: !onPlain && r.vdPct !== undefined && r.vdPct > r.vdLimit ? 'var(--bad)' : undefined }}>
                                 {r.vdPct !== undefined ? `${r.vdPct.toFixed(2)} %` : '—'}
                               </td>
-                              <td className="num" title={r.zsMax === undefined ? 'Not checked: the maximum comes from the maker' : undefined} style={{ color: r.checks.zs === 'fail' ? 'var(--bad)' : undefined }}>
+                              <td className="num" title={r.zsMax === undefined ? 'Not checked: the maximum comes from the maker' : undefined} style={{ color: !onPlain && r.checks.zs === 'fail' ? 'var(--bad)' : undefined }}>
                                 {r.lengthSource === 'none' ? '—' : fmtOhm(r.zsDesign)} / {limitOhm(r.zsMax)}
                               </td>
-                              <td>
-                                <StatusChip status={r.status} />
-                              </td>
+                              {!onPlain && (
+                                <td>
+                                  <StatusChip status={r.status} />
+                                </td>
+                              )}
                             </tr>
                           )
                         })}

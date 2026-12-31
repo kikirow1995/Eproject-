@@ -3,26 +3,34 @@
 
 import { CABLE_TYPE, REF_METHOD, SIZES, setDevice } from '../elec/bs7671'
 import { bbox, shapeTurns, stairCount, stairRise, v } from '../geom/geom'
-import { defaultRoof } from '../geom/roof'
-import { setAssetType } from '../model/assets'
+import { defaultRoof, overhangAsBuilt, pitchAsBuilt } from '../geom/roof'
 import { setLoose } from '../model/away'
 import { assignCircuit, familyOf, wireAuto, wireLoose } from '../model/auto'
 import { kindName, pointKind } from '../model/catalog'
 import { removeGround } from '../model/ground'
+import { onRegister } from '../model/library'
 import { canSwitch, isSwitch, relay } from '../model/lighting'
 import { editNote, removeNote, setDone, shiftItem } from '../model/notes'
 import { fitOpening } from '../model/openings'
+import { STYLE } from '../model/openstyles'
 import { closeRing, feedBoard, findOpening, findRoom, findStair, inWords, isRingClosed, joinRingGap, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, seatStair, setBoardPhases, setCable } from '../model/ops'
 import { swapKind } from '../model/place'
+import { restyle, retype } from '../model/setin'
 import { setPremises } from '../model/site'
-import { setStoreyHeight } from '../model/storeys'
+import { setStoreyHeight, turnBuilding } from '../model/storeys'
 import { say } from '../model/supply'
-import type { Asset, Board, CableTypeId, Circuit, CircuitTest, Earthing, OcpdType, Placed, Point, Project, RefMethod, Supply, SupplyBox, WallFinish } from '../model/types'
+import type { Asset, Board, Building, CableTypeId, Circuit, CircuitTest, Earthing, Level, OcpdType, Placed, Point, Project, RefMethod, Supply, SupplyBox } from '../model/types'
 import { boxOf, buildingNamed, floorNamed, reshape } from './build'
+import { colourSaid, lookOf, openSaid, styleIn } from './doors'
 import { circuitNamed, placeOf } from './electrics'
-import { kindOf, num, outlineOf, placeSaid, roomTypeOf, sideOf, spotOf, text } from './plan'
+import { kindOf, num, outlineOf, placeSaid, roomTypeOf, sideOf, spotOf, text, wallsSaid } from './plan'
+import { letDown, stoodOn } from '../model/stand'
+import { finishTo, PARTS, roofTo, wallsTo } from './finishes'
+import { glassAsked } from './glass'
+import { glassTo, partTo } from './readymade'
 import { refTo, type RefKind } from './refs'
 import { gangsSaid, setWorks } from './switches'
+import { alter, assetPlace, goAlong, goingAlong } from './things'
 
 type Told = Record<string, unknown>
 export interface Changed {
@@ -57,6 +65,13 @@ class Boxes {
     if (n !== undefined && n >= least && n <= most) put(n)
     else this.left.add(k)
   }
+  /** One that cannot be read is said to be left over, and not lost without a word. */
+  date(k: string, put: (x: string) => void) {
+    if (!this.has(k)) return
+    const d = day(this.take(k))
+    if (d) put(d)
+    else this.left.add(k)
+  }
   one<T extends string>(k: string, of: readonly T[], put: (x: T) => void) {
     if (!this.has(k)) return
     const said = String(this.take(k)).toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -77,7 +92,8 @@ class Boxes {
 
 const SUPPLY_BOX: Record<string, SupplyBox> = { earthing: 'earthing', phases: 'phases', ze: 'ze', pfc: 'pfc', fuse: 'fuse', tails: 'tailsCsa', earth: 'earthCsa', bond: 'bondCsa' }
 
-export function applyChanges(p: Project, list: unknown): Changed {
+/** `mine`: what whoever is asking has made for themselves in the library, to be put in by its name as well. */
+export function applyChanges(p: Project, list: unknown, mine?: unknown): Changed {
   const out: Changed = { done: [], wrong: [] }
   const all = Array.isArray(list) ? list : obj(list) ? [list] : []
   if (!all.length) out.wrong.push('There was nothing in changes.')
@@ -103,7 +119,7 @@ export function applyChanges(p: Project, list: unknown): Changed {
       out.done.push(remove(p, ref.t, ref.id))
       continue
     }
-    changeOne(p, ref.t, ref.id, x, out)
+    changeOne(p, ref.t, ref.id, x, out, mine)
   }
   return out
 }
@@ -145,8 +161,9 @@ function remove(p: Project, t: RefKind, id: string): string {
       return 'Took out a wall'
     case 'asset': {
       const a = p.assets.find((x) => x.id === id)!
+      letDown(p, a, stoodOn(p, id))
       p.assets = p.assets.filter((x) => x.id !== id)
-      return `Took ${a.name} off the register`
+      return onRegister(a) ? `Took ${a.name} off the register` : `Took out ${a.name}${a.tag ? ` ${a.tag}` : ''}`
     }
     case 'ground':
       removeGround(p, id)
@@ -191,22 +208,39 @@ function spotIn(p: Project, now: Placed, m: Told) {
   return { b, l, spot: placeSaid({ ...m, ...(byRef ? { room: l.rooms.find((r) => r.id === byRef.id)?.name } : {}) }) }
 }
 
-function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
+function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mine?: unknown) {
   const set = new Boxes(obj(x.set) ?? {})
   const move = obj(x.move)
   const said: string[] = []
   const no = (why: string) => out.wrong.push(`${String(x.id)}: ${why}`)
   let name = ''
+  const told = (got: { said?: string; no?: string }) => {
+    if (got.said) said.push(got.said)
+    if (got.no) no(got.no)
+  }
+  const outsideTo = (b: Building, l: Level | undefined, k: string) => {
+    if (!set.has(k)) return
+    const to = wallsSaid(set.take(k))
+    const got = to ? wallsTo(p, b, l, to, mine) : { said: [], no: [`${k} is a finish by its name, or one for each side of the plan: { top: "white render" }`] }
+    said.push(...got.said)
+    for (const why of got.no) no(why)
+  }
 
   if (t === 'item' || t === 'board' || t === 'asset') {
     const it = (t === 'item' ? p.points : t === 'board' ? p.boards : p.assets).find((q) => q.id === id)! as Point & Board & Asset
     name = t === 'item' ? it.label || kindName(it.kind) : it.name
     if (move) {
-      const to = spotIn(p, it, move)
+      // the record of something wired is where that is, and goes back there by itself
+      const of = t !== 'asset' ? undefined : it.pointId ? 'item' : it.boardId ? 'board' : undefined
+      const to = of ? `it is the record of ${of === 'item' ? 'an item' : 'a board'} on the plan and is where that is: move the ${of}` : spotIn(p, it, move)
       if (typeof to === 'string') no(to)
       else {
-        const stays = !to.spot.room && !to.spot.at && !to.spot.wall && to.spot.h !== undefined
-        const at = stays ? { ...it, h: to.spot.h! } : placeOf(p, to.b, to.l, { ...to.spot, ...(to.spot.room || to.spot.at ? {} : { room: to.l.rooms.find((r) => r.poly.length && inside(r.poly, it))?.name }) }, t === 'item' ? it.kind : t === 'board' ? 'keypad' : 'boiler', to.spot.h ?? it.h)
+        const towards = t === 'asset' ? sideOf(move.towards) : undefined
+        const stays = !to.spot.room && !to.spot.at && !to.spot.wall && !towards && to.spot.h !== undefined
+        const spot = { ...to.spot, ...(to.spot.room || to.spot.at ? {} : { room: to.l.rooms.find((r) => r.poly.length && inside(r.poly, it))?.name }) }
+        // what goes along with it is not in the way of where it goes
+        const [was, on] = [{ ...it }, t === 'asset' ? goingAlong(p, it) : []]
+        const at = stays ? { ...it, h: to.spot.h! } : t === 'asset' ? assetPlace(p, it, to.b, to.l, to.spot, towards, on) : placeOf(p, to.b, to.l, spot, t === 'item' ? it.kind : 'keypad', to.spot.h ?? it.h)
         if (typeof at === 'string') no(at === 'usual' ? 'say where in the room: a wall and how far along it, or at: [x, y]' : at)
         else {
           it.buildingId = at.buildingId
@@ -214,6 +248,8 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
           shiftItem(p, t === 'item' ? 'point' : t, it, { x: at.x, y: at.y })
           it.h = at.h
           it.angle = at.angle
+          if (t === 'asset' && !it.lib && !stays) it.front = true
+          if (t === 'asset') goAlong(p, was, it, on)
           said.push('moved')
           if (t === 'item' && it.circuitId) relay(p)
         }
@@ -221,7 +257,7 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
     }
     if (t === 'item') changeItem(p, it, set, said, no)
     if (t === 'board') changeBoard(p, it, set, said)
-    if (t === 'asset') changeAsset(p, it, set, said)
+    if (t === 'asset') changeAsset(p, it, set, said, no, mine)
     if (t === 'item' && x.wire !== undefined) wire(p, it, x.wire, said, no)
     // once it is on its circuit: what it works goes by that
     if (t === 'item' && set.has('works')) works(p, it, set.take('works'), x.wire !== undefined, said, no)
@@ -256,24 +292,59 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
       if (reshape(p, b, l, r, r.poly.map((q) => v(q.x + to.x - bb.minX, q.y + to.y - bb.minY)))) said.push(`moved to ${boxOf(r)}`)
       else no('it takes its place from the walls round it: move those')
     }
+    if (set.has('conservatory')) {
+      const to = glassAsked(set.take('conservatory'))
+      const got = to === undefined ? { said: [], no: 'conservatory is what it is to be, such as { style: "edwardian", low_wall: 0.6, roof: "glass", doors: "french" }, or "none"' } : glassTo(p, b, l, r, to)
+      said.push(...got.said)
+      if (got.no) no(got.no)
+    }
+    for (const part of PARTS) if (set.has(part)) told(finishTo(p, { t: 'room', id, part }, set.take(part), mine))
   } else if (t === 'opening') {
     const { l, o } = findOpening(p, id)!
     name = o.kind === 'gap' ? 'The opening' : `The ${o.kind}`
-    set.num('width', (n) => (o.width = n), 0.2, 20)
-    set.num('height', (n) => (o.height = Math.min(n, l.height - 0.02)), 0.2, 20)
-    set.num('sill', (n) => (o.sill = n), 0, 20)
-    set.one('kind', ['door', 'window', 'gap'] as const, (k) => {
-      if (k === 'window' && o.kind !== 'window') Object.assign(o, { sill: 0.9, height: Math.min(1.2, l.height - 0.95) })
-      if (k !== 'window' && o.kind === 'window') Object.assign(o, { sill: 0, height: Math.min(2, l.height - 0.02) })
-      o.kind = k
+    // what it is first, and of what sort: that brings its usual size with it, and any size that was asked for goes on top of that
+    const make = (s: NonNullable<ReturnType<typeof styleIn>>) => {
+      if (s !== 'plain') retype(l, o, STYLE[s].of)
+      restyle(l, o, s === 'plain' ? undefined : s)
+    }
+    // "a garage door" is a kind of door to anybody but the app
+    const sort = styleIn(obj(x.set)?.kind, 'door')
+    if (sort) {
+      set.take('kind')
+      make(sort)
+    } else set.one('kind', ['door', 'window', 'gap'] as const, (k) => retype(l, o, k))
+    set.text('style', (words) => {
+      const [first, then] = o.kind === 'window' ? (['window', 'door'] as const) : (['door', 'window'] as const)
+      const s = styleIn(words, first) ?? styleIn(words, then)
+      if (s) make(s)
+      else no(`there is no style of door or window called "${words}"`)
     })
+    set.text('part', (words) => {
+      const got = partTo(p, l, o, words, mine)
+      if (got.no) no(got.no)
+    })
+    const tall = set.has('height')
+    set.num('width', (n) => (o.width = n), 0.2, 20)
+    set.num('sill', (n) => (o.sill = Math.max(0, Math.min(n, l.height - (tall ? 0.2 : o.height)))), 0, 20)
+    set.num('height', (n) => (o.height = Math.min(n, l.height - o.sill)), 0.2, 20)
+    if (set.has('open') && openSaid((x.set as Told).open) !== undefined && o.kind === 'door') o.open = openSaid(set.take('open'))
+    const paint = set.has('colour') && (x.set as Told).colour
+    if (colourSaid(paint)) o.colour = colourSaid(set.take('colour'))
+    else if (/^(none|usual|plain)$/i.test(String(paint))) {
+      set.take('colour')
+      delete o.colour
+    }
+    set.num('panels', (n) => (o.panels = Math.round(n)), 1, 8)
+    set.num('bars', (n) => (n ? (o.bars = Math.round(n)) : delete o.bars), 0, 6)
+    set.num('out', (n) => (o.out = n), 0.1, 1.5)
+    set.bool('frosted', (on) => (on ? (o.frosted = true) : delete o.frosted))
     set.bool('hung_other_side', (on) => (on ? (o.hinge = 'other') : delete o.hinge))
     set.bool('opens_other_way', (on) => (on ? (o.swing = 'other') : delete o.swing))
     const to = move && spotOf(move.at)
     if (to) Object.assign(o, { x: to.x, y: to.y })
     else if (move) no('say where with move: { at: [x, y] }')
     Object.assign(o, fitOpening(l, o))
-    said.push(`${o.width.toFixed(2)} m wide at [${o.x.toFixed(2)}, ${o.y.toFixed(2)}]`)
+    said.push(`${o.width.toFixed(2)} m wide at [${o.x.toFixed(2)}, ${o.y.toFixed(2)}]${lookOf(o)}`)
   } else if (t === 'stairs') {
     const { b, l, s } = findStair(p, id)!
     name = s.name
@@ -300,12 +371,13 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
       setStoreyHeight(p, b, l, k)
       said.push(`${k} m to the ceiling`)
     }, 1, 30)
+    outsideTo(b, l, 'outside_walls')
   } else if (t === 'building') {
     const b = p.buildings.find((q) => q.id === id)!
     name = b.name
     set.text('name', (k) => (b.name = k))
-    set.num('turn', (k) => (b.rotation = ((k % 360) + 360) % 360), -360, 360)
-    set.one('walls', ['brick', 'render', 'stone', 'timber', 'metal'] as WallFinish[], (k) => (b.finish = k))
+    set.num('turn', (k) => turnBuilding(b, k), -360, 360)
+    outsideTo(b, undefined, 'walls')
     const r = set.has('roof') ? (obj(set.take('roof')) ?? { kind: set.take('roof') }) : undefined
     if (r) {
       const k = text(r.kind)?.toLowerCase()
@@ -315,9 +387,10 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
         const now = b.roof
         if (kind && kind !== now?.kind) b.roof = { ...defaultRoof(kind), ...(now?.turn ? { turn: now.turn } : {}) }
         b.roof ??= defaultRoof('gable')
-        if (num(r.pitch)) b.roof.pitch = Math.max(2, Math.min(70, num(r.pitch)!))
-        if (num(r.overhang) !== undefined) b.roof.overhang = Math.max(0, Math.min(2, num(r.overhang)!))
+        if (num(r.pitch)) b.roof.pitch = pitchAsBuilt(num(r.pitch)!)
+        if (num(r.overhang) !== undefined) b.roof.overhang = overhangAsBuilt(num(r.overhang)!)
         if (yes(r.turned) !== undefined) b.roof.turn = yes(r.turned) ? 1 : 0
+        if (text(r.cover)) told(roofTo(p, b, text(r.cover)!, mine))
       }
     }
     const to = move && spotOf(move.at)
@@ -330,11 +403,17 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
     set.text('name', (k) => ((g ?? r)!.name = k))
     set.num('level', (k) => g && (g.level = k), -5, 5)
     set.num('width', (k) => r && (r.width = k), 0.2, 60)
+    const at = move && spotOf(move.at)
+    if (at) {
+      const bb = bbox((g ?? r)!.pts)
+      ;(g ?? r)!.pts = (g ?? r)!.pts.map((q) => v(q.x + at.x - bb.minX, q.y + at.y - bb.minY))
+    } else if (move) return no('say where its top left corner goes, with at: [x, y]')
     const poly = outlineOf(obj(x.set) ?? {})
     if (poly) {
       for (const k of ['box', 'corners']) set.take(k)
       ;(g ?? r)!.pts = poly
     }
+    if (set.has('finish')) told(finishTo(p, { t, id }, set.take('finish'), mine))
     said.push('changed')
   } else if (t === 'note') {
     name = 'The note'
@@ -342,7 +421,7 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
       set.text('text', (k) => (n.text = k))
       set.one('kind', ['note', 'todo', 'waiting', 'snag'] as const, (k) => (n.kind = k))
       set.text('who', (k) => (n.who = k))
-      if (set.has('due') && day(set.take('due'))) n.due = day(set.take('due'))
+      set.date('due', (d) => (n.due = d))
     })
     set.bool('done', (on) => setDone(p, id, on))
     said.push('changed')
@@ -353,8 +432,11 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
     set.one('code', ['C1', 'C2', 'C3', 'FI', 'NOTE'] as const, (k) => (o.code = k))
     set.bool('done', (on) => (o.resolved = on))
     said.push('changed')
-  } else if (t === 'wall') return no('a wall can only be taken out here: draw it again where it should be with build, under inside_walls')
-  else return no('use the certificate or quote tool for that')
+  } else if (t === 'wall') {
+    name = 'The wall'
+    if (set.has('outside')) told(finishTo(p, { t: 'wall', id }, set.take('outside'), mine))
+    else return no('a wall can only be taken out here, or its outside given a finish: draw it again where it should be with build, under inside_walls')
+  } else return no('use the certificate or quote tool for that')
 
   if (set.unknown.length) no(`these were not understood and were left: ${inWords(set.unknown)}`)
   if (said.length) out.done.push(`${name}: ${said.join(', ')}`)
@@ -436,6 +518,7 @@ function wire(p: Project, it: Point, to: unknown, said: string[], no: (why: stri
 }
 
 function changeBoard(p: Project, b: Board, set: Boxes, said: string[]) {
+  if (!set.unknown.length) return
   const was = said.length
   set.text('name', (k) => (b.name = k))
   set.num('ways', (k) => (b.ways = Math.round(k)), 1, 200)
@@ -462,13 +545,25 @@ function changeBoard(p: Project, b: Board, set: Boxes, said: string[]) {
   if (said.length === was) said.push('changed')
 }
 
-function changeAsset(p: Project, a: Asset, set: Boxes, said: string[]) {
+function changeAsset(p: Project, a: Asset, set: Boxes, said: string[], no: (why: string) => void, mine?: unknown) {
+  // it was only to be moved, and it is not said to be changed if there was nowhere for it to go
+  if (!set.unknown.length) return
   const was = said.length
-  if (set.has('type')) setAssetType(p, a, String(set.take('type')))
-  for (const k of ['name', 'make', 'model', 'serial', 'notes', 'tag'] as const) set.text(k, (q) => (a[k] = q))
-  for (const [k, box] of [['installed', 'installed'], ['last_service', 'lastService'], ['next_due', 'nextDue']] as const) if (set.has(k) && day(set.take(k))) a[box] = day(set.take(k))!
+  const got = alter(p, a, Object.fromEntries(['type', 'number', 'tag', 'size', 'colours'].flatMap((k) => (set.has(k) ? [[k, set.take(k)]] : []))), mine)
+  said.push(...got.said)
+  got.wrong.forEach(no)
+  set.text('name', (q) => {
+    a.name = q
+    said.push(`called ${q}`)
+  })
+  set.text('notes', (q) => {
+    a.notes = q
+    said.push('noted')
+  })
+  for (const k of ['make', 'model', 'serial'] as const) set.text(k, (q) => (a[k] = q))
+  for (const [k, box] of [['installed', 'installed'], ['last_service', 'lastService'], ['next_due', 'nextDue']] as const) set.date(k, (d) => (a[box] = d))
   set.one('condition', ['good', 'fair', 'poor', 'defective'] as const, (k) => (a.condition = k))
-  if (said.length === was) said.push('changed')
+  if (said.length === was && !got.wrong.length) said.push('changed')
 }
 
 /** The readings of a circuit, by the names they go by on the screen. */

@@ -185,7 +185,7 @@ export function madeFirm(): Firm {
   // a whole house, drawn, wired, tested and paid for, with a quote for something more that is waiting for an answer
   const orchard = job('made-orchard', '8 Orchard Road', PAT, { from: buildDemo() })
   orchard.observations = []
-  fillReadings(orchard)
+  fillReadings(orchard, undefined, day(-14))
   // the drawing is settled: the way each cable runs is then worked out once, and not for every price and certificate
   for (const part of [orchard.buildings, orchard.circuits, orchard.boards, orchard.points, orchard.cables]) freeze(part, true)
   orchard.wishes = [{ id: 'made-charger', kind: 'ev', buildingId: orchard.buildings[0].id, levelId: orchard.buildings[0].levels[0].id, x: 8.6, y: 0, h: 1.2, angle: -Math.PI / 2 }]

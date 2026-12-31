@@ -16,13 +16,14 @@ import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Board, Cable, Circuit, ID, LegTest, NodeRef, Point, PointTest, Project, ReadingKey } from '../model/types'
 import { ItemIcon } from '../plan/symbols'
 import { CompanyStrip } from '../ui/Company'
-import { Heed, RidButton } from '../ui/Heed'
+import { FineButton, Heed, RidButton, useAnswered } from '../ui/Heed'
+import { checkedSaid } from './answer'
 import { Empty, fmtOhm, Seg, useIsPhone, useScreen } from '../ui/kit'
 import { twice } from '../ui/lazy'
 import { UndoRedo } from '../ui/Undo'
 import { BoardSheet } from './BoardEditor'
 import { CircuitOptions, roomNameOf } from './Diagram'
-import { FaultsButton } from './Faults'
+import { FaultsButton } from './FaultsButton'
 import { GuidedTest } from './GuidedTest'
 import { NewCircuitModal } from './NewCircuit'
 import { certFor, toCertificate } from './onCert'
@@ -76,6 +77,9 @@ export function Volts(props: { value: number | undefined; onChange: (v: number |
   )
 }
 
+/** How a figure is shown: in green, or in red where it is out, for whoever is doing the job. A customer has the readings as they are, and not what the app makes of them. */
+const shown = (bad: boolean | undefined) => (useStore.getState().project?.shared ? '' : bad ? 'bad' : 'ok')
+
 function Remark({ c }: { c: Circuit }) {
   const ro = useStore(readOnly)
   if (ro) return <span className="small">{c.test.remarks}</span>
@@ -93,7 +97,7 @@ function StepBox({ r, step }: { r: CircuitResult; step: TestStep }) {
   const title = key === 'zs' ? `${step.expected === undefined ? '' : `Expected about ${fmtOhm(step.expected)} Ω; `}limit ${limitOhm(step.limit)} Ω measured` : step.expected !== undefined ? `Expected about ${fmtOhm(step.expected)} Ω${key === 'r1r2' ? ' at the furthest point' : ''}` : undefined
   return (
     <>
-      <Cell kind={kind} label={`${step.label}, ${c.name}`} value={t[key]} mark={t.marks?.[key]} placeholder={want} title={title} expected={step.carried} state={step.bad ? 'bad' : 'ok'} onChange={(v) => setReading(c.id, key, v)} />
+      <Cell kind={kind} label={`${step.label}, ${c.name}`} value={t[key]} mark={t.marks?.[key]} placeholder={want} title={title} expected={step.carried} state={shown(step.bad)} onChange={(v) => setReading(c.id, key, v)} />
       {step.carried && <ExpectedTag />}
       {((key === 'zs' && t.zsCalc) || (key === 'r1r2' && t.rrCalc)) && !step.carried && <span className="tiny calc-mark">worked out</span>}
     </>
@@ -349,7 +353,7 @@ const Card = memo(function Card({ r, no, open, onOpen }: { r: CircuitResult; no:
   const steps = testSteps(r)
   const total = steps.filter((x) => !x.extra)
   const done = total.filter((x) => x.done).length
-  const bad = findings(p, r).some((f) => f.level === 'fail')
+  const bad = !p.shared && findings(p, r).some((f) => f.level === 'fail')
   return (
     <div className="card tight" style={{ borderLeft: `3px solid ${c.color}` }}>
       <button className="row" style={{ width: '100%', background: 'none', border: 0, color: 'inherit', padding: 0, textAlign: 'left', minHeight: 40 }} onClick={() => onOpen(open ? null : c.id)} aria-expanded={open}>
@@ -473,9 +477,11 @@ function Schedule({ onAcross }: { onAcross: (s: AcrossStart) => void }) {
           </div>
         )
       })}
-      <p className="tiny faint">
-        Grey figures in empty boxes are what the cable lengths give, or the limit. They are a guide for finding faults, never a substitute for a reading. “Carry readings across” writes them in as a start, marked as expected until you have measured them, and takes readings to a certificate or brings them back from one. Type what the tester shows: OL and &gt;999 are understood, and N/A or LIM where a test does not apply or cannot be done. A Zs worked out from Zdb and R1+R2 says so in the remarks.
-      </p>
+      {!p.shared && (
+        <p className="tiny faint">
+          Grey figures in empty boxes are what the cable lengths give, or the limit. They are a guide for finding faults, never a substitute for a reading. “Carry readings across” writes them in as a start, marked as expected until you have measured them, and takes readings to a certificate or brings them back from one. Type what the tester shows: OL and &gt;999 are understood, and N/A or LIM where a test does not apply or cannot be done. A Zs worked out from Zdb and R1+R2 says so in the remarks.
+        </p>
+      )}
       {p.boards.some((b) => b.id === guide) && <GuidedTest key={guide} boardId={guide!} onClose={() => setGuide(undefined)} />}
       {board && <BoardSheet id={board} onClose={() => setBoard(undefined)} />}
     </div>
@@ -527,13 +533,16 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
   const r = calcAll(p).get(circuitId)
   const data = useMemo(() => (r ? { ...orderedNodes(r.graph), exp: expectations(p, r) } : null), [p, r])
   const guide = useUi().guideBoard
-  if (!r || !data) return null
+  const fault = r && locateFault(p, r)
+  const faultFine = useAnswered(`f:${circuitId}`, fault?.text ?? '')
+  if (!r || !data || !fault) return null
   const c = r.circuit
-  const fault = locateFault(p, r)
   const byLength = fault.kind !== 'open' && !fault.apart
   const faultGone = isAway(p, `f:${c.id}`, `f:${fault.kind}`, byLength)
+  const faultHere = fault.kind !== 'ok' && fault.kind !== 'nodata' && !faultGone
+  const faultLine = { k: `f:${c.id}`, kind: `f:${fault.kind}`, title: `${circuitRef(p, c)}. ${c.name}`, text: fault.text, measured: byLength }
   const ring = c.kind === 'ring'
-  const rows = data.order.map((o) => ({ o, ref: r.graph.refs[o.node] })).filter((x) => x.ref.t === 'p')
+  const rows = data.order.flatMap((o) => (r.graph.refs[o.node].t === 'p' && !r.behind?.has(o.node) ? [{ o, ref: r.graph.refs[o.node] }] : []))
   const got = fromPoints(p, c)
   const up = [got.r1r2 && `R1+R2 ${fmtOhm(got.r1r2.v)} Ω`, got.zs && `Zs ${fmtOhm(got.zs.v)} Ω`, got.polarity && 'polarity'].filter(Boolean).join(', ')
   const read = rows.some(({ ref }) => {
@@ -546,7 +555,7 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
     const carried = isExpected(pt.test, key)
     return (
       <>
-        <Cell label={`${AT_POINT.find((x) => x.key === key)!.label} at ${pt.label || pointKind(pt.kind).label}`} value={v} mark={pt.test.marks?.[key]} expected={carried} placeholder={key === 'ringLN' || key === 'ringLE' ? fmtOhm(e[key]) : undefined} state={pointBad(r, key, v, e) ? 'bad' : 'ok'} onChange={(x) => setPointReading(pt.id, key, x)} />
+        <Cell label={`${AT_POINT.find((x) => x.key === key)!.label} at ${pt.label || pointKind(pt.kind).label}`} value={v} mark={pt.test.marks?.[key]} expected={carried} placeholder={key === 'ringLN' || key === 'ringLE' ? fmtOhm(e[key]) : undefined} state={shown(pointBad(r, key, v, e))} onChange={(x) => setPointReading(pt.id, key, x)} />
         {carried && <ExpectedTag />}
       </>
     )
@@ -569,24 +578,32 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
         )}
       </div>
       <Carried n={expectedCount(p, [c])} ids={[c.id]} />
-      <div className={`issue ${fault.kind === 'ok' || fault.kind === 'nodata' || faultGone ? 'info' : 'fail'} lead-on`}>
-        <SearchCheck size={18} />
-        <div className="lead-say">
-          <b>Fault finder: </b>
-          {faultGone ? 'what it found here has been put away.' : fault.text}
-        </div>
-        {fault.cableIds.length > 0 && !faultGone && (
-          <div className="lead-btns">
-            <button className="btn sm" onClick={() => showInModel(c, fault.cableIds, fault.pointIds[0])}>
-              <Eye size={14} /> Show
-            </button>
-            <button className="btn sm" onClick={() => showInModel(c, fault.cableIds, fault.pointIds[0], true)}>
-              <Footprints size={14} /> Walk
-            </button>
+      {!p.shared && (
+        <div className={`issue ${!faultHere ? 'info' : faultFine ? 'fine' : 'fail'} lead-on`}>
+          <SearchCheck size={18} />
+          <div className="lead-say">
+            <b>Fault finder: </b>
+            {faultGone ? 'what it found here has been put away.' : fault.text}
+            {faultHere && faultFine && <span className="issue-said">{checkedSaid(faultFine)}</span>}
           </div>
-        )}
-        {fault.kind !== 'ok' && fault.kind !== 'nodata' && !faultGone && <RidButton k={`f:${c.id}`} kind={`f:${fault.kind}`} title={`${circuitRef(p, c)}. ${c.name}`} text={fault.text} measured={byLength} />}
-      </div>
+          {(fault.cableIds.length > 0 || faultHere) && !faultGone && (
+            <div className="lead-btns">
+              {fault.cableIds.length > 0 && (
+                <>
+                  <button className="btn sm" onClick={() => showInModel(c, fault.cableIds, fault.pointIds[0])}>
+                    <Eye size={14} /> Show
+                  </button>
+                  <button className="btn sm" onClick={() => showInModel(c, fault.cableIds, fault.pointIds[0], true)}>
+                    <Footprints size={14} /> Walk
+                  </button>
+                </>
+              )}
+              {faultHere && <FineButton {...faultLine} level={fault.kind === 'low' ? 'warn' : 'fail'} fine={!!faultFine} />}
+            </div>
+          )}
+          {faultHere && !faultFine && <RidButton {...faultLine} />}
+        </div>
+      )}
       {phone ? (
         <div className="col gap4">
           {rows.map(({ o, ref }) => {
@@ -594,7 +611,7 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
             const e = data.exp.get(nodeKey(ref))
             if (!pt || !e) return null
             return (
-              <div key={pt.id} className="card tight col gap4" style={{ marginLeft: Math.min(o.depth, 2) * 10, borderColor: fault.pointIds.includes(pt.id) ? 'var(--bad)' : undefined }}>
+              <div key={pt.id} className="card tight col gap4" style={{ marginLeft: Math.min(o.depth, 2) * 10, borderColor: !p.shared && fault.pointIds.includes(pt.id) ? 'var(--bad)' : undefined }}>
                 <div className="row">
                   <ItemIcon p={p} pt={pt} color={c.color} size={20} />
                   <div className="grow" style={{ minWidth: 0 }}>
@@ -666,7 +683,7 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
                 const e = data.exp.get(nodeKey(ref))
                 if (!pt || !e) return null
                 return (
-                  <tr key={pt.id} style={fault.pointIds.includes(pt.id) ? { background: 'var(--bad-soft)' } : undefined}>
+                  <tr key={pt.id} style={!p.shared && fault.pointIds.includes(pt.id) ? { background: 'var(--bad-soft)' } : undefined}>
                     <td>
                       <span className="row" style={{ paddingLeft: o.depth * 12 }}>
                         <ItemIcon p={p} pt={pt} color={c.color} size={20} />
@@ -702,6 +719,7 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
           </table>
         </div>
       )}
+      {r.behind && <p className="small muted">What is behind the fire alarm panel is not here: the panel feeds it, at 24 volts. It is tested with the alarm, on the alarm’s own certificate.</p>}
       <p className="tiny faint">
         Record R1+R2 at each point as you test. The fault finder compares the readings along the run with the cable lengths drawn, and points to the stretch where they first part company{ring ? '. Round a ring with its ends joined across it compares the sockets with each other' : ''}. Zs limit for this circuit: {limitOhm(r.zsMaxMeasured)} Ω measured.{scaled(r)}
       </p>
@@ -851,6 +869,7 @@ function P2P({ circuitId }: { circuitId: ID }) {
               </button>
             </div>
             {meas !== undefined &&
+              !p.shared &&
               (isOpen(meas) ? (
                 <div className="issue fail">
                   Open circuit: there is a break on the {x.edges.length} cable leg{x.edges.length === 1 ? '' : 's'} between these two points, or a conductor out of its terminal. Halve the run and test again to close in on it.
@@ -891,6 +910,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
   const c = r.circuit
   if (!rows.length) return <Bare c={c} text="This circuit has no cables yet. Every one of them is listed here, with what it should read, once it is wired on the plan." />
   const broken = what ? ifBroken(p, r, what) : []
+  const out = (row: (typeof rows)[number]) => !p.shared && (row.status === 'high' || row.status === 'open' || row.status === 'low-ir')
   const STATUS = { none: null, ok: <span className="chip ok">agrees</span>, high: <span className="chip bad">high</span>, open: <span className="chip bad">open</span>, 'low-ir': <span className="chip bad">low IR</span> }
   const cells = (row: (typeof rows)[number]) => {
     const k = row.cable
@@ -903,7 +923,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
           value={k.measured}
           placeholder={fmtOhm(row.r1r2)}
           title={`Line and cpc together, end to end — expect about ${fmtOhm(row.r1r2)} Ω`}
-          state={over(r, k.measured, row.r1r2) ? 'bad' : 'ok'}
+          state={shown(over(r, k.measured, row.r1r2))}
           onChange={(v) =>
             useStore.getState().mutate((d) => {
               const x = d.cables.find((q) => q.id === k.id)
@@ -912,10 +932,10 @@ function Legs({ circuitId }: { circuitId: ID }) {
           }
         />
       ),
-      r1: <Cell label="Line, end to end" marks={false} value={t.r1} placeholder={fmtOhm(row.r1)} title={`Line, end to end — expect about ${fmtOhm(row.r1)} Ω`} state={over(r, t.r1, row.r1) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r1 = figure(v)), 'a')} />,
-      rn: <Cell label="Neutral, end to end" marks={false} value={t.rn} placeholder={fmtOhm(row.rn)} title={`Neutral, end to end — expect about ${fmtOhm(row.rn)} Ω`} state={over(r, t.rn, row.rn) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.rn = figure(v)), 'n')} />,
-      r2: <Cell label="cpc, end to end" marks={false} value={t.r2} placeholder={fmtOhm(row.r2)} title={`cpc, end to end — expect about ${fmtOhm(row.r2)} Ω`} state={over(r, t.r2, row.r2) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r2 = figure(v)), 'c')} />,
-      ir: <Cell kind="ir" label="Insulation resistance of this leg" marks={false} value={t.ir} placeholder="≥ 1" title="Insulation resistance of this leg, MΩ" state={t.ir !== undefined && t.ir < IR_MIN_MOHM ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.ir = figure(v)), 'i')} />,
+      r1: <Cell label="Line, end to end" marks={false} value={t.r1} placeholder={fmtOhm(row.r1)} title={`Line, end to end — expect about ${fmtOhm(row.r1)} Ω`} state={shown(over(r, t.r1, row.r1))} onChange={(v) => setLegTest(k.id, (x) => void (x.r1 = figure(v)), 'a')} />,
+      rn: <Cell label="Neutral, end to end" marks={false} value={t.rn} placeholder={fmtOhm(row.rn)} title={`Neutral, end to end — expect about ${fmtOhm(row.rn)} Ω`} state={shown(over(r, t.rn, row.rn))} onChange={(v) => setLegTest(k.id, (x) => void (x.rn = figure(v)), 'n')} />,
+      r2: <Cell label="cpc, end to end" marks={false} value={t.r2} placeholder={fmtOhm(row.r2)} title={`cpc, end to end — expect about ${fmtOhm(row.r2)} Ω`} state={shown(over(r, t.r2, row.r2))} onChange={(v) => setLegTest(k.id, (x) => void (x.r2 = figure(v)), 'c')} />,
+      ir: <Cell kind="ir" label="Insulation resistance of this leg" marks={false} value={t.ir} placeholder="≥ 1" title="Insulation resistance of this leg, MΩ" state={shown(t.ir !== undefined && t.ir < IR_MIN_MOHM)} onChange={(v) => setLegTest(k.id, (x) => void (x.ir = figure(v)), 'i')} />,
     }
   }
   const acts = (row: (typeof rows)[number]) => (
@@ -969,7 +989,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
           {rows.map((row) => {
             const x = cells(row)
             return (
-              <div key={row.cable.id} className="card tight col gap4" style={{ marginLeft: Math.min(row.depth, 2) * 10, borderColor: row.status === 'high' || row.status === 'open' || row.status === 'low-ir' ? 'var(--bad)' : undefined }}>
+              <div key={row.cable.id} className="card tight col gap4" style={{ marginLeft: Math.min(row.depth, 2) * 10, borderColor: out(row) ? 'var(--bad)' : undefined }}>
                 <div className="row">
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="bold">
@@ -977,7 +997,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
                     </div>
                     <div className="tiny muted two-lines">{[`${row.length.toFixed(1)} m`, legWords(p, row.cable), row.closing ? 'closes the loop' : ''].filter(Boolean).join(' · ')}</div>
                   </div>
-                  {STATUS[row.status]}
+                  {!p.shared && STATUS[row.status]}
                   {acts(row)}
                 </div>
                 <div className="readings">
@@ -1031,7 +1051,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
               {rows.map((row) => {
                 const x = cells(row)
                 return [
-                  <tr key={row.cable.id} className={row.status === 'high' || row.status === 'open' || row.status === 'low-ir' ? 'wrong' : undefined}>
+                  <tr key={row.cable.id} className={out(row) ? 'wrong' : undefined}>
                     <td>
                       <span style={{ paddingLeft: row.depth * 12 }}>
                         <span className="bold">
@@ -1046,7 +1066,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
                     <td className="num">{x.rn}</td>
                     <td className="num">{x.r2}</td>
                     <td className="num">{x.ir}</td>
-                    <td>{STATUS[row.status]}</td>
+                    <td>{!p.shared && STATUS[row.status]}</td>
                     <td>
                       <span className="row" style={{ gap: 2 }}>
                         {acts(row)}
@@ -1089,7 +1109,7 @@ export function TestTab() {
   return (
     <>
       <div className="topbar">
-        <div className="title ellipsis desk-only test-title">{ro ? 'Readings and faults' : 'Test and fault-find'}</div>
+        <div className="title ellipsis desk-only test-title">{p.shared ? 'Readings' : ro ? 'Readings and faults' : 'Test and fault-find'}</div>
         <span className="grow desk-only" />
         <Seg<View>
           value={view}
@@ -1103,7 +1123,7 @@ export function TestTab() {
         />
         <span className="grow" />
         <UndoRedo />
-        <FaultsButton />
+        {!p.shared && <FaultsButton />}
       </div>
       <div className="page">
         <div className="page-inner col gap16">

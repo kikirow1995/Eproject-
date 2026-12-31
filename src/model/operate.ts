@@ -4,9 +4,10 @@
 
 import { calcAll } from '../elec/calc'
 import { lengthsFrom } from '../elec/network'
-import { POINT_KIND } from './catalog'
+import { isLuminaire } from './catalog'
+import { tapDoor } from './doorway'
 import { groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, isSwitch, worked } from './lighting'
-import { useStore } from './store'
+import { readOnly, useStore } from './store'
 import type { Part, Schematic } from '../sim/types'
 import type { Circuit, ID, Point, Project, SwitchGroup } from './types'
 
@@ -19,7 +20,7 @@ export const isPressed = (pos: Positions | undefined, group: ID, switchId: ID) =
 /** Whether the switches of a set, as they stand, let the live through: any one of them changes it over. */
 export const setIsOn = (g: SwitchGroup, pos: Positions | undefined) => g.switches.reduce((on, s) => on !== isPressed(pos, g.id, s), false)
 
-export const givesLight = (kind: string) => (POINT_KIND[kind]?.group === 'Lighting' && !isSwitch(kind) && kind !== 'ceiling-fan') || kind === 'ceiling-fan-light'
+export const givesLight = (kind: string) => (isLuminaire(kind) && !isSwitch(kind)) || kind === 'ceiling-fan-light'
 /** Fittings with a battery of their own, that light when the supply fails. A sign is lit all the time; an emergency light only then. */
 const onBattery = (kind: string) => kind === 'emergency-light' || kind === 'exit-sign'
 const turns = (kind: string) => isCeilingFan(kind) || kind === 'extractor'
@@ -159,7 +160,7 @@ const st = () => useStore.getState()
 export function setOperate(on: boolean) {
   const { ui, setUi } = st()
   if (!on) return setUi({ operate: false, opAt: undefined })
-  setUi({ operate: true, opAt: undefined, tool: 'select', selection: null, diagram: false, pickGroup: undefined, pickWall: false, panel: 'none', chainFrom: undefined, ...(ui.face === 'wall' ? { face: 'plan' as const } : {}) })
+  setUi({ operate: true, opAt: undefined, doors: readOnly(st()) ? ui.doors : undefined, tool: 'select', selection: null, diagram: false, pickGroup: undefined, pickWall: false, panel: 'none', chainFrom: undefined, ...(ui.face === 'wall' ? { face: 'plan' as const } : {}) })
 }
 
 /** Press one gang of a switch. */
@@ -201,6 +202,7 @@ export function workFrom(id: ID) {
 export function operateAt(at: { t: string; id: ID } | null) {
   const { project: p, setUi } = st()
   if (!p) return
+  if (at?.t === 'opening') tapDoor(at.id)
   if (!at || (at.t !== 'point' && at.t !== 'board')) return setUi({ opAt: undefined })
   setUi({ opAt: { t: at.t, id: at.id } })
   const pt = at.t === 'point' ? p.points.find((x) => x.id === at.id) : undefined

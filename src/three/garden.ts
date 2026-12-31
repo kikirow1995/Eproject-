@@ -6,9 +6,12 @@ import * as THREE from 'three'
 import { pointInPoly } from '../geom/geom'
 import { merge, overlap, subtract, type Region } from '../geom/regions'
 import { GROUND_KIND, groundFloor, groundPieces, heightIn, isLine, slopes, type GroundPiece, type Patch } from '../model/ground'
+import { surfaceOf } from '../model/surfaces'
 import type { Ground, GroundKind, Project, Road, Vec2 } from '../model/types'
+import { longWay, runAlong } from './coverings'
 import { mergedMesh } from './mesh'
 import { canvas, patterns, rng, speckle, tiled } from './finishes'
+import type { Paint } from './paint'
 import { fenceBays } from './walk'
 
 /** How far below its nominal height a surface is laid, so that paths and floors at the same height lie cleanly over it. */
@@ -180,8 +183,8 @@ export interface GardenBuilt {
   rough?: (holes: Vec2[][]) => THREE.Group
 }
 
-/** Build the whole garden. `openMap` makes the pattern of the rough grass round about it. */
-export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBuilt {
+/** Build the whole garden. `openMap` makes the pattern of the rough grass round about it, and `paint` has whatever somebody has chosen to lay it with. */
+export function buildGarden(p: Project, openMap: () => THREE.Texture, paint?: Paint): GardenBuilt {
   const group = new THREE.Group()
   const tops: THREE.Object3D[] = []
   const lines: THREE.Object3D[] = []
@@ -208,9 +211,10 @@ export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBui
     return m
   }
 
-  /** One patch of a surface: its top, and its sides carried down below everything. */
-  const lay = (patch: Patch, height: (at: Vec2) => number, top: THREE.Material, side: THREE.Material, into?: THREE.Group, hit?: string) => {
+  /** One patch of a surface: its top, and its sides carried down below everything. `way`: which way what it is laid with goes, where that is not up the site. */
+  const lay = (patch: Patch, height: (at: Vec2) => number, top: THREE.Material, side: THREE.Material, into?: THREE.Group, hit?: string, way?: Vec2) => {
     const geo = drapedShape(patch, height, 0)
+    if (way) runAlong(geo, way)
     geo.rotateX(-Math.PI / 2)
     const mesh = new THREE.Mesh(geo, top)
     mesh.userData = { t: 'ground', hit }
@@ -292,11 +296,16 @@ export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBui
   for (const piece of pieces) {
     const g = piece.g
     const h = piece.tread !== undefined ? () => piece.tread! - SINK : (at: Vec2) => heightIn(g, at) - SINK
-    for (const patch of piece.patches) lay(patch, h, topMat(g.kind), sideMat(SIDE[g.kind]), undefined, `ground:${g.id}`)
+    const chosen = paint && surfaceOf(g.look, p)
+    const top = chosen ? paint.cover(chosen, 'ground') : topMat(g.kind)
+    const side = chosen ? new THREE.Color(chosen.base).multiplyScalar(0.7).getHex() : SIDE[g.kind]
+    // the slabs of a terrace go along it, whichever way it lies
+    const way = chosen && longWay(g.pts)
+    for (const patch of piece.patches) lay(patch, h, top, sideMat(side), undefined, `ground:${g.id}`, way)
     if (g.kind === 'bed') plant(group, piece.patches, (at) => heightIn(g, at) - SINK)
   }
 
-  for (const g of list) if (isLine(g) && g.pts.length >= 2) lines.push(...stand(group, p, g))
+  for (const g of list) if (isLine(g) && g.pts.length >= 2) lines.push(...stand(group, p, g, paint))
   // the rough grass left around what has been laid, and under the buildings unless there is a cellar there
   const rough = (holes: Vec2[][]) => {
     const g = new THREE.Group()
@@ -408,11 +417,13 @@ function plant(group: THREE.Group, patches: Patch[], height: (at: Vec2) => numbe
 }
 
 /** A fence, hedge or garden wall, stood on whatever ground it runs over. */
-function stand(group: THREE.Group, p: Project, g: Ground): THREE.Object3D[] {
+function stand(group: THREE.Group, p: Project, g: Ground, paint?: Paint): THREE.Object3D[] {
   const info = GROUND_KIND[g.kind]
   const thick = info.thick ?? 0.1
-  const mat =
-    g.kind === 'fence'
+  const chosen = paint && surfaceOf(g.look, p)
+  const mat = chosen
+    ? paint.cover(chosen, 'ground')
+    : g.kind === 'fence'
       ? new THREE.MeshLambertMaterial({ map: texture('panel') })
       : g.kind === 'hedge'
         ? new THREE.MeshLambertMaterial({ map: texture('leaf') })

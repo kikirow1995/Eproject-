@@ -5,7 +5,7 @@ import type { Drawn, JobSaid, OnIt, Paper } from '../certiphase/host'
 import { isDone, placeOf, STATUS } from '../certiphase/model/jobs'
 import type { Client, Job, Visit } from '../certiphase/model/types'
 import { brief, dayOf, short, today } from '../certiphase/model/when'
-import { DEMO_ID } from '../model/demoid'
+import { isExample } from '../model/demoid'
 import { newProject } from '../model/ops'
 import { noParty } from '../model/party'
 import type { JobStatus, PaperLine, Project, ProjectMeta } from '../model/types'
@@ -61,6 +61,7 @@ function onIt(m: ProjectMeta, boss: boolean): OnIt | undefined {
     ...(certs.length > issued.length ? { drafts: certs.length - issued.length } : {}),
     ...(paper ? { paper } : {}),
     ...(m.open ? { open: m.open } : {}),
+    ...(m.look ? { look: m.look } : {}),
     ...(m.progress ? { progress: m.progress } : {}),
   }
   return Object.keys(has).length ? has : undefined
@@ -72,7 +73,7 @@ export const drawnFrom = (index: readonly ProjectMeta[], boss = false): Drawn[] 
     .filter((m) => !m.sharedBy && !m.from)
     .map((m) => {
       const has = onIt(m, boss)
-      return { id: m.id, name: m.name, ref: m.ref, client: m.clientName, address: m.siteAddress, postcode: m.postcode ?? '', updated: Date.parse(m.updated ?? '') || 0, ...(DONE.includes(m.status) ? { done: lastDay(m) } : {}), ...(has ? { has } : {}), ...(m.id === DEMO_ID ? { sample: true } : {}) }
+      return { id: m.id, name: m.name, ref: m.ref, client: m.clientName, address: m.siteAddress, postcode: m.postcode ?? '', updated: Date.parse(m.updated ?? '') || 0, ...(DONE.includes(m.status) ? { done: lastDay(m) } : {}), ...(has ? { has } : {}), ...(isExample(m) ? { sample: true } : {}) }
     })
 
 /** A job there and a visit to one, as far as is wanted to say how it stands. */

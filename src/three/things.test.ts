@@ -88,6 +88,16 @@ describe('something on the asset register', () => {
     expect(['fire-extinguisher', 'fire-blanket'].map((kind) => assetLooks(asset('By the door', 'fire', kind)))).toEqual(['extinguisher', 'blanket'])
     expect(assetLooks(asset('Something else'))).toBe('plain')
   })
+  it('goes by whole words, and by the type before the name', () => {
+    const looks = (names: string[]) => Object.fromEntries(names.map((n) => [n, assetLooks(asset(n))]))
+    expect(looks(['Dishwasher', 'Glasswasher', 'Washer-dryer', 'Tumble dryer 2', 'Fridge freezer', 'Range cooker', 'Combi boiler', 'Combi drill', 'Pillar drill', 'Hot water tank', 'Comms cabinet', 'Rack 2', 'Extractor fan', 'Car charger'])).toEqual({
+      Dishwasher: 'dishwasher', Glasswasher: 'dishwasher', 'Washer-dryer': 'washer', 'Tumble dryer 2': 'washer', 'Fridge freezer': 'fridge', 'Range cooker': 'cooker', 'Combi boiler': 'boiler', 'Combi drill': 'drill', 'Pillar drill': 'drill', 'Hot water tank': 'cylinder', 'Comms cabinet': 'cabinet', 'Rack 2': 'cabinet', 'Extractor fan': 'air', 'Car charger': 'ev',
+    })
+    // each has a word in it that says something else, or part of one
+    for (const n of ['Orange chair', 'Filing cabinet', 'Fish tank', 'Hand dryer', 'Tracking unit', 'Shoe rack', 'Battery charger', 'Hobby table', 'Microwave oven', 'Trouser press', 'Seesaw', 'Fantastic lamp', 'Pressure washer']) expect(assetLooks(asset(n)), n).toBe('plain')
+    expect(assetLooks(asset('Kitchen', 'fire', 'alarm'))).toBe('alarm')
+    expect(assetLooks(asset('Tank room', 'fire', 'fire-panel'))).toBe('fire')
+  })
   it('is no bigger than it was drawn on the plan, whatever it is', () => {
     for (const name of ['Washing machine', 'Dishwasher', 'Fridge', 'Oven', 'Boiler', 'EV charger', 'Compressor', 'Heat pump', 'Hot water cylinder', 'Inverter', 'Server rack', 'Generator', 'Extract fan', 'Pillar drill', 'Fire alarm panel', 'Fire extinguisher', 'Fire blanket', 'Box'])
       for (const [w, d, ht] of [[0.6, 0.6, 0.85], [1.4, 0.4, 1.9]]) {

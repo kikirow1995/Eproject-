@@ -148,7 +148,7 @@ export function boardSays(p: Project, b: Board): Row {
     suppliedFrom: from,
     phases: String(b.phases),
     zdb: zeAt(p, b),
-    ipf: b.ipf !== undefined ? num(b.ipf) : !feeder && st.pfc ? num(p.supply.pfc) : '',
+    ipf: ipfAt(p, b),
     ocpdBs: feeder ? OCPD_TYPE[feeder.ocpd.type].bs : st.has('fuse') ? p.supply.fuseBs : '',
     ocpdType: feeder ? typeOf(feeder.ocpd) || 'N/A' : st.has('fuse') ? p.supply.fuseType : '',
     ocpdRating: feeder ? String(feeder.ocpd.rating) : st.has('fuse') ? String(p.supply.fuseRating) : '',
@@ -353,6 +353,9 @@ export function zeAt(p: Project, b: Board | undefined): string {
   const z = boardZdb(p, b)
   return z.source === 'measured' || (z.source === 'origin' && supplyState(p).ze) ? measured('ohm', z.z) : ''
 }
+
+/** The fault current read at a board, or at the supply where that is where it is fed from. */
+export const ipfAt = (p: Project, b: Board): string => (b.ipf !== undefined ? num(b.ipf) : supplyState(p).pfc && !p.circuits.some((c) => c.id === b.fedBy) ? num(p.supply.pfc) : '')
 
 /** Where a board is and what it is, for a form with one box for both. */
 export const boardWhere = (p: Project, b: Board | undefined): string => (b ? [locationOf(p, b), BOARD_KIND_LABEL[b.kind]].filter(Boolean).join(' — ') : '')

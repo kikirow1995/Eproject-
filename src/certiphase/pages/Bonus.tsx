@@ -268,8 +268,8 @@ function Counter({ b, who, p }: { b: Bonus; who: ID | null; p: Period }) {
 }
 
 /**
- * What is not to be given, and when a scheme was off: kept with how the company does things, so that it is the same on every device. What
- * is there for a scheme that has been deleted goes, and one that an older version of the app switched off has the day of that put down.
+ * When a scheme was off, and in an account with no table for it what is not to be given: kept with how the company does things, so that it is the
+ * same on every device. What is there for a scheme that has been deleted goes, and one that an older version of the app switched off has the day of that put down.
  */
 function keep(x: Pick<Choices, 'left' | 'paused'>): void {
   const now = settingsNow()
@@ -279,12 +279,25 @@ function keep(x: Pick<Choices, 'left' | 'paused'>): void {
   const pauses = Object.values(bonuses).map((b) => [b.id, pausesOf(paused, b)] as const).filter(([, some]) => some.length)
   set('settings', now.id, { data: { ...now.data, left: Object.fromEntries(Object.entries(left).filter(([k]) => bonuses[k.split(' ')[0]])), paused: Object.fromEntries(pauses) } })
 }
-const leave = (some: Earned[], out: boolean): void => keep({ left: leaving(choicesNow().left, some, out) })
+/** Say that some are not to be given, or that they may be after all. */
+function leave(some: Earned[], out: boolean): void {
+  const { latest, all } = useCp.getState()
+  const { left } = choicesNow()
+  if (!latest) return keep({ left: leaving(left, some, out) })
+  for (const { b, s, p } of some) {
+    const is = Object.values(all.withheld).find((w) => w.bonus_id === b.id && w.staff_id === s.id && w.from_on === p.from)
+    if (is && !out) del('withheld', is.id)
+    else if (!is && out) add('withheld', { bonus_id: b.id, staff_id: s.id, from_on: p.from })
+  }
+  // one that was left out by an older version of the app is there as well, and would go on counting
+  if (!out && some.some(({ b, s, p }) => left?.[`${b.id} ${s.id}`]?.includes(p.from))) keep({ left: leaving(left, some, false) })
+}
 /** Switch a scheme on or off, with when that was. What comes back undoes it. */
 function turnOn(b: Bonus, active: boolean): () => void {
   const was = pausesOf(choicesNow().paused, b)
   const put = (on: boolean, pauses: typeof was) => {
-    set('bonuses', b.id, { active: on })
+    // switched off again, it has been off since it was before
+    set('bonuses', b.id, on ? { active: on } : { active: on, off_on: b.off_on })
     keep({ paused: { ...choicesNow().paused, [b.id]: pauses } })
   }
   put(active, switched(was, active))
@@ -534,7 +547,8 @@ function Ready({ pick }: { pick?: () => void }) {
 }
 const Start = () => <Sheet wide title="New bonus scheme"><Ready pick={close} /></Sheet>
 
-type Draft = Omit<Bonus, keyof Row>
+/** The day that it was switched off is put down as that is done, and is not part of what is filled in. */
+type Draft = Omit<Bonus, keyof Row | 'off_on'>
 const BLANK: Draft = { name: '', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 10, pence: 5000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, checks: [] }
 const USUAL: Record<Metric, Step[]> = {
   jobs: [{ at: 12, pence: 5000 }, { at: 16, pence: 10000 }], value: [{ at: 8000, pence: 10000 }, { at: 12000, pence: 20000 }], hours: [{ at: 140, pence: 5000 }, { at: 160, pence: 10000 }], first_time: [{ at: 85, pence: 4000 }, { at: 95, pence: 8000 }],
@@ -601,7 +615,7 @@ export function BonusForm({ was, from, many: startMany, daily: startDaily }: { w
   const [pay, setPay] = useState<'all' | 'each' | 'day'>(was && perDay(was) ? 'day' : was?.checks.some((c) => c.pence > 0) ? 'each' : 'all')
   // what all of them pay together
   const [whole, setWhole] = useState<number | null>(was && isMany(was) ? Number(was.steps[0]?.pence ?? 0) || null : null)
-  const [b, setB] = useState<Draft>(() => (was ? (({ id: _i, created_at: _c, updated_at: _u, ...x }) => x)(was) : { ...BLANK, sort: last_, ...from }))
+  const [b, setB] = useState<Draft>(() => (was ? (({ id: _i, created_at: _c, updated_at: _u, off_on: _o, ...x }) => x)(was) : { ...BLANK, sort: last_, ...from }))
   const put = (x: Partial<Draft>) => setB((y) => ({ ...y, ...x }))
   const had = useRows('targets').filter((t) => t.bonus_id === was?.id)
   const [own, setOwn] = useState<Record<ID, Step[]>>(() => Object.fromEntries(had.filter((t) => t.steps.length).map((t) => [t.staff_id, t.steps])))

@@ -18,8 +18,8 @@ import { hereAs, makeWorld, type World } from './world'
 /** Whether a step points at the tabs of the app. */
 export const aboutNav = (s: Step) => [s.at, s.then].some((x) => typeof x === 'string' && (x.includes('.nav') || x.includes('"nav-')))
 
-/** Whether a step is about the panel of the selected item. */
-const aboutPanel = (s: Step) => [s.at, s.then].some((x) => typeof x === 'string' && x.includes('.inspector'))
+/** Whether a step is about the panel of the selected item, or the menu of furniture. */
+const aboutPanel = (s: Step) => [s.at, s.then].some((x) => typeof x === 'string' && (x.includes('.inspector') || x.includes('.things')))
 
 const set = useTour.setState
 const get = useTour.getState
@@ -290,12 +290,15 @@ export async function startTour(id: ShowId, section = 0): Promise<void> {
 /** Start a demo, or carry it on, at any step. */
 export async function startAt(id: ShowId, step: number): Promise<void> {
   const s = await findShow(id, whose())
+  await s.needs?.()
   const other = show?.id !== id
   // the bar goes up before anything else, so that a second tap cannot start a second demo
   token++
   hush()
   if (!get().on) {
     if (get().busy) return
+    // there is one place to put their own things by, and it is taken: a demo that ended would bring back who they are, and not their jobs
+    if (isAside()) return useStore.getState().toast('Stop trying first: demos play on your own account.', 5000)
     welcomed()
     set({ busy: true, menu: false })
     try {
@@ -308,6 +311,8 @@ export async function startAt(id: ShowId, step: number): Promise<void> {
       set({ seen: had.seen ?? [], role })
     } catch (e) {
       console.error(e)
+      // nothing of theirs has been moved, and it is their own account that is asked again
+      world?.gone()
       world = table = undefined
       set({ busy: false, on: false })
       useStore.getState().toast(e instanceof Error && e.message.startsWith('Your ') ? e.message : 'The demo could not start just now. Try again in a moment.', 6000)

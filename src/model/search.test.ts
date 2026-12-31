@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { rectPoly, v } from '../geom/geom'
 import { buildDemo } from './demo'
+import { assetFrom, loadShelf, shelfNow, type LibThing, type ModelSpec } from './library'
 import { addNote } from './notes'
-import { newProject } from './ops'
+import { addAsset, addRoom, newProject } from './ops'
 import { addPhoto } from './photos'
 import { logDay } from './progress'
 import { FIND_GROUPS, buildIndex, find, lineFound, tally, terms } from './search'
@@ -147,5 +149,77 @@ describe('the days and the photos of a job', () => {
     expect(find(list, 'fire hood').map((f) => f.type)).toEqual(['job'])
     expect(find(list, 'burnt neutral').map((f) => [f.type, f.id])).toEqual([['photo', 'pic']])
     expect(tally(list, 'burnt').photos).toBe(1)
+  })
+})
+
+describe('a thing by its number', () => {
+  beforeAll(loadShelf)
+  /** A bedroom that is called Bedroom 3, with beds, chairs and a television in it by the dozen. */
+  const job = () => {
+    const p = newProject('Guest house')
+    const b = p.buildings[0]
+    const l = b.levels[0]
+    for (const [i, name] of ['Bedroom 1', 'Bedroom 2', 'Bedroom 3'].entries()) addRoom(p, b.id, l.id, rectPoly(v(i * 5, 0), v(i * 5 + 5, 4)), 'bedroom', name)
+    const put = (id: string, letters: string, n: number, over = {}) => {
+      const t = shelfNow().get(id) as LibThing & { spec: ModelSpec }
+      const { name, category, ...rest } = assetFrom(t)
+      return Object.assign(addAsset(p, { buildingId: b.id, levelId: l.id, x: 1, y: 1, h: 0, angle: 0 }, name, category, rest), { tag: `B01-${letters}-${String(n).padStart(3, '0')}`, ...over })
+    }
+    for (let n = 1; n <= 13; n++) put('office-chair', 'OCH', n)
+    for (let n = 1; n <= 4; n++) put('bed-double', 'BED', n)
+    for (let n = 1; n <= 35; n++) put('tv-43', 'APP', n)
+    return { p, list: buildIndex(p) }
+  }
+
+  it('is found however its number is written', () => {
+    const { list } = job()
+    for (const q of ['OCH-003', 'och-3', 'och3', 'OCH 3', 'ochr 3', 'ochr3', 'b01-och-003', 'B01-OCH-3', 'B01 OCH 003', 'och.3', 'och003', 'OCH–003', 'och no. 3', 'b1och3', 'B1 och 3', 'OCH-OO3', '“och 3”']) expect(find(list, q).map((f) => f.code), q).toEqual(['B01-OCH-003'])
+    expect(find(list, '#3').slice(0, 3).map((f) => f.code).sort()).toEqual(['B01-APP-003', 'B01-BED-003', 'B01-OCH-003'])
+    expect(find(list, 'app 12')[0].code).toBe('B01-APP-012')
+    expect(find(list, 'och-012')[0].code).toBe('B01-OCH-012')
+    // another building's is another thing
+    expect(find(list, 'b02-och-003')).toEqual([])
+    // what it is with its number
+    expect(find(list, 'office chair 3')[0].code).toBe('B01-OCH-003')
+  })
+
+  it('comes before what has the letters and the figure of it here and there', () => {
+    const { p } = job()
+    const at = { buildingId: p.buildings[0].id, levelId: p.buildings[0].levels[0].id, x: 6, y: 1, h: 0, angle: 0 }
+    const names = ['Curtains, open, 1.8 m wide', 'Curtains, short', 'Waste bin, for paper towels', 'Recycling station', 'Kitchen base unit, corner', 'Fruit bowl']
+    for (const [i, tag] of ['HH-CUR-010', 'HH-CUR-001', 'HH-GRB-005', 'HH-BIN-005', 'HH-KUN-001', 'HH-ORN-001'].entries()) Object.assign(addAsset(p, at, names[i], 'other'), { tag })
+    const list = buildIndex({ ...p })
+    for (const [q, tag] of [['cur 1', 'HH-CUR-001'], ['bin 5', 'HH-BIN-005'], ['hh bin 005', 'HH-BIN-005'], ['HH ORN 001', 'HH-ORN-001'], ['hhorn1', 'HH-ORN-001']]) expect(find(list, q)[0]?.code, q).toBe(tag)
+    // the 1 in 1.8 is no number one
+    expect(find(list, 'curtains 1').map((f) => f.code)).toEqual(['HH-CUR-001'])
+  })
+
+  it('is found by the number alone, before anything that only has it somewhere, and without the ones it is a part of', () => {
+    const { list } = job()
+    const got = find(list, '3')
+    expect(got.slice(0, 3).map((f) => f.code).sort()).toEqual(['B01-APP-003', 'B01-BED-003', 'B01-OCH-003'])
+    expect(got[3].title).toBe('Bedroom 3')
+    expect(got.some((f) => ['B01-OCH-013', 'B01-APP-030'].includes(f.code ?? ''))).toBe(false)
+    // noughts in front make no difference
+    expect(find(list, '003').slice(0, 3).map((f) => f.code).sort()).toEqual(['B01-APP-003', 'B01-BED-003', 'B01-OCH-003'])
+  })
+
+  it('does not come before a room that is called by it', () => {
+    const { list } = job()
+    expect(find(list, 'bedroom 3')[0].title).toBe('Bedroom 3')
+    expect(find(list, 'bed 3')[0].title).toBe('Bedroom 3')
+    expect(find(list, 'bed-003')[0].code).toBe('B01-BED-003')
+  })
+
+  it('is found by what else people call it, and is under furniture unless it plugs in', () => {
+    const { p, list } = job()
+    const chair = list.find((f) => f.code === 'B01-OCH-001')!
+    expect([chair.group, chair.sub, chair.kind]).toEqual(['furniture', '', 'furniture'])
+    expect(list.find((f) => f.code === 'B01-APP-001')!.group).toBe('assets')
+    expect(find(list, 'television', { limit: 999 }).filter((f) => f.group === 'assets')).toHaveLength(35)
+    // one that has been given a name of its own says what it is as well
+    p.assets[0].name = 'Sam’s'
+    expect(buildIndex({ ...p }).find((f) => f.code === 'B01-OCH-001')).toMatchObject({ title: 'Sam’s', sub: 'Office chair' })
+    expect(tally(list, 'furniture').furniture).toBe(17)
   })
 })

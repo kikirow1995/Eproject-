@@ -1,7 +1,7 @@
 // Handing a finished file to someone: through the phone's own Share sheet (email, messages, Files)
 // where there is one, and as an ordinary download everywhere else.
 
-import { downloadBlob } from '../model/actions'
+import { downloadBlob, marked } from '../model/actions'
 
 /** `saved`: downloaded instead. `cancelled`: the sheet was put away without choosing anywhere. */
 export type Sent = 'sent' | 'saved' | 'cancelled'
@@ -22,7 +22,8 @@ export function whatsApp(text: string, phone = ''): string {
   return `https://wa.me/${mobile ? n : ''}?text=${encodeURIComponent(text)}`
 }
 
-export async function sendFile(blob: Blob, name: string, title: string, text = ''): Promise<Sent> {
+export async function sendFile(made: Blob, called: string, title: string, text = ''): Promise<Sent> {
+  const [blob, name] = marked(made, called)
   const file = asFile(blob, name)
   if (file && canSend(file.type, name)) {
     try {

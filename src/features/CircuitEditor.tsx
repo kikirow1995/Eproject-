@@ -32,6 +32,8 @@ export function Working({ r }: { r: CircuitResult }) {
   // a ring shares its load between two legs: each needs 20 A of its cable, not the rating of the device
   const ring = c.kind === 'ring' || !!r.looped
   const need = ring ? 20 : r.In
+  // a customer has the working as it is, and not what the app makes of it
+  const theirs = useStore((s) => !!s.project?.shared)
   const capOk = r.checks.capacity === 'pass'
   const vdOk = r.checks.vd !== 'fail'
   const none = r.lengthSource === 'none'
@@ -43,7 +45,7 @@ export function Working({ r }: { r: CircuitResult }) {
       <div className="work">
         <div className="row between">
           <b>Current-carrying capacity</b>
-          <StatusChip status={r.checks.capacity} />
+          {!theirs && <StatusChip status={r.checks.capacity} />}
         </div>
         <div className="eq">
           {ring ? (
@@ -61,15 +63,17 @@ export function Working({ r }: { r: CircuitResult }) {
           {r.Cf !== 1 ? ` × Cf ${r.Cf} for a rewireable fuse` : ''}
           {r.Cc !== 1 ? ` × Cc ${r.Cc} for a cable in the ground` : ''}
         </div>
-        <div className={`bar ${capOk ? (r.Iz && need / r.Iz > 0.9 ? 'warn' : '') : 'bad'}`}>
-          <i style={{ width: `${Math.min(100, r.Iz ? (need / r.Iz) * 100 : 100)}%` }} />
-        </div>
+        {!theirs && (
+          <div className={`bar ${capOk ? (r.Iz && need / r.Iz > 0.9 ? 'warn' : '') : 'bad'}`}>
+            <i style={{ width: `${Math.min(100, r.Iz ? (need / r.Iz) * 100 : 100)}%` }} />
+          </div>
+        )}
       </div>
 
       <div className="work">
         <div className="row between">
           <b>Voltage drop</b>
-          <StatusChip status={r.checks.vd} label={r.checks.vd === 'open' ? 'No length' : undefined} />
+          {!theirs && <StatusChip status={r.checks.vd} label={r.checks.vd === 'open' ? 'No length' : undefined} />}
         </div>
         <div className="eq">
           {f1(r.vd, 2)} V{r.vdUpPct > 0.005 && r.vdPct !== undefined ? ` = ${f1(r.vdPct - r.vdUpPct, 2)} %, and ${f1(r.vdUpPct, 2)} % before the board` : ''} = {f1(r.vdPct, 2)} % <span className="muted">(limit {r.vdLimit} %)</span>
@@ -81,15 +85,17 @@ export function Working({ r }: { r: CircuitResult }) {
           {r.dropLength > r.designLength + 0.05 && c.kind === 'lighting' ? ` — ${f1(r.designLength)} m to the furthest light, and its share of the way down to the switch and back` : ''} · length from {r.lengthSource === 'manual' ? 'your measurement' : r.lengthSource === 'model' ? 'the model' : 'nothing yet'}
           {r.upMissing?.drop ? '. The sub-main to this board is not wired yet, so its share is left out' : ''}
         </div>
-        <div className={`bar ${vdOk ? ((r.vdPct ?? 0) / r.vdLimit > 0.85 ? 'warn' : '') : 'bad'}`}>
-          <i style={{ width: `${Math.min(100, ((r.vdPct ?? 0) / r.vdLimit) * 100)}%` }} />
-        </div>
+        {!theirs && (
+          <div className={`bar ${vdOk ? ((r.vdPct ?? 0) / r.vdLimit > 0.85 ? 'warn' : '') : 'bad'}`}>
+            <i style={{ width: `${Math.min(100, ((r.vdPct ?? 0) / r.vdLimit) * 100)}%` }} />
+          </div>
+        )}
       </div>
 
       <div className="work">
         <div className="row between">
           <b>Earth fault loop impedance</b>
-          <StatusChip status={r.checks.zs} label={none ? 'No length' : r.zsMax === undefined ? 'Not checked' : undefined} />
+          {!theirs && <StatusChip status={r.checks.zs} label={none ? 'No length' : r.zsMax === undefined ? 'Not checked' : undefined} />}
         </div>
         <div className="eq">
           Z<sub>s</sub> {none ? '—' : fmtOhm(r.zsDesign)} Ω {r.zsMax === undefined ? <span className="muted">with nothing to check it against: the maximum comes from the maker</span> : <>≤ {limitOhm(r.zsMax)} Ω <span className="muted">max for {r.within} s{r.zsByRcd ? ' (by RCD)' : ''}</span></>}
@@ -149,7 +155,7 @@ export function Working({ r }: { r: CircuitResult }) {
               </>
             )}
           </dl>
-          {checkRing(r).map((x, i) => (
+          {(theirs ? [] : checkRing(r)).map((x, i) => (
             <div key={i} className={`issue ${x.level === 'pass' ? 'info' : x.level}`} style={{ marginTop: 6 }}>
               {x.text}
             </div>
@@ -163,6 +169,7 @@ export function Working({ r }: { r: CircuitResult }) {
 /** `plain`: a sum done on its own, that belongs to no job. */
 export function Issues({ r, plain }: { r: CircuitResult; plain?: boolean }) {
   const p = useStore((s) => s.project)
+  if (p?.shared && !plain) return null
   if (r.issues.length === 0 && r.status === 'pass') return <div className="issue info">{r.away.length ? `Nothing left to look at: ${r.away.length} thing${r.away.length === 1 ? '' : 's'} put away. ${r.away.length === 1 ? 'It is' : 'They are'} listed at the end of Notes.` : 'All design checks pass for this circuit.'}</div>
   return (
     <div className="col gap4">
@@ -279,7 +286,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             {circuitRef(p, c)}. {c.name}
             {p.boards.length > 1 && board ? ` · ${board.name}` : ''}
           </span>
-          <StatusChip status={r.status} />
+          {!p.shared && <StatusChip status={r.status} />}
         </span>
       }
       onClose={onClose}
@@ -368,7 +375,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               </div>
             </div>
           </div>
-          {shared.length > 0 && (
+          {shared.length > 0 && !p.shared && (
             <div className="issue info lead-on">
               <div className="lead-say">
                 Way {circuitRef(p, c)} is also the number of <b>{shared.map((x) => x.name).join(', ')}</b>.
@@ -556,10 +563,11 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
         </div>
 
         <div className="col gap12">
-          <div className="section-title">Checks</div>
+          {/* a customer has the working, and nothing of what is made of it */}
+          {!p.shared && <div className="section-title">Checks</div>}
           <RingOpen circuitId={id} />
           <RingOffer circuitId={id} />
-          {gap && (
+          {gap && !p.shared && (
             <div className="card tight tie-card col gap6">
               <div className="small">
                 <b>This ring has a gap in it.</b> Both its legs are at the board, but there is no cable between {nodeName(p, gap.a)} and {nodeName(p, gap.b)}.

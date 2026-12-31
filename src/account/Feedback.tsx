@@ -73,8 +73,8 @@ export default function FeedbackScreen() {
       setWrong(true)
     }
   }, [creator])
-  // when it is opened, when one that was waiting has gone, and each time the account is looked at
-  useEffect(() => void load(), [load, waiting.length, synced])
+  // when it is opened, when anything that was said has gone, and each time the account is looked at
+  useEffect(() => void load(), [load, waiting, synced])
   // the choice is for as long as the page is open
   useEffect(() => () => useFeedback.setState({ app: undefined }), [])
   if (!me) return null

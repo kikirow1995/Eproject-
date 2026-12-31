@@ -7,10 +7,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useOn } from '../data/acts'
 import { addFile, type Ready, ready, type Where } from '../data/files'
 import { MORE_PAGES } from '../data/room'
-import { add, del, useMe, useRows } from '../data/store'
+import { add, del, useLatest, useMe, useRows } from '../data/store'
 import { COST_KIND } from '../model/choices'
 import { toPick } from '../model/jobs'
-import { pounds } from '../model/money'
+import { pounds, vatOver } from '../model/money'
 import type { CostKind, ID } from '../model/types'
 import { today } from '../model/when'
 import { Area, Btn, Choose, Field, Named, Note, Pounds, Seg, Sheet, Text } from '../ui/kit'
@@ -32,6 +32,7 @@ const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 
 export function ReceiptForm({ job }: { job?: ID }) {
   const me = useMe()
+  const latest = useLatest()
   const now = useOn()
   const jobs = useRows('jobs')
   const bills = useRows('bills')
@@ -51,6 +52,9 @@ export function ReceiptForm({ job }: { job?: ID }) {
   useEffect(() => () => made.current.forEach((u) => URL.revokeObjectURL(u)), [])
   const own = paid === 'own'
   const tax = ownVat ? vat : total === null ? null : Math.round(total / 6)
+  // not worked out for somebody's own money, a good deal of which has none in it: only what they have put in is said of that, and only where there is a box for it
+  const said = latest && ownVat ? vat : null
+  const over = vatOver(own ? said : ownVat ? vat : null, total)
   const again = number.trim() && !own ? bills.find((b) => plain(b.number) === plain(number) && plain(b.supplier) === plain(supplier)) : undefined
   const take = async (files: File[]) => {
     const room = 1 + MORE_PAGES - pages.length
@@ -75,7 +79,7 @@ export function ReceiptForm({ job }: { job?: ID }) {
       for (const p of pages) ids.push(await addFile(p, where, own ? 'receipt' : 'invoice'))
       const shared = { job_id: on || null, file_id: ids[0] ?? null, pages: ids.slice(1) }
       if (own) {
-        const id = add('costs', { ...shared, staff_id: me.id, kind, on_day: day, pence: total ?? 0, note: [supplier.trim(), note.trim()].filter(Boolean).join(', '), ...(me.boss ? { state: 'agreed' as const } : {}) })
+        const id = add('costs', { ...shared, staff_id: me.id, kind, on_day: day, pence: total ?? 0, vat_pence: said, note: [supplier.trim(), note.trim()].filter(Boolean).join(', '), ...(me.boss ? { state: 'agreed' as const } : {}) })
         shut()
         return say(me.boss ? 'Expense added' : 'Expense submitted for approval', { name: 'Undo', act: () => del('costs', id) })
       }
@@ -92,7 +96,7 @@ export function ReceiptForm({ job }: { job?: ID }) {
       oops(e)
     }
   }
-  const enough = own ? !!total : pages.length > 0 || !!supplier.trim()
+  const enough = !over && (own ? !!total : pages.length > 0 || !!supplier.trim())
   return (
     <Sheet
       title="Add receipt or invoice"
@@ -123,11 +127,14 @@ export function ReceiptForm({ job }: { job?: ID }) {
         <Text label="Date" type="date" value={day} max={today()} set={(v) => v && setDay(v)} />
       </div>
       {own ? (
-        <Choose label="Expense type" value={kind} set={setKind} options={(Object.keys(COST_KIND) as CostKind[]).filter((k): k is typeof kind => k !== 'mileage').map((k) => [k, COST_KIND[k]])} />
+        <div className={latest ? 'cp-two half' : undefined}>
+          {latest && <Pounds label="VAT" optional placeholder="" value={said} set={(v) => (setVat(v), setOwnVat(v !== null))} bad={over && 'This is more than the total.'} />}
+          <Choose label="Expense type" value={kind} set={setKind} options={(Object.keys(COST_KIND) as CostKind[]).filter((k): k is typeof kind => k !== 'mileage').map((k) => [k, COST_KIND[k]])} />
+        </div>
       ) : (
         <div className="cp-two half">
           <Text label={paid === 'card' ? 'Receipt number' : 'Invoice number'} optional value={number} set={setNumber} />
-          {ownVat ? <Pounds label="VAT" value={vat} set={setVat} below={!own} /> : (
+          {ownVat ? <Pounds label="VAT" value={vat} set={setVat} below={!own} bad={over && 'This is more than the total.'} /> : (
             <Field label="VAT">
               {(id) => <button id={id} type="button" className="cp-input" style={{ textAlign: 'left' }} onClick={() => (setVat(tax), setOwnVat(true))}>{tax === null ? 'Calculated at 20%' : `${pounds(tax)} at 20%`}</button>}
             </Field>

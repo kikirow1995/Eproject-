@@ -7,12 +7,12 @@
 import { create } from 'zustand'
 import type { Host } from '../host'
 import { choicesOf } from '../model/choices'
-import { type All, type Choices, type Day, HOURLY, HOURLY_IN, type ID, LATER, LATER_IN, type Measure, type Moment, NEWEST, nothing, type Row, type Settings, type Staff, type Table, TABLES, type Tables } from '../model/types'
+import { type All, type Choices, type Day, HOURLY, HOURLY_IN, type ID, LATER, LATER_IN, LATEST, LATEST_IN, type Measure, type Moment, NEWEST, nothing, type Row, type Settings, type Staff, type Table, TABLES, type Tables } from '../model/types'
 import { type Account, Away, NotOnTeam, NotSetUp, Refused } from './backend'
 import { dayNumber, type Opened, staying } from './keep'
 import { inMemory, keepForGood, type Kept, onDevice } from './kv'
 import { fitted } from './room'
-import { carry, newId, type Op as Change, type Who, whole } from './rules'
+import { arrived, carry, newId, type Op as Change, PRICED, type Who, whole } from './rules'
 
 /** A photo to send up. It is on the device under file:<path>. */
 type Send = { id: string; do: 'up'; path: string; at?: string }
@@ -35,8 +35,10 @@ export interface State {
   newest: boolean
   /** And for jobs that are charged by the hour. */
   hourly: boolean
+  /** And for rates from a day, private notes about a client, and the VAT in an expense. */
+  latest: boolean
 }
-export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], online: true, busy: false, full: false, newest: false, hourly: false }))
+export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], online: true, busy: false, full: false, newest: false, hourly: false, latest: false }))
 
 let host: Host
 let kv: Kept
@@ -107,15 +109,15 @@ async function load(h: Host, early = false): Promise<void> {
   clearTimeout(noting)
   going = again = loose = asked = false
   tries = 0
-  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false })
+  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false, latest: false })
   try {
-    const [queue, at, full, newest, hourly, days, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', 'hourly', 'opened', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, Opened | undefined, ...(All[Table] | undefined)[]]
+    const [queue, at, full, newest, hourly, latest, days, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', 'hourly', 'latest', 'opened', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, boolean | undefined, Opened | undefined, ...(All[Table] | undefined)[]]
     if (mine !== turn) return
     opened = { ...days }
     since = at
     // what is waiting to be sent is there whether or not there was room for all of the rest, which is no good in part
     if (since) TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
-    useCp.setState({ ...(since ? { phase: 'ready' } : {}), full: !!full, newest: !!newest, hourly: !!hourly, queue: queue ?? [], all: seen(queue ?? []) })
+    useCp.setState({ ...(since ? { phase: 'ready' } : {}), full: !!full, newest: !!newest, hourly: !!hourly, latest: !!latest, queue: queue ?? [], all: seen(queue ?? []) })
   } catch {
     // nothing can be kept on this device: everything is fetched each time instead
     since = undefined
@@ -290,7 +292,12 @@ export async function sync(): Promise<void> {
     if (mine !== turn) return
     if (e instanceof NotSetUp) useCp.setState({ phase: 'setup' })
     else if (e instanceof NotOnTeam) {
-      useCp.setState({ phase: 'closed', all: nothing(), queue: [] })
+      // let in again with this still open, they are sent all of it, as on a new phone. The device is cleared, and only what came after that would be written down on it
+      base = nothing()
+      since = undefined
+      opened = {}
+      unkept = new Set()
+      useCp.setState({ phase: 'closed', all: base, queue: [], full: false, newest: false, hourly: false, latest: false })
       void kv.clear().catch(() => {})
       return
     } else {
@@ -357,11 +364,11 @@ async function tidy(): Promise<void> {
   if (useCp.getState().me.boss) await host.backend.tidy()
 }
 
-/** For an account that has not been brought up to date: without what it has nowhere to put. Nothing, if that is all there was. */
+/** What the account has a place for. One that has not been brought up to date goes without what came later. Nothing, if that is all there was. */
 function older(o: Change): Change | undefined {
-  const { full, newest, hourly } = useCp.getState()
-  if ((!full && LATER.includes(o.t)) || (!newest && NEWEST.includes(o.t)) || (!hourly && HOURLY.includes(o.t))) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
-  const off = [...((!full && LATER_IN[o.t]) || []), ...((!hourly && HOURLY_IN[o.t]) || [])]
+  const { full, newest, hourly, latest } = useCp.getState()
+  if ((!full && LATER.includes(o.t)) || (!newest && NEWEST.includes(o.t)) || (!hourly && HOURLY.includes(o.t)) || (!latest && LATEST.includes(o.t))) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
+  const off = [...((!full && LATER_IN[o.t]) || []), ...((!hourly && HOURLY_IN[o.t]) || []), ...((!latest && LATEST_IN[o.t]) || []), ...(PRICED[o.t] ? ['untold'] : [])]
   if (o.do === 'del' || !off.some((k) => k in o.row)) return o
   const row = Object.fromEntries(Object.entries(o.row).filter(([k]) => !off.includes(k)))
   return o.do === 'set' && !Object.keys(row).length ? undefined : { ...o, row }
@@ -425,16 +432,20 @@ async function fetchIn(mine: number): Promise<void> {
     const rows = got.rows[t] as Row[] | undefined
     if (!rows?.length) continue
     next[t] = { ...next[t] }
-    for (const r of rows) next[t][r.id] = whole(t, r as never)
+    for (const r of rows) next[t][r.id] = arrived(t, r as never)
     changed.add(t)
   }
+  const had = useCp.getState()
+  const latest = LATEST.every((t) => got.counts[t] !== undefined)
+  // what was kept here by an app that knew nothing of it does not say which prices they are not told of
+  const unsaid = (t: Table) => latest && !had.latest && !had.me.boss && !!PRICED[t]
   // something has gone, or is no longer theirs to see: that table is fetched again from the beginning
-  const off = since ? TABLES.filter((t) => got.counts[t] !== undefined && Object.keys(next[t]).length !== got.counts[t]) : []
+  const off = since ? TABLES.filter((t) => got.counts[t] !== undefined && (unsaid(t) || Object.keys(next[t]).length !== got.counts[t])) : []
   if (off.length) {
     const all = await inTime(180_000, host.backend.pull(undefined, off))
     if (mine !== turn) return
     for (const t of off) {
-      next[t] = Object.fromEntries(((all.rows[t] ?? []) as Row[]).map((r) => [r.id, whole(t, r as never)]))
+      next[t] = Object.fromEntries(((all.rows[t] ?? []) as Row[]).map((r) => [r.id, arrived(t, r as never)]))
       changed.add(t)
     }
   }
@@ -442,10 +453,9 @@ async function fetchIn(mine: number): Promise<void> {
   const full = LATER.every((t) => got.counts[t] !== undefined)
   const newest = NEWEST.every((t) => got.counts[t] !== undefined)
   const hourly = HOURLY.every((t) => got.counts[t] !== undefined)
-  const had = useCp.getState()
-  if (full !== had.full || newest !== had.newest || hourly !== had.hourly) {
-    useCp.setState({ full, newest, hourly })
-    void Promise.all([kv.set('full', full), kv.set('newest', newest), kv.set('hourly', hourly)]).catch(() => {})
+  if (full !== had.full || newest !== had.newest || hourly !== had.hourly || latest !== had.latest) {
+    useCp.setState({ full, newest, hourly, latest })
+    void Promise.all([kv.set('full', full), kv.set('newest', newest), kv.set('hourly', hourly), kv.set('latest', latest)]).catch(() => {})
   }
   const queue = useCp.getState().queue.filter((o) => !gone.has(o.id))
   if (changed.size || queue.length !== useCp.getState().queue.length) {
@@ -490,6 +500,8 @@ export const useFull = () => useCp((s) => s.full)
 export const useNewest = () => useCp((s) => s.newest)
 /** Whether a job on it can be charged by the hour. */
 export const useHourly = () => useCp((s) => s.hourly)
+/** Whether it has rates from a day, private notes about a client, and the VAT in an expense. */
+export const useLatest = () => useCp((s) => s.latest)
 export const useStaff = (): Staff[] => useRows('staff')
 /** Everybody who works here, by name, with the creator last. Somebody who has left can be kept in. */
 export const useTeam = (and: ID[] = []): Staff[] =>

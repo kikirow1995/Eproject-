@@ -137,7 +137,7 @@ function Sheet({ at }: { at: PaperAt }) {
     if (first) {
       kept.current = { name: x.p.client.name, email: x.p.client.email }
       setWho(kept.current)
-      setAsks(at.kind === 'invoice' && !byOthers(x.p, x.q) && !saysHow(paidTo(x.p, x.q, trade())))
+      setAsks(at.kind === 'invoice' && !x.p.example && !byOthers(x.p, x.q) && !saysHow(paidTo(x.p, x.q, trade())))
     }
     if (!own.current) setText(coverOf(x.p, x.q, at.kind).text)
     // as it will be once it has gone: with the date of the day it goes on it
@@ -264,7 +264,8 @@ function Sheet({ at }: { at: PaperAt }) {
           <Text label="Who it is for" value={who.name} onChange={(v) => setWho({ ...who, name: v })} />
           <Text label="Their email" type="email" value={who.email} onChange={(v) => setWho({ ...who, email: v })} />
         </div>
-        {ToAccount && (
+        {/* what is on an example is made up, and goes into nobody's account */}
+        {ToAccount && !p.example && (
           <Suspense fallback={<p className="small muted">One moment…</p>}>
             <ToAccount at={at} p={p} q={q} total={total} email={who.email} name={who.name} file={wait ? undefined : file} onPick={(c) => setWho(c)} />
           </Suspense>

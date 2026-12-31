@@ -71,9 +71,18 @@ describe('a note about the building itself', () => {
   })
 
   it('names a door, a window and an archway by where they are, and a ceiling by its room', () => {
-    const { p, kitchen, door, window, gap } = rooms()
+    const { p, g, kitchen, door, window, gap } = rooms()
     expect(subjectOf(p, { t: 'opening', id: door.id })!.name).toBe('Living room door')
     expect(subjectOf(p, { t: 'opening', id: window.id })!.name).toBe('Kitchen window')
+    // a garage door is that and not a door, but for the one in a garage, which is called so already
+    door.style = 'upover'
+    expect(subjectOf(p, { t: 'opening', id: door.id })!.name).toBe('Living room garage door')
+    g.rooms.find((r) => r.name === 'Living room')!.name = 'Double garage'
+    expect(subjectOf(p, { t: 'opening', id: door.id })!.name).toBe('Double garage door')
+    door.style = 'roller'
+    expect(subjectOf(p, { t: 'opening', id: door.id })!.name).toBe('Double garage roller shutter')
+    g.rooms.find((r) => r.name === 'Double garage')!.name = 'Living room'
+    delete door.style
     expect(subjectOf(p, { t: 'opening', id: gap.id })!.name).toMatch(/^Archway between (Living room and Kitchen|Kitchen and Living room)$/)
     for (const side of ['wall', 'floor', 'ceiling'] as const) expect(subjectOf(p, { t: 'room', id: kitchen.id, side })!.name).toBe(`Kitchen ${side}`)
   })

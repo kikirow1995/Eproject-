@@ -5,7 +5,7 @@ import type { Alert, Day, ID, Job, Leave, LeaveKind, Outcome, Status, Tables, Ti
 import { daysOfWork } from '../model/holidays'
 import { asItStood, goesAhead, nextVisit } from '../model/jobs'
 import { balance, covers, inTheWay, workingDays } from '../model/leave'
-import { GOES_BY, goingBy } from './rules'
+import { GOES_BY, goingBy, lastChange } from './rules'
 import { add, change, choicesNow, del, listOf, set, useCp } from './store'
 
 const all = () => useCp.getState().all
@@ -65,9 +65,12 @@ export function wrapUp(job: Job, outcome: Outcome, note: string, more: { ends?: 
  */
 export function takeOut<T extends keyof typeof GOES_BY>(t: T, row: Tables[T]): () => void {
   const by = goingBy(all(), t, row.id)
+  // what only the creator can see about a client goes with them
+  const own = t === 'clients' ? all().client_notes[row.id] : undefined
   del(t, row.id)
   return () => {
     add(t, row)
+    if (own) add('client_notes', own)
     // one that has been given something else since is left with that
     for (const x of by) if ((all()[x.t][x.id] as unknown as Record<string, unknown> | undefined)?.[x.box] === null) set(x.t, x.id, { [x.box]: row.id })
   }
@@ -170,12 +173,12 @@ export function changeVisit(v: Visit, row: Partial<Visit>): () => void {
     standAgain(j, row.staff)
   }
 }
-/** Take something out of the calendar. A job that is scheduled and has nothing more to come has to be scheduled again, however often somebody has been to it. What comes back puts it back in. */
+/** Take something out of the calendar. A job that is scheduled and has nothing more to come has to be scheduled again, however often somebody has been to it: as one that needs another visit, if it did before. What comes back puts it back in. */
 export function removeVisit(v: Visit): () => void {
   const j = v.job_id ? all().jobs[v.job_id] : undefined
   del('visits', v.id)
   const is = j && all().jobs[j.id]
-  if (is?.status === 'booked' && !nextVisit(listOf(all(), 'visits'), is.id)) set('jobs', is.id, is.returns ? { status: 'unfinished', returns: is.returns - 1 } : { status: 'new' })
+  if (is?.status === 'booked' && !nextVisit(listOf(all(), 'visits'), is.id)) set('jobs', is.id, is.returns || lastChange(all(), is)?.was === 'unfinished' ? { status: 'unfinished', returns: is.returns - 1 } : { status: 'new' })
   return () => {
     add('visits', v)
     standAgain(j)
@@ -226,9 +229,11 @@ export function decideLeave(l: Leave, yes: boolean, reply = ''): () => void {
 export const wayOf = (l: Leave) => inTheWay(l, listOf(all(), 'visits').filter((v) => goesAhead(v, all().jobs)), listOf(all(), 'leave'), all().people[l.staff_id], choicesNow())
 export const balanceOf = (who: ID, day = today()) => balance(all().people[who], listOf(all(), 'leave').filter((l) => l.staff_id === who), choicesNow(), day, today())
 
-/** They have read a notice or a paper. */
-export function sawIt(what: ID): void {
-  if (!listOf(all(), 'seen').some((s) => s.what === what && s.staff_id === me())) add('seen', { what, staff_id: me() })
+/** They have read a notice or a paper. What comes back says that they have not, after all. */
+export function sawIt(what: ID): () => void {
+  if (listOf(all(), 'seen').some((s) => s.what === what && s.staff_id === me())) return () => undefined
+  const id = add('seen', { what, staff_id: me() })
+  return () => del('seen', id)
 }
 export function readAlerts(ids?: ID[]): void {
   const now = new Date().toISOString()

@@ -3,13 +3,22 @@
 
 import { bbox, levelPoints, storeyName, toSite, v } from '../geom/geom'
 import { pointKind } from './catalog'
+import { libOf } from './library'
 import { newLevel } from './ops'
-import type { Building, ID, Level, Project } from './types'
+import type { Asset, Building, ID, Level, Project } from './types'
 
 const mm = (n: number) => Math.round(n * 1000) / 1000
 
 /** What there is between the ceiling of one storey and the floor of the next. */
 const FLOOR_DEPTH = 0.3
+
+/** A door that is taller than this was made to go from the floor to the ceiling. */
+const FULL = 2.3
+/** Whether it hangs from the ceiling: what is out of the library says so itself, however far down it comes, and a cupboard on the wall that goes right up does not. Equipment does where it is over everybody's heads. */
+function hangsUp(p: Project, a: Asset): boolean {
+  const looks = libOf(p, a.lib)?.spec
+  return looks?.t === 'model' ? looks.stands === 'ceiling' : a.h > 1.4
+}
 
 /** Give a storey a new height. The storeys over it go up or down with its ceiling, and so does what is fixed to it. */
 export function setStoreyHeight(p: Project, b: Building, l: Level, height: number) {
@@ -19,8 +28,10 @@ export function setStoreyHeight(p: Project, b: Building, l: Level, height: numbe
   l.height = height
   for (const x of b.levels) if (!x.attic && x.elevation > l.elevation + 0.01) x.elevation = mm(x.elevation + by)
   for (const pt of p.points) if (pt.levelId === l.id && pointKind(pt.kind).mount === 'ceiling') pt.h = Math.max(0, mm(pt.h + by))
-  // an archway that went right up still does
-  for (const o of l.openings) if (o.kind === 'gap' && Math.abs(o.sill + o.height - was) < 0.01) o.height = Math.max(0.3, mm(height - o.sill))
+  for (const a of p.assets) if (a.levelId === l.id && Math.abs(a.h + a.ht - was) < 0.03 && hangsUp(p, a)) a.h = Math.max(0, mm(a.h + by))
+  // an archway that went right up still does, and so does glass: a door that only just went in under a low ceiling stays the door that it was
+  const follows = (o: Level['openings'][number]) => o.kind !== 'door' || o.height > FULL
+  for (const o of l.openings) if (follows(o) && Math.abs(o.sill + o.height - was) < 0.025) o.height = Math.max(0.3, mm(height - o.sill))
 }
 
 /** Add a storey under all the others, with its ceiling under the lowest floor. */

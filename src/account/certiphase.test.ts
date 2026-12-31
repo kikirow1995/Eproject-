@@ -50,7 +50,10 @@ describe('what is said there of a job here', () => {
 
   it('is what has been issued, what is still to be, how far on it is and what is to be dealt with', () => {
     const certs = [certLine('a', { issued: '2026-11-02' }), certLine('b', { formId: 'eic', issued: '2026-12-03' }), certLine('c', { issued: '2025-01-01', old: true }), certLine('d', { status: 'draft' })] as ProjectMeta['certs']
-    expect(one({ certs, open: 4, progress: 60 }).has).toEqual({ certs: [{ kind: 'Electrical Installation Certificate (EIC)', on: '2026-12-03' }, { kind: 'Condition Report (EICR)', on: '2026-11-02' }], drafts: 1, open: 4, progress: 60 })
+    expect(one({ certs, open: 4, look: 3, progress: 60 }).has).toEqual({ certs: [{ kind: 'Electrical Installation Certificate (EIC)', on: '2026-12-03' }, { kind: 'Condition Report (EICR)', on: '2026-11-02' }], drafts: 1, open: 4, look: 3, progress: 60 })
+    // of what looks out of place it has only how many, and nothing at all where there are none
+    expect(one({ look: 3 }, false).has).toEqual({ look: 3 })
+    expect(one({ look: 0 }).has).toBeUndefined()
   })
   it('has how the quotes and the invoices stand for the creator, and for nobody else', () => {
     expect(one({ papers: [paper({})] }).has).toEqual({ paper: { kind: 'quote', number: 'Q0031', step: 'accepted' } })

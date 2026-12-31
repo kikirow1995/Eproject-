@@ -1,11 +1,12 @@
 // Where to stand so as to see something at its best, and which way to look: on coming in at the front door, in a room that
 // somebody is being shown, and at a place that has been picked out from above.
 
-import { centroid, clearMiddle, closestOnSeg, dist, levelWalls, norm, openingsOnWall, pointInPoly, sub, toSite, v } from '../geom/geom'
+import { centroid, clearMiddle, closestOnSeg, dist, fromSite, levelWalls, norm, openingsOnWall, pointInPoly, roomForItem, sub, toSite, v } from '../geom/geom'
 import { enclosedRooms, roomsIn } from '../geom/regions'
-import type { Building, Level, Opening, Project, Room, RoomType, Vec2 } from '../model/types'
+import { isGarageDoor, swings } from '../model/openstyles'
+import type { Asset, Building, Level, Opening, Project, Room, RoomType, Vec2 } from '../model/types'
 import { leavesOf, meets } from './inside'
-import { BODY, EYE, groundLevel, standingAt, type Barrier, type Spot } from './walk'
+import { BODY, EYE, groundLevel, inTheWay, standingAt, standsAbout, type Barrier, type Spot } from './walk'
 
 /** The kinds of room a front door opens into, the likeliest first. Into any other it is more likely the back door. */
 const WAY_IN: RoomType[] = ['hall', 'porch', 'corridor', 'stairs', 'commercial', 'office', 'living', 'dining', 'other', 'landing', 'bedroom', 'store', 'kitchen']
@@ -21,7 +22,7 @@ export function frontDoor(b: Building): { door: Opening; level: Level; room: Roo
     if (w.shared !== 1) continue
     const d = norm(sub(w.b, w.a))
     for (const { o } of openingsOnWall(level, w)) {
-      if (o.kind !== 'door') continue
+      if (o.kind !== 'door' || isGarageDoor(o)) continue
       const beyond = (k: number) => v(o.x - d.y * k * (w.thickness / 2 + 0.15), o.y + d.x * k * (w.thickness / 2 + 0.15))
       const at = (k: number) => indoors.find((r) => pointInPoly(beyond(k), r.poly))
       const [one, two] = [at(1), at(-1)]
@@ -76,7 +77,13 @@ export const roomByWall = (l: Level, at: Vec2, out: Vec2): Vec2 | undefined =>
     .flatMap((s) => [0.9, 0.6, 0.35, -1.2, -0.9, -0.6].map((k) => v(at.x + out.x * k - out.y * s, at.y + out.y * k + out.x * s)))
     .find((q) => l.rooms.some((r) => !r.open && pointInPoly(q, r.poly)))
 
-const wallsOn = (barriers: Barrier[], l: Level) => barriers.filter((s) => s.levelId === l.id)
+/** What there is on a storey that nobody can stand in: its walls, and whatever stands about on it. */
+export const inWay = (p: Project, b: Building, l: Level, barriers: Barrier[]) => [
+  ...barriers.filter((s) => (s.levelId ? s.levelId === l.id : inTheWay(s, { y: l.elevation, buildingId: b.id, levelId: l.id }))),
+  ...standsAbout(p, b, l),
+]
+/** Of that, what cannot be seen over: the walls, and a wardrobe but not a table. */
+const screening = (way: Barrier[], y: number) => way.filter((s) => s.levelId || s.y1 > y + EYE - 0.3)
 const spot = (at: Vec2, y: number, yaw: number, b: Building, l: Level): Spot => ({ at, y, look: { x: at.x + Math.sin(yaw) * 3, y: y + EYE - 0.25, z: at.y + Math.cos(yaw) * 3 }, buildingId: b.id, levelId: l.id })
 /** Whether there is a floor to stand up straight on at a place, and room for somebody. */
 const roomFor = (p: Project, b: Building, l: Level, at: Vec2, walls: Barrier[], clear = 0) =>
@@ -87,30 +94,32 @@ export function justInside(p: Project, b: Building, barriers: Barrier[]): Spot |
   const f = frontDoor(b)
   if (!f) return undefined
   const { level, into } = f
-  const walls = wallsOn(barriers, level)
+  const way = inWay(p, b, level, barriers)
   for (const d of [0.7, 0.55, 0.9, 0.4]) {
     const at = toSite(b, v(f.door.x + into.x * (f.thick / 2 + d), f.door.y + into.y * (f.thick / 2 + d)))
     // straight in — unless that is a wall not two paces off, and there is more to see to one side
-    if (roomFor(p, b, level, at, walls)) return spot(at, level.elevation, lookFrom(at, Math.atan2(into.x, into.y) - (b.rotation * Math.PI) / 180, walls, 0.35), b, level)
+    if (roomFor(p, b, level, at, way)) return spot(at, level.elevation, lookFrom(at, Math.atan2(into.x, into.y) - (b.rotation * Math.PI) / 180, screening(way, level.elevation), 0.35), b, level)
   }
   return undefined
 }
 
 /**
  * Where to stand to see most of a room, and which way to look: in one of its corners or just inside a doorway, looking
- * across. A door standing open is in the way of that as much as a wall is. Nothing, where the room is too small or too odd for it.
+ * across. A door standing open is in the way of that as much as a wall is, and nobody stands where there is a wardrobe. Nothing,
+ * where the room is too small, too full or too odd for it.
  */
 export function roomView(p: Project, b: Building, l: Level, room: Room, barriers: Barrier[]): Spot | undefined {
   const { poly } = room
   if (poly.length < 3) return undefined
   // whoever is in a smaller room that stands inside it is not in this one
   const inner = roomsIn(l.rooms, room).map((x) => x.poly)
-  const near = wallsOn(barriers, l)
+  const near = inWay(p, b, l, barriers)
   const own = levelWalls(l)
   const spots: { q: Vec2; k: number }[] = []
   poly.forEach((c, i) => {
     const [to, from] = [norm(sub(poly[(i + 1) % poly.length], c)), norm(sub(poly[(i + poly.length - 1) % poly.length], c))]
-    for (const k of [0.75, 0.55]) spots.push({ q: v(c.x + (to.x + from.x) * k, c.y + (to.y + from.y) * k), k: 1 })
+    // further out as well, where there is something in the corner itself
+    for (const k of [0.75, 0.55, 1.05, 1.4]) spots.push({ q: v(c.x + (to.x + from.x) * k, c.y + (to.y + from.y) * k), k: 1 })
   })
   const leaves: Screen[] = []
   for (const w of own)
@@ -119,9 +128,10 @@ export function roomView(p: Project, b: Building, l: Level, room: Room, barriers
       const n = v(-Math.sin(o.angle), Math.cos(o.angle))
       // the way anybody would come in is the best of all to see it from, or near enough
       for (const side of [-1, 1]) spots.push({ q: v(o.x + n.x * side * (w.thickness / 2 + 0.5), o.y + n.y * side * (w.thickness / 2 + 0.5)), k: 1.1 })
-      if (o.kind === 'door') for (const f of leavesOf(o, w.thickness, own)) leaves.push({ a: toSite(b, f.hinge), b: toSite(b, v(f.hinge.x + f.dir.x * f.long, f.hinge.y + f.dir.y * f.long)) })
+      if (swings(o)) for (const f of leavesOf(o, w.thickness, own, typeof o.open === 'number' ? o.open : undefined)) leaves.push({ a: toSite(b, f.hinge), b: toSite(b, v(f.hinge.x + f.dir.x * f.long, f.hinge.y + f.dir.y * f.long)) })
     }
   const mid = toSite(b, inner.length ? clearMiddle(poly, inner) : centroid(poly))
+  const screens = [...screening(near, l.elevation), ...leaves]
   let best: { at: Vec2; yaw: number } | undefined
   let most = 0
   for (const { q, k } of spots) {
@@ -129,10 +139,40 @@ export function roomView(p: Project, b: Building, l: Level, room: Room, barriers
     if (!pointInPoly(q, poly) || inner.some((o) => pointInPoly(q, o)) || dist(at, mid) < 0.4 || !roomFor(p, b, l, at, near, 0.08) || leaves.some((s) => closestOnSeg(at, s.a, s.b).d < BODY)) continue
     const yaw = Math.atan2(mid.x - at.x, mid.y - at.y)
     let seen = 0
-    for (let i = -4; i <= 4; i++) seen += sight(at, facing(yaw + i * 0.17), [...near, ...leaves], 8)
+    for (let i = -4; i <= 4; i++) seen += sight(at, facing(yaw + i * 0.17), screens, 8)
     if (seen * k <= most + 0.01) continue
     most = seen * k
     best = { at, yaw }
   }
   return best && spot(best.at, l.elevation, best.yaw, b, l)
+}
+
+/** The ways off from a thing that it may be looked at from, going by its front: the front itself, and then further and further round. */
+const ROUND = [[0, 0.6, -0.6], [1.2, -1.2, Math.PI / 2, -Math.PI / 2], [2.4, -2.4, Math.PI]]
+
+/**
+ * Where to stand to look at a thing: a pace before the front of it for choice, and then round it; on the floor that it stands on, in the same
+ * room, clear of the walls and of whatever else is there, and with nothing between that cannot be seen over. Nothing, where it is hemmed in.
+ */
+export function standBefore(p: Project, b: Building, l: Level, a: Asset, barriers: Barrier[]): Vec2 | undefined {
+  const at = toSite(b, a)
+  const front = a.angle + (b.rotation * Math.PI) / 180 + Math.PI / 2
+  const room = roomForItem(l, a)
+  const way = inWay(p, b, l, barriers)
+  // what it is on or in does not hide it, nor does it hide itself
+  const screens = screening(way, l.elevation).filter((s) => s.levelId || closestOnSeg(at, s.a, s.b).d >= s.r)
+  // out of the room that it is in only where it is in none: a lamp on the outside of a wall
+  const inside = (q: Vec2) => !room || b.grounds || pointInPoly(fromSite(b, q), room.poly)
+  const stands = (q: Vec2) => (b.grounds ? standingAt(p, q.x, q.y, b.id).length > 0 && way.every((s) => closestOnSeg(q, s.a, s.b).d >= s.r) : roomFor(p, b, l, q, way))
+  for (const ways of ROUND)
+    for (const off of [1.1, 0.8, 0.5])
+      for (const turn of ways) {
+        // from the edge of it, whichever way that is, and not from the middle: a car is longer than it is wide
+        const edge = Math.min(a.w / 2 / Math.max(1e-6, Math.abs(Math.sin(turn))), a.d / 2 / Math.max(1e-6, Math.abs(Math.cos(turn))))
+        const k = edge + off
+        const q = v(at.x + Math.cos(front + turn) * k, at.y + Math.sin(front + turn) * k)
+        const n = v(-Math.cos(front + turn), -Math.sin(front + turn))
+        if (inside(q) && stands(q) && sight(q, n, screens, k) >= k - edge - 0.01) return q
+      }
+  return undefined
 }

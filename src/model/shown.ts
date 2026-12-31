@@ -20,7 +20,8 @@ export function lookCopy(p: Project, what: What, by: SharedCopy['by']): Omit<Pro
   for (const k of ['progress', 'schematics', 'drawings', 'away', 'asked', 'wishes', 'extras', 'quote', 'quotes', 'booked', 'status', 'explains', 'notebook', 'photos'] as const) delete d[k]
   Object.assign(d, { ref: '', siteAddress: '', sitePostcode: '', occupier: '', notes: '', observations: [] })
   if (note) {
-    const { client: _seen, place: _place, ...rest } = structuredClone(note)
+    // that the app itself had pointed it out first is for the firm
+    const { client: _seen, place: _place, from: _from, ...rest } = structuredClone(note)
     d.notebook = [rest]
     const photos = p.photos?.filter((x) => x.on.t === 'note' && x.on.id === note.id && !x.private)
     if (photos?.length) d.photos = structuredClone(photos)

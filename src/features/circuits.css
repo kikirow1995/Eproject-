@@ -372,32 +372,3 @@
     display: none;
   }
 }
-
-/* a fault on a phone: its words from side to side with the cross at the top of them, and what can be done about it in a row underneath */
-.fault-up {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-.fault-do {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.fault-do > .btn {
-  min-height: 38px;
-}
-.fault-do > .btn:not(:has(> svg)) {
-  flex: 1 1 auto;
-}
-/* on a tablet, or a phone on its side, they are words in the line under it: what a finger can press reaches above and below them */
-@media (pointer: coarse) {
-  .fault-way {
-    position: relative;
-  }
-  .fault-way::after {
-    content: '';
-    position: absolute;
-    inset: -12px -5px;
-  }
-}

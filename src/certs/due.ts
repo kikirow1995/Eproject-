@@ -81,6 +81,9 @@ function ownDays(d: Certificate['data']): unknown[] {
   return Array.isArray(list) ? list.flatMap((r: Record<string, unknown>) => (r.result !== 'Fail' && isDate(r.next) && r.next > String(r.date || d.visitDate || '') ? [r.next] : [])) : []
 }
 
+/** Everybody that it has been sent to, and when, the last of them first. A list of certificates says so, and there is one on the first page of the app. */
+export const hadBy = (c: Pick<Certificate, 'sent'>): { at: string; to?: string }[] => (c.sent ? [c.sent, ...(c.sent.before ?? [])] : [])
+
 export type DueState = 'none' | 'ok' | 'soon' | 'overdue'
 
 /** Overdue, due within about two months, or neither. */

@@ -54,6 +54,12 @@ describe('explaining a job step by step', () => {
     expect(beginning(p, 'Move', { t: 'board', id: p.boards[0].id })).toBe('Move this board to ')
     expect(beginning(p, 'Repair', { t: 'room', id: p.buildings[0].levels[0].rooms[0].id, side: 'ceiling' })).toBe('Repair this ceiling ')
     expect(beginning(p, 'Add', { t: 'wall', id: 'x' })).toBe('Add ')
+    const door = p.buildings[0].levels[0].openings.find((o) => o.kind === 'door')!
+    expect(beginning(p, 'Repair', { t: 'opening', id: door.id })).toBe('Repair this door ')
+    door.style = 'sidehung'
+    expect(beginning(p, 'Repair', { t: 'opening', id: door.id })).toBe('Repair this garage door ')
+    door.style = 'roller'
+    expect(beginning(p, 'Replace', { t: 'opening', id: door.id })).toBe('Replace this roller shutter ')
     expect(beginning(null, 'Check', undefined)).toBe('Check this ')
   })
 })

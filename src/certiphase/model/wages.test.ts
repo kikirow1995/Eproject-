@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CHOICES } from './choices'
 import { type All, type Award, type Cost, type Leave, type Person, type Staff, TABLES, type Time } from './types'
-import { wageSheet, wagesFor } from './wages'
+import { unpriced, wageSheet, wagesFor } from './wages'
 import { at } from './when'
 
 // March 2027: Good Friday is the 26th and Easter Monday the 29th. The company is also closed on Tuesday the 30th.
@@ -14,7 +14,7 @@ const staff = (id: string, name: string, x: Partial<Staff> = {}): Staff => ({ ..
 const person = (id: string, x: Partial<Person> = {}): Person => ({ ...row(), id, email: '', started_on: null, left_on: null, days: [1, 2, 3, 4, 5], day_start: '08:00', day_end: '16:30', break_mins: 30, leave_days: 28, leave_extra: {}, address: '', postcode: '', kin_name: '', kin_phone: '', kin_is: '', sizes: {}, ...x })
 const time = (staff_id: string, day: string, from: string, to: string | null, break_mins: number, state: Time['state'] = 'agreed', ends = day): Time => ({ ...row(), staff_id, job_id: null, kind: 'job', starts: at(day, from), ends: to && at(ends, to), break_mins, outcome: null, note: '', state, query: '', agreed_by: null, agreed_at: null })
 const leave = (staff_id: string, kind: Leave['kind'], from_on: string, to_on: string, days: number | null, x: Partial<Leave> = {}): Leave => ({ ...row(), staff_id, kind, from_on, to_on, from_half: false, to_half: false, days, note: '', state: 'agreed', reply: '', decided_by: null, decided_at: null, file_id: null, ...x })
-const cost = (staff_id: string, on_day: string, pence: number, state: Cost['state'] = 'agreed'): Cost => ({ ...row(), staff_id, kind: 'parking', on_day, pence, miles: null, job_id: null, note: '', file_id: null, pages: [], state, reply: '', decided_at: null })
+const cost = (staff_id: string, on_day: string, pence: number, state: Cost['state'] = 'agreed'): Cost => ({ ...row(), staff_id, kind: 'parking', on_day, pence, vat_pence: null, miles: null, job_id: null, note: '', file_id: null, pages: [], state, reply: '', decided_at: null, paid_on: null })
 const award = (staff_id: string, given: string, pence: number, x: Partial<Award> = {}): Award => ({ ...row(), created_at: at(given, '10:00'), staff_id, bonus_id: null, title: '', note: '', pence, paid_by: 'wages', paid_how: '', from_on: null, to_on: null, paid_on: null, by_id: null, ...x })
 
 const allOf = (x: { [T in keyof All]?: { id: string }[] }): All => Object.fromEntries(TABLES.map((t) => [t, Object.fromEntries((x[t] ?? []).map((r) => [r.id, r]))])) as unknown as All
@@ -72,6 +72,36 @@ it('is not a penny short for hours that do not divide', () => {
     times: [time('dot', '2027-03-01', '08:00', '15:17', 0), time('dot', '2027-03-02', '08:00', '15:17', 0), time('dot', '2027-03-03', '08:00', '08:27', 0)],
   })
   expect(wagesFor(some, choices, FROM, TO).map((r) => r.pay)).toEqual([15768])
+})
+
+describe('a rate that changes in the middle of a month', () => {
+  // Dot had £18.40 an hour, and £19.25 from Monday the 15th. She works 7 h 35 a day, and the night shift of the 14th went on into the 15th
+  const rate = (from_on: string, hour_pence: number) => ({ ...row(), staff_id: 'dot', from_on, hour_pence, cost_pence: 0 })
+  const some = (...rates: { id: string }[]) =>
+    allOf({
+      staff: [staff('dot', 'Dot Dean')], people: [person('dot')], pay: [{ ...row(), id: 'dot', hour_pence: 1925 }] as never, rates,
+      times: [time('dot', '2027-03-11', '08:00', '15:35', 0), time('dot', '2027-03-12', '08:00', '15:35', 0), time('dot', '2027-03-14', '22:00', '01:30', 0, 'agreed', '2027-03-15'), time('dot', '2027-03-15', '08:00', '15:35', 0), time('dot', '2027-03-16', '08:00', '15:35', 0), time('dot', '2027-03-17', '08:00', '15:35', 0)],
+    })
+  const both = some(rate('2027-03-15', 1925), rate('2026-11-02', 1840))
+  it('pays each hour by the rate of the day that it began', () => {
+    const [d] = wagesFor(both, choices, FROM, TO)
+    // 7 h 35 twice and 3 h 30 are 1,120 minutes: £343.4667. 7 h 35 three times is 1,365: £437.9375
+    expect(d.parts.map((x) => [x.rate, Math.round(x.hours * 60), x.pay])).toEqual([[1840, 1120, 34347], [1925, 1365, 43794]])
+    expect([d.pay, d.sum, d.rate, unpriced(d)]).toEqual([34347 + 43794, 78141, 1925, 0])
+    // the month before goes by what it was then, though nothing of it was worked
+    expect(wagesFor(both, choices, '2027-02-01', '2027-02-28')[0].rate).toBe(1840)
+  })
+  it('says all of them where the figures are exported', () => {
+    const { head, lines } = wageSheet(wagesFor(both, choices, FROM, TO), FROM)
+    expect(['Approved hours', 'Hourly rate', 'Pay', 'To check'].map((h) => lines[0][head.indexOf(h)])).toEqual([41.42, '18.40, 19.25', 781.41, ''])
+  })
+  it('says so where some of the hours are from before there was one', () => {
+    // the first of them is from before anything was put in, so it is that for all of the days before it as well
+    expect(unpriced(wagesFor(some(rate('2027-03-15', 1925)), choices, FROM, TO)[0])).toBe(0)
+    const [d] = wagesFor(some(rate('2026-11-02', 1840), rate('2027-03-15', 0)), choices, FROM, TO)
+    expect([d.pay, Math.round(unpriced(d) * 60)]).toEqual([34347, 1365])
+    expect(wageSheet([d], FROM).lines[0].at(-1)).toBe('No hourly rate is set.')
+  })
 })
 
 it('has no leave for days when somebody did not work for the company', () => {

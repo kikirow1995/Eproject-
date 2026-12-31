@@ -27,10 +27,9 @@ export function putAway(job: Job, /** What was written as it was. */ note?: ID):
   say(`${job.number} archived`, { name: 'Undo', act: () => (set('jobs', job.id, asItStood(job)), note && del('notes', note)) })
 }
 export function bringBack(job: Job): void {
-  const was = job.status
   sure({
     title: `Restore ${job.number}?`, children: 'The job returns to Completed, and employees can change their own records on it again. You can archive it again at any time.', yes: 'Restore job',
-    act: () => (set('jobs', job.id, { status: 'finished' }), say(`${job.number} restored to completed jobs`, { name: 'Undo', act: () => set('jobs', job.id, { status: was }) })),
+    act: () => (set('jobs', job.id, { status: 'finished' }), say(`${job.number} restored to completed jobs`, { name: 'Undo', act: () => set('jobs', job.id, asItStood(job)) })),
   })
 }
 

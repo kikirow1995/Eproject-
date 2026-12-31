@@ -1,50 +1,42 @@
 import { produce } from 'immer'
-import { draftsFollow } from '../certs/both'
-import { draftsForCopy, keepIssued } from '../certs/life'
 import type { CertKind, Side } from '../certs/kinds'
-import { certLines } from '../certs/lines'
 import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
-import { shortList } from '../certs/schedules'
 import { merged, threeWays, tookIn } from './settle'
 import { settleAddresses } from './address'
-import { settleTicks } from './checked'
-import { findRoofWindow, settleAttics } from './attic'
+import { nowIso, tradeOf, uid } from './basics'
 import { create } from 'zustand'
 import { keep, kept } from '../platform/kept'
 import { borrow, putPictures, sweepPictures } from '../platform/pictures'
 import { leftBehind, onStorageProblem, pretendStorage, requestPersistence, storage, type KV } from '../platform/storage'
 import { who } from '../platform/who'
 import { onOthers, tellOthers } from '../platform/windows'
+import { NOT_DOWNLOADED } from '../ui/lazy'
 import type { JobsShow } from './arrange'
 import { builtIn, settingsOn, takeCompany } from './company'
-import { stairLayout, stairCount, stairRise } from '../geom/geom'
-import { roofForm } from '../geom/roof'
 import type { Face, WallFace } from './faces'
+import type { FinishOn } from './finishing'
 import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './filing'
-import { deriveSwitching } from './lighting'
-import { addBuilding, addLevel, findOpening, findWall, newProject, nowIso, uid, upgradeStair } from './ops'
-import { followNotes, isOpen, keepNotes, noteAt, openCount, subjectOf } from './notes'
+import {
+  addBuilding, addLevel, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, ensureGrounds, findOpening, findRoofWindow, findWall, finishPictures, followFacings, followNotes, groundsOf, isOpen, keepIssued, keepNotes,
+  keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, noteAt, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, ROAD_KIND, roofForm, settleAttics, settleTicks, sharedBy, shortList, stairCount, stairLayout,
+  stairRise, stillTheirs, stillWished, subjectOf, sweepLib, upgradeStair, usesOf, wishesOf, withFurniture, withJob,
+} from './job'
+import type { ConservatoryPart } from './library'
 import { drawnFirst, opened, opening, takesAWhile } from './opening'
-import { keepPhotos, pictureIds } from './photos'
-import { overall } from './progress'
-import { copyPaper, keepPrices, linesOf, paperId, papersOf } from './papers'
-import { tradeOf } from './quote'
-import { clientCopy, sharedBy } from './share'
-import { ensureGrounds, groundsOf, keepRegister } from './site'
-import { stillTheirs } from './explain'
-import { OTHER, offersOf, stillWished, wishesOf } from './wishes'
-import type { About, CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2 } from './types'
+import type { About, CableSpec, DoorStyle, GroundKind, ID, Leg, NodeRef, NoteKind, Opening, OpeningStyle, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2, WallMake, WindowStyle } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'area' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'explain' | 'wish' | 'site' | 'road' | 'ground' | 'trace'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'conservatory' | 'part' | 'door' | 'garage' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'area' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'explain' | 'wish' | 'site' | 'road' | 'ground' | 'trace'
 
 export interface Layers {
   cables: boolean
   points: boolean
   labels: boolean
   assets: boolean
+  /** What stands about in the rooms and is not equipment: put out of sight, the wiring behind it can be seen. */
+  furniture: boolean
   obs: boolean
   ceilings: boolean
   xray: boolean
@@ -58,6 +50,8 @@ export interface Layers {
   structure: boolean
   /** Letters on the plan tying each switch to the lights it works. */
   switching: boolean
+  /** Floors and the ground on the plan in the colours of what has been chosen for them. */
+  finishes: boolean
   /** 3D as it will look once it is done: no cables, names, observations or notes, and nothing in its circuit's colour. */
   plain: boolean
 }
@@ -78,6 +72,8 @@ export interface Target {
   id: ID
   /** Which of the roofs of a building. */
   part?: number
+  /** The exact place, where that is not simply where the thing itself is: the doorway that a cable goes across. `h` is how high up, from the floor. */
+  at?: { buildingId: ID; levelId: ID; x: number; y: number; h: number }
 }
 
 /** One more thing that can be done from a message. */
@@ -87,7 +83,8 @@ export interface ToastMore {
 }
 
 export interface UI {
-  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'shared' | 'films' | 'feedback' | 'account' | 'certiphase'
+  /** 'library' is that of the certificates, and 'things' that of all there is to put in a building. */
+  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'things' | 'papers' | 'people' | 'requests' | 'shared' | 'learning' | 'films' | 'try' | 'feedback' | 'account' | 'certiphase'
   tab: Tab
   mode: Mode
   buildingId: ID
@@ -99,6 +96,27 @@ export interface UI {
   /** Items wire themselves onto the right circuit as they are placed. */
   autoWire: boolean
   placeAsset: string
+  /** What the Asset tool puts in where that is something out of the library, in place of a listed type; and the colours chosen for it. */
+  placeLib?: ID
+  placeTints?: string[]
+  /** The way round that the last thing was put down, radians: the next goes in the same way, where there is no wall for it to go by. */
+  placeTurn: number
+  /** The style of the next door and of the next window. Undefined: the plain one that its size and place are given. */
+  doorStyle?: DoorStyle
+  /** And that of the next garage door. Undefined: up and over. */
+  garageStyle?: DoorStyle
+  /** Which of the sizes that its style is sold in the next one is to be. Undefined: the usual one, or that of the last. */
+  openingSize?: { style: OpeningStyle; at: number }
+  /** How the next one is to be made, where it is to be just like one that is there. Its style is with those of the rest. */
+  openingLike?: Partial<Omit<Opening, 'id' | 'kind' | 'style' | 'x' | 'y' | 'angle'>>
+  windowStyle?: WindowStyle
+  /** What the next wall is made of, where it is not solid. */
+  wallMake?: WallMake
+  /** What is in hand off the shelf of ready-made pieces of a building, whichever tool it goes in with; and which part of that shelf was looked at last. */
+  placePart?: ID
+  partGroup?: string
+  /** What has been chosen for the next conservatory, where that is not the usual. */
+  conservatory?: Partial<Omit<ConservatoryPart, 'of'>>
   /** The request a customer is putting right on their drawing: what was sent with it is theirs to change again. */
   wishFor?: ID
   selection: Selection
@@ -109,7 +127,10 @@ export interface UI {
   solo?: ID
   layers: Layers
   explorer: boolean
-  panel: 'none' | 'circuits' | 'layers' | 'palette' | 'levels' | 'roof'
+  /** What is open beside the drawing. 'things' is what there is to put in, out of the library. */
+  panel: 'none' | 'circuits' | 'layers' | 'palette' | 'levels' | 'roof' | 'things' | 'finishes'
+  /** What a finish is being chosen for, while `panel` is 'finishes'. */
+  finishing?: FinishOn
   diagram: boolean
   target?: Target
   /** Bumped to ask the 3D view to move the camera to `target`. */
@@ -124,6 +145,8 @@ export interface UI {
   certId?: ID
   /** The certificate that is open is being gone through the quick way, over the whole form. */
   certQuick?: boolean
+  /** The box of it that somebody is brought to as it opens: by what its check calls the row that is about it, or by the box itself. It is gone to once. */
+  certAt?: { key?: string; at?: string }
   /** Which folder the list of jobs is showing, or the archive; and which of the jobs in it. */
   jobsAt?: ID | 'away'
   jobsShow?: JobsShow
@@ -136,6 +159,8 @@ export interface UI {
   /** A certificate asked for from somewhere else: which form, which template, and what it is about. */
   certStart?: { formId: string; template?: ID; of?: ID }
   templateId?: ID
+  /** Which one is open on the page of all there is to put in a building. */
+  thingId?: ID
   assetId?: ID
   /** Whose card is to be up when the People page comes back: a customer's, or a company's. */
   person?: ID
@@ -180,6 +205,8 @@ export interface UI {
   dockGroup?: string
   /** Assets tab: show only this building's. */
   assetBuilding?: ID
+  /** Going round the appliances with a tester: the list of them, or the one that is being tested. */
+  pat?: 'round' | ID
   /** What the 2D view looks at: the plan, the ceiling, under the floor, or one wall square-on. */
   face: Face
   /** The wall being looked at. */
@@ -211,6 +238,8 @@ export interface UI {
   explaining?: { id: ID; at?: number }
   /** One that is being gone through in the building itself, and which step. */
   through?: { id: ID; i: number }
+  /** What the app has pointed out that is being looked at where it is: the stops of the way round, each with the keys of what is there, and which stop this is. Past the last of them there is only what is left to say. `at`: the places that are marked for as long as this one is looked at. */
+  looking?: { stops: string[][]; i: number; at?: Target[] }
   /** Which of the notes, observations and faults are listed. */
   noteShow?: 'any' | 'fault' | 'issue' | 'remark' | NoteKind
   noteDraft?: { on: About; kind?: NoteKind }
@@ -225,13 +254,18 @@ export interface UI {
   /** Switch positions while operating, keyed by set and switch; and circuits switched off at the board. */
   sw?: Record<string, boolean>
   off?: Record<ID, boolean>
+  /** Doors opened and shut on the screen only, and how far open each is: while operating, and by whoever may not change the job. */
+  doors?: Record<ID, number>
   /** The working diagram open in the circuit builder. */
   labId?: ID
   /** The calculator that is open, by its id in features/tools/list.ts. None: the list of them. */
   calc?: string
+  /** The lesson that is being gone through, and the slide that it is at, from nothing. None: the list of them. */
+  lesson?: string
+  slide?: number
 }
 
-export const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true, plain: false }
+export const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, furniture: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true, finishes: true, plain: false }
 
 export const defaultSettings = (): Settings => ({
   company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },
@@ -379,8 +413,54 @@ interface State {
   save(leaving?: boolean): Promise<void>
 }
 
+/**
+ * The line in the list for one of the app's own examples: what it is called, where it is and how much is drawn on it. What is
+ * counted, owed, booked, due or sent is made up on it, so none of that is in the line, nor who it is for. Everything outside a
+ * job goes by these lines (Today, Quotes and invoices, the certificates due, the clients), and so none of them can take it for real.
+ */
+const exampleLine = ({ id, name, ref, siteAddress, postcode, created, updated, counts, kind, premises, only, pictures }: ProjectMeta): ProjectMeta => ({
+  id,
+  name,
+  ref,
+  siteAddress,
+  postcode,
+  clientName: '',
+  created,
+  updated,
+  counts,
+  kind,
+  ...(premises ? { premises } : {}),
+  ...(only ? { only } : {}),
+  papers: [],
+  certs: [],
+  dues: [],
+  todo: [],
+  pictures,
+  example: true,
+})
+
+/** How much the app sees on the job that is open that is to be put right or checked. It is worked out once the job has been left alone for a moment, so a line that is made before then has what it was a moment ago: and that of any other job has what it had. */
+let looks: { id: ID; n: number } = { id: '', n: 0 }
+const looksOn = (id: ID): number => (looks.id === id ? looks.n : (useStore.getState().index.find((m) => m.id === id)?.look ?? 0))
+
+/** That has been worked out. The job's line goes by it, here and on the device; nothing of the job itself has changed. */
+export async function setLooks(id: ID, n: number): Promise<void> {
+  looks = { id, n }
+  const line = (m: ProjectMeta): ProjectMeta => {
+    const { look: _, ...rest } = m
+    return n ? { ...rest, look: n } : rest
+  }
+  const row = useStore.getState().index.find((m) => m.id === id)
+  if (!row || row.example || row.sharedBy || (row.look ?? 0) === n) return
+  useStore.setState((s) => ({ index: s.index.map((m) => (m.id === id ? line(m) : m)) }))
+  const kv = await storage()
+  const key = `meta:${id}`
+  // one that another window has saved since says for itself what there is on it
+  if (await kv.get(key)) await kv.change?.<ProjectMeta>(key, (m) => (m?.updated === row.updated ? line(m) : m!))
+}
+
 export function metaOf(p: Project): ProjectMeta {
-  return {
+  const line: ProjectMeta = {
     id: p.id,
     name: p.name,
     ref: p.ref,
@@ -402,6 +482,7 @@ export function metaOf(p: Project): ProjectMeta {
     ...(p.from ? { from: { firm: p.from.firm, id: p.from.id, name: p.from.name } } : {}),
     progress: p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined,
     open: openCount(p) || undefined,
+    ...(!p.shared && looksOn(p.id) ? { look: looksOn(p.id) } : {}),
     dues: (p.notebook ?? []).flatMap((n) => (isOpen(n) && n.due ? [n.due] : [])).sort(),
     todo: (p.notebook ?? []).flatMap((n) => (isOpen(n) && n.due ? [{ id: n.id, due: n.due, text: n.text.trim().split('\n')[0].slice(0, 120) }] : [])).sort((a, b) => a.due.localeCompare(b.due)),
     status: p.status,
@@ -411,10 +492,17 @@ export function metaOf(p: Project): ProjectMeta {
     ...(p.shared ? { sharedReach: { phone: p.shared.by.phone, email: p.shared.by.email, website: p.shared.by.website } } : {}),
     pictures: pictureIds(p),
   }
+  return p.example && !p.shared ? exampleLine(line) : line
 }
 
-/** A copy handed to a client, or the job looked at the way the client will see it: nothing in it can be changed. */
-export const readOnly = (s: { project: Project | null; ui: { viewAs?: boolean }; locked?: boolean }): boolean => !!s.project?.shared || !!s.ui.viewAs || (!!s.locked && s.project?.id !== DEMO_ID)
+/** One of the app's own examples that is only being looked at: it is not one of the jobs here, and nothing of it is saved until a copy of it is kept. */
+export const lookedAt = (s: { project: Project | null; own?: Project | null; index?: readonly ProjectMeta[] }): boolean => {
+  const p = s.own ?? s.project
+  return !!p?.example && !s.index?.some((m) => m.id === p.id)
+}
+
+/** A copy handed to a client, the job looked at the way the client will see it, or an example that is only looked at: nothing in it can be changed. */
+export const readOnly = (s: { project: Project | null; own?: Project | null; index?: readonly ProjectMeta[]; ui: { viewAs?: boolean }; locked?: boolean }): boolean => !!s.project?.shared || !!s.ui.viewAs || lookedAt(s) || (!!s.locked && s.project?.id !== DEMO_ID)
 
 /** There is nothing to take back in a copy that cannot be changed, but for what the customer has put on it: nothing else can have been done to it. */
 const stuck = (s: { project: Project | null; own: Project | null; ui: { viewAs?: boolean }; locked?: boolean }): boolean => readOnly(s) && !(s.project?.shared && !s.own)
@@ -445,6 +533,7 @@ const baseUi = (): UI => ({
   placeKind: 'socket2',
   autoWire: true,
   placeAsset: 'other',
+  placeTurn: 0,
   selection: null,
   hidden: {},
   layers: layersHere(),
@@ -482,7 +571,8 @@ export function there(p: Project, sel: NonNullable<Selection>): boolean {
     case 'building':
       return has(p.buildings)
     case 'roof':
-      return p.buildings.some((b) => b.id === sel.id && b.roof)
+      // a conservatory has a roof of its own whether or not one has been chosen for the house
+      return p.buildings.some((b) => b.id === sel.id && (b.roof || roofForm(b)?.parts[sel.part]))
     case 'road':
       return has(p.roads)
     case 'ground':
@@ -609,7 +699,7 @@ async function readList(kv: KV): Promise<Listed> {
       was.delete(id)
       const row = own && shared ? ((shared.updated ?? '') > (own.updated ?? '') ? shared : own) : (own ?? shared)
       if (row !== own || !row?.pictures || !row.papers || !row.certs || row.created === undefined) old.push(id)
-      return row ?? kv.get<Project>(key).then((p) => metaOf(migrate(p!))).catch(() => undefined)
+      return row ?? Promise.all([kv.get<Project>(key), withJob()]).then(([p]) => metaOf(migrate(p!))).catch(() => undefined)
     }),
   )
   return { index: rows.filter((m) => !!m).sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? '')), old, gone: was.size }
@@ -638,7 +728,7 @@ const highestOf = (what: 'Q' | 'INV', numbers: (string | undefined)[]): number =
 
 /** Numbers already given out on a build that has come in are not given out again: certificates, quotes and invoices. Another company's go by numbers of their own. */
 function passNumbers(projects: Project[]) {
-  const ours = projects.filter((p) => !p.shared && !p.from)
+  const ours = projects.filter((p) => !p.shared && !p.from && !p.example)
   const papers = ours.flatMap(papersOf)
   const top = { cert: Math.max(0, ...ours.map((p) => highestAny(p.certificates))), quote: highestOf('Q', papers.map((q) => q.number)), invoice: highestOf('INV', papers.map((q) => q.invoice?.number)) }
   const { settings } = useStore.getState()
@@ -665,6 +755,7 @@ async function bringBack(kv: KV) {
           let n = 2
           while (there && (await kv.get(`project:${p.id}-${n}`))) n++
           const q = there ? { ...p, id: `${p.id}-${n}`, name: `${p.name} (${NTH[n - 2] ?? 'another'} version)` } : p
+          await withJob()
           write.push([`project:${q.id}`, q], [`meta:${q.id}`, metaOf(migrate(q))])
         }
       } else if (key === 'settings') {
@@ -685,6 +776,7 @@ async function bringBack(kv: KV) {
 async function keepInBin(kv: KV, id: ID, replaced?: boolean): Promise<Binned | undefined> {
   const p = await kv.get<Project>(`project:${id}`).catch(() => undefined)
   if (!p) return undefined
+  await withJob()
   const at = nowIso()
   const line: Binned = { key: `${id}@${at}`, at, meta: metaOf(migrate(p)), ...(replaced ? { replaced } : {}) }
   await kv.setMany([
@@ -709,6 +801,7 @@ async function readBin(kv: KV): Promise<Binned[]> {
 
 /** With the app open and nothing waiting on it: bring the lines of the list up to date, and clear away pictures that belong to no build. */
 export async function tidy(kv: KV, list: Listed) {
+  await withJob()
   let sure = !list.gone
   let all = true
   for (const id of list.old) {
@@ -730,13 +823,14 @@ export async function tidy(kv: KV, list: Listed) {
   const now = await readList(kv)
   if (now.old.length || now.index.some((m) => !m.pictures)) return
   const open = useStore.getState()
-  await sweepPictures(new Set([...now.index.flatMap((m) => m.pictures!), ...(await readBin(kv)).flatMap((b) => b.meta.pictures ?? []), ...[open.project, open.own, ...open.past].flatMap((p) => (p ? pictureIds(p) : []))]))
+  await sweepPictures(new Set([...now.index.flatMap((m) => m.pictures!), ...(await readBin(kv)).flatMap((b) => b.meta.pictures ?? []), ...[open.project, open.own, ...open.past].flatMap((p) => (p ? pictureIds(p) : [])), ...finishPictures(open.settings.myThings)]))
 }
 
 /** The price list that the totals were last worked out with. */
 let lookedWith: unknown
 /** What a quote comes to follows the price list, which is not part of any one job: once that has changed, the totals in the list are worked out again before it is shown. */
 export async function freshPapers(): Promise<void> {
+  await withJob()
   const prices = useStore.getState().settings.trade?.prices ?? 'none'
   if (prices === lookedWith) return
   lookedWith = prices
@@ -779,7 +873,8 @@ async function lookAgain(): Promise<void> {
   if (!cur) return
   const row = list.index.find((m) => m.id === cur.id)
   if (!row) {
-    if (get().dirty) return
+    // one that was in no list has not gone from it: an example, or something that was sent, is only looked at
+    if (get().dirty || !before.some((m) => m.id === cur.id)) return
     set({ project: null, own: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
     get().toast('That job has been deleted in another window.')
     return
@@ -792,6 +887,7 @@ async function lookAgain(): Promise<void> {
     return
   }
   const p = migrate(raw)
+  shelfFor(p)
   known.clear()
   known.add(p.updated)
   set((s) => (s.own ? { own: p } : { project: p, past: [], future: [], coalesceKey: undefined, ui: keepUi(s.ui, p) }))
@@ -844,9 +940,10 @@ export function onStepBack(fn: () => boolean): () => void {
   }
 }
 
-/** Bring older saved projects up to the current shape. */
+/** Bring older saved projects up to the current shape. Of what one has with it out of anybody's library, only what it uses is let in. */
 export function migrate(p: Project): Project {
-  return settleAttics(upgrade(p))
+  const q = settleAttics(upgrade(p))
+  return produce(q, (d) => sweepLib(d, q))
 }
 
 function upgrade(p: Project): Project {
@@ -911,6 +1008,9 @@ function upgrade(p: Project): Project {
   })
 }
 
+/** Until the shelf is here, whatever is out of the library is drawn as a plain box. Nobody waits for it, and it is not fetched for a job with nothing of the kind. */
+const shelfFor = (p: Project) => void (usesOf(p).size && loadShelf())
+
 /**
  * Jobs are put on the screen, and taken off it, one at a time and in the order that was asked for: what was pressed last
  * is what is left there, and not whichever took the longest to open.
@@ -928,6 +1028,11 @@ function inTurn<T>(fn: () => Promise<T>): Promise<T> {
  */
 async function onItsWay(name: string | undefined, points: number | undefined): Promise<void> {
   opening(name)
+  // before anything is put away for it: with no signal the first time, what is on the screen stays there
+  await withJob().catch((e: unknown) => {
+    opened()
+    throw e
+  })
   if (takesAWhile(points)) await drawnFirst()
 }
 
@@ -944,6 +1049,7 @@ function worked(raw: Project): Project {
 /** Put a project on screen. */
 function show(p: Project) {
   const b = p.buildings[0]
+  shelfFor(p)
   known.clear()
   known.add(p.updated)
   clash = false
@@ -967,11 +1073,14 @@ const SCREEN: Record<Exclude<UI['screen'], 'project'>, string> = {
   jobs: 'your jobs',
   papers: 'Quotes and invoices',
   library: 'the certificate library',
+  things: 'the library',
   tools: 'the calculators',
   people: 'People',
   requests: 'Requests',
   shared: 'Shared notes',
-  films: 'Films',
+  learning: 'Learning',
+  films: 'Films and builds',
+  try: 'Try it out',
   feedback: 'Feedback',
   account: 'your account',
   settings: 'Settings',
@@ -981,15 +1090,16 @@ const PAGE: Record<Tab, string> = { model: 'the plan', circuits: 'Circuits', tes
 /** The page that is showing, to come straight back to. */
 export function wayBack(s: { ui: UI; project: Project | null; own: Project | null }): NonNullable<UI['from']> {
   const u = s.ui
-  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, libKind, jobsAt, jobsShow, jobsSide, calc, person } = u
+  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, pat, noteShow, libView, libKind, thingId, jobsAt, jobsShow, jobsSide, calc, person, lesson, slide } = u
   const page = () => {
     if (tab === 'certs' && certId) return 'the certificate'
+    if (tab === 'assets' && pat) return 'the PAT round'
     if (tab !== 'more') return PAGE[tab]
     if (moreView === 'prices') return pricePage === 'invoice' ? 'the invoice' : pricePage === 'materials' ? 'the materials' : 'the quote'
     return moreView === 'photos' ? 'the photos' : moreView === 'files' ? 'the files' : PAGE.more
   }
-  const label = screen === 'project' ? page() : SCREEN[screen]
-  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, libKind, jobsAt, jobsShow, jobsSide, calc, person } }
+  const label = screen === 'project' ? page() : screen === 'learning' && lesson ? 'the lesson' : SCREEN[screen]
+  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, pat, noteShow, libView, libKind, thingId, jobsAt, jobsShow, jobsSide, calc, person, lesson, slide } }
 }
 
 /** A phone drops an app that has been put aside, and it then starts afresh: for this long it comes back to the page that was left. The next morning it starts at the beginning. */
@@ -1030,7 +1140,9 @@ function backTo(place: Partial<UI>): void {
   })
 }
 
-const STOPPED = 'Your membership is not running, so nothing can be added or changed. Start it on the Account page.'
+export const STOPPED = 'Your membership is not running, so nothing can be added or changed. Start it on the Account page.'
+/** Why nothing can be changed on an example that is only looked at. */
+export const ONLY_AN_EXAMPLE = 'This is an example, and is not saved. Keep a copy of it to change it.'
 
 /** Nothing new without a membership. Says so, and gives back true. */
 function barred(): boolean {
@@ -1044,6 +1156,7 @@ function barred(): boolean {
  * put in as it is. Not while the same build has something typed in it that is not saved yet: false.
  */
 export async function takeFromAccount(p: Project): Promise<boolean> {
+  await withJob()
   const { getState: get, setState: set } = useStore
   const open = () => (get().own ?? get().project)?.id === p.id
   if (open() && get().dirty) return false
@@ -1060,6 +1173,7 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
   await put(kv, q)
   passNumbers([q])
   if (open() && !get().dirty) {
+    shelfFor(q)
     known.clear()
     known.add(q.updated)
     set((s) => (s.own ? { own: q } : { project: q, past: [], future: [], coalesceKey: undefined, ui: keepUi(s.ui, q) }))
@@ -1071,6 +1185,7 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
 /** Put a new job on the device without opening it. False: nothing can be added just now. */
 export async function addQuietly(p: Project): Promise<boolean> {
   if (barred()) return false
+  await withJob()
   await put(await storage(), migrate(p))
   tellOthers()
   return true
@@ -1082,6 +1197,7 @@ export async function addQuietly(p: Project): Promise<boolean> {
  * when whoever was doing it moved on. False: it is not on the device any more.
  */
 export async function putIn(id: ID, fn: (p: Project) => void, stamp: (updated: string) => string = nowIso): Promise<boolean> {
+  await withJob()
   const { getState: get, setState: set } = useStore
   const kv = await storage()
   const as = (p: Project): Project => keepPrices(produce(p, (d) => (fn(d), void (d.updated = stamp(p.updated)))), tradeOf(get().settings))
@@ -1130,6 +1246,7 @@ export async function stepAside(settled?: () => Promise<void>): Promise<Aside> {
   aside = true
   let back: () => void
   try {
+    await withJob()
     await settled?.()
     leaveClientView()
     await get().save()
@@ -1147,7 +1264,8 @@ export async function stepAside(settled?: () => Promise<void>): Promise<Aside> {
     known.clear()
     settingsFrom = undefined
     pretendStorage()
-    const clean = { ...defaultSettings(), ...(theirs ? settings : {}), theme: settings.theme, welcomed: true }
+    // light or dark stays as it is on the page: they may have changed it since they came in
+    const clean = { ...defaultSettings(), ...(theirs ? settings : {}), theme: get().settings.theme, welcomed: true }
     set({ ready: true, index: [], bin: [], project: null, own: null, past: [], future: [], undone: [], coalesceKey: undefined, dirty: false, locked: false, settings: clean, ui: baseUi(), said: undefined })
   }
   clear()
@@ -1197,6 +1315,8 @@ export const useStore = create<State>((set, get) => ({
       lastStorageWarning = now
       get().toast('Could not save to this device just now. Your work stays while this page is open, and the app keeps trying. To be safe, make a backup in Settings. Deleting old jobs or photos makes room.', 8000)
     }, () => get().toast('Saved'))
+    // a job that was open comes up again, so what it needs is fetched while the list is read
+    if (kept<Place>('place')?.project) void withJob().catch(() => undefined)
     const kv = await storage()
     let list: Listed = { index: [], old: [], gone: 0 }
     let saved: Settings | undefined
@@ -1241,11 +1361,12 @@ export const useStore = create<State>((set, get) => ({
 
   async createProject(name, demo, kind, first) {
     if (barred()) return
+    await withJob()
     let p: Project
     if (demo) {
       // only fetched when an example is asked for
-      const { buildDemo, buildSiteDemo } = await import('./demo')
-      p = demo === 'site' ? buildSiteDemo() : buildDemo()
+      const { freshExample } = await import('./examples/open')
+      p = await freshExample(demo === 'site' ? 'plots' : 'house')
     } else p = newProject(name || 'Untitled job')
     if (demo && name) p.name = name
     if (!demo && kind === 'site') {
@@ -1296,6 +1417,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async restoreBackup(list, settings, pictures) {
+    await withJob()
     await get().save()
     leaveClientView()
     const kv = await storage()
@@ -1333,6 +1455,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async importShared(list, pictures) {
+    await withJob()
     await get().save()
     leaveClientView()
     const kv = await storage()
@@ -1396,7 +1519,11 @@ export const useStore = create<State>((set, get) => ({
     opening(row?.name)
     let noted: Promise<void> | undefined
     await inTurn(async () => {
-      await onItsWay(row?.name, row?.counts?.points)
+      try {
+        await onItsWay(row?.name, row?.counts?.points)
+      } catch {
+        return get().toastWith(NOT_DOWNLOADED, { label: 'Load again', run: () => window.location.reload() })
+      }
       await get().save()
       leaveClientView()
       const kv = await storage()
@@ -1448,6 +1575,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async unbin(key) {
+    await withJob()
     const kv = await storage()
     const raw = await kv.get<Project>(BIN + key).catch(() => undefined)
     if (!raw) {
@@ -1473,6 +1601,7 @@ export const useStore = create<State>((set, get) => ({
 
   async duplicateProject(id, first) {
     if (barred()) return
+    await withJob()
     // what has just been typed goes into the copy too
     await get().save()
     const kv = await storage()
@@ -1481,8 +1610,20 @@ export const useStore = create<State>((set, get) => ({
       get().toast('That job could not be loaded.')
       return
     }
-    const raw = first ? migrate(structuredClone(kept)) : kept
+    // brought up to date and then copied: what comes out of bringing it up to date cannot be written on
+    const raw = first ? structuredClone(migrate(kept)) : kept
     first?.(raw)
+    // a job begun from one of the app's examples is a real one. Its papers are not, nor what was explained on it, the make of anything, the plan it was traced from, or a building or a road that is named after a place that is made up
+    const sample = !!raw.example
+    if (sample && first) {
+      for (const k of ['example', 'explains', 'wishes', 'quote', 'quotes'] as const) delete raw[k]
+      for (const b of raw.boards) b.make = ''
+      for (const a of raw.assets) a.make = a.model = ''
+      for (const l of raw.buildings.flatMap((b) => b.levels)) delete l.underlay
+      const place = `${kept.name} ${kept.siteAddress}`
+      for (const b of raw.buildings) if (place.includes(b.name)) b.name = 'Building'
+      for (const r of raw.roads ?? []) if (place.includes(r.name)) r.name = ROAD_KIND[r.kind].label
+    }
     // the certificates issued for the first job belong to it alone; drafts go along, with numbers of their own
     const { certs, seq } = draftsForCopy(raw.certificates ?? [], Math.max(get().settings.certSeq, highestAny(raw.certificates ?? []) + 1))
     const copy: Project = { ...raw, id: uid(), name: first ? raw.name : `${raw.name} (copy)`, created: nowIso(), updated: nowIso(), certificates: certs }
@@ -1500,9 +1641,10 @@ export const useStore = create<State>((set, get) => ({
       const at: Project = { ...copy, quote: raw.quote }
       const q = copyPaper(at, paperId(raw.quote), trade)
       copy.quote = q
-      get().setSettings((s) => void (s.trade = { ...tradeOf(s), quoteSeq: trade.quoteSeq + 1 }))
+      // a copy of an example is one as well, and uses up no number
+      if (!sample) get().setSettings((s) => void (s.trade = { ...tradeOf(s), quoteSeq: trade.quoteSeq + 1 }))
     }
-    if (certs.length) get().setSettings((s) => void (s.certSeq = seq))
+    if (certs.length && !(sample && copy.example)) get().setSettings((s) => void (s.certSeq = seq))
     // beside the one it was made from, in the same folder
     const folder = folderOf(filingOf(get().settings), id)
     if (folder) get().setSettings((s) => fileJobs(s, [copy.id], folder))
@@ -1514,6 +1656,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async changeOther(id, fn) {
+    await withJob()
     if (barred() || (get().own ?? get().project)?.id === id) return false
     const kv = await storage()
     const raw = await kv.get<Project>(`project:${id}`).catch(() => undefined)
@@ -1525,6 +1668,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async moveProject(id, name) {
+    await withJob()
     await get().save()
     const kv = await storage()
     const onScreen = () => (get().own ?? get().project)?.id === id
@@ -1553,7 +1697,7 @@ export const useStore = create<State>((set, get) => ({
       const now = Date.now()
       if (now - lastLockNote > 4000) {
         lastLockNote = now
-        get().toast(at.shared ? 'This is a read-only copy — nothing in it can be changed.' : get().locked && !get().own ? STOPPED : 'You are looking at this as the client sees it. Leave the client view to make changes.')
+        get().toast(lookedAt(get()) ? ONLY_AN_EXAMPLE : at.shared ? 'This is a read-only copy — nothing in it can be changed.' : get().locked && !get().own ? STOPPED : 'You are looking at this as the client sees it. Leave the client view to make changes.')
       }
       return
     }
@@ -1566,6 +1710,8 @@ export const useStore = create<State>((set, get) => ({
       keepRegister(d)
       // a note goes along with what it was put down on, and outlives it
       if (d.notebook?.length) followNotes(d, cur)
+      // what a wall is faced with goes along with the room
+      followFacings(d, cur)
       keepNotes(d)
       keepPhotos(d)
       // a loose end goes with the item it was run from
@@ -1579,7 +1725,11 @@ export const useStore = create<State>((set, get) => ({
     // things are dragged from one mark to the next, a few centimetres apart: until it gets there nothing is new
     if (merge && over && lastMove?.job === at && unchanged(changed, lastMove.made)) return
     // the attic goes up and down with the roof, and certificates still being written go with who, where and the supply
-    const next = produce(draftsFollow(settleAttics(changed, cur), cur), (d) => void (d.updated = nowIso()))
+    const settled = draftsFollow(settleAttics(changed, cur), cur)
+    const next = produce(settled, (d) => {
+      sweepLib(d, settled)
+      d.updated = nowIso()
+    })
     if (!merge) pens.set(cur, penOf(get().ui))
     set((s) => ({
       project: next,
@@ -1659,8 +1809,11 @@ export const useStore = create<State>((set, get) => ({
         ...s.ui,
         // another page chosen: the way back to where this one was jumped to from is done with
         ...((patch.tab && patch.tab !== s.ui.tab) || (patch.screen && patch.screen !== s.ui.screen) ? { from: undefined } : {}),
+        // what was in hand off a shelf goes back there when another tool is taken up, and so does what the next one was to be like
+        ...(patch.tool && patch.tool !== s.ui.tool ? { placePart: undefined, openingLike: undefined } : {}),
         // which way a certificate is being gone through is said of that one, and not of the next to be opened
         ...('certId' in patch && patch.certId !== s.ui.certId ? { certQuick: undefined } : {}),
+        ...('certId' in patch ? { certAt: undefined } : {}),
         ...patch,
         // what is in somebody's own words is proposed, and is not an item to put in
         ...(patch.tool === 'point' && (patch.placeKind ?? s.ui.placeKind) === OTHER ? { placeKind: 'socket2' } : {}),
@@ -1830,6 +1983,8 @@ export const useStore = create<State>((set, get) => ({
       const c = p.circuits.find((x) => x.id === spot.id)
       place(mine.find((x) => x.levelId === levelId) ?? mine[0] ?? p.boards.find((x) => x.id === c?.boardId))
     }
+    // it is somewhere in particular on the thing: where a cable goes under the building next door
+    place(target.at)
     const sel: Selection =
       target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'note' || target.t === 'wish' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road' || target.t === 'wall' || target.t === 'opening' || target.t === 'roofwin'
         ? ({ t: target.t, id: target.id } as Selection)
@@ -1838,6 +1993,9 @@ export const useStore = create<State>((set, get) => ({
           : null
     // a circuit is shown on its own, lit up, with its diagram to hand
     const circuit = target.t === 'circuit' ? { solo: target.id, activeCircuitId: target.id, highlightCables: p.cables.filter((k) => k.circuitId === target.id).map((k) => k.id), layers: { ...get().ui.layers, cables: true, points: true } } : {}
+    // whatever is gone to is there to be seen, though its sort had been put out of sight
+    const asset = target.t === 'asset' ? p.assets.find((x) => x.id === target.id) : undefined
+    const kind = asset && (withFurniture(asset) ? 'furniture' : 'assets')
     set((s) => ({
       ui: {
         ...s.ui,
@@ -1861,6 +2019,7 @@ export const useStore = create<State>((set, get) => ({
         pickWall: false,
         pickGroup: undefined,
         ...circuit,
+        ...(kind && !s.ui.layers[kind] ? { layers: { ...s.ui.layers, [kind]: true } } : {}),
       },
     }))
   },
@@ -1869,7 +2028,7 @@ export const useStore = create<State>((set, get) => ({
     clearTimeout(saveTimer)
     // the client's view is a copy made for looking at: it is never what gets saved
     const id = get().project?.id
-    if (!id || !get().dirty || get().own) return
+    if (!id || !get().dirty || get().own || lookedAt(get())) return
     const kv = await storage()
     if (!leaving) {
       const there = await kv.get<ProjectMeta>(`meta:${id}`).catch(() => undefined)

@@ -9,7 +9,8 @@ import { certNo } from './numbering'
 import { boards, counted, hasReadings, manyOf, placeOn, rows, str } from './schema'
 import { codesOn, isCoded, verdictOf, type Codes, type Judged, type Verdict } from './verdict'
 
-export { codesOn, hadBy, isCoded, judged, resultOf, tellBy, verdictOf } from './verdict'
+export { hadBy } from './due'
+export { codesOn, isCoded, judged, resultOf, tellBy, verdictOf } from './verdict'
 export type { Codes } from './verdict'
 
 const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v)

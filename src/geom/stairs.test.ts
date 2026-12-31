@@ -5,7 +5,8 @@ import type { Building, Level, Project, Stair, StairTurn, Vec2 } from '../model/
 import { standingAt } from '../three/walk'
 import { dist, pointInPoly, polyArea, rectPoly, stairCount, stairLayout, stairRise, v } from './geom'
 import { regionArea, subtract } from './regions'
-import { RAIL, banisterOf, cutOf, cutSize, guardOf, pulledCut, steppedOver, stairWells, stepsIn, wayDown, wellOf } from './stairs'
+import { RAIL, banisterOf, guardOf } from './banisters'
+import { cutOf, cutSize, pulledCut, steppedOver, stairWells, stepsIn, wayDown, wellOf } from './stairs'
 
 /** One big room with another over it, and a staircase out in the middle of the lower one: 14 steps up 2.7 m, under a ceiling at 2.4 m. */
 function house(turns: StairTurn[] = [], more: Partial<Stair> = {}, box = rectPoly(v(0, 0), v(10, 8))) {

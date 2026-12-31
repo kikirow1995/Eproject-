@@ -1,0 +1,11 @@
+/* A wall of glass looked at square on: the panes in the same blue as those of a window, the bars and the frame round them in that of the wall. */
+.elev-glass path {
+  fill: color-mix(in srgb, var(--blue) 15%, var(--plan-bg));
+  stroke: var(--plan-wall);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.elev-glass .elev-bars {
+  fill: none;
+  stroke-width: 1.2;
+}

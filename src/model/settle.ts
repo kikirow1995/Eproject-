@@ -2,6 +2,7 @@
 // and those from a backup with those already on the device.
 
 import { joinFiling } from './filing'
+import { joinThings } from './library'
 import { joinTemplates } from './templates'
 import type { Settings } from './types'
 
@@ -110,6 +111,9 @@ export function tookIn(mine: Settings, theirs: Partial<Settings>): Settings {
   }
   if (theirs.usual) out.usual = { ...theirs.usual, ...mine.usual }
   if (theirs.templates?.length) out.templates = joinTemplates(mine.templates, theirs.templates).list
+  const things = joinThings(mine.myThings, theirs.myThings)
+  if (things.length) out.myThings = things
+  if (!mine.recentThings?.length && Array.isArray(theirs.recentThings)) out.recentThings = theirs.recentThings.filter((x) => typeof x === 'string')
   // folders, what is in them and what is pinned: whichever was changed last, one at a time
   if (theirs.filing) out.filing = joinFiling(mine.filing, theirs.filing)
   if (theirs.trade)

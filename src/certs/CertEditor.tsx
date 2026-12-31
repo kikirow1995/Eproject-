@@ -24,11 +24,11 @@ import { Signatures } from './Signing'
 import './certs.css'
 import AcrossSheet from './AcrossSheet'
 import { Area } from './Area'
-import { measuredAll } from './check'
+import { lookOver, measuredAll } from './check'
 import { coverSummary, takesCircuits } from './covers'
 import { Checklist } from './Checklist'
 import { Boxes } from './DetailBoxes'
-import { CheckBar, MoreSheet, PartDot, PartHead, PartLeft, PartsBar, useCheck, type PartLine } from './EditorBits'
+import { CheckBar, MoreSheet, NOTHING, PartDot, PartHead, PartLeft, PartsBar, useCheck, type PartLine } from './EditorBits'
 import { FieldInput, Fields, Observations, ToRead, type Data, type SetFn } from './EditorParts'
 import { CertPhotos, NewerForm, PartsOff } from './Ends'
 import { FileCert } from './FileCert'
@@ -44,7 +44,7 @@ import { saveCertificate } from './bring'
 import { DiffersLine, useDiffers } from './Differs'
 import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel } from './numbering'
 import { CompanyBlock, companyDone } from './CompanyBlock'
-import { gist, isFinished, stateOf, type At } from './parts'
+import { broughtFor, gist, isFinished, stateOf, WANTED, type At } from './parts'
 import { gapsIn, workedOut } from './quick'
 import { keepInStep } from './quickOffers'
 import { followedBy, isStale, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
@@ -264,14 +264,23 @@ function Carried({ data, set }: { data: Data; set: SetFn }) {
 
 // ───────── The editor ─────────
 
-/** Bring a box into view and mark it for a moment. `first` is for where it is the first thing in it that is wanted: a declaration is taller than a phone on its side. */
-function flash(mark: string, section: string, first = false) {
-  const root = document.querySelector('.cert-main')
-  const box = root?.querySelector<HTMLElement>(`[data-f="${CSS.escape(mark)}"]`)
-  const el = box ?? document.getElementById(`sec-${section}`)
+/**
+ * Bring a box into view and mark it for a moment, or the head of its part where there is no such box. `want`: which thing in it is to be
+ * in sight, where all of it may not fit: a declaration is taller than a phone. `again`: how long to wait before it is looked for again,
+ * as a slow phone may still be opening out a large board.
+ */
+function flash(mark: string, section: string, want?: string, again: readonly number[] = [120, 400]) {
+  // its number is not on the form itself: it is beside it or at the top of it, or in the sheet over it where there is no room for that
+  const root = mark === 'number' ? document : document.querySelector('.cert-main')
+  const box = mark ? [...(root?.querySelectorAll<HTMLElement>(`[data-f="${CSS.escape(mark)}"]`) ?? [])].at(mark === 'number' ? -1 : 0) : undefined
+  const part = document.getElementById(`sec-${section}`)
+  if (box) part?.classList.remove('cx-flash')
+  else if (mark && again.length) window.setTimeout(() => flash(mark, section, want, again.slice(1)), again[0])
+  const el = box ?? (again.length > 1 || !mark ? part : undefined)
   if (!el) return
-  const input = box?.matches('input,select,textarea,button') ? box : box?.querySelector<HTMLElement>('input,select,textarea,.outcomes > [tabindex="0"],.cx-whole')
-  ;((first && input) || el).scrollIntoView({ block: box ? 'center' : 'start' })
+  const wanted = want ? box?.querySelector<HTMLElement>(want) : undefined
+  const input = wanted ?? (box?.matches('input,select,textarea,button') ? box : box?.querySelector<HTMLElement>('input,select,textarea,.outcomes > [tabindex="0"],.cx-whole'))
+  ;(wanted ?? el).scrollIntoView({ block: box ? 'center' : 'start' })
   el.classList.remove('cx-flash')
   // read, so that the browser starts the animation afresh
   void el.offsetWidth
@@ -410,31 +419,29 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   }
   const open = (cid: ID) => setUi({ certId: cid })
 
-  /** To what the check found, one thing at a time from there on. */
-  const go = (to: At) => {
-    const r = to.row
-    setAt(to)
-    setSheet(null)
-    if (r.pull) return openPull()
-    const f = r.field ?? ''
-    if (f === 'number') {
-      if (tight) setSheet('more')
-      window.setTimeout(() => document.querySelector<HTMLElement>('[data-f="number"] input')?.focus(), 60)
-      return
-    }
-    turn(r.section, true)
+  /** A box is brought into view and marked, with what it is in opened out first. */
+  const bring = (section: string, f: string, want?: string) => {
+    turn(section, true)
     // a box on a schedule: its board, and on a phone its row, have to be opened first
     const cell = /^(b\d+|t-[^:]+):r(\d+):(.+)$/.exec(f)
     const box = /^(b\d+):(.+)$/.exec(f)
     if (cell) setGoto({ mark: cell[1], row: Number(cell[2]), col: cell[3], n: ++count.current })
     else if (box) setGoto({ mark: box[1], row: -1, col: '', n: ++count.current })
-    window.setTimeout(() => flash(f, r.section, r.code === 'no-name'), cell || box ? 140 : 30)
+    window.setTimeout(() => flash(f, section, want), cell || box ? 140 : 30)
   }
 
-  /** To a box of a part, with nothing else to go through. */
-  const show = (section: string, field: string) => {
-    turn(section, true)
-    window.setTimeout(() => flash(field, section), 30)
+  /** To what the check found, one thing at a time from there on where it is one of those that are gone through. */
+  const go = (to: At) => {
+    const r = to.row
+    setAt(to.i < 0 ? undefined : to)
+    setSheet(null)
+    if (r.pull) return openPull()
+    const f = r.field ?? ''
+    if (f === 'number') {
+      if (tight && !dup) setSheet('more')
+      return void window.setTimeout(() => flash(f, ''), 60)
+    }
+    bring(r.section, f, WANTED[r.code])
   }
   const obsPart = on.find((s) => s.kind === 'observations')?.id
 
@@ -484,7 +491,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             const s = useStore.getState()
             const n = nextNumber(form.prefix, p.certificates, s.settings.certSeq)
             setCert((c) => void (c.number = n.number))
-            s.setSettings((x) => void (x.certSeq = n.n + 1))
+            if (!p.example) s.setSettings((x) => void (x.certSeq = n.n + 1))
           }}
         >
           Already in use. Take the next free number
@@ -508,6 +515,17 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   useWhereLeft(main, id, !quick && !closed, stale)
   useOnePress()
 
+  // brought here to one box of it, from the job's own list of what looks out of place, or from something that was looked for
+  const asked = useStore((s) => s.ui.certAt)
+  const [quickTo, setQuickTo] = useState<At>()
+  useEffect(() => {
+    if (!asked) return
+    setUi({ certAt: undefined })
+    const to = broughtFor(form, closed && (viewer || !cert.from) ? NOTHING : lookOver(form, cert, p, undefined, cert.from ? undefined : settings.company, !cert.from), asked)
+    if (to) (quick ? setQuickTo : go)(to)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for each time that somebody is brought here
+  }, [asked])
+
   // that page has the whole screen, and the form behind it would be drawn again with each letter typed there
   if (quick)
     return (
@@ -515,6 +533,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
         <QuickCert
           cert={cert}
           form={form}
+          first={quickTo}
           setCert={setCert}
           onClose={(part) => {
             setUi({ certQuick: false })
@@ -856,7 +875,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                       )}
                     </div>
                   )}
-                  {s.kind === 'checklist' && <Checklist form={form} sec={s} data={data} set={set} hasObs={hasObs} locked={locked} onSee={obsPart ? (i) => show(obsPart, `obs:${i}`) : undefined} />}
+                  {s.kind === 'checklist' && <Checklist form={form} sec={s} data={data} set={set} hasObs={hasObs} locked={locked} onSee={obsPart ? (i) => bring(obsPart, `obs:${i}`) : undefined} />}
                   {s.kind === 'observations' && <Observations form={form} sec={s} cert={cert} set={set} locked={locked} />}
                   {s.kind === 'signatures' && <Signatures sec={s} data={data} set={set} locked={locked} company={co.name} />}
                   {s.kind === 'text' && (
@@ -874,7 +893,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           </ToRead>
 
           <CertPhotos cert={cert} closed={closed} />
-          {!closed && <PartsOff cert={cert} form={form} onBox={show} />}
+          {!closed && <PartsOff cert={cert} form={form} onBox={bring} />}
 
           {!closed && (
             <div className="cert-section row wrap" style={{ gap: 8 }}>

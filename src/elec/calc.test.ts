@@ -1,8 +1,11 @@
+import { freeze } from 'immer'
 import { describe, expect, it } from 'vitest'
+import { rectPoly, v } from '../geom/geom'
 import { buildDemo, buildSiteDemo } from '../model/demo'
-import { addBoard, addCircuit, addPoint, closeRing, newProject } from '../model/ops'
+import { addBoard, addBuilding, addCircuit, addPoint, addRoom, closeRing, connect, newProject } from '../model/ops'
+import type { Circuit, NodeRef, Point, Project } from '../model/types'
 import { adiabaticCsa, factorCa, factorCg, factorCi, maxZs, mvPerAm, tabulatedIt } from './bs7671'
-import { calcAll, calcCircuit, locateFault, pointExpectations, pointToPoint } from './calc'
+import { calcAll, calcCircuit, calledOf, locateFault, pointExpectations, pointToPoint } from './calc'
 import { buildGraph, effectiveLength, ringInfo } from './network'
 
 describe('BS 7671 data', () => {
@@ -93,6 +96,152 @@ describe('network', () => {
     const f = locateFault(p, calcCircuit(p, c))
     expect(f.kind).toBe('high')
     expect(f.pointIds.sort()).toEqual([m.id, z.id].sort())
+  })
+})
+
+describe('what does not go with what', () => {
+  /** A board and nothing else, everything at one height. */
+  function bare() {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    const at = (x: number, y: number) => ({ buildingId: b.id, levelId: b.levels[0].id, x, y, h: 2.48, angle: 0 })
+    return { p, at, cu: addBoard(p, at(0, 0)) }
+  }
+  const saved = (p: Project) => freeze(structuredClone(p), true)
+  /** What is said of a circuit under these codes, and how much it matters. */
+  const says = (p: Project, c: Circuit, ...codes: string[]) => calcAll(saved(p)).get(c.id)!.issues.filter((i) => codes.includes(i.code)).map((i) => `${i.code} ${i.level}`)
+  const pt = (x: Point): NodeRef => ({ t: 'p', id: x.id })
+  const EV = ['ev-rcd', 'ev-none', 'ev-dc', 'type-ac'] as const
+
+  it('a charge point and its RCD, whatever sort of circuit it was put on', () => {
+    for (const kind of ['ev', 'radial32']) {
+      const { p, at, cu } = bare()
+      const c = addCircuit(p, cu.id, kind, { rcdType: 'B' })
+      addPoint(p, 'ev', at(3, 0), c.id)
+      expect(says(p, c, ...EV), kind).toEqual([])
+      c.rcdType = 'A'
+      expect(says(p, c, ...EV), kind).toEqual(['ev-dc info'])
+      c.rcdType = 'AC'
+      // that it is type AC is said once
+      expect(says(p, c, ...EV), kind).toEqual(['ev-rcd warn'])
+      c.rcd = false
+      expect(says(p, c, ...EV), kind).toEqual(['ev-none warn'])
+      // the main switch of the board has one, and nobody has said of how much
+      Object.assign(cu, { mainType: 'rcd', mainRcdType: 'A' })
+      expect(says(p, c, ...EV), kind).toEqual(['ev-none warn'])
+      cu.mainIdn = 30
+      expect(says(p, c, ...EV), kind).toEqual(['ev-dc info'])
+    }
+    const { p, at, cu } = bare()
+    const c = addCircuit(p, cu.id, 'radial32', { rcd: false })
+    addPoint(p, 'socket2', at(3, 0), c.id)
+    expect(says(p, c, ...EV)).toEqual([])
+  })
+
+  it('a type AC RCD: to check with something run by an inverter on it, and otherwise only good to know', () => {
+    const { p, at, cu } = bare()
+    const c = addCircuit(p, cu.id, 'heat-pump', { rcdType: 'AC' })
+    expect(says(p, c, 'type-ac')).toEqual(['type-ac info'])
+    const x = addPoint(p, 'heat-pump', at(3, 0), c.id)
+    expect(says(p, c, 'type-ac')).toEqual(['type-ac warn'])
+    x.kind = 'motor'
+    expect(says(p, c, 'type-ac')).toEqual(['type-ac info'])
+    c.rcdType = 'A'
+    expect(says(p, c, 'type-ac')).toEqual([])
+  })
+
+  it('two things on one spur of a ring, unless there is a fuse before the second', () => {
+    const { p, at, cu } = bare()
+    const c = addCircuit(p, cu.id, 'ring')
+    const [a, b] = [addPoint(p, 'socket2', at(4, 0), c.id), addPoint(p, 'socket2', at(4, 4), c.id)]
+    closeRing(p, c.id)
+    const s = addPoint(p, 'socket1', at(6, 0), c.id, pt(a))
+    expect(says(p, c, 'spur')).toEqual([])
+    const f = addPoint(p, 'fcu', at(6, 4), c.id, pt(b))
+    addPoint(p, 'boiler', at(7, 4), c.id, pt(f))
+    addPoint(p, 'extractor', at(8, 4), c.id, pt(f))
+    expect(says(p, c, 'spur')).toEqual([])
+    addPoint(p, 'socket1', at(8, 0), c.id, pt(s), { label: 'Freezer' })
+    const [x] = calcAll(saved(p)).get(c.id)!.issues.filter((i) => i.code === 'spur')
+    expect(x).toMatchObject({ sub: s.id, level: 'warn', reg: 'Appendix 15', mark: { of: [s.id, p.points.at(-1)!.id] }, text: expect.stringMatching(/^2 things are on one spur off this ring: Single socket and Freezer\. /) })
+  })
+  it('names no more of them than can be taken in, however long the names are', () => {
+    const { p, at, cu } = bare()
+    const c = addCircuit(p, cu.id, 'radial20')
+    const named = (...names: string[]) => calledOf(names.map((label) => addPoint(p, 'socket2', at(3, 0), c.id, undefined, { label })))
+    expect(named('Freezer')).toBe('Freezer')
+    expect(named('Freezer', '', 'Kettle', ' ')).toBe('Freezer, 2 × Double socket and Kettle')
+    expect(named('A', 'B', 'C', 'D')).toBe('A, B, C and D')
+    expect(named('A', 'B', 'C', 'D', 'E', 'E')).toBe('A, B, C, D and 2 more')
+    expect(named('Air conditioning, west side of the office', 'Air conditioning, east side of the office', 'Fan')).toBe('Air conditioning, west side of the office and 2 more')
+    expect(named('The one by the door to the plant room on the second floor of the annexe', 'Fan')).toBe('The one by the door to the plant room on the second floor of the annexe and 1 more')
+  })
+  it('a joint, or the switch on the way to an appliance, is not one of them', () => {
+    const { p, at, cu } = bare()
+    const c = addCircuit(p, cu.id, 'ring')
+    const a = addPoint(p, 'socket2', at(4, 0), c.id)
+    closeRing(p, c.id)
+    const joint = addPoint(p, 'jb', at(6, 0), c.id, pt(a))
+    const sw = addPoint(p, 'dp-switch', at(7, 0), c.id, pt(joint))
+    addPoint(p, 'socket-appliance', at(8, 0), c.id, pt(sw))
+    expect(says(p, c, 'spur')).toEqual([])
+  })
+
+  it('a cable drawn in the ground that carries less there than its device, where the circuit goes by another method', () => {
+    const p = newProject('s')
+    const a = p.buildings[0]
+    addRoom(p, a.id, a.levels[0].id, rectPoly(v(0, 0), v(8, 6)), 'commercial', 'A')
+    const b = addBuilding(p, 'Block B')
+    b.origin = v(20, 0)
+    addRoom(p, b.id, b.levels[0].id, rectPoly(v(0, 0), v(8, 6)), 'commercial', 'B')
+    const on = (bd: typeof a, x: number) => ({ buildingId: bd.id, levelId: bd.levels[0].id, x, y: 3, h: 0.6, angle: 0 })
+    const cu = addBoard(p, on(a, 8))
+    // 16 mm² of it carries 110 A on a wall, and 94 A less a tenth in a duct
+    const c = addCircuit(p, cu.id, 'submain', { csa: 16, cpc: 16, ib: 40, ocpd: { type: 'BS88-2', curve: 'B', rating: 100, ka: 80 } })
+    const k = connect(p, c.id, { t: 'b', id: cu.id }, { t: 'b', id: addBoard(p, on(b, 0), { fedBy: c.id }).id })!
+    // how it goes has not been said
+    expect(says(p, c, 'ground')).toEqual([])
+    k.outside = 'duct'
+    const [x] = calcAll(saved(p)).get(c.id)!.issues.filter((i) => i.code === 'ground')
+    expect(x).toMatchObject({ level: 'warn', measured: true, reg: '433.1.1', text: expect.stringMatching(/^About 12 m of this is drawn in the ground, where it carries about \d+ A: less than its 100 A device\. The sums here are for method C\.$/) })
+    k.outside = 'surface'
+    expect(says(p, c, 'ground')).toEqual([])
+    k.outside = 'duct'
+    c.ocpd.rating = 63
+    expect(says(p, c, 'ground')).toEqual([])
+    // straight in the soil it carries a little more than in a duct
+    Object.assign(c, { csa: 6, cpc: 6, ocpd: { ...c.ocpd, rating: 50 } })
+    expect(says(p, c, 'ground')).toEqual(['ground warn'])
+    k.outside = 'buried'
+    expect(says(p, c, 'ground')).toEqual([])
+    c.ocpd.rating = 60
+    expect(says(p, c, 'ground')).toEqual(['ground warn'])
+    // worked out for the ground, its own rating says it
+    Object.assign(c, { method: 'D1', ocpd: { ...c.ocpd, rating: 100 } })
+    expect(says(p, c, 'ground')).toEqual([])
+  })
+
+  it('twin and earth on three phases, in words that say what to do', () => {
+    const { p, cu } = bare()
+    const c = addCircuit(p, cu.id, 'radial32')
+    expect(says(p, c, 'method')).toEqual([])
+    c.phase = '3P'
+    expect(calcAll(saved(p)).get(c.id)!.issues.find((i) => i.code === 'method')?.text).toMatch(/^This circuit is three-phase, and .+ has only two live cores\. /)
+  })
+
+  it('an RCD taken off a sub-main leaves the sockets behind it with none, and that is said at once', () => {
+    const { p, at, cu } = bare()
+    const sub = addCircuit(p, cu.id, 'submain', { rcd: true })
+    const g = addBoard(p, at(9, 0), { fedBy: sub.id })
+    connect(p, sub.id, { t: 'b', id: cu.id }, { t: 'b', id: g.id })
+    const c = addCircuit(p, g.id, 'radial20', { rcd: false })
+    addPoint(p, 'socket2', at(9, 3), c.id)
+    expect(says(p, c, 'rcd-sockets')).toEqual([])
+    // the circuit itself, and the board it is on, are as they were
+    const was = saved(p)
+    expect(calcAll(was).get(c.id)!.issues.map((i) => i.code)).not.toContain('rcd-sockets')
+    const now = freeze({ ...was, circuits: was.circuits.map((x) => (x.id === sub.id ? { ...x, rcd: false } : x)) }, true) as Project
+    expect(calcAll(now).get(c.id)!.issues.map((i) => i.code)).toContain('rcd-sockets')
   })
 })
 

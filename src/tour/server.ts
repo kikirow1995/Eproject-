@@ -1,12 +1,16 @@
-// The account system that the demos play in. It answers all that the app asks of the real one, and by the same rules, from
-// lists that are only in the page: nothing is sent anywhere, and when the demo is over it has never been.
+// The account system that the demos play in, and that everything is tried out in. It answers all that the app asks of the
+// real one, and by the same rules, from lists that are only in the page: nothing is sent anywhere, and when it is over it
+// has never been. What it will not do it says in the words of the real one: server.test.ts holds all of it to the database
+// and to the server's own functions, and to what the app asks for.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { choices } from '../../supabase/functions/_shared/models'
 import type { MadeUp } from '../account/api'
-import { tidy } from '../account/contacts'
-import { paidUp } from '../account/state'
+import { goodEmail, tidy } from '../account/contacts'
+import { MADE_UP, paidUp } from '../account/state'
 import { today as localToday } from '../model/ops'
 import type { ID } from '../model/types'
+import type { AtTheirPage, TheirPage, ToPay } from '../try/state'
 import { boardSaid } from './aBoard'
 
 export type Row = Record<string, any>
@@ -14,6 +18,7 @@ export interface Tables {
   profiles: Row[]
   firms: Row[]
   memberships: Row[]
+  invites: Row[]
   prices: Row[]
   packages: Row[]
   jobs: Row[]
@@ -23,79 +28,304 @@ export interface Tables {
   handed: Row[]
   shown: Row[]
   feedback: Row[]
+  feedback_key: Row[]
   settings: Row[]
   board_reader: Row[]
   board_reads: Row[]
+  library: Row[]
   film_card: Row[]
+  ai_settings: Row[]
+  ai_credit: Row[]
+  ai_chats: Row[]
+  ai_said: Row[]
+  lessons: Row[]
+  lessons_done: Row[]
+  /** Where everything is tried out, what has been asked for, in order, and by whom: letting somebody off and having them pay again leaves nothing else behind. */
+  did?: Row[]
 }
-type Table = keyof Tables
+export type Table = Exclude<keyof Tables, 'did'>
 /** What is kept beside the lists: photos, and the PDFs of quotes. One of these can be left to be made when it is first asked for. */
 export type Files = Map<string, Blob | (() => Promise<Blob>)>
+
+/** What is different where everything is tried out, and no demo is playing. What is not known here is then refused, and says what it was. */
+export interface Ways {
+  /** What is on the device goes in the lists before anything is asked of them, as the app puts it in an account. A demo keeps what is made in it to itself, so there it is taken to have gone. */
+  up: () => Promise<void>
+  /** A page that stands in for the card company's, to pay on: whether they did. In a demo everything is taken as paid. */
+  pay: (x: Omit<ToPay, 'done'>) => Promise<boolean>
+  /** The one where they see to how they pay: what happened there. */
+  card: (x: Omit<TheirPage, 'done'>) => Promise<AtTheirPage | undefined>
+  /** The app is opened again after somebody has been on a page of another's, and asks where they stand. */
+  back: () => void
+  /** What is asked of the AI, once it is known that it is there for them. */
+  ai: { ask(body: Row): unknown; live(body: Row, hear: (line: Record<string, unknown>) => void, stop: AbortController): Promise<void> }
+  /** Signing out. */
+  leave: () => Promise<void>
+}
 
 let t: Tables
 let files: Files
 let me: Row
+let ways: Ways | undefined
+/** Nobody is being answered. */
+let over = true
+/** Another number for each person that it is opened for. */
+let turn = 0
+
+const no = (words: string): never => {
+  throw new Error(words)
+}
+/** What the database will not have at all is said in words of its own, which nobody should ever come to read. */
+class Denied extends Error {}
+const denied = (words: string): never => {
+  throw new Denied(words)
+}
+/** What has been waited for may have been for somebody who has gone by the time it comes. Then nothing is done for whoever is here instead. */
+async function still<T>(x: T | Promise<T>): Promise<T> {
+  const was = turn
+  const got = await x
+  if (was !== turn || over) no('That has been left.')
+  return got
+}
+/** Before anything is asked. */
+async function ready(): Promise<void> {
+  if (over) no('That has been left.')
+  if (ways) await still(ways.up())
+}
+
+// ───────────────────────── who they are, and what is theirs ─────────────────────────
 
 const now = () => new Date().toISOString()
-const boss = () => me.role === 'creator'
-const ours = (r: Row) => boss() || (!!me.firm_id && r.firm_id === me.firm_id)
-const mine = (r: Row) => r.customer_email === me.email
+let last = 0
+/** Now, and never the same twice: whether something is as it was is told by it. */
+const stamp = () => new Date((last = Math.max(Date.now(), last + 1))).toISOString()
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString()
+const thisMonth = (at: string) => at.slice(0, 7) === now().slice(0, 7)
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const by = (of: Row[], id: unknown) => of.find((r) => r.id === id)
 const person = (email: string) => t.profiles.find((p) => p.email === email)
+const live = (p: Row | undefined) => p?.status === 'active'
+const works = (p: Row) => p.role === 'creator' || p.role === 'engineer'
+
+const boss = () => me.role === 'creator' && live(me)
+/** The company that whoever is asking works for. A customer has none, and neither has anybody who has been taken off. */
+const myFirm = (): ID | undefined => (live(me) && works(me) && me.firm_id) || undefined
+const ours = (firm: unknown) => boss() || (!!firm && firm === myFirm())
+const owns = (firm: unknown) => !!firm && firm === myFirm() && by(t.firms, firm)?.owner_id === me.id
+const mine = (r: Row) => live(me) && r.customer_email === me.email
+const sentToMe = (r: Row) => !!r.ready && r.to_email === me.email && !!myFirm()
 /** The creator's own company: the one that anybody can ask. */
 const creators = (): ID | undefined => t.profiles.find((p) => p.role === 'creator')?.firm_id
 /** A job that has not been deleted. What was sent of one that has is out of a customer's sight. */
 const there = (r: Row) => t.jobs.some((j) => j.firm_id === r.firm_id && j.id === r.job_id && !j.deleted_at)
-const shownToMe = (r: Row) => !!r.ready && r.to_email === me.email && !!me.firm_id
-const memberOf = (p: Row) => t.memberships.find((m) => (p.role === 'customer' ? m.customer_id === p.id : m.firm_id === p.firm_id))
-const canSee = (p: Row | undefined) => !!p && p.status === 'active' && (p.free || paidUp(memberOf(p)?.status))
-const no = (words: string): never => {
-  throw new Error(words)
-}
+/** Nothing is shared out of a job before the job itself is in the account. */
+const inAccount = (firm: ID, job: ID) => !ways || there({ firm_id: firm, job_id: job })
+const memberOf = (p: Row) => t.memberships.find((m) => (p.role === 'customer' ? m.customer_id === p.id : !!p.firm_id && m.firm_id === p.firm_id))
+/** A customer who has paid, or is let off. */
+const canSee = (p: Row | undefined) => p?.role === 'customer' && live(p) && (p.free || paidUp(memberOf(p)?.status))
 
-// ───────────────────────── who may see what, and what is filled in for them ─────────────────────────
+/** Whether a company has room for one of its engineers: it is free, or it pays for enough of them, whoever set it up first and then in the order they came. */
+function hasPlace(p: Row): boolean {
+  const f = by(t.firms, p.firm_id)
+  if (!live(p) || !works(p) || !f) return false
+  if (p.role === 'creator' || f.free) return true
+  const m = memberOf(p)
+  const first = (x: Row) => `${x.id === f.owner_id ? 0 : 1}${x.created_at}${x.id}`
+  const all = t.profiles.filter((x) => x.firm_id === f.id && live(x)).sort((a, b) => (first(a) < first(b) ? -1 : 1))
+  return paidUp(m?.status) && m!.seats > all.indexOf(p)
+}
+const worksFor = (firm: unknown) => boss() || (ours(firm) && hasPlace(me))
+/** The lessons are for the creator's own people. */
+const learns = () => boss() || (live(me) && me.role === 'employee') || (!!myFirm() && myFirm() === creators())
+/** A copy of a lesson, which is what is learned from, and not something that anybody has written. */
+const isCopy = (r: Row) => r.state === 'used' || r.state === 'away'
 
 const SEES: Record<Table, (r: Row) => boolean> = {
-  profiles: (r) => r.id === me.id || ours(r),
-  firms: (r) => boss() || r.id === me.firm_id,
-  memberships: (r) => r.customer_id === me.id || ours(r),
+  profiles: (r) => r.id === me.id || ours(r.firm_id),
+  firms: (r) => ours(r.id),
+  memberships: (r) => boss() || r.customer_id === me.id || owns(r.firm_id),
+  invites: (r) => ours(r.firm_id),
   prices: () => true,
   packages: (r) => boss() || mine(r),
-  jobs: ours,
-  copies: (r) => ours(r) || (mine(r) && there(r)),
-  papers: (r) => ours(r) || (r.ready && mine(r) && there(r)),
-  requests: (r) => r.customer_id === me.id || (r.status !== 'draft' && ours(r)),
-  handed: (r) => r.from_firm === me.firm_id || (r.ready && r.to_email === me.email),
-  shown: (r) => ours({ firm_id: r.from_firm }) || shownToMe(r),
+  jobs: (r) => ours(r.firm_id),
+  copies: (r) => ours(r.firm_id) || (mine(r) && canSee(me) && there(r)),
+  papers: (r) => ours(r.firm_id) || (!!r.ready && mine(r) && there(r)),
+  requests: (r) => boss() || r.customer_id === me.id || (r.status !== 'draft' && ours(r.firm_id)),
+  handed: (r) => ours(r.from_firm) || sentToMe(r),
+  shown: (r) => ours(r.from_firm) || sentToMe(r),
   feedback: (r) => boss() || r.user_id === me.id,
+  feedback_key: () => false,
   settings: (r) => r.user_id === me.id,
   board_reader: boss,
-  board_reads: (r) => r.owner_id === me.id,
+  board_reads: (r) => r.owner_id === me.id && !!myFirm(),
+  library: (r) => (!!myFirm() && (r.firm_id === myFirm() || r.state === 'shared')) || (boss() && r.state !== 'mine'),
   film_card: boss,
+  ai_settings: boss,
+  ai_credit: (r) => ours(r.firm_id) || r.customer_id === me.id,
+  // a chat is between somebody and the AI: not even the creator reads another's
+  ai_chats: (r) => r.owner_id === me.id,
+  ai_said: (r) => by(t.ai_chats, r.chat_id)?.owner_id === me.id,
+  lessons: (r) => r.by_id === me.id || (r.state === 'used' && learns()) || (r.state !== 'draft' && boss()),
+  lessons_done: (r) => r.who === me.id || boss(),
 }
+/** What may be read of a line, where that is not the whole of it: what the AI really cost is for the creator to know. */
+export const READS: Partial<Record<Table, string>> = {
+  board_reads: 'id,owner_id,job_id,cert_id,about,pics,status,found,why,cents,made_at,started_at,ended_at,taken_at',
+  ai_credit: 'id,at,firm_id,customer_id,what,pence,by_id,said',
+  ai_chats: 'id,owner_id,title,job_id,job_name,model,effort,status,device,pence,made_at,last_at',
+}
+
+// ───────────────────────── who may write what ─────────────────────────
+
+export interface Rule {
+  /** What may be filled in on a new line, and what may be changed on one. The rest is not theirs to say, whoever they are. */
+  add?: string
+  change?: string
+  /** Whose line it may be: a new one as it would be, one to be changed both as it was and as it would be, and one to be taken away. */
+  adds?: (r: Row) => boolean
+  changes?: (r: Row) => boolean
+  drops?: (r: Row) => boolean
+}
+const own = (r: Row) => r.user_id === me.id && live(me)
+/** One that is theirs to change. What everybody has is only the creator's to. */
+const inLibrary = (r: Row) => !!myFirm() && r.firm_id === myFirm() && hasPlace(me) && (r.state !== 'shared' || boss())
+const OPEN = ['draft', 'sent', 'visit']
+export const RULES: Partial<Record<Table, Rule>> = {
+  prices: { change: 'engineer_first,engineer_extra,customer,request,trial_days', changes: boss },
+  profiles: { change: 'name,phone', changes: (r) => r.id === me.id },
+  firms: { change: 'name,company', changes: (r) => boss() || owns(r.id) },
+  jobs: { add: 'firm_id,id,meta,data,updated,deleted_at', change: 'meta,data,updated,deleted_at', adds: (r) => worksFor(r.firm_id), changes: (r) => worksFor(r.firm_id) },
+  copies: { add: 'firm_id,job_id,customer_email,name,by_name,data,to_name', change: 'name,by_name,data,to_name', adds: (r) => worksFor(r.firm_id) && inAccount(r.firm_id, r.job_id), changes: (r) => worksFor(r.firm_id), drops: (r) => ours(r.firm_id) },
+  papers: {
+    add: 'firm_id,job_id,paper_id,kind,number,title,total_pence,until,paid,paid_pence,customer_email,by_name',
+    change: 'number,title,total_pence,until,paid,paid_pence,by_name,ready',
+    adds: (r) => worksFor(r.firm_id) && inAccount(r.firm_id, r.job_id),
+    changes: (r) => worksFor(r.firm_id),
+    drops: (r) => ours(r.firm_id),
+  },
+  requests: {
+    add: 'copy_id,firm_id,kind,title,details,place,done_by,done_on,wants,days,priority,explain',
+    change: 'title,details,place,done_by,done_on,files,wants,days,priority,explain',
+    adds: (r) => live(me) && (r.kind !== 'add' || canSee(me)),
+    changes: (r) => r.customer_id === me.id && OPEN.includes(r.status),
+    drops: (r) => r.customer_id === me.id && (r.status === 'draft' || (r.kind !== 'add' && r.status === 'sent')),
+  },
+  handed: { add: 'from_firm,job_id,to_email,to_name,name,data', change: 'ready', adds: (r) => worksFor(r.from_firm) && inAccount(r.from_firm, r.job_id), changes: (r) => ours(r.from_firm), drops: (r) => ours(r.from_firm) },
+  shown: { add: 'kind,from_firm,job_id,item_id,to_email,to_name,job_name,title,place,data', change: 'to_name,job_name,title,place,data,ready', adds: (r) => worksFor(r.from_firm) && inAccount(r.from_firm, r.job_id), changes: (r) => worksFor(r.from_firm), drops: (r) => ours(r.from_firm) },
+  feedback: { add: 'id,kind,words,place,device,trouble,pictures,made_at', change: 'kind,words,place,pictures', adds: own, changes: (r) => own(r) && r.status === 'new', drops: (r) => boss() || r.user_id === me.id },
+  settings: { add: '*', change: '*', adds: own, changes: own },
+  board_reader: { change: 'who,most', changes: boss },
+  library: { add: 'id,kind,name,words,filed,spec,made,v', change: 'kind,name,words,filed,spec,made,v', adds: (r) => inLibrary(r), changes: (r) => inLibrary(r), drops: (r) => inLibrary(r) && r.from_v === null },
+  film_card: { change: 'shown', changes: boss },
+  ai_settings: { change: 'company,engineers,customers,fee,rate,models,effort,turn_cents,month_cents,put_in_cents,put_in_at', changes: boss },
+  ai_chats: { change: 'title', changes: (r) => r.owner_id === me.id },
+  lessons: { add: 'id,data', change: 'id,data', adds: (r) => r.by_id === me.id && worksFor(me.firm_id) && learns(), changes: (r) => r.by_id === me.id && !isCopy(r) && worksFor(me.firm_id), drops: (r) => r.by_id === me.id && !isCopy(r) },
+  lessons_done: { add: 'lesson,v,at', change: 'lesson,v,at', adds: (r) => r.who === me.id && learns(), changes: (r) => r.who === me.id, drops: (r) => r.who === me.id },
+}
+/** What there can only be one of. */
+const ONE: Partial<Record<Table, (r: Row) => unknown[]>> = {
+  jobs: (r) => [r.firm_id, r.id],
+  copies: (r) => [r.firm_id, r.job_id, r.customer_email],
+  papers: (r) => [r.firm_id, r.job_id, r.paper_id, r.kind, r.customer_email],
+  packages: (r) => [r.customer_email, r.status === 'ended' ? r.id : ''],
+  handed: (r) => [r.from_firm, r.job_id, r.to_email, r.status === 'waiting' ? '' : r.id],
+  shown: (r) => [r.from_firm, r.job_id, r.item_id, r.to_email],
+  feedback: (r) => [r.id],
+  library: (r) => [r.id],
+  settings: (r) => [r.user_id],
+  lessons: (r) => [r.id],
+  lessons_done: (r) => [r.who, r.lesson],
+}
+/** What may never be in what is sent of a job, and what the database calls that: whoever has it from them would read it. */
+export const NEVER: Partial<Record<Table, [string, string[]]>> = {
+  copies: ['no_prices', ['quote', 'quotes']],
+  handed: ['no_prices', ['quote', 'quotes']],
+  shown: ['only_the_drawing', ['quote', 'quotes', 'client', 'certificates', 'extras', 'booked']],
+}
+/** Whether there is another like it. `was`: the line itself, where it is there already. */
+const taken = (table: Table, r: Row, was?: Row) => t[table].some((x) => x !== was && same(ONE[table]!(x), ONE[table]!(r)))
+
+/** A new line as it is before anything is known of it. */
+const BLANK: Partial<Record<Table, Row>> = {
+  jobs: { deleted_at: null },
+  copies: { by_name: '', to_name: '' },
+  papers: { ready: false, seen_at: null, answer: null, answered_at: null, paid_pence: 0 },
+  handed: { status: 'waiting', ready: false, to_name: '', answered_at: null },
+  shown: { ready: false, seen_at: null, to_name: '', job_name: '', title: '', place: '' },
+  feedback: { status: 'new', talk: [], pictures: 0, device: '', trouble: '', new_to_them: false },
+  library: { words: '', made: 'you', v: 1, state: 'mine', answer: '', new_to_them: false, from_id: null, from_v: null },
+  lessons: { by_name: '', ready: null, v: 1, state: 'draft', answer: '', new_to_them: false, from_id: null, from_v: null, was: null },
+  lessons_done: { v: 1 },
+  requests: { kind: 'add', copy_id: null, title: '', details: '', place: '', done_by: '', done_on: null, files: [], wants: [], explain: null, answer: '', visit_pence: null, visited_on: null, day: null, half: '', days: [], offers: [], priority: false, picked_at: null, move_at: null, done_at: null, answered_by: null, answered_at: null, paid_at: null, changed_at: null },
+}
+/** Whoever sends something is looked up, never taken at their word. */
+const sender = () => ({ by_name: me.name, by_email: me.email, by_firm: by(t.firms, me.firm_id)?.name ?? '' })
+/** What is filled in for them on a new one, whatever they said. */
 const NEW: Partial<Record<Table, (r: Row) => Row>> = {
-  jobs: () => ({ rev: 1, deleted_at: null, saved_at: now() }),
-  copies: () => ({ shared_at: now(), by_name: me.name, to_name: '' }),
-  papers: () => ({ ready: false, sent_at: now(), seen_at: null, answer: null, answered_at: null, paid_pence: 0 }),
-  handed: () => ({ status: 'waiting', ready: false, sent_at: now(), by_name: me.name, by_email: me.email, by_firm: by(t.firms, me.firm_id)?.name ?? '' }),
-  shown: () => ({ ready: false, sent_at: now(), seen_at: null, to_name: '', title: '', place: '', by_id: me.id, by_name: me.name, by_email: me.email, by_firm: by(t.firms, me.firm_id)?.name ?? '' }),
-  feedback: () => ({ user_id: me.id, status: 'new', talk: [], sent_at: now(), new_to_creator: true, new_to_them: false }),
+  jobs: () => ({ rev: 1, saved_by: me.id, saved_at: now() }),
+  copies: () => ({ shared_at: now() }),
+  papers: () => ({ sent_at: now() }),
+  handed: (r) => {
+    if (!boss() && t.handed.filter((h) => h.from_firm === r.from_firm && h.status === 'waiting').length >= 100) no('There are a lot of jobs you have sent still waiting for an answer. Take some of them back first.')
+    return { sent_at: now(), ...sender() }
+  },
+  shown: () => ({ sent_at: now(), by_id: me.id, ...sender() }),
+  feedback: () => {
+    if (!boss() && t.feedback.filter((f) => f.user_id === me.id && f.sent_at > daysAgo(1)).length >= 40) no('That is a lot in one day. The rest will go tomorrow.')
+    return { user_id: me.id, sent_at: now(), new_to_creator: !boss() }
+  },
+  library: () => {
+    if (!boss() && t.library.filter((x) => x.by_id === me.id && x.made_at > daysAgo(1)).length >= 60) no('That is a lot in one day. The rest will go tomorrow.')
+    if (!boss() && t.library.filter((x) => x.firm_id === myFirm() && x.from_v === null).length >= 500) no('Your library is full: 500 is the most. Take out what you do not use.')
+    return { firm_id: myFirm(), by_id: me.id, made_at: now(), changed_at: stamp() }
+  },
+  lessons: (r) => {
+    if (!boss() && !by(t.lessons, r.id) && t.lessons.filter((l) => l.by_id === me.id && l.made_at > daysAgo(1)).length >= 40) no('That is a lot in one day. The rest will go tomorrow.')
+    return { by_id: me.id, by_name: me.name, made_at: now(), changed_at: now() }
+  },
+  lessons_done: () => ({ who: me.id }),
   requests: (r) => {
-    const c = by(t.copies, r.copy_id)
-    const kind = r.kind ?? 'add'
-    const has = { kind, copy_id: null, title: '', details: '', place: '', done_by: '', done_on: null, files: [], wants: [], explain: null, answer: '', visit_pence: null, visited_on: null, day: null, half: '', days: [], offers: [], priority: false, picked_at: null, move_at: null, done_at: null, answered_by: null, answered_at: null, paid_at: null }
-    // about somebody else's job, it can still be asked of the creator
-    const other = !!c && kind !== 'add' && r.firm_id !== c.firm_id && r.firm_id === creators()
-    return { ...has, firm_id: other ? r.firm_id : (c?.firm_id ?? r.firm_id), job_firm: other ? c.firm_id : null, job_id: c?.job_id ?? null, job_name: c?.name ?? '', customer_id: me.id, fee_pence: kind === 'add' ? t.prices[0].request : 0, status: 'draft', created_at: now(), changed_at: now() }
+    if (me.role !== 'customer' || !live(me)) no('Only a customer can ask for that.')
+    if (t.requests.filter((x) => x.customer_id === me.id && x.created_at > daysAgo(1)).length >= 30) no('That is a lot in one day. Please ring them instead.')
+    const filled = { customer_id: me.id, fee_pence: r.kind === 'add' ? t.prices[0].request : 0, status: 'draft', created_at: now(), job_firm: null }
+    if (!r.copy_id && r.kind !== 'add') {
+      if (!myElectricians().some((e) => e.id === r.firm_id)) no('Choose which electrician to ask.')
+      return { ...filled, job_id: null, job_name: '' }
+    }
+    const c = t.copies.find((x) => x.id === r.copy_id && mine(x)) ?? no('That build is not shared with you.')
+    // about somebody else's job, it can still be asked of the creator. Work to be put on a build is always for whoever made it
+    const other = r.kind !== 'add' && !!r.firm_id && r.firm_id !== c.firm_id && r.firm_id === creators()
+    return { ...filled, firm_id: other ? r.firm_id : c.firm_id, job_firm: other ? c.firm_id : null, job_id: c.job_id, job_name: c.name }
   },
 }
+/** What a customer has said on a request. The electrician is told when any of it has been changed since it went. */
+const ASKED = ['title', 'details', 'place', 'done_by', 'done_on', 'files', 'wants', 'days', 'priority', 'explain']
 /** What changes by itself when something else on the line does. */
 const SAVED: Partial<Record<Table, (r: Row, was: Row) => Row>> = {
-  jobs: (r) => ({ rev: r.rev + 1, saved_at: now() }),
+  jobs: (r) => ({ rev: r.rev + 1, saved_by: me.id, saved_at: now() }),
   copies: () => ({ shared_at: now() }),
-  requests: (r, was) => ({ changed_at: now(), ...(JSON.stringify(r.days) !== JSON.stringify(was.days) ? { offers: [] } : {}) }),
-  shown: (r, was) => (r.data !== was.data ? { sent_at: now(), seen_at: null } : {}),
   papers: (r, was) => ({ ...(r.ready && !was.ready ? { sent_at: now(), seen_at: null } : {}), ...(r.total_pence !== was.total_pence ? { answer: null, answered_at: null } : {}) }),
+  shown: (r, was) => (same(r.data, was.data) ? {} : { ...sender(), by_id: me.id, sent_at: now(), seen_at: null }),
+  library: (r, was) => {
+    const other = ['kind', 'name', 'words', 'filed', 'spec'].some((k) => !same(r[k], was[k]))
+    // what the creator says yes to is what was looked at, so one that is changed after it was offered has to be offered again
+    return { changed_at: stamp(), v: other ? Math.max(was.v + 1, r.v) : was.v, ...(other && ['offered', 'taken', 'no'].includes(was.state) ? { state: 'mine', answer: '', new_to_them: false } : {}) }
+  },
+  // changed after it was sent, it has to be sent again
+  lessons: (r, was) => ({ changed_at: now(), ...(same(r.data, was.data) ? {} : { v: was.v + 1, ...(['sent', 'taken', 'no'].includes(was.state) ? { state: 'draft', answer: '', new_to_them: false } : {}) }) }),
+  requests: (r, was) => ({
+    ...(was.status !== 'draft' && ASKED.some((k) => !same(r[k], was[k])) ? { changed_at: now() } : {}),
+    // other days have been given in place of the ones on offer: it is for the electrician to say again
+    ...(!same(r.days, was.days) && was.offers.length ? { offers: [], answer: '' } : {}),
+    // put on a job of their own, it is about that one from then on
+    ...(r.job_id !== was.job_id ? { job_firm: null } : {}),
+  }),
+}
+/** Change one as the database does, with all that follows from it. */
+const change = (table: Table, r: Row, x: Row): void => {
+  const was = { ...r }
+  Object.assign(r, x)
+  Object.assign(r, SAVED[table]?.(r, was))
 }
 
 // ───────────────────────── asking for lines ─────────────────────────
@@ -103,6 +333,12 @@ const SAVED: Partial<Record<Table, (r: Row, was: Row) => Row>> = {
 const WAYS = new Set(['select', 'order', 'limit', 'offset', 'columns', 'on_conflict'])
 /** What a line has under a name such as `data->shared->o`. */
 const at = (r: Row, path: string): any => path.split(/->>?/).reduce<any>((x, k) => x?.[k], r) ?? null
+/** Whether these may all be read of a line, by the names they are asked for, looked for and put in order by. */
+const readable = (table: Table, q: URLSearchParams, cols: string): void => {
+  const may = READS[table]?.split(',')
+  const asked = [...cols.split(',').map((c) => c.split(':').at(-1)!), ...[...q.keys()].filter((k) => !WAYS.has(k)), ...(q.get('order') ?? '').split(',').filter(Boolean).map((x) => x.split('.')[0])]
+  if (may && asked.some((c) => !may.includes(c.split('->')[0]))) denied(`permission denied for table ${table}`)
+}
 
 const TESTS: Record<string, (has: any, v: string) => boolean> = {
   is: (has, v) => String(has) === v,
@@ -117,15 +353,20 @@ const TESTS: Record<string, (has: any, v: string) => boolean> = {
 function fits(r: Row, q: URLSearchParams): boolean {
   for (const [col, test] of q) {
     if (WAYS.has(col)) continue
+    if (col === 'or') {
+      // any one of them will do: (firm_id.eq.…,state.eq.shared)
+      if (!test.slice(1, -1).split(',').some((x) => fits(r, new URLSearchParams([[x.slice(0, x.indexOf('.')), x.slice(x.indexOf('.') + 1)]])))) return false
+      continue
+    }
     const [, not, op, v] = /^(not\.)?(\w+)\.([^]*)$/.exec(test)!
     if (TESTS[op](at(r, col), v) === !!not) return false
   }
   return true
 }
 function inOrder(rows: Row[], order: string | null): Row[] {
-  const ways = (order ?? '').split(',').filter(Boolean).map((x) => x.split('.'))
+  const by = (order ?? '').split(',').filter(Boolean).map((x) => x.split('.'))
   const cmp = (a: any, b: any) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1)
-  return ways.length ? [...rows].sort((a, b) => ways.reduce((d, [col, way]) => d || cmp(at(a, col), at(b, col)) * (way === 'desc' ? -1 : 1), 0)) : rows
+  return by.length ? [...rows].sort((a, b) => by.reduce((d, [col, way]) => d || cmp(at(a, col), at(b, col)) * (way === 'desc' ? -1 : 1), 0)) : rows
 }
 /** Only what was asked for on each line, by the names it was asked for under. */
 const only = (r: Row, cols: string): Row => (cols === '*' ? r : Object.fromEntries(cols.split(',').map((c) => c.split(':')).map(([name, path = name]) => [name, at(r, path)])))
@@ -138,12 +379,34 @@ function reply(rows: Row[], q: URLSearchParams, h: Headers, status = 200): Respo
   return some.length === 1 ? json(some[0], status) : json({ code: 'PGRST116', message: 'There is not one of them.', details: `The result contains ${some.length} rows`, hint: null }, 406)
 }
 
-/** Put a line in a list, with all that is filled in for it. */
-export function put(table: Table, r: Row): Row {
-  const row = { id: crypto.randomUUID(), ...NEW[table]?.(r), ...r }
+/** Nothing real is ever given a number like one of these. */
+const newId = (): ID => MADE_UP + crypto.randomUUID().slice(-12)
+/** Put a line in a list. */
+function put(table: Table, r: Row): Row {
+  const row = { id: newId(), ...r }
   t[table].push(row)
   return row
 }
+
+/** Whether these are all things that anybody may write there. */
+const granted = (table: Table, cols: string | undefined, r: Row): void => {
+  if (!cols || (cols !== '*' && Object.keys(r).some((k) => !cols.split(',').includes(k)))) denied(`permission denied for table ${table}`)
+}
+/** Whether it may be there, by whose it is and by what is there already. */
+const allowed = (table: Table, r: Row, may: ((r: Row) => boolean) | undefined, was?: Row): void => {
+  if (!may?.(r)) denied(`new row violates row-level security policy for table "${table}"`)
+  const [rule, keys] = NEVER[table] ?? []
+  if (keys?.some((k) => k in (r.data ?? {}))) denied(`new row for relation "${table}" violates check constraint "${rule}"`)
+  if (ONE[table] && taken(table, r, was)) denied(`duplicate key value violates unique constraint "${table}_one"`)
+}
+
+/** How a copy of a lesson stands, to be gone back to. */
+const wasLesson = ({ data, state, answer }: Row): Row => ({ data, state, answer })
+
+const noted = (did: string, b: Row = {}): void => void t.did?.push({ ...b, did, by: me.id })
+
+/** What nothing here answers yet. While a demo plays there is nobody to tell. */
+const unknown = (what: string): undefined => (ways ? no(`Not in the try-out yet: ${what}`) : undefined)
 
 /** Stands in for the way out to the internet: whatever the library asks for is answered here. */
 async function answer(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
@@ -153,144 +416,259 @@ async function answer(input: RequestInfo | URL, init: RequestInit = {}): Promise
   const name = u.pathname.replace('/rest/v1/', '')
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
   try {
+    await ready()
     if (name.startsWith('rpc/')) {
-      const got = CALLS[name.slice(4)]?.(body ?? {})
+      const call = CALLS[name.slice(4)]
+      const got = call ? call(body ?? {}) : unknown(name.slice(4))
+      noted(name.slice(4), body)
       return got === undefined ? json(null, 204) : Array.isArray(got) ? reply(got, q, h) : json(got)
     }
     const table = name as Table
+    if (!SEES[table]) unknown(`the list ${name}`)
+    const rule = RULES[table]
     const seen = t[table].filter((r) => SEES[table](r) && fits(r, q))
     const back = (rows: Row[], status: number) => (h.get('prefer')?.includes('return=representation') ? reply(rows, new URLSearchParams({ select: q.get('select') ?? '*' }), h, status) : json(null, 204))
     switch (init.method) {
-      case 'POST':
-        return back((Array.isArray(body) ? body : [body]).map((r: Row) => put(table, r)), 201)
-      case 'PATCH':
-        for (const r of seen) {
-          const was = { ...r }
-          Object.assign(r, body)
-          Object.assign(r, SAVED[table]?.(r, was))
-        }
-        return back(seen, 200)
-      case 'DELETE':
-        t[table] = t[table].filter((r) => !seen.includes(r))
-        return back(seen, 200)
+      case 'POST': {
+        // one that is there already is changed instead, where that is how it was asked for
+        const orChange = !!h.get('prefer')?.includes('resolution=merge-duplicates')
+        const made = ([body].flat() as Row[]).flatMap((r) => {
+          granted(table, rule?.add, r)
+          const row: Row = { id: newId(), ...BLANK[table], ...r }
+          Object.assign(row, NEW[table]?.(row))
+          const had = orChange && t[table].find((x) => same(ONE[table]!(x), ONE[table]!(row)))
+          if (had) {
+            granted(table, rule?.change, r)
+            for (const x of [had, { ...had, ...r }]) allowed(table, x, rule?.changes, had)
+            change(table, had, r)
+            return []
+          }
+          allowed(table, row, rule?.adds)
+          return [row]
+        })
+        t[table].push(...made)
+        noted(table, { do: 'add', ids: made.map((r) => r.id) })
+        return back(made, 201)
+      }
+      case 'PATCH': {
+        granted(table, rule?.change, body)
+        const those = seen.filter((r) => rule?.changes?.(r))
+        for (const r of those) allowed(table, { ...r, ...body }, rule?.changes, r)
+        for (const r of those) change(table, r, body)
+        noted(table, { do: 'change', ids: those.map((r) => r.id) })
+        return back(those, 200)
+      }
+      case 'DELETE': {
+        if (!rule?.drops) denied(`permission denied for table ${table}`)
+        const those = seen.filter((r) => rule?.drops?.(r))
+        t[table] = t[table].filter((r) => !those.includes(r))
+        noted(table, { do: 'take away', ids: those.map((r) => r.id) })
+        return back(those, 200)
+      }
       default:
+        readable(table, q, q.get('select') ?? '*')
         return reply(seen, q, h)
     }
   } catch (e) {
-    return json({ code: 'P0001', message: e instanceof Error ? e.message : String(e), details: null, hint: null }, 400)
+    const message = e instanceof Error ? e.message : String(e)
+    const [code, status] = !(e instanceof Denied) ? ['P0001', 400] : message.startsWith('duplicate') ? ['23505', 409] : message.includes('check constraint') ? ['23514', 400] : ['42501', 403]
+    return json({ code, message, details: null, hint: null }, status as number)
   }
 }
 
 // ───────────────────────── what the database does for them ─────────────────────────
 
-/** A request that whoever is asking may answer. */
-const requestFor = (id: ID): Row => {
-  const r = by(t.requests, id)
-  return r && r.status !== 'draft' && ours(r) ? r : no('That request is not yours to answer.')
+/** Another one for every other picture, as nobody is sent the badge itself before it has changed. */
+const markOf = (badge: string): string => {
+  let n = 0
+  for (let i = 0; i < badge.length; i++) n = (Math.imul(n, 31) + badge.charCodeAt(i)) | 0
+  return String(n)
 }
-const answered = (r: Row, x: Row) => void Object.assign(r, x, { changed_at: now() })
-const feedbackFor = (id: ID): Row => by(t.feedback, id) ?? no('That has been taken away.')
-/** One of the customer's own, which has not been taken back. */
-const paperFor = (id: ID): Row | undefined => t.papers.find((x) => x.id === id && x.ready && mine(x) && there(x))
-
 const standing = (): Row => {
   const f = by(t.firms, me.firm_id)
   const m = memberOf(me)
   const customer = me.role === 'customer'
-  const free = customer ? !!me.free : boss() || !!f?.free
   return {
-    ...{ id: me.id, role: me.role, email: me.email, name: me.name, phone: me.phone, status: me.status, agreed: !!me.agreed_at, madeUp: true, free, may: free || paidUp(m?.status) },
-    firm: f ? { id: f.id, name: f.name, owner: f.owner_id === me.id, company: f.company, badge: '' } : null,
+    ...{ id: me.id, role: me.role, email: me.email, name: me.name, phone: me.phone, status: me.status, agreed: !!me.agreed_at, madeUp: true },
+    free: customer ? !!me.free : me.role === 'creator' || !!f?.free,
+    may: customer ? canSee(me) : hasPlace(me),
+    ours: !!f && f.id === creators(),
+    firm: f ? { id: f.id, name: f.name, owner: f.owner_id === me.id, company: { ...f.company, logo: undefined }, badge: markOf(f.company?.logo ?? '') } : null,
     membership: m && (customer || f?.owner_id === me.id) ? { status: m.status, seats: m.seats, monthly: m.monthly_pence, until: m.period_end, ending: m.ending } : null,
   }
 }
 
-/** Everybody that whoever is asking has had to do with, most known first, each of them once. */
+/**
+ * Everybody that whoever is asking has had to do with, each of them once. Whether somebody has joined is only said of those who
+ * have had something from them or have asked them for something, and a number only where it was given.
+ */
 function contacts(): Row[] {
+  const firm = myFirm()
   const out = new Map<string, Row>()
-  const add = (email: string, kind: 'customer' | 'engineer', name = '', company = '') => {
+  const add = (rank: number, email: string | undefined, kind: 'customer' | 'engineer', name = '', company = '', same = false) => {
     if (!email || email === me.email) return
     const had = out.get(email)
-    if (had) Object.assign(had, { name: had.name || name, company: had.company || company })
-    else out.set(email, { email, kind, name, company })
+    if (had) Object.assign(had, { name: had.name || name, company: had.company || company, ours: had.ours || same })
+    else out.set(email, { rank, email, kind, name, company, ours: same })
   }
-  for (const p of t.profiles) if (p.status === 'active' && ours(p)) add(p.email, p.role === 'customer' ? 'customer' : 'engineer', p.name, by(t.firms, p.firm_id)?.name)
-  for (const x of [...t.copies, ...t.papers]) if (ours(x)) add(x.customer_email, 'customer', x.to_name)
-  for (const r of t.requests) if (r.status !== 'draft' && ours(r)) add(by(t.profiles, r.customer_id)?.email, 'customer')
-  for (const x of t.handed) {
-    if (x.from_firm === me.firm_id) add(x.to_email, 'engineer', x.to_name)
-    else if (x.ready && x.to_email === me.email) add(x.by_email, 'engineer', x.by_name, x.by_firm)
+  for (const p of t.profiles) if (live(p) && p.role !== 'employee' && ours(p.firm_id)) add(1, p.email, p.role === 'customer' ? 'customer' : 'engineer', p.name, by(t.firms, p.firm_id)?.name, p.role !== 'customer' && p.firm_id === firm)
+  for (const x of [...t.copies, ...t.papers]) if (ours(x.firm_id)) add(2, x.customer_email, 'customer', x.to_name)
+  for (const i of t.invites) if (i.role === 'customer' && firm && by(t.profiles, i.invited_by)?.firm_id === firm) add(2, i.email, 'customer')
+  for (const r of t.requests) if (r.status !== 'draft' && firm && r.firm_id === firm) add(2, by(t.profiles, r.customer_id)?.email, 'customer')
+  for (const x of [...t.handed, ...t.shown]) {
+    if (firm && x.from_firm === firm) add(3, x.to_email, 'engineer', x.to_name)
+    else if (sentToMe(x)) add(3, x.by_email, 'engineer', x.by_name, x.by_firm)
   }
-  for (const x of t.shown) {
-    if (x.from_firm === me.firm_id) add(x.to_email, 'engineer', x.to_name)
-    else if (shownToMe(x)) add(x.by_email, 'engineer', x.by_name, x.by_firm)
-  }
-  for (const j of t.jobs) if (!j.deleted_at && j.firm_id === me.firm_id) add(tidy(j.meta.client?.email ?? ''), 'customer', j.meta.client?.name)
-  return [...out.values()].map((x) => {
-    const p = person(x.email)
-    const same = !!p && p.role !== 'customer' && p.firm_id === me.firm_id
-    return { ...x, name: p?.name || x.name, joined: !!p?.agreed_at, can_see: x.kind === 'customer' && canSee(p), free: x.kind === 'customer' ? !!p?.free : !!by(t.firms, p?.firm_id)?.free, id: boss() ? (p?.id ?? null) : null, ours: same, phone: p?.phone ?? '' }
-  })
+  for (const j of t.jobs) if (firm && j.firm_id === firm && !j.deleted_at && goodEmail(j.meta.client?.email ?? '')) add(4, tidy(j.meta.client.email), 'customer', j.meta.client.name)
+  return [...out.values()]
+    .flatMap(({ rank, ...x }): Row[] => {
+      const known = rank <= 2 || boss()
+      const customer = x.kind === 'customer'
+      const found = known ? person(x.email) : undefined
+      const p = found && found.role !== 'employee' && (found.role === 'customer') === customer ? found : undefined
+      if (p && !live(p)) return []
+      const given = boss() || x.ours || t.requests.some((r) => p && r.customer_id === p.id && r.firm_id === firm && r.status !== 'draft')
+      return [{ ...x, name: p?.name || x.name, joined: known ? !!p?.agreed_at : null, can_see: customer && known ? canSee(p) : null, free: customer && known ? !!p?.free : boss() ? !!by(t.firms, p?.firm_id)?.free : null, id: boss() ? (p?.id ?? null) : null, phone: given ? (p?.phone ?? '') : '' }]
+    })
+    .sort((a, b) => (a.email < b.email ? -1 : 1))
+}
+
+/** Who a customer can ask: whoever sent them something last, then the others, whoever asked them to join, and the creator's company. */
+function myElectricians(): Row[] {
+  if (!live(me)) return []
+  const last = new Map<ID, string>()
+  const add = (firm: ID | undefined | null, when: string) => void (firm && when >= (last.get(firm) ?? '') && last.set(firm, when))
+  add(creators(), '')
+  for (const c of t.copies) if (mine(c) && there(c)) add(c.firm_id, c.shared_at)
+  for (const x of t.papers) if (x.ready && mine(x) && there(x)) add(x.firm_id, x.sent_at)
+  for (const i of t.invites) if (i.role === 'customer' && i.email === me.email) add(by(t.profiles, i.invited_by)?.firm_id, i.created_at)
+  return [...last]
+    .sort(([, a], [, b]) => (a > b ? -1 : 1))
+    .map(([id]) => by(t.firms, id)!)
+    .map((f) => ({ id: f.id, name: f.company.name?.trim() || f.name, phone: f.company.phone ?? '', email: f.company.email ?? '', website: f.company.website ?? '', creator: f.id === creators() }))
 }
 
 /** Every note and explained job in everybody's jobs, the newest first: for the creator only. */
-const everyNote = (): Row[] =>
+const everyNote = (most = 500): Row[] =>
   !boss()
     ? []
     : t.jobs
         .filter((j) => !j.deleted_at)
         .flatMap((j) => [
           ...((j.data.notebook ?? []) as Row[]).filter((n) => n.text?.trim()).map((item) => ({ kind: 'note', j, item })),
-          ...((j.data.explains ?? []) as Row[]).filter((e) => e.steps.length).map((item) => ({ kind: 'steps', j, item })),
+          ...((j.data.explains ?? []) as Row[]).filter((e) => e.steps.length).map((e) => ({ kind: 'steps', j, item: { ...e, steps: e.steps.map(({ name, words, done }: Row) => ({ name, words, done })) } })),
         ])
-        .map(({ kind, j, item }) => ({ kind, firm_id: j.firm_id, firm: by(t.firms, j.firm_id)?.name ?? '', of_mine: j.firm_id === me.firm_id, job_id: j.id, job: j.data.name ?? '', item, made: item.created ?? '' }))
+        .map(({ kind, j, item }: { kind: string; j: Row; item: Row }) => ({ kind, firm_id: j.firm_id, firm: by(t.firms, j.firm_id)?.name ?? '', of_mine: j.firm_id === me.firm_id, job_id: j.id, job: j.data.name ?? '', item, made: item.created ?? '' }))
         .sort((a, b) => b.made.localeCompare(a.made))
+        .slice(0, Math.max(1, Math.min(most, 2000)))
+
+/** Which of the two apps each person has. The creator has both, and is not in the list. */
+const accessList = (): Row[] =>
+  !boss()
+    ? []
+    : t.profiles
+        .filter((p) => p.role !== 'creator')
+        .map((p) => ({
+          ...{ id: p.id, name: p.name, email: p.email, kind: p.role === 'employee' ? (p.was_role ?? 'engineer') : p.role, ours: (p.role === 'employee' && !p.was_role) || (p.firm_id ?? p.was_firm) === myFirm(), company: by(t.firms, p.firm_id ?? p.was_firm)?.name ?? '' },
+          ...{ certiphase: hasNow(p).certiphase, eproject: hasNow(p).eproject, staff: p.staff !== undefined, joined: !!p.agreed_at, seen_at: p.agreed_at ?? null },
+        }))
+        .sort((a, b) => ((a.name || a.email).toLowerCase() < (b.name || b.email).toLowerCase() ? -1 : 1))
+
+/** A request that whoever is asking may answer. */
+const requestFor = (id: ID): Row => {
+  const r = by(t.requests, id)
+  if (!r || !worksFor(r.firm_id)) return no('That request is not yours to answer.')
+  return r.status === 'draft' ? no('That request has not been sent yet.') : r
+}
+/** One of a customer's own, for as long as there is still something to agree about it. */
+const askedFor = (id: ID): Row | undefined => (live(me) ? t.requests.find((r) => r.id === id && r.customer_id === me.id && !r.done_at && ['sent', 'visit', 'accepted'].includes(r.status)) : undefined)
+const daysOk = (x: unknown): boolean => Array.isArray(x) && x.every((d: Row) => /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(d?.day ?? '') && ['', 'am', 'pm'].includes(d.half ?? ''))
+const feedbackFor = (id: ID): Row => {
+  const f = by(t.feedback, id)
+  return f && live(me) && (boss() || f.user_id === me.id) ? f : no('That has been taken away.')
+}
+/** What the creator says to something for the library. The creator's own is everybody's as it stands, and of anybody else's they have a copy, as it was when it was looked at. */
+function giveOut(x: Row, yes: boolean, said = ''): ID | null {
+  if (yes && x.by_id === me.id) {
+    change('library', x, { state: 'shared', answer: '', new_to_them: false })
+    return x.id
+  }
+  const { kind, name, words, filed, spec, made } = structuredClone(x)
+  const is = { kind, name, words, filed, spec, made, from_v: x.v }
+  let given = yes ? t.library.find((y) => y.from_id === x.id && y.state === 'shared') : undefined
+  if (given) change('library', given, is)
+  else if (yes) given = put('library', { ...BLANK.library, ...is, firm_id: myFirm(), by_id: me.id, state: 'shared', from_id: x.id, made_at: now(), changed_at: stamp() })
+  change('library', x, { state: yes ? 'taken' : 'no', answer: brief(said, 300), new_to_them: x.by_id !== me.id })
+  return given?.id ?? null
+}
+/** One of the customer's own, which has not been taken back. */
+const paperFor = (id: ID): Row | undefined => t.papers.find((x) => x.id === id && x.ready && mine(x) && there(x))
+const inWords = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
 const CALLS: Record<string, (b: Row) => unknown> = {
   standing,
   contacts,
-  agree: () => void (me.agreed_at = now()),
-  waiting: () => t.copies.filter((c) => mine(c) && there(c)),
-  asking: () => t.profiles.filter((p) => t.requests.some((r) => r.customer_id === p.id && r.status !== 'draft' && ours(r))),
+  agree: () => void (me.agreed_at ??= now()),
+  waiting: () => inOrder(t.copies.filter((c) => mine(c) && there(c)), 'shared_at.desc').map(({ id, name, by_name, shared_at }) => ({ id, name, by_name, shared_at })),
+  asking: () => t.profiles.filter((p) => t.requests.some((r) => r.customer_id === p.id && (boss() || (r.status !== 'draft' && ours(r.firm_id))))).map(({ id, name, email, phone }) => ({ id, name, email, phone })),
   my_customers: () =>
-    [...new Set(t.copies.filter(ours).map((c) => c.customer_email as string))].map((email) => {
-      const p = person(email)
+    [...new Set(t.copies.filter((c) => c.firm_id === myFirm()).map((c) => c.customer_email as string))].map((email) => {
+      const p = t.profiles.find((x) => x.email === email && x.role === 'customer')
       return { email, name: p?.name ?? '', joined: !!p?.agreed_at, can_see: canSee(p), free: !!p?.free }
     }),
-  my_electricians: () =>
-    [...new Set([...[...t.copies, ...t.papers].filter((x) => mine(x) && x.ready !== false && there(x)).map((x) => x.firm_id as ID), ...[creators()].flatMap((x) => x ?? [])])].map((id) => {
-      const f = by(t.firms, id)!
-      return { id, name: f.company.name || f.name, phone: f.company.phone ?? '', email: f.company.email ?? '', website: f.company.website ?? '', creator: id === creators() }
-    }),
+  my_electricians: myElectricians,
 
-  send_request: ({ request }) => answered(by(t.requests, request)!, { status: 'sent' }),
+  send_request: ({ request }) => {
+    const r = t.requests.find((x) => x.id === request && x.customer_id === me.id && live(me) && x.status === 'draft' && x.kind !== 'add')
+    change('requests', r ?? no('That has been sent already, or taken away.'), { status: 'sent' })
+  },
   answer_request: ({ request, outcome, words, visit, visited }) => {
     const r = requestFor(request)
-    const settled = { offers: [], picked_at: null, move_at: null }
-    if (outcome === 'sent') return answered(r, { ...settled, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, half: '', done_at: null, answered_by: null, answered_at: null })
+    if (!['sent', 'accepted', 'declined'].includes(outcome) && (outcome !== 'visit' || r.kind !== 'add')) no('There is no such answer.')
     if (outcome === 'accepted' && r.kind === 'add' && !r.files.length && !visited) no('It has no certificate, so an electrician has to check it first.')
-    return answered(r, { ...settled, status: outcome, answer: words ?? '', visit_pence: visit ?? r.visit_pence, visited_on: outcome === 'visit' ? null : (visited ?? r.visited_on), day: outcome === 'declined' ? null : r.day, done_at: null, answered_by: me.id, answered_at: now() })
+    const settled = { offers: [], picked_at: null, move_at: null, done_at: null }
+    if (outcome === 'sent') return change('requests', r, { ...settled, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, half: '', answered_by: null, answered_at: null })
+    const off = outcome === 'declined' ? { day: null, half: '' } : {}
+    change('requests', r, { ...settled, ...off, status: outcome, answer: words ?? '', visit_pence: visit ?? r.visit_pence, visited_on: outcome === 'visit' ? null : (visited ?? r.visited_on), answered_by: me.id, answered_at: now() })
   },
   move_request: ({ request, what }) => {
     const r = requestFor(request)
+    const says = (...any: string[]) => any.some((k) => k in what)
     const offered = !!what.offers?.length
     const yes = !offered && r.kind !== 'add' && r.status !== 'accepted' && (!!what.day || !!what.done)
-    if (what.seen) return void (r.picked_at = null)
-    answered(r, {
-      ...('day' in what ? { day: what.day, half: what.half ?? '' } : offered && r.status !== 'accepted' ? { day: null, half: '' } : {}),
-      ...(offered ? { offers: what.offers } : 'day' in what || 'stay' in what || what.done ? { offers: [] } : {}),
-      ...('day' in what || offered || 'stay' in what || 'done' in what ? { picked_at: null, move_at: null } : {}),
-      ...('words' in what ? { answer: what.words ?? '' } : {}),
-      ...('done' in what ? { done_at: what.done ? now() : null } : {}),
-      ...('job' in what ? { job_id: what.job, job_name: what.name ?? '' } : {}),
-      ...(yes ? { status: 'accepted' } : {}),
-      ...(yes || offered || (r.status !== 'sent' && ['day', 'stay', 'words', 'done'].some((k) => k in what)) ? { answered_by: me.id, answered_at: now() } : {}),
+    // work by somebody else is looked at before it is said yes to
+    const look = !offered && r.kind === 'add' && r.status === 'sent' && !!what.day
+    // something the customer has not been told before
+    const news = yes || look || offered || (r.status !== 'sent' && says('day', 'half', 'stay', 'words', 'done'))
+    if (what.job && ways && !t.jobs.some((j) => j.firm_id === r.firm_id && j.id === what.job)) no('That job is not in the account yet. Try again when you have signal.')
+    if (offered && !daysOk(what.offers)) no('Those are not days.')
+    // a day that has been agreed stands until the customer has chosen another
+    const between = offered && r.status !== 'accepted'
+    change('requests', r, {
+      ...(says('day') ? { day: what.day } : between ? { day: null } : {}),
+      ...(says('half') ? { half: what.half ?? '' } : says('day') || between ? { half: '' } : {}),
+      ...(offered ? { offers: what.offers } : says('offers', 'day', 'stay') || what.done ? { offers: [] } : {}),
+      ...(says('day', 'offers', 'seen', 'done') ? { picked_at: null } : {}),
+      ...(says('day', 'offers', 'stay', 'done') ? { move_at: null } : {}),
+      ...(says('words') ? { answer: what.words ?? '' } : {}),
+      ...(says('done') ? { done_at: what.done ? now() : null } : {}),
+      ...(says('job') ? { job_id: what.job, job_name: what.name ?? '' } : {}),
+      ...(yes ? { status: 'accepted' } : look ? { status: 'visit' } : {}),
+      ...(news ? { answered_by: me.id, answered_at: now() } : {}),
     })
   },
-  choose_day: ({ request, chosen, which }) => void Object.assign(by(t.requests, request)!, { day: chosen, half: which ?? '', offers: [], picked_at: now(), move_at: null, status: 'accepted' }),
+  choose_day: ({ request, chosen, which }) => {
+    const r = askedFor(request)
+    if (!r?.offers.some((x: Row) => x.day === chosen && (x.half ?? '') === (which ?? ''))) return no('That day is not on offer any more. Look again at the days they have given.')
+    if (chosen < localToday()) no('That day has gone. Choose another, or say which would suit you.')
+    change('requests', r, { day: chosen, half: which ?? '', offers: [], picked_at: now(), move_at: null, status: r.kind !== 'add' ? 'accepted' : r.status === 'sent' ? 'visit' : r.status })
+  },
   other_days: ({ request, suit, words }) => {
-    const r = by(t.requests, request)!
-    answered(r, { days: suit, offers: [], ...(r.status === 'accepted' ? { move_at: now() } : {}), ...(words ? { details: [r.details, words].filter(Boolean).join('\n') } : {}) })
+    if (!daysOk(suit)) no('Those are not days.')
+    const r = askedFor(request) ?? no('That has been dealt with, so it cannot be moved. Ask for something more, or ring them.')
+    const more = (words ?? '').trim()
+    change('requests', r, { days: suit, offers: [], answer: r.offers.length ? '' : r.answer, move_at: r.day || r.status === 'accepted' ? now() : null, ...(more ? { details: [r.details, more].filter(Boolean).join('\n') } : {}) })
+    r.changed_at = now()
   },
 
   see_paper: ({ paper }) => {
@@ -298,46 +676,200 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     if (x) x.seen_at ??= now()
   },
   answer_paper: ({ paper, said }) => {
-    const x = paperFor(paper) ?? no('That quote has been taken back.')
-    if (said === 'yes' && x.until < localToday()) no('That price no longer stands. Ask them whether it still does.')
-    Object.assign(x, { answer: said, answered_at: said ? now() : null, seen_at: x.seen_at ?? now() })
+    if (said != null && said !== 'yes' && said !== 'no') no('Say yes or no.')
+    const x = paperFor(paper)
+    if (x?.kind !== 'quote') return no('That quote has been taken back.')
+    if (said === 'yes' && x.until && x.until < localToday()) no(`That price stood until ${inWords(x.until)}. Ask them whether it still does.`)
+    Object.assign(x, { answer: said ?? null, answered_at: said ? now() : null, seen_at: x.seen_at ?? now() })
   },
-  answer_handed: ({ sent, take }) => void (by(t.handed, sent)!.status = take ? 'taken' : 'declined'),
+  answer_handed: ({ sent, take }) => {
+    if (take && !hasPlace(me)) no('Start your membership first, then you can add it to your jobs.')
+    const h = t.handed.find((x) => x.id === sent && sentToMe(x) && x.status === 'waiting') ?? no('That has been answered already, or taken back.')
+    // what was sent is not kept once there is an answer to it
+    Object.assign(h, { status: take ? 'taken' : 'declined', answered_at: now(), data: null })
+  },
 
   see_shown: ({ item }) => {
     const x = by(t.shown, item)
-    if (x && shownToMe(x)) x.seen_at ??= now()
+    if (x && sentToMe(x)) x.seen_at ??= now()
   },
-  drop_shown: ({ item }) => void (t.shown = t.shown.filter((x) => x.id !== item || !shownToMe(x))),
-  every_note: everyNote,
-  new_notes: ({ mine }) => everyNote().filter((n) => n.made > (me.notes_seen ?? new Date(Date.now() - 14 * 86400000).toISOString()) && !n.item.ask && (!n.of_mine || !['', mine].includes(n.item.by ?? ''))).length,
+  drop_shown: ({ item }) => void (t.shown = t.shown.filter((x) => x.id !== item || !sentToMe(x))),
+  every_note: ({ most }) => everyNote(most),
+  new_notes: ({ mine }) => everyNote(2000).filter((n) => n.made > (me.notes_seen ?? daysAgo(14)) && !n.item.ask && (!n.of_mine || !['', (mine ?? '').trim()].includes((n.item.by ?? '').trim()))).length,
   seen_notes: () => void (boss() && (me.notes_seen = now())),
 
   say_feedback: ({ item, said }) => {
     const f = feedbackFor(item)
-    f.talk = [...f.talk, { by: boss() ? 'creator' : 'them', at: now(), words: said.trim() }]
-    if (!boss()) f.new_to_creator = true
-    else if (f.user_id !== me.id) f.new_to_them = true
+    const words = (said ?? '').trim()
+    if (!words || words.length > 4000) no('Write something first, and keep it under 4,000 letters.')
+    if (f.talk.length >= 200) no('There is a lot on this one already. Start another.')
+    Object.assign(f, { talk: [...f.talk, { by: boss() ? 'creator' : 'them', at: now(), words }], new_to_creator: f.new_to_creator || !boss(), new_to_them: f.new_to_them || (boss() && f.user_id !== me.id) })
   },
   unsay_feedback: ({ item, nth }) => {
     const f = feedbackFor(item)
+    if (f.talk[nth]?.by !== (boss() ? 'creator' : 'them')) no('That is not yours to take back.')
     f.talk = f.talk.filter((_: unknown, i: number) => i !== nth)
   },
   mark_feedback: ({ item, step }) => {
     const f = feedbackFor(item)
+    if (!boss()) no('Only the creator can change that.')
+    if (!['new', 'looking', 'done', 'no'].includes(step)) no('There is no such step.')
     Object.assign(f, { status: step, new_to_creator: false, new_to_them: f.new_to_them || (step !== f.status && step !== 'new' && f.user_id !== me.id) })
   },
-  begin_board_read: ({ job, cert, about, pics }) => put('board_reads', { owner_id: me.id, job_id: job, cert_id: cert, about, pics, status: 'sending', found: null, why: null, cents: 0, made_at: now(), started_at: null, ended_at: null, taken_at: null }).id,
-  put_away_board_read: ({ read }) => void Object.assign(by(t.board_reads, read)!, { taken_at: now(), found: null }),
-
   seen_feedback: ({ item }) => {
-    const f = feedbackFor(item)
-    if (boss()) f.new_to_creator = false
-    if (f.user_id === me.id) f.new_to_them = false
+    const f = by(t.feedback, item)
+    if (f && boss()) f.new_to_creator = false
+    if (f?.user_id === me.id) f!.new_to_them = false
+  },
+  send_lesson: ({ item }) => {
+    const l = t.lessons.find((x) => x.id === item && x.by_id === me.id && ['draft', 'no'].includes(x.state) && worksFor(me.firm_id) && learns())
+    change('lessons', l ?? no('That is not one of yours, or it has been sent already.'), { state: 'sent', answer: '', new_to_them: false })
+  },
+  decide_lesson: ({ item, seen, yes, said }) => {
+    if (!boss()) no('Only the creator can change that.')
+    const l = t.lessons.find((x) => x.id === item && !isCopy(x) && (x.state !== 'draft' || x.by_id === me.id)) ?? no('That is not waiting any more.')
+    if (l.v !== seen) no('It has been changed since you looked at it. Have another look first.')
+    let copy = t.lessons.find((x) => x.from_id === l.id)
+    if (yes && copy) change('lessons', copy, { was: wasLesson(copy), data: l.data, from_v: l.v, state: 'used', answer: '' })
+    else if (yes) copy = put('lessons', { ...BLANK.lessons, by_id: me.id, data: l.data, state: 'used', from_id: l.id, from_v: l.v, made_at: now(), changed_at: now() })
+    change('lessons', l, { state: yes ? 'taken' : 'no', answer: (said ?? '').trim().slice(0, 500), new_to_them: l.by_id !== me.id })
+    return yes ? copy!.id : null
+  },
+  use_lessons: ({ items, yes, said }) => {
+    if (!boss()) no('Only the creator can change that.')
+    if (!Array.isArray(items) || !items.length || items.length > 100) no('There is nothing there to say yes or no to.')
+    for (const x of items as Row[]) {
+      const had = t.lessons.find((l) => l.ready === x.ready)
+      const copy = { data: x.data, state: yes ? 'used' : 'away', answer: (said ?? '').trim().slice(0, 500) }
+      if (had) change('lessons', had, { was: wasLesson(had), ...copy })
+      else put('lessons', { ...BLANK.lessons, by_id: me.id, ready: x.ready, ...copy, made_at: now(), changed_at: now() })
+    }
+  },
+  turn_lesson: ({ item, yes }) => {
+    if (!boss()) no('Only the creator can change that.')
+    const l = t.lessons.find((x) => x.id === item && isCopy(x)) ?? no('That is not there any more.')
+    change('lessons', l, { was: wasLesson(l), state: yes ? 'used' : 'away' })
+  },
+  undo_lessons: ({ items }) => {
+    if (!boss()) no('Only the creator can change that.')
+    const those: ID[] = items ?? []
+    const copies = t.lessons.filter((l) => isCopy(l) && (those.includes(l.id) || (those.includes(l.from_id) && by(t.lessons, l.from_id)?.state === 'taken')))
+    for (const l of t.lessons) if (those.includes(l.id) && ['taken', 'no'].includes(l.state)) change('lessons', l, { state: 'sent', answer: '', new_to_them: false })
+    t.lessons = t.lessons.filter((l) => !copies.includes(l) || l.was)
+    for (const l of copies) if (l.was) change('lessons', l, { ...l.was, was: null })
+  },
+  seen_lessons: () => {
+    for (const l of t.lessons) if (l.by_id === me.id) l.new_to_them = false
+  },
+  feedback_key_state: () => (boss() ? (t.feedback_key[0] ? { on: true, made_at: t.feedback_key[0].made_at, used_at: null } : { on: false }) : null),
+  make_feedback_key: () => {
+    if (!boss()) no('Only the creator can do that.')
+    t.feedback_key = [{ made_at: now() }]
+    // as long as a real one, and nothing at all opens to it
+    return `fb_${'0'.repeat(52)}${newId().slice(-12)}`
+  },
+  stop_feedback_key: () => {
+    if (!boss()) no('Only the creator can do that.')
+    t.feedback_key = []
+  },
+
+  offer_library: ({ item, ask = true }) => {
+    const x = by(t.library, item)
+    const ours = !!x && x.firm_id === myFirm() && hasPlace(me)
+    if (boss() && ask) return void giveOut(ours && x.state !== 'shared' ? x : no('That is not one of yours, or everybody has it already.'), true)
+    if (ask && !(ours && ['mine', 'no'].includes(x.state))) no('That is not one of yours, or it has been offered already.')
+    if (!ask && !(ours && x.state === 'offered')) no('That has been looked at already.')
+    change('library', x!, { state: ask ? 'offered' : 'mine', answer: '', new_to_them: false })
+  },
+  decide_library: ({ item, seen, yes, said }) => {
+    if (!boss()) no('Only the creator can change that.')
+    const x = by(t.library, item)
+    if (!x || !(x.state === 'offered' || (x.firm_id === myFirm() && x.state !== 'shared'))) return no('That is not waiting any more.')
+    if (x.changed_at !== seen) no('It has been changed since you looked at it. Have another look first.')
+    return giveOut(x, yes, said)
+  },
+  unshare_library: ({ item, said }) => {
+    if (!boss()) no('Only the creator can change that.')
+    const x = by(t.library, item)
+    if (x?.state !== 'shared') return no('Nobody else has that any more.')
+    // the creator's own is then only the creator's, and whoever made one of the others is told
+    if (x.from_v === null) return change('library', x, { state: 'mine' })
+    t.library = t.library.filter((y) => y !== x)
+    const from = t.library.find((y) => y.id === x.from_id && y.state === 'taken')
+    if (from) change('library', from, { state: 'no', answer: brief(said, 300), new_to_them: from.by_id !== me.id })
+  },
+  seen_library: () => {
+    for (const x of t.library) if (x.by_id === me.id && x.new_to_them) change('library', x, { new_to_them: false })
+  },
+
+  access_list: accessList,
+  begin_board_read: ({ job, cert, about, pics }) => {
+    const left = boardsLeft()
+    if (left === null) no('Reading a board from a photo has not been switched on for you.')
+    if (left === 0) no('You have had as many boards read as you can this month.')
+    if (aiAllowed(me).why === 'month') no('You have used the AI as much as you can this month.')
+    if (paysForAi(me) && creditOf(me) < 25) no('There is no AI credit left. Put some more in on the Account page, then try again.')
+    return put('board_reads', { owner_id: me.id, job_id: job, cert_id: cert, about, pics, status: 'sending', found: null, why: null, cents: 0, made_at: now(), started_at: null, ended_at: null, taken_at: null }).id
+  },
+  put_away_board_read: ({ read }) => {
+    const r = by(t.board_reads, read)
+    if (r?.owner_id === me.id && !r?.taken_at && ['done', 'failed', 'stopped'].includes(r?.status)) r!.taken_at = now()
+  },
+  give_ai_credit: ({ firm, customer, pence, how, note }) => {
+    if (!boss()) no('That is for whoever runs the app.')
+    if (!pence || Math.abs(pence) > 1000000) no('That is not an amount that can be put in.')
+    putIn({ firm_id: firm ?? null, customer_id: customer ?? null }, how === 'paid' ? 'paid' : 'given', pence, note ?? '')
+  },
+  ai_money: () => {
+    if (!boss()) return null
+    const used = t.ai_credit.filter((x) => x.what === 'used')
+    const purses = new Map<ID, Row[]>()
+    for (const x of t.ai_credit) purses.set(x.firm_id ?? x.customer_id, [...(purses.get(x.firm_id ?? x.customer_id) ?? []), x])
+    return {
+      month: [...new Set(used.filter((x) => thisMonth(x.at)).map((x) => x.by_id as ID))]
+        .map((id) => ({ p: by(t.profiles, id)!, of: used.filter((x) => x.by_id === id && thisMonth(x.at)) }))
+        .map(({ p, of }) => ({ name: p.name, firm: by(t.firms, p.firm_id)?.name ?? '', role: p.role, cents: sum(of, 'cents'), pence: -sum(of, 'pence'), boards: of.filter((x) => x.board_id).length }))
+        .sort((a, b) => b.cents - a.cents),
+      purses: [...purses.values()]
+        .filter((of) => sum(of, 'pence') || of.some((x) => x.what !== 'used'))
+        .map((of) => ({ firm: of[0].firm_id, customer: of[0].customer_id, name: (by(t.firms, of[0].firm_id) ?? by(t.profiles, of[0].customer_id))?.name ?? '', pence: sum(of, 'pence'), paid: sum(of.filter((x) => x.what === 'paid' || x.what === 'bought'), 'pence') }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      gone: sum(used.filter((x) => x.at >= (t.ai_settings[0].put_in_at ?? '')), 'cents'),
+    }
   },
 }
 
-// ───────────────────────── people and what they pay ─────────────────────────
+// ───────────────────────── what the AI costs, and who has it ─────────────────────────
+
+const sum = (of: Row[], what: string): number => Math.round(of.reduce((n, x) => n + x[what], 0) * 100) / 100
+/** The creator, and those who work for the creator, do not pay for it. */
+const paysForAi = (p: Row) => p.role === 'customer' || p.firm_id !== creators()
+/** A company has one lot of credit between all of its engineers, and a customer has their own. */
+const creditOf = (p: Row): number => sum(t.ai_credit.filter((x) => (p.role === 'customer' ? x.customer_id === p.id : x.firm_id === p.firm_id)), 'pence')
+const putIn = (whose: { firm_id: ID | null; customer_id: ID | null }, what: string, pence: number, said = '', more: Row = {}) =>
+  void t.ai_credit.push({ id: Math.max(0, ...t.ai_credit.map((x) => x.id as number)) + 1, at: now(), ...whose, what, pence, by_id: me.id, said, chat_id: null, board_id: null, cents: 0, ...more })
+
+/** What somebody can have of it, what they have left, and the most that the next thing they ask for can come to. */
+function aiAllowed(p: Row): Row {
+  const [s] = t.ai_settings
+  if (!live(p)) return { may: false }
+  if (p.role === 'creator') return { may: true, pays: false, owner: true, pence: 0, room: 2000, models: null, effort: 'max' }
+  const pays = paysForAi(p)
+  if (!(p.role === 'customer' ? s.customers && canSee(p) : hasPlace(p) && (pays ? s.engineers : s.company))) return { may: false }
+  const used = sum(t.ai_credit.filter((x) => x.by_id === p.id && x.what === 'used' && thisMonth(x.at)), 'cents')
+  const pence = pays ? creditOf(p) : 0
+  const room = Math.min(s.turn_cents, s.month_cents - used, ...(pays ? [Math.floor(pence / (s.rate * (1 + s.fee / 100)))] : []))
+  return { may: true, pays, owner: p.role === 'customer' || by(t.firms, p.firm_id)?.owner_id === p.id, pence, room: Math.max(0, room), why: s.month_cents <= used ? 'month' : pays && room <= 0 ? 'credit' : null, models: s.models, effort: s.effort }
+}
+/** How many boards they can still have read this month. Null: none, as it has not been switched on for them. */
+function boardsLeft(): number | null {
+  if (boss()) return 1000000
+  const [s] = t.ai_settings
+  if (me.role !== 'engineer' || !hasPlace(me) || !(paysForAi(me) ? s.engineers : s.company)) return null
+  return Math.max(0, t.board_reader[0].most - t.board_reads.filter((b) => b.owner_id === me.id && thisMonth(b.made_at) && (['reading', 'done'].includes(b.status) || b.cents > 0)).length)
+}
+
+// ───────────────────────── people, and which of the two apps they have ─────────────────────────
 
 /** The day so many months after another. */
 const monthsOn = (day: string, n: number): string => {
@@ -345,146 +877,511 @@ const monthsOn = (day: string, n: number): string => {
   const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate()
   return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10)
 }
-/** What a company pays goes by how many engineers it has. */
-function counted(firm: ID | undefined): void {
-  const m = t.memberships.find((x) => x.firm_id === firm && firm)
-  const seats = t.profiles.filter((p) => p.firm_id === firm && p.status === 'active').length
-  if (m) Object.assign(m, { seats, monthly_pence: t.prices[0].engineer_first + Math.max(0, seats - 1) * t.prices[0].engineer_extra })
-}
-/** Plainly not one that goes anywhere. */
-const linkFor = (p: Row) => ({ link: 'https://example.com/#join=only-a-demo', kind: p.agreed_at ? 'password' : 'join' })
-const addPerson = (b: Row, role: 'engineer' | 'customer', x: Row): Row => put('profiles', { role, email: tidy(b.email), name: (b.name ?? '').trim(), phone: '', status: 'active', free: false, firm_id: null, agreed_at: null, created_at: now(), ...x })
-const packOf = (b: Row) => ({ name: b.name, covers: b.covers ?? '', test_every_months: Number(b.months) || null, next_test: b.next || null })
-const joined = (kind: { firm_id: ID } | { customer_id: ID }, pence: number, seats: number) => put('memberships', { firm_id: null, customer_id: null, ...kind, status: 'active', seats, monthly_pence: pence, period_end: `${monthsOn(localToday(), 1)}T12:00:00Z`, ending: false })
+const inAMonth = () => `${monthsOn(localToday(), 1)}T12:00:00Z`
+const addressOf = (x: unknown): string => (goodEmail(String(x ?? '')) ? tidy(String(x)) : no('That does not look like an email address.'))
+const brief = (x: unknown, most = 200): string => String(x ?? '').trim().slice(0, most)
+const running = (m: Row | undefined): m is Row => paidUp(m?.status)
+const STOPPED = { status: 'canceled', ending: false }
 
-const DOES: Record<string, (b: Row) => unknown> = {
+const forFirm = (f: Row): { seats: number; monthly_pence: number } => {
+  const seats = t.profiles.filter((p) => p.firm_id === f.id && live(p)).length
+  return { seats, monthly_pence: t.prices[0].engineer_first + Math.max(0, seats - 1) * t.prices[0].engineer_extra }
+}
+const forCustomer = (p: Row, pack?: Row): number => (p.free || pack?.includes_membership ? 0 : t.prices[0].customer) + (pack?.monthly_pence ?? 0)
+/** What a company pays goes by how many engineers it has, and stops when it is let in free. */
+function counted(firm: ID | undefined | null): void {
+  const f = by(t.firms, firm)
+  const m = f && t.memberships.find((x) => x.firm_id === f.id)
+  if (!running(m)) return
+  const { seats, monthly_pence } = forFirm(f!)
+  Object.assign(m, f!.free || !seats ? STOPPED : { seats, monthly_pence })
+}
+/** The same for a customer. `leaving`: a package that is coming to an end. When one took the place of the membership, they are not put on another price without being asked. */
+function reckoned(p: Row, leaving?: Row): void {
+  const m = t.memberships.find((x) => x.customer_id === p.id)
+  if (!running(m)) return
+  const pack = t.packages.find((x) => x.customer_email === p.email && x.status === 'active')
+  const pence = forCustomer(p, pack === leaving ? undefined : pack)
+  Object.assign(m, !live(p) || p.role !== 'customer' || (pack && pack === leaving && pack.includes_membership) || !pence ? STOPPED : { monthly_pence: pence })
+  if (!running(m)) for (const x of t.packages) if (x.customer_email === p.email && x.status === 'active') x.status = 'ended'
+}
+
+interface Has {
+  certiphase: boolean
+  eproject: boolean
+}
+const hasNow = (p: Row): Has => ({ certiphase: live(p) && (p.role === 'creator' || !!p.staff), eproject: live(p) && p.role !== 'employee' })
+/** Let somebody into either of the two, or take it away. The one that is not spoken of stays as it was, and with neither their account is closed. */
+function access(p: Row, want: Partial<Has>, into: ID | undefined): void {
+  const was = hasNow(p)
+  const to = { ...was, ...want }
+  if (same(to, was)) return
+  const firm = p.firm_id
+  Object.assign(p, { status: to.certiphase || to.eproject ? 'active' : 'removed', shut_with_firm: false })
+  if (to.eproject && p.role === 'employee') {
+    // a customer has no company, and an engineer always has one
+    const before = p.was_role === 'customer' || (p.was_role === 'engineer' && !!p.was_firm)
+    Object.assign(p, { role: before ? p.was_role : 'engineer', firm_id: before ? (p.was_firm ?? null) : into, was_role: null, was_firm: null })
+  } else if (to.certiphase && !to.eproject && p.role !== 'employee') Object.assign(p, { was_role: p.role, was_firm: p.firm_id, role: 'employee', firm_id: null })
+  if (to.certiphase || p.staff !== undefined) p.staff = to.certiphase
+  if (to.eproject === was.eproject) return
+  for (const f of new Set([firm, p.firm_id])) counted(f)
+  reckoned(p)
+}
+/** Shut a whole company out, or let it back in. Everybody who was shut out with it comes back with it, and nobody who had been taken off it before. */
+function wholeCompany(f: Row, open: boolean): void {
+  for (const p of t.profiles.filter((x) => x.firm_id === f.id || x.was_firm === f.id)) {
+    const has = hasNow(p)
+    if (has.eproject === open || (open && !p.shut_with_firm && p.id !== f.owner_id)) continue
+    if (has.certiphase) access(p, { eproject: open }, f.id)
+    else p.status = open ? 'active' : 'removed'
+    p.shut_with_firm = !open
+  }
+  counted(f.id)
+}
+/** Close an account, or open it again: one person's, or a whole company's. */
+function shut(b: Row, closed: boolean): void {
+  if (b.firm) {
+    const f = by(t.firms, b.firm) ?? no('That company could not be found.')
+    return f.id === me.firm_id ? no('You cannot remove yourself.') : wholeCompany(f, !closed)
+  }
+  const p = by(t.profiles, b.id) ?? no('That person could not be found.')
+  if (p.role === 'creator') no('You cannot remove yourself.')
+  Object.assign(p, { status: closed ? 'removed' : 'active', shut_with_firm: false })
+  if (p.role === 'customer') reckoned(p)
+  else counted(p.firm_id)
+}
+
+/** Plainly not one that goes anywhere. */
+const linkFor = (p: Row | undefined): Row => {
+  if (!boss()) no('Only the creator can do that.')
+  if (!p) return no('That person could not be found.')
+  if (p.role === 'creator') no('That is your own account. Use “Forgotten your password?” on the sign-in page.')
+  if (!live(p)) no('Their account is closed. Let them back in first.')
+  return { link: 'https://example.com/#join=only-a-demo', kind: p.agreed_at ? 'password' : 'join' }
+}
+/** Somebody new, who has been asked to join and has not yet. */
+function asked(email: string, b: Row, role: 'engineer' | 'customer', firm?: ID): Row {
+  const p = put('profiles', { role, email, name: brief(b.name), phone: '', status: 'active', free: role === 'customer' && !!b.free, firm_id: firm ?? null, agreed_at: null, created_at: now() })
+  if (role === 'engineer' && !firm) p.firm_id = put('firms', { name: brief(b.company), owner_id: p.id, company: { name: brief(b.company) }, free: !!b.free, created_at: now() }).id
+  put('invites', { email, role, firm_id: p.firm_id, free: !!b.free, invited_by: me.id, created_at: now() })
+  return p
+}
+
+/** Everything that is meant for whoever has an address. */
+const MEANT: [Table, string, (r: Row) => boolean][] = [
+  ['copies', 'customer_email', () => true],
+  ['papers', 'customer_email', () => true],
+  ['packages', 'customer_email', (r) => r.status !== 'ended'],
+  ['handed', 'to_email', (r) => r.status === 'waiting'],
+  ['shown', 'to_email', () => true],
+]
+/** Somebody's address is another from now on, and what has been sent to them goes with it. */
+function moved(p: Row, to: string): void {
+  const was = p.email
+  if (to === was) return
+  if (person(to)) no('There is already an account with that address.')
+  p.email = to
+  for (const [table, col, goes] of MEANT) for (const r of t[table]) if (r[col] === was && goes(r) && !taken(table, { ...r, [col]: to }, r)) r[col] = to
+}
+/** An engineer who should have been a customer, or the other way about: only while nothing would be lost by it. */
+function otherKind(p: Row, kind: 'engineer' | 'customer'): void {
+  if (p.role === kind) return
+  if (kind === 'engineer') {
+    if (running(t.memberships.find((m) => m.customer_id === p.id))) no('They are paying as a customer. Choose Free for them first, which stops the payments, then change this.')
+    for (const x of t.packages) if (x.customer_email === p.email && x.status === 'offered') x.status = 'ended'
+    const f = put('firms', { name: p.name, owner_id: p.id, company: { name: p.name }, free: p.free, created_at: now() })
+    return void Object.assign(p, { role: 'engineer', firm_id: f.id, free: false })
+  }
+  const f = by(t.firms, p.firm_id)
+  if (!f || f.owner_id !== p.id) return void Object.assign(p, { role: 'customer', firm_id: null, free: false })
+  if (t.jobs.some((j) => j.firm_id === f.id && !j.deleted_at)) no('They have jobs saved in their account, which a customer cannot have.')
+  if (t.profiles.some((x) => x.firm_id === f.id && x !== p)) no('There are other engineers in their company.')
+  if (t.requests.some((r) => r.firm_id === f.id)) no('Customers have asked them for work, and that would be lost.')
+  if ([...t.copies, ...t.papers].some((x) => x.firm_id === f.id)) no('Customers have builds, quotes or invoices from them, which would be lost.')
+  if (t.handed.some((h) => h.from_firm === f.id && h.status === 'waiting')) no('They have sent a job to another engineer, who has not answered yet.')
+  if (running(t.memberships.find((m) => m.firm_id === f.id))) no('They are paying as an engineer. Choose Free for them first, which stops the payments, then change this.')
+  Object.assign(p, { role: 'customer', firm_id: null, free: f.free })
+  t.firms = t.firms.filter((x) => x !== f)
+}
+
+const packOf = (b: Row): Row => ({
+  name: brief(b.name, 120) || no('Give the package a name, so they know what it is.'),
+  covers: String(b.covers ?? '').slice(0, 2000),
+  test_every_months: Number.isInteger(Number(b.months)) && Number(b.months) > 0 && Number(b.months) <= 240 ? Number(b.months) : null,
+  next_test: /^\d{4}-\d\d-\d\d$/.test(String(b.next ?? '')) ? b.next : null,
+})
+const packFor = (id: ID): Row => by(t.packages, id) ?? no('That package could not be found.')
+
+/** What the creator can have done to people. */
+const PEOPLE: Record<string, (b: Row) => unknown> = {
   invite: (b) => {
-    const had = person(tidy(b.email))
-    if (had?.agreed_at) no('There is already an account with that address.')
-    const p = had ?? addPerson(b, b.role, {})
-    if (p.role === 'customer') p.free = !!b.free
-    else {
-      p.firm_id ??= put('firms', { name: b.company || p.name, owner_id: p.id, company: { name: b.company || p.name }, free: false, created_at: now() }).id
-      by(t.firms, p.firm_id)!.free = !!b.free
+    const email = addressOf(b.email)
+    if (b.role !== 'engineer' && b.role !== 'customer') return no('Choose whether they are an engineer or a customer.')
+    const had = person(email)
+    const f = by(t.firms, had?.firm_id)
+    const whole = had?.role === 'customer' || (!!f && f.owner_id === had?.id)
+    if (had && !had.agreed_at && had.role === b.role) {
+      // asked before, and not joined yet: asked again, on whatever terms are chosen now
+      if (had.role === 'customer') had.free = !!b.free
+      else if (whole) f!.free = !!b.free
+      return b.link ? linkFor(had) : undefined
     }
-    return b.link ? linkFor(p) : {}
+    if (had && (had.agreed_at || !whole)) no('There is already an account with that address.')
+    // one of the other kind that nobody ever finished: there is nothing in it
+    t.profiles = t.profiles.filter((p) => p !== had)
+    if (had) t.firms = t.firms.filter((x) => x !== f)
+    const p = asked(email, b, b.role)
+    return b.link ? linkFor(p) : undefined
   },
-  link: (b) => linkFor(by(t.profiles, b.id)!),
+  link: (b) => linkFor(by(t.profiles, b.id)),
   free: (b) => {
-    Object.assign((b.firm ? by(t.firms, b.firm) : by(t.profiles, b.id))!, { free: !!b.free })
-    // let in free, they are not charged again
-    if (b.free) t.memberships = t.memberships.filter((m) => (b.firm ? m.firm_id !== b.firm : m.customer_id !== b.id))
+    if (b.firm) {
+      const f = by(t.firms, b.firm) ?? no('That company could not be found.')
+      if (f.id === me.firm_id) no('Your own account is always free.')
+      f.free = !!b.free
+      return counted(f.id)
+    }
+    const p = by(t.profiles, b.id)
+    if (p?.role !== 'customer') return no('That customer could not be found.')
+    p.free = !!b.free
+    reckoned(p)
   },
-  remove: (b) => shut(b, 'removed'),
-  restore: (b) => shut(b, 'active'),
+  remove: (b) => shut(b, true),
+  restore: (b) => shut(b, false),
+  access: (b) => {
+    const p = by(t.profiles, b.id) ?? no('That person could not be found.')
+    if (p.role === 'creator') no('The creator always has access to both.')
+    const want: Partial<Has> = {}
+    for (const app of ['certiphase', 'eproject'] as const) if (typeof b[app] === 'boolean') want[app] = b[app]
+    const f = by(t.firms, p.firm_id ?? p.was_firm)
+    if (want.eproject !== undefined && f && f.owner_id === p.id && f.id !== me.firm_id) {
+      // whoever a company belongs to takes everybody in it along
+      if (want.certiphase) access(p, { certiphase: true }, me.firm_id)
+      wholeCompany(f, want.eproject)
+    }
+    access(p, want, me.firm_id)
+  },
   package: (b) => {
-    const email = tidy(b.email)
+    const email = addressOf(b.email)
+    const pack = packOf(b)
+    if (!Number.isInteger(b.pence) || b.pence < 100 || b.pence > 1000000) no('Choose a price of £1 a month or more.')
     if (t.packages.some((p) => p.customer_email === email && p.status === 'active')) no('They already have a package. End that one first.')
     for (const p of t.packages) if (p.customer_email === email && p.status === 'offered') p.status = 'ended'
-    put('packages', { ...packOf(b), customer_email: email, monthly_pence: b.pence, includes_membership: !!b.includes, status: 'offered', created_at: now() })
+    put('packages', { ...pack, customer_email: email, monthly_pence: b.pence, includes_membership: !!b.includes, status: 'offered', created_at: now() })
   },
-  'edit-package': (b) => void Object.assign(by(t.packages, b.id)!, packOf(b)),
-  'end-package': (b) => void (by(t.packages, b.id)!.status = 'ended'),
+  'edit-package': (b) => void Object.assign(packFor(b.id), packOf(b)),
+  'end-package': (b) => {
+    const p = packFor(b.id)
+    const who = p.status === 'active' ? person(p.customer_email) : undefined
+    if (who) reckoned(who, p)
+    p.status = 'ended'
+  },
   tested: (b) => {
-    const p = by(t.packages, b.id)!
+    const p = packFor(b.id)
+    if (!/^\d{4}-\d\d-\d\d$/.test(String(b.on ?? ''))) no('Choose the day it was tested.')
     p.next_test = p.test_every_months ? monthsOn(b.on, p.test_every_months) : null
   },
   change: (b) => {
-    const p = by(t.profiles, b.id)!
-    const email = tidy(b.email)
-    if (email !== p.email && person(email)) no('There is already an account with that address.')
-    for (const x of [...t.copies, ...t.papers, ...t.packages]) if (x.customer_email === p.email) x.customer_email = email
-    Object.assign(p, { name: b.name ?? p.name, phone: b.phone ?? p.phone, email, ...(p.role !== 'creator' && b.role ? { role: b.role } : {}) })
+    const p = by(t.profiles, b.id) ?? no('That person could not be found.')
+    if (p.role === 'creator' && p !== me) no('That is another creator’s own account.')
+    moved(p, addressOf(b.email))
+    Object.assign(p, { name: brief(b.name), phone: brief(b.phone, 60) })
+    if (works(p) && p.role !== 'creator' ? b.role === 'customer' : p.role === 'customer' && b.role === 'engineer') otherKind(p, b.role)
     const f = by(t.firms, p.firm_id)
-    if (f && f.owner_id === p.id && b.company) Object.assign(f, { name: b.company, company: { ...f.company, name: b.company } })
+    const company = brief(b.company)
+    if (f?.owner_id === p.id && company) Object.assign(f!, { name: company, company: { ...f!.company, name: company } })
   },
-  waive: (b) => answered(by(t.requests, b.request)!, { status: 'sent', fee_pence: 0, paid_at: now() }),
+  waive: (b) => sent(by(t.requests, b.request), { fee_pence: 0 }),
+}
 
-  // nobody pays for anything in a demo: it is taken as paid
-  start: () => void (memberOf(me) ?? (me.role === 'customer' ? joined({ customer_id: me.id }, t.prices[0].customer, 1) : (joined({ firm_id: me.firm_id }, 0, 1), counted(me.firm_id)))),
-  'pay-package': () => {
+// ───────────────────────── paying ─────────────────────────
+
+/** One that has been paid for goes, once. */
+const sent = (r: Row | undefined, x: Row = {}): void => void (r?.status === 'draft' && change('requests', r, { status: 'sent', paid_at: now(), ...x }))
+/** In a demo nobody pays for anything: it is taken as paid. */
+const paid = async (what: string, pence: number, monthly = false, free = 0): Promise<void> => {
+  if (ways && !(await still(ways.pay({ what, pounds: pence / 100, monthly, ...(free && { free }) })))) no('Nothing has been paid.')
+}
+/** Start paying every month. `pack`: a package that a customer is taking. */
+async function begin(pack?: Row): Promise<void> {
+  const f = by(t.firms, myFirm())
+  if (!live(me) || !['engineer', 'customer'].includes(me.role) || f?.free || (me.free && !pack)) no('There is nothing for you to pay.')
+  if (f && f.owner_id !== me.id) no('Your membership is paid by whoever set up your company’s account.')
+  const now_is = () => (f ? forFirm(f) : { seats: 1, monthly_pence: forCustomer(me, pack) })
+  const m = memberOf(me)
+  if (running(m)) return void (pack && Object.assign(m, now_is()))
+  // the first days are free for an engineer who has never paid before, where the creator has said how many
+  const free: number = f && !m ? t.prices[0].trial_days : 0
+  await paid(pack ? `${pack.name}${pack.includes_membership ? '' : ', and the membership'}` : 'The membership', now_is().monthly_pence, true, free)
+  const row = m ?? put('memberships', { firm_id: f?.id ?? null, customer_id: f ? null : me.id })
+  Object.assign(row, now_is(), { status: free ? 'trialing' : 'active', period_end: free ? daysAgo(-free) : inAMonth(), ending: false })
+}
+const ownFirm = (): Row => {
+  const f = by(t.firms, myFirm())
+  return f && (f.owner_id === me.id || boss()) ? f : no('Only whoever set up your company’s account can do that.')
+}
+const notTooMany = () => {
+  if (t.invites.filter((i) => i.invited_by === me.id && i.created_at > daysAgo(1)).length >= 40) no('That is a lot of invitations for one day. Please carry on tomorrow.')
+}
+/** What the membership is after each thing that can happen on the card company's page. */
+const AFTER: Record<AtTheirPage, () => Row> = {
+  stop: () => ({ ending: true }),
+  'carry on': () => ({ ending: false }),
+  stopped: () => STOPPED,
+  refused: () => ({ status: 'past_due' }),
+  paid: () => ({ status: 'active', period_end: inAMonth() }),
+}
+
+/** What anybody can have done about what they pay, and an owner about the engineers who are paid for. */
+const BILLING: Record<string, (b: Row) => unknown> = {
+  start: () => begin(),
+  package: async () => {
     const p = t.packages.find((x) => mine(x) && x.status === 'offered') ?? no('There is no package waiting for you.')
+    await begin(p)
+    for (const x of t.packages) if (mine(x) && x.status === 'active') x.status = 'ended'
     p.status = 'active'
-    if (!memberOf(me)) joined({ customer_id: me.id }, p.monthly_pence, 1)
   },
-  request: (b) => answered(by(t.requests, b.id)!, { status: 'sent', paid_at: now() }),
-  portal: () => no('In your own account this opens the card company’s page, where you can change your card, see what you have paid, or stop paying.'),
+  request: async (b) => {
+    const r = t.requests.find((x) => x.id === b.id && x.customer_id === me.id) ?? no('That request could not be found.')
+    if (r.status !== 'draft') return
+    if (!canSee(me)) no('Your membership has stopped. Start it again to send a request.')
+    if (r.fee_pence) await paid(`A request: ${r.title}`, r.fee_pence)
+    sent(r)
+  },
+  'ai-credit': async (b) => {
+    const a = aiAllowed(me)
+    if (!a.may || !a.pays) no('There is nothing for you to pay for the AI.')
+    if (!a.owner) no('Whoever set up your company’s account puts in the credit for the AI.')
+    if (b.pounds === undefined) return
+    if (!Number.isInteger(b.pounds) || b.pounds < 5 || b.pounds > 200) no('Put in between £5 and £200, in whole pounds.')
+    await paid('Credit for the AI', b.pounds * 100)
+    putIn(me.role === 'customer' ? { firm_id: null, customer_id: me.id } : { firm_id: me.firm_id, customer_id: null }, 'bought', b.pounds * 100)
+  },
+  portal: async () => {
+    if (!ways) return no('In your own account this opens the card company’s page, where you can change your card, see what you have paid, or stop paying.')
+    const f = by(t.firms, myFirm())
+    if (f && f.owner_id !== me.id) no('Only whoever set up your company’s account can do that.')
+    const m = memberOf(me) ?? no('There is no membership to manage yet.')
+    const pack = f ? undefined : t.packages.find((x) => mine(x) && x.status === 'active')
+    const what = pack?.name ?? (m.seats > 1 ? `The membership, for ${m.seats} engineers` : 'The membership')
+    const done = await still(ways.card({ what, pounds: m.monthly_pence / 100, until: m.period_end?.slice(0, 10), ending: !!m.ending, refused: m.status === 'past_due' }))
+    if (done) Object.assign(m, AFTER[done]())
+    if (done) noted('card', { do: done })
+    if (pack && !running(m)) pack.status = 'ended'
+    ways.back()
+    // whoever asked has left the app for that page. When they are back it is opened afresh, and nothing is waiting for an answer
+    return new Promise(() => {})
+  },
   'add-engineer': (b) => {
-    const had = person(tidy(b.email))
-    if (had?.agreed_at) no('There is already an account with that address.')
-    const p = had ?? addPerson(b, 'engineer', { firm_id: me.firm_id })
-    counted(me.firm_id)
-    return b.link ? linkFor(p) : {}
+    const email = addressOf(b.email)
+    const f = ownFirm()
+    if (!boss() && !f.free && !running(memberOf(me))) no('Start your own membership first, then add the other engineers.')
+    if (!boss()) notTooMany()
+    const byHand = boss() && !!b.link
+    const had = person(email)
+    if (boss() && had?.role === 'employee' && live(had)) {
+      access(had, { eproject: true }, f.id)
+      return had.agreed_at ? { already: true } : byHand ? linkFor(had) : undefined
+    }
+    if (had && (had.agreed_at || had.firm_id !== f.id)) no('There is already an account with that address.')
+    const p = had ?? asked(email, b, 'engineer', f.id)
+    counted(f.id)
+    if (boss() && b.certiphase === true) access(p, { certiphase: true }, f.id)
+    return byHand ? linkFor(p) : undefined
   },
   engineer: (b) => {
-    by(t.profiles, b.id)!.status = b.on ? 'active' : 'removed'
-    counted(me.firm_id)
+    const f = ownFirm()
+    const p = by(t.profiles, b.id)
+    if (p?.firm_id !== f.id || p?.role !== 'engineer') return no('That engineer is not in your company.')
+    if (p!.id === f.owner_id) no('That is whoever set up the account, who cannot be taken off it.')
+    access(p!, { eproject: !!b.on }, f.id)
   },
   'invite-customer': (b) => {
-    if (person(tidy(b.email))) return { already: true }
-    addPerson(b, 'customer', {})
+    const email = addressOf(b.email)
+    if (!works(me)) no('Only an electrician can do that.')
+    if (!boss() && !by(t.firms, me.firm_id)?.free && !running(memberOf(me))) no('Your membership has stopped. Start it again to invite customers.')
+    if (!boss()) notTooMany()
+    const had = person(email)
+    if (had && had.role !== 'customer') no('That address belongs to an electrician’s account, so it cannot be a customer’s as well.')
+    if (had?.agreed_at) return { already: true }
+    if (!had) asked(email, b, 'customer')
     return {}
   },
 }
-/** Boards read from photos. The one that is drawn for the demos is the only one that is ever sent, and what is on it is known. */
-const READS: Record<string, (r: Row | undefined) => unknown> = {
-  state: () => ({ on: true, may: !!me.firm_id, left: t.board_reader[0].most - t.board_reads.length }),
-  start: (r) => Object.assign(r!, { status: 'reading', started_at: now() }),
+
+// ───────────────────────── boards from a photo, and the AI ─────────────────────────
+
+const readOf = (id: ID): Row => t.board_reads.find((r) => r.id === id && r.owner_id === me.id) ?? no('That could not be found.')
+/** Whatever is sent, the board that is drawn for the demos is the one that is read: what is on it is known, and nobody has to be asked. */
+const BOARD: Record<string, (b: Row) => unknown> = {
+  state: () => ({ on: true, may: boardsLeft() !== null, left: boardsLeft() }),
+  start: (b) => {
+    const r = readOf(b.id)
+    return Object.assign(r, r.status === 'sending' ? { status: 'reading', started_at: now() } : {})
+  },
   // long enough to be seen at it
-  look: (r) => Object.assign(r!, r!.status === 'reading' && Date.now() - Date.parse(r!.started_at) > 2500 ? { status: 'done', found: boardSaid(), cents: 31, ended_at: now() } : {}),
-  stop: (r) => Object.assign(r!, { status: 'stopped', ended_at: now() }),
+  look: (b) => {
+    const r = readOf(b.id)
+    if (r.status !== 'reading' || Date.now() - Date.parse(r.started_at) < 2500) return r
+    Object.assign(r, { status: 'done', found: boardSaid(), cents: ways ? 0 : 31, ended_at: now() })
+    // it is taken off the credit of whoever pays for it
+    const [s] = t.ai_settings
+    if (r.cents) putIn({ firm_id: me.firm_id, customer_id: null }, 'used', paysForAi(me) ? -r.cents * s.rate * (1 + s.fee / 100) : 0, 'A board read from a photo', { board_id: r.id, cents: r.cents })
+    return r
+  },
+  stop: (b) => {
+    const r = readOf(b.id)
+    // its photos were still on their way, so there is nothing of it to keep
+    if (r.status === 'sending') t.board_reads = t.board_reads.filter((x) => x !== r)
+    return Object.assign(r, ['sending', 'reading'].includes(r.status) ? { status: 'stopped', ended_at: now() } : {})
+  },
 }
-function shut(b: Row, status: 'removed' | 'active'): void {
-  if (b.firm === me.firm_id || b.id === me.id) no('You cannot remove yourself.')
-  for (const p of t.profiles) if (b.firm ? p.firm_id === b.firm : p.id === b.id) p.status = status
-  counted(b.firm ?? by(t.profiles, b.id)?.firm_id)
+/** Whether the AI is there for whoever is asking, what they can choose between, and what they have left. */
+const aiState = (): Row => {
+  const a = aiAllowed(me)
+  if (!a.may) return { on: true, may: false }
+  const { models, efforts } = choices(a.models, a.effort)
+  return { on: true, may: true, pays: a.pays, owner: a.owner, pence: a.pence, why: a.room < 5 ? (a.why ?? 'credit') : null, models: models.map((m) => m.id), efforts }
+}
+
+/** What each part of the server can be asked for, by whom. */
+const DOES: Record<string, Record<string, (b: Row) => unknown>> = {
+  people: PEOPLE,
+  billing: BILLING,
+  board: BOARD,
+  chat: { state: aiState },
+}
+async function does(fn: string, body: Row): Promise<unknown> {
+  await ready()
+  if (!live(me)) no('This account has been closed.')
+  if (fn === 'people' && !boss()) no('Only the creator can do that.')
+  if (fn === 'chat' && body.do !== 'state' && ways) return ways.ai.ask(body)
+  const name = `${fn}/${String(body.do)}`
+  const what = DOES[fn]?.[String(body.do)] ?? unknown(name)
+  try {
+    const got = await what?.(body)
+    noted(name, body)
+    return got === undefined ? { done: true } : structuredClone(got)
+  } catch (e) {
+    if (!over) noted(name, { ...body, no: e instanceof Error ? e.message : String(e) })
+    throw e
+  }
 }
 
 // ───────────────────────── files, and who is signed in ─────────────────────────
 
-const none = { data: null, error: { message: 'Object not found' } }
+/** Whose each kind of file is, by the number of what it goes with. */
+const KEPT: Record<string, (id: ID, writing: boolean) => boolean> = {
+  jobs: (id, w) => (w ? worksFor(id) : ours(id)),
+  copies: (id, w) => t.copies.some((c) => c.id === id && (w ? worksFor(c.firm_id) : SEES.copies(c))),
+  requests: (id, w) => t.requests.some((r) => r.id === id && (w ? r.customer_id === me.id && OPEN.includes(r.status) : SEES.requests(r))),
+  handed: (id, w) => t.handed.some((h) => h.id === id && (w ? worksFor(h.from_firm) : SEES.handed(h))),
+  papers: (id, w) => t.papers.some((x) => x.id === id && (w ? worksFor(x.firm_id) : SEES.papers(x))),
+  shown: (id, w) => t.shown.some((x) => x.id === id && (w ? worksFor(x.from_firm) : SEES.shown(x))),
+  boards: (id, w) => t.board_reads.some((r) => r.id === id && r.owner_id === me.id && (!w || r.status === 'sending')),
+  feedback: (id) => t.feedback.some((f) => f.id === id && f.user_id === me.id),
+}
+const fileOk = (path: string, writing: boolean): boolean => {
+  const [kind, id, name, ...more] = path.split('/')
+  return live(me) && !!name && !more.length && (boss() || !!KEPT[kind]?.(id, writing))
+}
+const NONE = { data: null, error: { message: 'Object not found' } }
+const REFUSED = { data: null, error: { message: 'new row violates row-level security policy' } }
 const fileAt = async (path: string): Promise<Blob | undefined> => {
-  const f = files.get(path)
+  const f = fileOk(path, false) ? files.get(path) : undefined
   if (typeof f !== 'function') return f
+  const kept = files
   const made = await f()
-  files.set(path, made)
+  kept.set(path, made)
   return made
 }
-const bucket = {
-  list: async (folder: string) => ({ data: [...files.keys()].flatMap((k) => (k.startsWith(`${folder}/`) ? [{ name: k.slice(folder.length + 1) }] : [])), error: null }),
-  upload: async (path: string, file: Blob) => (files.set(path, file), { data: { path }, error: null }),
-  remove: async (paths: string[]) => (paths.forEach((p) => files.delete(p)), { data: [], error: null }),
-  download: async (path: string) => {
-    const data = await fileAt(path)
-    return data ? { data, error: null } : none
-  },
-  copy: async (from: string, to: string) => {
-    const f = files.get(from)
-    if (f) files.set(to, f)
-    return f ? { data: { path: to }, error: null } : none
-  },
-  createSignedUrl: async (path: string) => {
-    const data = await fileAt(path)
-    return data ? { data: { signedUrl: URL.createObjectURL(data) }, error: null } : none
-  },
+/** What is asked of the files, once it is known that there is anybody to ask. */
+const asking = <A extends unknown[], T>(fn: (...a: A) => T | Promise<T>) => async (...a: A): Promise<T | typeof NONE> => {
+  try {
+    await ready()
+    return await still(fn(...a))
+  } catch (e) {
+    return { data: null, error: { message: e instanceof Error ? e.message : String(e) } }
+  }
 }
-const session = async () => ({ data: { session: { access_token: 'demo', user: { id: me.id, email: me.email } } }, error: null })
-const auth = { getSession: session, refreshSession: session, updateUser: session, signOut: async () => ({ error: null }) }
+const bucket = {
+  list: asking((folder: string) => ({ data: [...files.keys()].flatMap((k) => (k.startsWith(`${folder}/`) && fileOk(k, false) ? [{ name: k.slice(folder.length + 1) }] : [])), error: null })),
+  upload: asking((path: string, file: Blob) => (fileOk(path, true) ? (files.set(path, file), { data: { path }, error: null }) : REFUSED)),
+  // whoever was sent a job clears away what came with it
+  remove: asking((paths: string[]) => (paths.forEach((p) => (fileOk(p, true) || (p.startsWith('handed/') && fileOk(p, false))) && files.delete(p)), { data: [], error: null })),
+  download: asking(async (path: string) => {
+    const data = await fileAt(path)
+    return data ? { data, error: null } : NONE
+  }),
+  copy: asking((from: string, to: string) => {
+    const f = fileOk(from, false) ? files.get(from) : undefined
+    if (!f) return NONE
+    if (!fileOk(to, true)) return REFUSED
+    if (files.has(to)) return { data: null, error: { message: 'The resource already exists' } }
+    files.set(to, f)
+    return { data: { path: to }, error: null }
+  }),
+  createSignedUrl: asking(async (path: string) => {
+    const data = await fileAt(path)
+    return data ? { data: { signedUrl: URL.createObjectURL(data) }, error: null } : NONE
+  }),
+}
+
+const session = async () => ({ data: { session: over ? null : { access_token: 'made-up', user: { id: me.id, email: me.email } } }, error: null })
+const notHere = async () => ({ data: { user: null, session: null }, error: new Error('Signing in cannot be tried here.') })
+const auth = {
+  getSession: session,
+  refreshSession: session,
+  updateUser: async ({ email, password }: { email?: string; password?: string }) => {
+    try {
+      await ready()
+      // that there is another one, and never what it is
+      if (password) noted('password')
+      // a link goes to the new address, to show that it is theirs. Nobody can press it here, so it is taken to have been pressed
+      if (email) moved(me, addressOf(email))
+      if (email) ways?.back()
+      return { ...(await session()), error: null }
+    } catch (e) {
+      return { data: { user: null, session: null }, error: e as Error }
+    }
+  },
+  signOut: async () => (await ways?.leave(), { error: null }),
+  signInWithPassword: notHere,
+  signUp: notHere,
+  resetPasswordForEmail: notHere,
+  verifyOtp: notHere,
+}
 
 let client: SupabaseClient | undefined
+const theClient = () => (client ??= Object.assign(createClient('https://demo.invalid', 'demo', { global: { fetch: answer }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'eproject-demo' } }), { auth, storage: { from: () => bucket } } as object))
+const knows = (id: string): boolean => !!t && (Object.values(t) as Row[][]).some((rows) => rows.some((r) => r.id === id))
 
 /** The account system as it stands in these lists, for whoever this is. The next call takes the place of this one. */
-export function openServer(tables: Tables, kept: Files, who: ID): MadeUp {
+export function openServer(tables: Tables, kept: Files, who: ID, x?: Ways): MadeUp {
   t = tables
   files = kept
   me = by(t.profiles, who)!
-  client ??= Object.assign(createClient('https://demo.invalid', 'demo', { global: { fetch: answer }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'eproject-demo' } }), { auth, storage: { from: () => bucket } } as object)
+  ways = x
+  over = false
+  turn++
   return {
-    db: client,
-    ask: (fn, body) => {
-      if (fn === 'board') return structuredClone(READS[String(body.do)](by(t.board_reads, body.id)))
-      const what = fn === 'billing' && body.do === 'package' ? 'pay-package' : String(body.do)
-      return DOES[what]?.(body) ?? { done: true }
-    },
+    db: theClient(),
+    ask: does,
+    knows,
+    ...(x && {
+      leave: x.leave,
+      live: async (fn: string, body: Row, hear: (line: Record<string, unknown>) => void, stop: AbortController) => {
+        await ready()
+        return fn === 'chat' ? x.ai.live(body, hear, stop) : unknown(fn)
+      },
+    }),
   }
+}
+/** Nobody there to answer. For as long as it takes whatever was still going on for somebody to find that out and end, before another is asked instead. */
+export function shutServer(): MadeUp {
+  over = true
+  turn++
+  const gone = async () => no('That has been left.')
+  return { db: theClient(), ask: gone, live: gone, leave: async () => {}, knows }
 }

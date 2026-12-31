@@ -80,10 +80,10 @@ describe('the demos', () => {
     for (const show of await showsOf(as))
       for (const s of show.steps)
         for (const at of looksFor(s)) {
-          // the places that have a name for the demos to go by, some of them made up of two parts
+          // the places that have a name for the demos to go by, some of them made up of two parts, and a fold is given its own as its mark
           for (const [, a, b] of at.matchAll(/data-tour="([\w-]+)"|\bT\)?\(["'`]([\w-]+)["'`]\)/g)) {
             const id = a ?? b
-            if (!app.includes(`tour="${id}"`) && !app.includes(`'${id}'`) && !(/^(nav|tool)-/.test(id) && app.includes(`'${id.replace(/^\w+-/, '')}'`))) gone.push(`${show.id}: ${s.title}: ${id}`)
+            if (!app.includes(`tour="${id}"`) && !app.includes(`mark="${id}"`) && !app.includes(`'${id}'`) && !(/^(nav|tool)-/.test(id) && app.includes(`'${id.replace(/^\w+-/, '')}'`))) gone.push(`${show.id}: ${s.title}: ${id}`)
           }
           // and the buttons, by what they say
           for (const [, words] of at.matchAll(/button[^{\s]*\{([^}]+)\}/g)) if (!app.includes(words)) gone.push(`${show.id}: ${s.title}: “${words}”`)

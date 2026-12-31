@@ -5,7 +5,8 @@ import type { Project } from '../model/types'
 import { calcAll } from '../elec/calc'
 import { buildPlan } from './build'
 import { applyChanges } from './change'
-import { checks, describeFloor } from './describe'
+import { describeFloor } from './describe'
+import { lotsOn } from './wrong'
 import { readPlan } from './plan'
 import { refsOf } from './refs'
 
@@ -72,7 +73,7 @@ describe('what a switch works', () => {
     expect(name(inRoom(p, 'Bedroom', /light/).circuitId)).toBe('Lights up')
     // and everything is still wired back to the board
     expect([...calcAll(p).values()].flatMap((q) => q.issues.map((i) => i.code))).not.toContain('unreached')
-    expect(checks(p).join()).not.toContain('no cable')
+    expect(lotsOn(p).on.map((f) => f.text).join()).not.toContain('no cable')
     // it is told the same back
     const l = p.buildings[0].levels.find((q) => q.name === 'First floor')!
     expect(describeFloor(p, p.buildings[0], l)).toContain(`works ${ref('item', landing.id)} two-way with ${ref('item', plate.id)}`)

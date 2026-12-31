@@ -25,13 +25,14 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { type ClipboardEvent, type DragEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ClipboardEvent, type DragEvent, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EFFORT, MODELS } from '../../supabase/functions/_shared/models'
 import { AiSteps } from '../account/AiSteps'
 import { sorry } from '../account/api'
 import { useAccount } from '../account/state'
 import { idleFor } from '../platform/beside'
 import { readOnly, useStore } from '../model/store'
+import { useTry } from '../try/state'
 import { confirmDialog, dialogOpen, fmtDate, useScreen } from '../ui/kit'
 import { lookForAi } from './ask'
 import { addFiles, addView, drop, findDraft, say } from './attach'
@@ -39,6 +40,7 @@ import { BuildAsk } from './BuildAsk'
 import { atWork, begin, canUndo, deleteChat, lookAgain, lookForChats, newChat, openChat, renameChat, send, stop, takeOver, undoAll } from './chat'
 import './ai.css'
 import { Choose, KIND } from './Choose'
+import { MadeCard } from './MadeCard'
 import { Pics } from './Pics'
 import { PickModel } from './PickModel'
 import { SketchSheet } from './SketchSheet'
@@ -282,6 +284,8 @@ function Talk({ onBuild }: { onBuild: () => void }) {
     see.observe(el)
     return () => see.disconnect()
   }, [down])
+  /** The last that was said of each thing that has been made, which is where it is shown as it is now. */
+  const last = useMemo(() => new Map(said.flatMap((m) => (m.more?.made ? [[m.more.made, m.id] as const] : []))), [said])
   const start = !said.length && !busy && !opening
   return (
     <div
@@ -295,8 +299,11 @@ function Talk({ onBuild }: { onBuild: () => void }) {
       {start && <Start onBuild={onBuild} />}
       {opening && <p className="muted small">Fetching it…</p>}
       {said.map((m, i) => (
-        // the same thing done twice over is said once
-        <Line key={m.id} m={m} again={m.who === 'did' && said[i - 1]?.who === 'did' && said[i - 1].words === m.words} />
+        <Fragment key={m.id}>
+          {/* the same thing done twice over is said once */}
+          <Line m={m} again={m.who === 'did' && said[i - 1]?.who === 'did' && said[i - 1].words === m.words} />
+          {m.more?.made && last.get(m.more.made) === m.id && <MadeCard id={m.more.made} />}
+        </Fragment>
       ))}
       {sending && <Yours words={sending.words} pics={sending.pics} />}
       {coming && (
@@ -445,11 +452,12 @@ function Start({ onBuild }: { onBuild: () => void }) {
   const job = useStore((s) => s.project)
   const locked = useStore(readOnly)
   const shut = useAi((s) => !!s.can?.why || s.can?.may === false)
+  const trying = useTry((s) => !!s.on)
   const trade = role !== 'customer'
   const asks = trade
     ? job && !locked
-      ? ['Check the circuits on this job against BS 7671', 'Put a double socket each side of the bed in bedroom 1', 'What is still to be done on this job?']
-      : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', 'How do I send a job to another engineer?']
+      ? ['Check the circuits on this job against BS 7671', 'Put a double socket each side of the bed in bedroom 1', 'Make a gaming chair for my library', 'What is still to be done on this job?']
+      : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', 'Make a gaming chair for my library', 'How do I send a job to another engineer?']
     : job
       ? ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Is there anything on here that wants putting right?']
       : ['What do C1, C2 and C3 mean on a report?', 'How do I ask for some work to be done?', 'What is an RCD, and how do I test mine?']
@@ -479,7 +487,7 @@ function Start({ onBuild }: { onBuild: () => void }) {
           </button>
         ))}
       </div>
-      <p className="tiny muted">What you send goes to Anthropic, who make Claude. It can get things wrong, so check anything that matters.</p>
+      <p className="tiny muted">{trying ? 'This one is made up. What you send goes to nobody and costs nothing. It only knows how to do a few things, but what it does to the job is really done.' : 'What you send goes to Anthropic, who make Claude. It can get things wrong, so check anything that matters.'}</p>
     </div>
   )
 }
@@ -664,7 +672,7 @@ function Chats({ onOpen }: { onOpen: () => void }) {
     await renameChat(x.id, x.title.trim().slice(0, 120)).catch((e) => toast(sorry(e)))
   }
   const away = async (id: string) => {
-    if (!(await confirmDialog('Delete this chat?', 'What was said in it goes, and the pictures that were sent, here and at Anthropic. Anything it built stays.'))) return
+    if (!(await confirmDialog('Delete this chat?', `What was said in it goes, and the pictures that were sent${useTry.getState().on ? '' : ', here and at Anthropic'}. Anything it built stays.`))) return
     await deleteChat(id).catch((e) => toast(sorry(e)))
   }
   if (!list) return <div className="ai-said"><p className="muted small">{bad ?? 'Fetching them…'}</p></div>

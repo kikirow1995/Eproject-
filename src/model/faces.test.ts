@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { routeOf, tailPath, voidBand } from '../elec/routes'
 import { rectPoly, v } from '../geom/geom'
+import { headAlong } from '../geom/glass'
+import { addConservatory, USUAL } from './conservatory'
 import { faceAt, faceBehind, faceFor, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace } from './faces'
 import { addBoard, addCircuit, addLevel, addOpening, addPoint, addRoom, connect, newProject } from './ops'
 import { addCableCorners, finishCable, joinTail, landTail, leaveCable, resumeTail, tailNear, startCable, undoCableCorner } from './placing'
@@ -198,6 +200,34 @@ describe('a cable drawn on a wall', () => {
     expect(high.length).toBeGreaterThanOrEqual(2)
     const upBand = voidBand(b, b.levels[1], 'floor')
     expect(high.every((q) => q.y >= upBand[0] && q.y <= upBand[1])).toBe(true)
+  })
+})
+
+describe('the wall of the house in a conservatory', () => {
+  it('shows a cable from where it comes through up to the roof, and not the part that is over the ceiling behind', () => {
+    const { p, b, g, at, circuit } = house()
+    b.roof = { kind: 'gable', pitch: 35, overhang: 0.3 }
+    const d = Math.max(...g.rooms[0].poly.map((q) => q.y))
+    const r = addConservatory(p, { buildingId: b.id, levelId: g.id, at: v(2.2, d + 0.2) }, { ...USUAL, style: 'gable' })
+    if (typeof r === 'string') throw new Error(r)
+    const mid = v(r.poly.reduce((s, q) => s + q.x, 0) / r.poly.length, r.poly.reduce((s, q) => s + q.y, 0) / r.poly.length)
+    const lamp = addPoint(p, 'light', { ...at(0, 0, 2.9), ...mid })
+    const sw = addPoint(p, 'switch1', at(0.02, 1, 1.2, 0))
+    const k = connect(p, circuit.id, { t: 'p', id: sw.id }, { t: 'p', id: lamp.id })!
+    const path = routeOf(p, k, circuit).path
+    const sides = roomSides(r)
+    const side = sides.findIndex((w) => Math.abs(w.a.y - d) < 0.05 && Math.abs(w.b.y - d) < 0.05)
+    const wall = { ...sides[side], roomId: r.id, side }
+    const head = headAlong(b, g, wall)!
+    const runs = faceRuns(path, b, g, frame(wall), undefined, head)
+    expect(runs).toHaveLength(1)
+    expect([runs[0].from, runs[0].to]).toEqual(['out', 'up'])
+    // straight up the wall from the ceiling of the house, and no higher than the roof goes
+    const [low, high] = [runs[0].pts[0], runs[0].pts[runs[0].pts.length - 1]]
+    expect(high.s).toBeCloseTo(low.s, 2)
+    expect(low.z).toBeGreaterThan(g.height - 0.03)
+    expect(high.z).toBeGreaterThan(low.z + 0.2)
+    for (const q of runs[0].pts) expect(q.z).toBeLessThan(head(q.s))
   })
 })
 

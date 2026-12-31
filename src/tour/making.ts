@@ -2,9 +2,12 @@
 
 import { rectPoly, v } from '../geom/geom'
 import { placeAuto } from '../model/auto'
-import { addOpening, addRoom } from '../model/ops'
+import { assetFrom, libOf } from '../model/library'
+import { addAsset, addOpening, addRoom } from '../model/ops'
+import { numbersFor } from '../model/site'
 import { defaultLayers, type UI } from '../model/store'
-import type { Placed, Project, RoomType } from '../model/types'
+import type { ID, Placed, Project, RoomType } from '../model/types'
+import type { Stands } from './furniture'
 import { CLEAR, resolve, type Ctx, type Sel, type UiPatch } from './step'
 
 export const N = Math.PI / 2 // faces down the plan
@@ -46,4 +49,22 @@ export function put(p: Project, c: Ctx, key: string, kind: string, at: Placed, l
   const r = placeAuto(p, kind, at, { label })
   c.id[key] = r.pointId
   return r
+}
+
+/**
+ * Stand furniture and appliances where they go. They come out of the library, which a demo that has any of them fetches before it begins
+ * (`needs`): with no signal there is none of it, and the rooms stay empty. Gives back the first of them.
+ */
+export function furnish(p: Project, c: Ctx, k: 'g' | 'f', list: Stands[]): ID | undefined {
+  const number = numbersFor(p)
+  const ids = list.flatMap(([thing, x, y, turn, h = 0, size]) => {
+    const t = libOf(p, thing)
+    if (t?.spec.t !== 'model') return []
+    const { name, category, ...own } = assetFrom({ ...t, spec: t.spec })
+    const [w, d, ht] = size ?? [t.spec.w, t.spec.d, t.spec.ht]
+    const a = addAsset(p, { buildingId: c.id.house, levelId: c.id[k], x, y, h, angle: (turn * Math.PI) / 180 }, name, category, { ...own, w, d, ht })
+    a.tag = number(a.buildingId, t.spec.code)
+    return [a.id]
+  })
+  return ids[0]
 }

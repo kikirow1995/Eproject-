@@ -6,14 +6,16 @@ import { defaultRoof } from '../geom/roof'
 import { rectPoly, v } from '../geom/geom'
 import { addGrid } from '../model/auto'
 import { fillReadings } from '../model/demo'
+import { loadShelf } from '../model/library'
 import { addBoard, newProject } from '../model/ops'
 import { addPaper } from '../model/papers'
 import { tradeOf } from '../model/quote'
 import { defaultLayers } from '../model/store'
 import type { Project, Settings } from '../model/types'
 import { pricesFor } from './firm'
+import { OFFICE } from './furniture'
 import { DEMO_ID } from './house'
-import { door, E, G, hit, house, N, put, room, S, scene, W, win } from './making'
+import { door, E, furnish, G, hit, house, N, put, room, S, scene, W, win } from './making'
 import { first, makeShow, T, type Ctx, type Step } from './step'
 
 const STEPS: Step[] = [
@@ -80,6 +82,18 @@ const STEPS: Step[] = [
       put(p, c, 'heat', 'heater', G(c, 5.4, 0.5, 0.3, W), 'Panel heater')
     },
     then: hit('point', 'sw'),
+  },
+  {
+    title: 'The furniture',
+    say: 'Over a thousand things to choose from by picture: choose one, and tap where it goes. Or press Furnish it all, and what is usual in an office is in, each with its number.',
+    at: '.things-group .btn',
+    ui: scene('g', { panel: 'things' }),
+    run: (p, c) => {
+      c.id.desk = furnish(p, c, 'g', OFFICE)!
+    },
+    after: { panel: 'none' },
+    then: hit('asset', 'desk'),
+    fit: true,
   },
   {
     title: 'See it standing',
@@ -167,5 +181,6 @@ export const QUICK = makeShow({
   blurb: 'One small job from an empty page to the certificate: drawn, wired, priced, tested and shared.',
   sections: [{ id: 'quick', title: 'A job from start to finish', blurb: 'A garden office, all the way through', steps: STEPS }],
   fresh,
+  needs: loadShelf,
   keptAs: 'Demo garden office',
 })

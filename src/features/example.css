@@ -1,0 +1,52 @@
+/* The strip over one of the app's own examples. How much it says goes by the room it has: a folding phone on its side has the menu
+   down the side of it as well */
+.example-bar {
+  container: example / inline-size;
+}
+.example-all,
+.example-full {
+  display: none;
+}
+@container example (min-width: 560px) {
+  .example-full {
+    display: inline;
+  }
+  .example-near {
+    display: none;
+  }
+}
+@container example (min-width: 840px) {
+  .example-all {
+    display: inline;
+  }
+}
+.example-bar > .btn {
+  flex: 0 0 auto;
+}
+.example-bar > .grow {
+  min-width: 0;
+}
+/* a company with a long name takes two lines on a phone, so that the last word of it, which says what this is, is never cut off */
+.example-who {
+  line-height: 1.25;
+}
+/* a fingertip high */
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .example-bar {
+    padding-block: 2px;
+  }
+  .example-bar > .btn {
+    height: 40px;
+  }
+  .example-bar > .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+/* on a phone the cross is enough by itself */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .example-bar > .example-shut {
+    min-width: 40px;
+    padding-inline: 0;
+  }
+}

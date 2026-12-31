@@ -1,5 +1,5 @@
-// Everything found and everything written down on the job, on one screen: the
-// faults the app can see, the observations for the report — whether they are on
+// Everything found and everything written down on the job, on one screen: what
+// the app has pointed out, the observations for the report — whether they are on
 // the job or only on a certificate — and the notes, things to do, hold-ups and
 // snags, each pinned to what it is about. Tick them off as they are dealt with,
 // or, where the job is drawn, go straight to the place each is about.
@@ -8,21 +8,21 @@ import { CalendarPlus, Check, Eye, FileText, Footprints, MapPin, NotebookText, P
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { noteDates } from '../model/dates'
-import { NOTE_KIND, ago, allNotes, dropLine, setDealt, setDone, waitingOn, type NoteView } from '../model/notes'
+import { NOTE_KIND, ago, allNotes, boxOnCert, dropLine, setDealt, setDone, waitingOn, type NoteView } from '../model/notes'
 import { readOnly, useProject, useStore, type UI } from '../model/store'
 import { addObservation, today } from '../model/ops'
 import { calendarFile } from '../platform/calendar'
 import { OBS_COLOR } from '../plan/symbols'
 import { Empty, Modal, Seg, fmtDate } from '../ui/kit'
-import { FaultCard, useFaults } from './Faults'
+import type { Fault } from '../elec/faults'
+import { FaultList, FaultsDone, openOf, says, useLots } from './Faults'
+import { leaveRound } from './goRound'
 import { ExplainList } from './ExplainBits'
 import { ObsEditor } from './Inspector'
 import { NoteEditor, QuickNote, Remarks } from './NoteBits'
 import { SharedWith } from './SharedWith'
 import { shareIt } from './shareNote'
 import { CompanyStrip } from '../ui/Company'
-import { PutAway, ScaleOffer } from '../ui/Heed'
-import { putAway } from '../model/away'
 import { keepCode } from '../certs/schema'
 import { Some } from '../ui/Arrange'
 import { UndoRedo } from '../ui/Undo'
@@ -31,6 +31,12 @@ type Show = 'open' | 'all' | 'done'
 type KindFilter = NonNullable<UI['noteShow']>
 
 const act = () => useStore.getState()
+
+/** To the certificate that it is on: what is written on that itself is opened where it stands. */
+const toCert = (v: NoteView) => {
+  const at = boxOnCert(v)
+  act().jump({ tab: 'certs', certId: v.on.id, certAt: at ? { at } : undefined })
+}
 
 function RemarkEditor({ v, onClose }: { v: NoteView; onClose: () => void }) {
   return (
@@ -118,7 +124,7 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
             aria-label="Open the certificate"
             onClick={(e) => {
               e.stopPropagation()
-              act().jump({ tab: 'certs', certId: v.on.id })
+              toCert(v)
             }}
           >
             <FileText size={16} />
@@ -203,20 +209,32 @@ export function NotesTab() {
   const drawn = !p.only
   /** Only what one other engineer has shared is here: there is nothing to pick out. */
   const look = !!p.shared?.look
-  const kind = useStore((s) => s.ui.noteShow ?? 'any')
+  /** What the app has pointed out is no matter of a customer's: they have none of it, nor anything that says there could be some. */
+  const pointsOut = !p.shared
+  const kind = useStore((s) => (s.ui.noteShow === 'fault' && s.project?.shared ? 'any' : (s.ui.noteShow ?? 'any')))
   const setKind = (noteShow: KindFilter) => act().setUi({ noteShow })
-  const [allFaults, setAllFaults] = useState(false)
-  const everyFault = useFaults()
+  const [editing, setEditing] = useState<NoteView>()
+  const lots = useLots(!!editing)
+  const pointed = useMemo(() => openOf(lots), [lots])
+  // of a job that is kept for its certificates there is only what looks out of place on those
+  const lists = pointsOut && (drawn || lots.checked.length + pointed.length > 0)
   const [who, setWho] = useState<string>()
   const [q, setQ] = useState('')
-  const [editing, setEditing] = useState<NoteView>()
   const all = useMemo(() => allNotes(p), [p])
   const waiting = useMemo(() => waitingOn(p), [p])
   const dates = useMemo(() => noteDates(p), [p])
-  // on the one list, what is only not finished yet would bury the rest: it is under Faults
-  const [nFail, nWarn, nInfo] = (['fail', 'warn', 'info'] as const).map((l) => everyFault.filter((f) => f.level === l).length)
-  const nOpen = all.filter((v) => v.open).length + (ro ? 0 : nFail + nWarn)
-  const nDone = all.filter((v) => v.done).length
+  // what is only good to know asks for nothing, and is not counted
+  const nFaults = pointed.filter((f) => f.level !== 'info').length
+  const nOpen = all.filter((v) => v.open).length + (ro ? 0 : nFaults)
+  const nDone = all.filter((v) => v.done).length + lots.checked.length
+
+  // back from the drawing: that was the end of going round them. Brought here for the list of them, it is what is in sight
+  const chips = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    leaveRound()
+    if (kind === 'fault' && !marked) chips.current?.scrollIntoView({ block: 'start' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as the page is opened, and not as it is gone about on
+  }, [])
 
   // brought here to look at one note, or one has just been added: make sure it is in the list
   useEffect(() => {
@@ -248,14 +266,11 @@ export function NotesTab() {
     })
   }, [all, show, kind, who, q, look])
 
-  const faults = useMemo(() => {
-    const s = q.trim().toLowerCase()
-    if (who || (kind !== 'any' && kind !== 'fault') || (show === 'done' && !s)) return []
-    return everyFault.filter((f) => (kind === 'fault' || f.level !== 'info') && (!s || `${f.title} ${f.text} ${f.where}`.toLowerCase().includes(s)))
-  }, [everyFault, show, kind, who, q])
-  const FEW = 5
-  const [toDo, toKnow] = show === 'open' && !q.trim() ? [list.filter((v) => v.open), list.filter((v) => !v.open)] : [list, []]
-  const cut = kind === 'any' && !allFaults && !q.trim() && faults.length > FEW + 1
+  const find = q.trim().toLowerCase()
+  const faults = !who && !look && (kind === 'any' || kind === 'fault')
+  const listed = faults && (show !== 'done' || !!find)
+  const nListed = faults ? [...(listed ? [...pointed, ...lots.written] : []), ...lots.checked].filter(says(find)).length : 0
+  const [toDo, toKnow] = show === 'open' && !find ? [list.filter((v) => v.open), list.filter((v) => !v.open)] : [list, []]
 
   const editObs = (id: string) => {
     setShow('all')
@@ -269,7 +284,7 @@ export function NotesTab() {
   }
 
   const open = (v: NoteView) => {
-    if (v.source === 'cert') return act().jump({ tab: 'certs', certId: v.id })
+    if (v.source === 'cert') return toCert(v)
     if (ro) {
       if (v.target && drawn) act().goTo(v.target)
       return
@@ -277,6 +292,8 @@ export function NotesTab() {
     if (v.source === 'day') act().jump({ tab: 'progress' })
     else setEditing(v)
   }
+  // what has been pointed out is an observation now, or a note: that is opened, for the rest of it to be said
+  const written = ({ t, id }: NonNullable<Fault['written']>) => setEditing(allNotes(act().project!).find((v) => v.key === `${t === 'obs' ? 'o' : 'n'}:${id}`))
   const cur = editing && all.find((x) => x.key === editing.key)
   // the one somebody has been brought here to look at is on the page however far down it is
   const cards = (rows: readonly NoteView[]) => (
@@ -288,7 +305,7 @@ export function NotesTab() {
   return (
     <>
       <div className="topbar">
-        <div className={`title ellipsis ${look ? '' : 'desk-only'}`}>{look ? 'Shared with you' : drawn ? 'Notes, observations and faults' : 'Notes and observations'}</div>
+        <div className={`title ellipsis ${look ? '' : 'desk-only'}`}>{look ? 'Shared with you' : lists ? 'Notes, observations and faults' : 'Notes and observations'}</div>
         <span className="grow" />
         <UndoRedo />
         {!look && (
@@ -311,7 +328,7 @@ export function NotesTab() {
           <div className="row wrap" style={{ gap: 6 }} hidden={look}>
             <div className="find-box" style={{ flex: '1 1 180px' }}>
               <Search size={15} className="find-glass" />
-              <input className="input" placeholder="Search this page" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search notes, observations and faults" data-free />
+              <input className="input" placeholder="Search this page" value={q} onChange={(e) => setQ(e.target.value)} aria-label={lists ? 'Search notes, observations and faults' : 'Search notes and observations'} data-free />
               {q && (
                 <button className="icon-btn sm find-clear" onClick={() => setQ('')} aria-label="Clear">
                   <X size={14} />
@@ -328,11 +345,11 @@ export function NotesTab() {
                 <Plus size={16} /> Observation
               </button>
             )}
-            <div className="find-chips" style={{ padding: 0, flex: '1 1 100%' }}>
+            <div className="find-chips" ref={chips} style={{ padding: 0, flex: '1 1 100%', scrollMarginTop: 10 }}>
               {(
                 [
                   ['any', 'Everything'],
-                  ...(drawn ? [['fault', 'Faults']] : []),
+                  ...(lists ? [['fault', 'Faults']] : []),
                   ['issue', 'Observations'],
                   ['todo', 'To do'],
                   ['waiting', 'Waiting on'],
@@ -343,7 +360,7 @@ export function NotesTab() {
               ).map(([id, label]) => (
                 <button key={id} className={`find-chip ${kind === id ? 'on' : ''}`} onClick={() => (setKind(id), setWho(undefined))}>
                   {label}
-                  {id === 'fault' && nFail + nWarn > 0 && <b>{nFail + nWarn}</b>}
+                  {id === 'fault' && nFaults > 0 && <b>{nFaults}</b>}
                 </button>
               ))}
             </div>
@@ -359,56 +376,25 @@ export function NotesTab() {
               ))}
             </div>
           )}
-          {kind === 'fault' && faults.length > 0 && (
-            <div className="row wrap" style={{ gap: 6 }}>
-              {nFail > 0 && <span className="chip bad">{nFail} to put right</span>}
-              {nWarn > 0 && <span className="chip warn">{nWarn} to check</span>}
-              {nInfo > 0 && <span className="chip">{nInfo} to finish</span>}
-            </div>
-          )}
-          {kind === 'any' || kind === 'fault' ? <ScaleOffer list={faults} /> : null}
-          {faults.length > 0 && (
-            <div className="col" style={{ gap: 6 }}>
-              <Some rows={cut ? faults.slice(0, FEW) : faults} every={`${kind}:${q}`}>
-                {(some) => some.map((f) => <FaultCard key={f.key} f={f} ro={ro} onWriteUp={editObs} />)}
-              </Some>
-              <div className="row wrap" style={{ gap: 6 }}>
-                {cut && (
-                  <button className="btn ghost" onClick={() => setAllFaults(true)}>
-                    Show {faults.length - FEW} more faults
-                  </button>
-                )}
-                {!ro && faults.length > 1 && (
-                  <button
-                    className="btn ghost"
-                    title="Put away every fault in this list. You can bring them back."
-                    onClick={() => {
-                      act().mutate((d) => faults.forEach((f) => putAway(d, f.key, f.title, f.text)))
-                      act().toastUndo(`${faults.length} put away`)
-                    }}
-                  >
-                    <X size={15} /> Get rid of all {faults.length}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-          {list.length === 0 && faults.length > 0 ? null : list.length === 0 ? (
-            kind === 'fault' && !q.trim() ? (
-              <Empty icon={<NotebookText size={26} />} title="No faults that the app can see" text="Design checks pass and the readings recorded agree with the cable lengths. Faults found by testing appear here as you record readings, each with the place to go to." />
-            ) : all.length === 0 && !q.trim() ? (
+          {listed && <FaultList lots={lots} ro={ro} find={find} few={kind === 'any'} onWritten={written} />}
+          {list.length === 0 && nListed > 0 ? (
+            listed && !find && !nFaults && <div className="card muted">Nothing is left to put right or to check.</div>
+          ) : list.length === 0 ? (
+            kind === 'fault' && !find ? (
+              <Empty icon={<NotebookText size={26} />} title="Nothing that looks out of place" text="The design checks pass, the readings agree with the cables, and nothing in the drawing looks odd. Whatever does is listed here as you draw and test, each with the place to go to." />
+            ) : all.length === 0 && !find ? (
               <Empty icon={<NotebookText size={26} />} title="Nothing written down yet" text={`${drawn ? 'Leave a note on the job, or on any room, circuit, item or asset from its own panel.' : 'Leave a note on the job or on any of its certificates.'} Observations written on a certificate are listed here too. Whatever asks for something — a thing to do, something you are waiting on, a snag — stays on this list until it is ticked off.`} />
             ) : (
-              <div className="card muted">{q.trim() ? `Nothing here says “${q.trim()}”.` : show === 'open' && kind === 'any' && !who ? 'Nothing left to deal with.' : 'Nothing of that kind here.'}</div>
+              <div className="card muted">{find ? `Nothing here says “${q.trim()}”.` : show === 'open' && kind === 'any' && !who ? 'Nothing left to deal with.' : 'Nothing of that kind here.'}</div>
             )
           ) : (
             <div className="col" style={{ gap: 6 }}>
               {cards(toDo)}
-              {toKnow.length > 0 && toDo.length + faults.length > 0 && <div className="tiny faint note-know">Good to know</div>}
+              {toKnow.length > 0 && toDo.length + (listed ? pointed.length : 0) > 0 && <div className="tiny faint note-know">Notes that ask for nothing</div>}
               {cards(toKnow)}
             </div>
           )}
-          <PutAway />
+          {faults && <FaultsDone lots={lots} ro={ro} find={find} open={show === 'done'} onWritten={written} />}
         </div>
       </div>
       {cur?.source === 'notebook' && <NoteEditor id={cur.id} onClose={() => setEditing(undefined)} />}

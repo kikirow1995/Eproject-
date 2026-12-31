@@ -28,10 +28,14 @@ function Message({ toast }: { toast: Said }) {
       // with the chat lying over the drawing there is nothing of it to keep clear of: it goes along the top
       const chat = document.querySelector('.ai')?.getBoundingClientRect()
       if (chat && chat.left < box.right - 1) return
-      const over = whatIsOver(drawing)
+      // nor is it laid over the thumb that somebody is walking with
+      const over = whatIsOver(drawing, '.float, .joystick')
       const r = el.getBoundingClientRect()
       const at = { x: r.left + r.width / 2 - box.left, y: r.top - box.top }
-      const fits = (w: number, h: number) => messagePlace({ ...at, w, h }, box.width, box.height, over)
+      // on the way round what has been pointed out, the next of them is in the middle by the time it says what became of the last
+      const [mx, my] = [box.width / 2, box.height / 2]
+      const see = ui.looking?.at?.length ? [{ left: mx - 34, right: mx + 34, top: my - 34, bottom: my + 34 }] : []
+      const fits = (w: number, h: number) => messagePlace({ ...at, w, h }, box.width, box.height, over, see)
       if (!fits(el.offsetWidth, el.offsetHeight)) return
       // no wider than what is left between the tools and the panel, where that is enough for a few words
       const left = roomLeft(box.width, box.height, over)

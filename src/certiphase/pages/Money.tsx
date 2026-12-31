@@ -3,14 +3,15 @@
 import { Camera, Check, CircleX, Download, Paperclip, Plus, ReceiptText, Trash2, Wallet } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { csv } from '../data/csv'
-import { add, del, set, useChoices, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
+import { add, change, del, set, useChoices, useCp, useLatest, useMe, useRow, useRows, useTeam } from '../data/store'
 import { COST_KIND } from '../model/choices'
 import { byNewest, matches, onlyChanged, toPick } from '../model/jobs'
 import { atRate, pounds } from '../model/money'
 import type { Bill, Cost, CostKind, ID } from '../model/types'
-import { brief, full, today } from '../model/when'
-import { Btn, Card, Chip, Choose, Empty, Face, firstName, Group, Head, isNumeral, Item, Name, Named, Note, numberIn, oneOf, Pill, Pounds, Search, Seg, Sheet, Text, useSome, Who, cls } from '../ui/kit'
+import { brief, dayOf, full, today } from '../model/when'
+import { Btn, Card, Chip, Choose, Empty, Face, Field, firstName, Group, Head, isNumeral, Item, Name, Named, Note, numberIn, oneOf, Pill, Pounds, Search, Seg, Sheet, Text, useSome, Who, cls } from '../ui/kit'
 import { dropLater, useDropped } from '../ui/dropped'
+import { LiveDay } from '../ui/liveday'
 import { close, open, say, turn, useNav } from '../ui/nav'
 import { AddPhotos, Shots } from '../ui/photos'
 import { BILL_STATE, BillRow, inFull } from './JobSheets'
@@ -90,6 +91,7 @@ const COST_STATE: Record<Cost['state'], [string, 'warn' | 'info' | 'bad' | 'good
 
 export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
   const me = useMe()
+  const latest = useLatest()
   const choices = useChoices()
   const now = useRow('costs', was?.id) ?? was
   const people = useTeam()
@@ -98,6 +100,7 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
   const [kind, setKind] = useState<CostKind>(was?.kind ?? 'mileage')
   const [day, setDay] = useState(was?.on_day ?? today())
   const [pence, setPence] = useState<number | null>(was && was.kind !== 'mileage' ? was.pence : null)
+  const [vat, setVat] = useState<number | null>(was?.vat_pence ?? null)
   const [miles, setMiles] = useState(was?.miles ? String(Number(was.miles)) : '')
   const [on, setOn] = useState<ID | ''>(was?.job_id ?? job ?? '')
   const [note, setNote] = useState(was?.note ?? '')
@@ -113,8 +116,10 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
   const due = then ?? (far ? now_ : (pence ?? 0))
   const rate = then === undefined || then === now_ ? choices.mile_pence : Math.round((then / gone) * 10) / 10
   const mine = !was || (me.boss ? now?.state !== 'paid' : now?.state === 'asked' || now?.state === 'declined')
-  const row = { staff_id: who, kind, on_day: day, pence: due, miles: far ? gone : null, job_id: on || null, note: note.trim(), file_id: picture?.id ?? null }
-  const had = now && { staff_id: now.staff_id, kind: now.kind, on_day: now.on_day, pence: now.pence, miles: now.miles, job_id: now.job_id, note: now.note, file_id: now.file_id }
+  const row = { staff_id: who, kind, on_day: day, pence: due, vat_pence: far ? null : vat, miles: far ? gone : null, job_id: on || null, note: note.trim(), file_id: picture?.id ?? null }
+  const had = now && { staff_id: now.staff_id, kind: now.kind, on_day: now.on_day, pence: now.pence, vat_pence: now.vat_pence, miles: now.miles, job_id: now.job_id, note: now.note, file_id: now.file_id }
+  const over = !far && vat !== null && vat > due
+  const ready = !!due && !over
   const changed = !!had && (Object.keys(had) as (keyof typeof had)[]).some((k) => String(row[k] ?? '') !== String(had[k] ?? ''))
   // for the creator, what somebody put in for, beside what it is being changed to
   const before = me.boss && changed && now && Number(now.pence) !== due ? `${now.state === 'agreed' ? 'Approved' : 'Claimed'}: ${pounds(now.pence)}` : ''
@@ -130,7 +135,8 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
   /** What is in the boxes is what is approved, or paid. */
   const put = (state: Cost['state'], words = '') => {
     if (!now || !had) return
-    const then = { ...had, state: now.state, reply: now.reply }
+    // and the day it was paid with it. One from before that was kept is taken to have been paid when it was last changed
+    const then = { ...had, state: now.state, reply: now.reply, ...(now.state === 'paid' ? { paid_on: now.paid_on ?? dayOf(now.updated_at) } : {}) }
     set('costs', now.id, { ...(state === 'declined' ? {} : row), state, reply: words })
     close()
     say(state === 'declined' ? 'Expense declined' : state === 'paid' ? 'Expense marked as paid' : now.state === 'paid' ? 'Expense marked as not paid' : 'Expense approved', { name: 'Undo', act: () => set('costs', now.id, then) })
@@ -153,11 +159,13 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
         <dl className="cp-dl">
           <dt>Expense type</dt><dd>{COST_KIND[now.kind]}</dd>
           {now.kind === 'mileage' && <><dt>Miles</dt><dd>{Number(now.miles)}</dd></>}
-          <dt>Amount</dt><dd>{pounds(now.pence)}</dd>
+          <dt>Amount</dt><dd>{pounds(now.pence)}{now.vat_pence !== null && now.kind !== 'mileage' && `, with ${now.vat_pence ? pounds(now.vat_pence) : 'no'} VAT`}</dd>
           <dt>Date</dt><dd>{full(now.on_day)}</dd>
+          {!me.boss && now.paid_on && <><dt>Paid</dt><dd>{full(now.paid_on)}</dd></>}
           {now.note && <><dt>{now.kind === 'mileage' ? 'Journey' : 'Description'}</dt><dd>{now.note}</dd></>}
           {jobs.filter((j) => j.id === now.job_id).map((j) => <Fragment key={j.id}><dt>Job</dt><dd>{j.number} {j.title}</dd></Fragment>)}
         </dl>
+        {me.boss && latest && now.state === 'paid' && <Field label="Date paid">{(id) => <LiveDay id={id} must max={today()} value={now.paid_on} save={(paid_on) => say('Date paid changed', { name: 'Undo', act: change('costs', now.id, { paid_on }) })} />}</Field>}
         {pictures}
       </Sheet>
     )
@@ -169,10 +177,10 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
         me.boss && now ? (
           <>
             {now.state !== 'declined' && <Btn onClick={() => setReply(reply === undefined ? '' : undefined)}>Decline</Btn>}
-            {now.state === 'agreed' ? <Btn as="lead" disabled={!due} onClick={() => put('paid')}>Mark {pounds(due)} as paid</Btn> : <Btn as="lead" disabled={!due} onClick={() => put('agreed')}><Check size={16} />Approve {pounds(due)}</Btn>}
+            {now.state === 'agreed' ? <Btn as="lead" disabled={!ready} onClick={() => put('paid')}>Mark {pounds(due)} as paid</Btn> : <Btn as="lead" disabled={!ready} onClick={() => put('agreed')}><Check size={16} />Approve {pounds(due)}</Btn>}
           </>
         ) : (
-          <Btn as="lead" big disabled={!due} onClick={save}>{was ? (now?.state === 'declined' ? 'Resubmit' : 'Save') : `${me.boss ? 'Add' : 'Submit'} ${due ? pounds(due) : ''}`}</Btn>
+          <Btn as="lead" big disabled={!ready} onClick={save}>{was ? (now?.state === 'declined' ? 'Resubmit' : 'Save') : `${me.boss ? 'Add' : 'Submit'} ${due ? pounds(due) : ''}`}</Btn>
         )
       }
     >
@@ -193,6 +201,7 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
       <div className="cp-two half">
         {far ? <Text label="Miles" inputMode="decimal" value={miles} set={(v) => isNumeral(v) && setMiles(v)} hint={[due ? `${pounds(due)} at ${rate}p per mile` : `${choices.mile_pence}p per mile, own vehicle`, before].filter(Boolean).join('. ')} /> : <Pounds label="Amount" value={pence} set={setPence} hint={before || 'Including VAT'} />}
         <Text label="Date" type="date" value={day} max={today()} set={(v) => v && setDay(v)} />
+        {!far && latest && <Pounds label="VAT" optional placeholder="" value={vat} set={setVat} hint={me.boss && kind === 'materials' ? 'As on the receipt. Left blank, it is taken as 20%.' : 'As on the receipt'} bad={over && 'This is more than the amount.'} />}
       </div>
       <Text label={far ? 'Journey' : 'Description'} value={note} set={setNote} />
       <Choose label="Job" optional value={on} set={setOn} options={[['', 'Not linked to a job'], ...toPick(jobs, on)]} />
@@ -204,7 +213,7 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
           </div>
         </Named>
       ))}
-      {me.boss && changed && <Btn as="soft" disabled={!due} onClick={save}>{now?.state === 'agreed' ? 'Save changes' : 'Save without approving'}</Btn>}
+      {me.boss && changed && <Btn as="soft" disabled={!ready} onClick={save}>{now?.state === 'agreed' ? 'Save changes' : 'Save without approving'}</Btn>}
       {was && <Btn as="bad" onClick={drop}><Trash2 size={16} />Delete expense</Btn>}
     </Sheet>
   )
@@ -228,6 +237,7 @@ function CostRow({ c, who, plain }: { c: Cost; who?: boolean; plain?: boolean })
 
 export function Costs() {
   const me = useMe()
+  const latest = useLatest()
   const at = useNav((s) => s.at)
   const dropped = useDropped()
   const costs = useRows('costs').filter((c) => !dropped.has(c.id)).sort((a, b) => (a.on_day < b.on_day ? 1 : a.on_day > b.on_day ? -1 : byNewest(a, b)))
@@ -241,7 +251,12 @@ export function Costs() {
   const list = tab === 'all' ? costs : tab === 'asked' ? asked : owed
   const [shown, more] = useSome(list, 40)
   const year = today().slice(0, 4)
-  const save = () => csv('Expenses', ['Name', 'Date', 'Type', 'Miles', 'Amount', 'Description', 'Status'], list.map((c) => [staff[c.staff_id]?.name, c.on_day, COST_KIND[c.kind], c.miles, c.pence / 100, c.note, COST_STATE[c.state][0]]))
+  const save = () =>
+    csv(
+      'Expenses',
+      ['Name', 'Date', 'Type', 'Miles', 'Amount', ...(latest ? ['VAT'] : []), 'Description', 'Status', ...(latest ? ['Date paid'] : [])],
+      list.map((c) => [staff[c.staff_id]?.name, c.on_day, COST_KIND[c.kind], c.miles, c.pence / 100, ...(latest ? [c.vat_pence === null ? null : c.vat_pence / 100] : []), c.note, COST_STATE[c.state][0], ...(latest ? [c.paid_on] : [])]),
+    )
   // what each person is owed, for paying them in one go
   const each = [...new Set(owed.map((c) => c.staff_id))].map((id) => ({ id, some: owed.filter((c) => c.staff_id === id) }))
   return (
@@ -268,7 +283,7 @@ export function Costs() {
             <dl className="cp-dl cp-sums">
               <dt>Awaiting approval</dt><dd>{pounds(sum(asked))}</dd>
               <dt>{me.boss ? 'Approved, to be paid' : 'Due to you'}</dt><dd>{pounds(sum(owed))}</dd>
-              <dt>Paid in {year}</dt><dd>{pounds(sum(costs.filter((c) => c.state === 'paid' && c.on_day.startsWith(year))))}</dd>
+              <dt>Paid in {year}</dt><dd>{pounds(sum(costs.filter((c) => c.state === 'paid' && (c.paid_on ?? c.on_day).startsWith(year))))}</dd>
             </dl>
           </Card>
           {me.boss && each.length > 0 && (

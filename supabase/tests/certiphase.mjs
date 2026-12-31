@@ -25,6 +25,9 @@ const call = async (path, { token = ANON, key = ANON, method = 'GET', body, head
   return { status: r.status, ok: r.ok, data, rows: Array.isArray(data) ? data.length : -1 }
 }
 const sql = (q) => execFileSync('psql', [DB, '-qtAc', q], { encoding: 'utf8' }).trim()
+// what these hold of prices, and of what is only the creator's, comes with cp_pull to whoever may know it, and never as the answer to a change. So what is wanted back is asked for by name
+const OPEN = { cp_settings: 'id,job_next', cp_bills: 'id,state,file_id,pages', cp_materials: 'id,name', cp_pay: 'id,hour_pence,shown', cp_rates: 'id,staff_id,from_on,hour_pence' }
+const named = (path) => (!OPEN[path.split('?')[0]] || /[?&]select=/.test(path) ? path : `${path}${path.includes('?') ? '&' : '?'}select=${OPEN[path.split('?')[0]]}`)
 const PASS = 'a long password 1'
 
 async function join(name, meta = {}) {
@@ -36,7 +39,7 @@ async function join(name, meta = {}) {
 async function as(email, uid) {
   const { data } = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: PASS } })
   const token = data.access_token
-  const rest = (path, method, body) => call(`/rest/v1/${path}`, { token, method, body, headers: { prefer: 'return=representation' } })
+  const rest = (path, method, body) => call(`/rest/v1/${named(path)}`, { token, method, body, headers: { prefer: 'return=representation' } })
   return {
     email, id: uid ?? data.user?.id, token, signedIn: !!token,
     get: (path) => rest(path),
@@ -105,7 +108,7 @@ const jo = await (async () => {
 })()
 
 // ── nobody else gets anywhere near it ──
-const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
+const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log', 'rates', 'client_notes', 'withheld']
 for (const t of tables) {
   is(`signed out: nothing in ${t}`, (await call(`/rest/v1/cp_${t}?select=*`)).ok, false)
   is(`an outsider: nothing in ${t}`, [(await outsider.get(`cp_${t}?select=id`)).rows, (await customer.get(`cp_${t}?select=id`)).rows], [0, 0])
@@ -762,6 +765,10 @@ const sam2 = await as(sam.email, sam.id)
   await boss.set(`cp_awards?id=eq.${q.id}`, { paid_on: today() })
   await boss.del(`cp_passes?id=eq.${q.id}`)
   is('unless it has been paid', (await boss.get(`cp_awards?id=eq.${q.id}`)).rows, 1)
+  const more = (await boss.add('cp_todos', { title: 'Tidy the store', staff: [sam.id], starts_on: today(), photo: false, pence: 500 })).data[0]
+  const done = (await boss.add('cp_passes', { todo_id: more.id, staff_id: sam.id, due_on: today(), passed: true })).data[0]
+  await boss.del(`cp_todos?id=eq.${more.id}`)
+  is('and with the task itself deleted they keep it, paid or not', [(await boss.get(`cp_passes?id=eq.${done.id}`)).rows, (await sam2.get(`cp_awards?id=eq.${done.id}&select=title,pence,paid_on`)).data], [0, [{ title: 'Task: Tidy the store', pence: 500, paid_on: null }]])
   // one for everybody
   const every = (await boss.add('cp_todos', { title: 'Read the new rules', starts_on: today(7) })).data[0]
   is('one for everybody is for every employee, and not for the creator', [(await sam2.get(`cp_todos?id=eq.${every.id}`)).rows, (await jo.get(`cp_todos?id=eq.${every.id}`)).rows, (await jo.told('task'))[0]?.title, (await boss.told('task')).some((x) => /new rules/.test(x.title))], [1, 1, 'New task: Read the new rules', false])
@@ -898,6 +905,18 @@ const sam2 = await as(sam.email, sam.id)
   await boss.rpc('move_request', { request: r4.id, what: { day: d3 } })
   is('something else about the same place is a job of its own, by its own name', [(await boss.get(`cp_jobs?id=eq.${r4.id}&select=title,eproject`)).data[0], (await how(r4, 'cp_job')).cp_job === r4.id, (await boss.get(`cp_visits?job_id=eq.${before.id}&select=id`)).rows], [{ title: 'A light in the hall', eproject: `drawn-${run}` }, true, 0])
 
+  // work by somebody else, which has to be looked at before it is said yes to. Only the server makes one of those
+  const r5 = await ask({ title: 'A shower that was fitted before' })
+  sql(`update requests set kind = 'add' where id = '${r5.id}'`)
+  await boss.rpc('answer_request', { request: r5.id, outcome: 'visit', visit: 6000 })
+  await boss.rpc('move_request', { request: r5.id, what: { day: d1, half: 'am' } })
+  const look = (await boss.get(`cp_visits?job_id=eq.${r5.id}`)).data
+  is('a day to look at something first is in the calendar as well', [await how(r5), look.map(local)], [{ status: 'visit', day: d1, half: 'am' }, [`${d1} 08:00-12:00`]])
+  await boss.del(`cp_visits?id=eq.${look[0].id}`)
+  is('taken out, they have no day', await how(r5), { status: 'visit', day: null, half: '' })
+  await boss.add('cp_visits', look[0])
+  is('put back, they have it again', [await how(r5), (await how(r5, 'cp_visit')).cp_visit === look[0].id], [{ status: 'visit', day: d1, half: 'am' }, true])
+
   // another company's customers are nothing to do with this one
   const evan = await join('evan', { role: 'engineer' })
   await evan.fn('join', {})
@@ -913,8 +932,662 @@ const sam2 = await as(sam.email, sam.id)
   is('what another company is asked for is not in here', [!!other, (await told()).length, other && (await jobOf(other))], [true, 0, undefined])
 }
 
+// ── two more who are only employees, for what follows ──
+const employ = async (name) => {
+  const called = `${name[0].toUpperCase()}${name.slice(1)} Hale`
+  const r = await boss.fn('people', { do: 'invite', role: 'employee', email: mail(name), name: called, link: true })
+  await call(`/auth/v1/admin/users/${r.data.id}`, { token: SERVICE, key: SERVICE, method: 'PUT', body: { password: PASS, email_confirm: true, user_metadata: { name: called, agreed: 'true' } } })
+  return as(mail(name), r.data.id)
+}
+const [ben, amy] = [await employ('ben'), await employ('amy')]
+const pull = async (who, t, since) => (await who.rpc('cp_pull', { only_these: [t], ...(since ? { since } : {}) })).data.rows[t] ?? []
+const line = async (who, t, key) => (await pull(who, t)).find((x) => x.id === key)
+/** What is said of a price: how much, that there is none, or nothing at all about it. */
+const price = (row, k = 'pence') => (row ? (k in row ? row[k] : 'not said') : 'no such line')
+const one = async (who, t, row) => (await who.add(`cp_${t}`, row)).data[0]
+const jobFor = async (staff, more = {}) => one(boss, 'jobs', { title: 'Try', staff, ...more })
+const stands = async (j) => (await boss.get(`cp_jobs?id=eq.${j.id}&select=status,returns`)).data.map((x) => [x.status, x.returns])[0]
+/** What somebody has been told about something, latest first. */
+const news = async (who, ref) => JSON.parse(sql(`select coalesce(json_agg(a.title order by a.at desc), '[]') from cp_alerts a where a.to_id = '${who.id}' and a.ref = '${ref}'`))
+/** As if that much time had gone by since. */
+const longAgo = (t, key, columns, by) => sql(`set session_replication_role = replica; update cp_${t} set ${columns.map((c) => `${c} = ${c} - interval '${by}'`).join(', ')} where ${key}`)
+
+// ── what things cost is the creator's ──
+{
+  const j = await jobFor([ben.id, amy.id], { client_id: client.id })
+  const scan = async (who, job) => {
+    const x = id()
+    await who.put(`jobs/${job.id}/${x}.jpg`, 'image/jpeg')
+    await who.add('cp_files', { id: x, job_id: job.id, kind: 'invoice', path: `jobs/${job.id}/${x}.jpg`, type: 'image/jpeg' })
+    return x
+  }
+  const [bensScan, bossScan] = [await scan(ben, j), await scan(boss, j)]
+  const bens = await one(ben, 'bills', { supplier: 'City Supplies', job_id: j.id, net_pence: 5000, vat_pence: 1000, file_id: bensScan })
+  const bosss = await one(boss, 'bills', { supplier: 'Wholesale Ltd', job_id: j.id, net_pence: 7000, vat_pence: null, file_id: bossScan })
+  const priced = await one(boss, 'materials', { job_id: j.id, name: 'Cable', qty: 10, unit: 'm', pence: 250 })
+  const plain = await one(boss, 'materials', { job_id: j.id, name: 'Clips', pence: null })
+  const bensOwn = await one(ben, 'materials', { job_id: j.id, name: 'Socket', pence: 399 })
+  const amys = async () => [price(await line(amy, 'bills', bens.id), 'net_pence'), price(await line(amy, 'bills', bosss.id), 'net_pence'), price(await line(amy, 'bills', bosss.id), 'vat_pence'), price(await line(amy, 'materials', priced.id)), price(await line(amy, 'materials', plain.id)), price(await line(amy, 'materials', bensOwn.id))]
+  is('somebody else on the job sees what there is and not what it cost, or that no price is known', await amys(), ['not said', 'not said', null, 'not said', null, 'not said'])
+  is('but everything else about it', [(await line(amy, 'bills', bosss.id)).supplier, (await line(amy, 'materials', priced.id)).qty], ['Wholesale Ltd', 10])
+  is('whoever put it in sees what they put', [price(await line(ben, 'bills', bens.id), 'net_pence'), price(await line(ben, 'bills', bens.id), 'vat_pence'), price(await line(ben, 'materials', bensOwn.id)), price(await line(ben, 'materials', priced.id)), price(await line(ben, 'bills', bosss.id), 'net_pence')], [5000, 1000, 399, 'not said', 'not said'])
+  is('the creator sees all of it', [price(await line(boss, 'bills', bens.id), 'net_pence'), price(await line(boss, 'bills', bosss.id), 'vat_pence'), price(await line(boss, 'materials', bensOwn.id)), price(await line(boss, 'materials', priced.id))], [5000, null, 399, 250])
+  is('it cannot be asked for some other way', (await Promise.all(['cp_bills?select=net_pence', 'cp_bills?select=*', 'cp_materials?select=pence', 'cp_materials?select=id&pence=gt.200', 'cp_bills?select=id&order=net_pence', 'cp_settings?select=data', 'cp_pay?select=cost_pence', 'cp_rates?select=cost_pence'].map((x) => amy.get(x)))).map((x) => x.status), Array(8).fill(403))
+  is('or had back as the answer to a change', [(await amy.set(`cp_materials?id=eq.${priced.id}&select=id,pence`, { qty: 11 })).ok, sql(`select qty from cp_materials where id = '${priced.id}'`)], [false, '10'])
+  is('a scan of it says the same, so that is not theirs to open either', [(await amy.get(`cp_files?id=in.(${bensScan},${bossScan})&select=id`)).rows, (await amy.file(`jobs/${j.id}/${bensScan}.jpg`)).ok, (await amy.file(`jobs/${j.id}/${bossScan}.jpg`)).ok, (await line(amy, 'files', bensScan)) ?? null], [0, false, false, null])
+  is('but is for whoever put it in, and for the creator', [(await ben.get(`cp_files?id=in.(${bensScan},${bossScan})&select=id`)).data.map((x) => x.id), (await ben.file(`jobs/${j.id}/${bensScan}.jpg`)).ok, (await boss.file(`jobs/${j.id}/${bensScan}.jpg`)).ok], [[bensScan], true, true])
+
+  // unless the creator has said that everybody may see it
+  const how = (await pull(boss, 'settings'))[0]
+  const others = await jobFor([ben.id])
+  const elsewhere = await one(boss, 'materials', { job_id: others.id, name: 'Trunking', pence: 900 })
+  const tell = async (costs_seen) => {
+    const then = sql(`select to_json(clock_timestamp()) #>> '{}'`)
+    await boss.set(`cp_settings?id=eq.${how.id}`, { data: { ...how.data, costs_seen } })
+    return [(await pull(amy, 'bills', then)).some((x) => x.id === bens.id), (await pull(amy, 'materials', then)).some((x) => x.id === priced.id), (await pull(boss, 'materials', then)).some((x) => x.id === priced.id)]
+  }
+  is('told that they may see it, everybody is sent it, on a device that had the rest already as well', await tell(true), [true, true, false])
+  is('on their own jobs and nowhere else', [await amys(), await line(amy, 'materials', elsewhere.id)], [[5000, 7000, null, 250, null, 399], undefined])
+  is('with the scans', [(await amy.get(`cp_files?id=in.(${bensScan},${bossScan})&select=id`)).rows, (await amy.file(`jobs/${j.id}/${bossScan}.jpg`)).ok, (await line(amy, 'files', bensScan))?.kind], [2, true, 'invoice'])
+  is('and nothing else that is the creator’s', [(await pull(amy, 'settings'))[0].costs_from, (await amy.get('cp_settings?select=costs_from')).status, (await pull(amy, 'money')).length, (await amy.get('cp_materials?select=pence')).status], [undefined, 403, 0, 403])
+  await amy.set(`cp_materials?id=eq.${priced.id}`, { pence: null })
+  is('one of somebody else’s is not theirs to take away', price(await line(amy, 'materials', priced.id)), 250)
+  is('told that they may not, they are sent it again without', await tell(false), [true, true, false])
+  is('and it is as it was', [await amys(), (await amy.file(`jobs/${j.id}/${bossScan}.jpg`)).ok, (await line(amy, 'files', bensScan)) ?? null], [['not said', 'not said', null, 'not said', null, 'not said'], false, null])
+  const said = sql('select costs_from from cp_settings')
+  await boss.set(`cp_settings?id=eq.${how.id}`, { data: { ...how.data, mile_pence: 46 } })
+  is('anything else that is changed there sends nothing again', sql('select costs_from from cp_settings') === said, true)
+  await boss.set(`cp_settings?id=eq.${how.id}`, { data: how.data })
+
+  // an app from before this sends the whole line back, with nothing where it was not told a price
+  await amy.set(`cp_materials?id=eq.${priced.id}`, { job_id: j.id, name: 'Cable, 2.5', code: '', qty: 12, unit: 'm', pence: null, state: 'got', bill_id: null })
+  is('saved back without its price, a line keeps it', sql(`select name || ' ' || qty || ' ' || state || ' ' || pence from cp_materials where id = '${priced.id}'`), 'Cable, 2.5 12 got 250')
+  await amy.set(`cp_materials?id=eq.${plain.id}`, { pence: 120 })
+  is('one that had none can be given one', price(await line(boss, 'materials', plain.id)), 120)
+  await ben.set(`cp_materials?id=eq.${bensOwn.id}`, { pence: null })
+  await boss.set(`cp_materials?id=eq.${priced.id}`, { pence: null })
+  is('and whoever put it in, and the creator, can take it away', [price(await line(boss, 'materials', bensOwn.id)), price(await line(boss, 'materials', priced.id))], [null, null])
+
+  // a page of theirs that the creator has hidden since is not one that their app can send back
+  const second = await scan(ben, j)
+  await ben.set(`cp_bills?id=eq.${bens.id}`, { file_id: bensScan, pages: [second] })
+  await boss.set(`cp_files?id=eq.${bensScan}`, { hidden: true })
+  await ben.set(`cp_bills?id=eq.${bens.id}`, { supplier: 'City Supplies Ltd', number: '', dated: today(), net_pence: 5000, vat_pence: 1000, job_id: j.id, card: false, note: '', file_id: second, pages: [] })
+  is('a page that they are not shown any more stays on their invoice', (await boss.get(`cp_bills?id=eq.${bens.id}&select=supplier,file_id,pages`)).data, [{ supplier: 'City Supplies Ltd', file_id: second, pages: [bensScan] }])
+  await ben.set(`cp_bills?id=eq.${bens.id}`, { file_id: null, pages: [] })
+  is('and one that they are shown can be taken off', (await boss.get(`cp_bills?id=eq.${bens.id}&select=file_id,pages`)).data, [{ file_id: bensScan, pages: [] }])
+
+  // a device that had all of it before is put right by being sent it again
+  const from = sql('select private.cp_kept_back_from()')
+  const upTo = (to) => sql(`create or replace function private.cp_kept_back_from() returns timestamptz language sql immutable set search_path = '' as $$ select '${to}'::timestamptz $$`)
+  const soon = new Date(Date.now() + 60000).toISOString()
+  const again = async (who) => [(await pull(who, 'materials', soon)).length > 0, (await pull(who, 'bills', soon)).length > 0, (await pull(who, 'settings', soon)).length > 0, (await pull(who, 'jobs', soon)).length > 0]
+  const details = async (who) => (await pull(who, 'people', soon)).map((x) => x.id)
+  is('what has not changed is not sent twice', await again(amy), [false, false, false, false])
+  is('nor is what people have put in about themselves', [await details(amy), await details(boss)], [[], []])
+  upTo(new Date(Date.now() + 3600000).toISOString())
+  is('but to a device from before, once, with all the rest', await again(amy), [true, true, true, true])
+  is('and never to the creator’s', await again(boss), [false, false, false, false])
+  is('what people had changed about themselves by then was not sent at all, so it goes once to whoever may see it', [await details(amy), (await details(boss)).includes(amy.id), (await details(boss)).includes(ben.id)], [[amy.id], true, true])
+  upTo(from)
+
+  // a line about a file is about one of their own
+  const theirs = `jobs/${j.id}/${bossScan}.jpg`
+  is('somebody else’s file cannot be listed as one of their own', [(await amy.add('cp_files', { staff_id: amy.id, kind: 'photo', path: theirs })).ok, (await amy.add('cp_files', { job_id: j.id, kind: 'photo', path: `jobs/${j1.id}/x.jpg` })).ok, (await amy.add('cp_files', { job_id: j.id, kind: 'photo', path: `jobs/${j.id}/${id()}.jpg`, thumb: 'boss/papers/x.jpg' })).ok, (await amy.file(theirs)).ok], [false, false, false, false])
+  is('or put up as their picture, which everybody can open', [(await amy.set(`cp_staff?id=eq.${amy.id}`, { photo: theirs })).ok, (await amy.set(`cp_staff?id=eq.${amy.id}`, { photo: `staff/${amy.id}/x.jpg` })).rows, (await amy.set(`cp_staff?id=eq.${amy.id}`, { photo: null })).rows], [false, 1, 1])
+  const [began, went, shot] = [await jobFor([amy.id]), await jobFor([amy.id]), id()]
+  const moved = { id: shot, kind: 'photo', path: `jobs/${began.id}/${shot}.jpg`, type: 'image/jpeg' }
+  await amy.put(moved.path, 'image/jpeg')
+  await amy.add('cp_files', { ...moved, job_id: began.id })
+  await boss.set(`cp_files?id=eq.${shot}`, { job_id: went.id })
+  await amy.del(`cp_files?id=eq.${shot}`)
+  is('one of theirs that has been moved to another job stays where it was sent to, and comes back with Undo', [(await amy.add('cp_files', { ...moved, job_id: went.id })).ok, (await amy.file(moved.path)).ok], [true, true])
+  // everybody on the job is sent the marks of the scans with the invoice that they are on. What is on a line of somebody's own they can open, so a mark is not enough to have one there
+  const opens = async (who, x) => [(await who.get(`cp_files?id=eq.${x}&select=id`)).rows, (await who.file(`jobs/${j.id}/${x}.jpg`)).ok]
+  const spent = (who, more = {}) => one(who, 'costs', { staff_id: amy.id, kind: 'materials', job_id: j.id, on_day: today(), pence: 100, ...more })
+  const has = (t, key) => sql(`select coalesce(file_id::text, 'none') || ' ' || cardinality(pages) from cp_${t} where id = '${key}'`)
+  const amysScan = await scan(amy, j)
+  const [once, later] = [await spent(amy, { file_id: bossScan, pages: [bensScan, amysScan] }), await spent(amy)]
+  await amy.set(`cp_costs?id=eq.${later.id}`, { file_id: bossScan, pages: [bossScan] })
+  const bought = await one(amy, 'bills', { supplier: 'x', job_id: j.id, file_id: bossScan, pages: [bensScan] })
+  await amy.set(`cp_bills?id=eq.${bought.id}`, { file_id: amysScan, pages: [bossScan] })
+  is('somebody else’s scan does not go on an expense or an invoice of their own', [has('costs', once.id), has('costs', later.id), has('bills', bought.id)], ['none 1', 'none 0', `${amysScan} 0`])
+  is('and opens no more than it did', [await opens(amy, bossScan), await opens(amy, bensScan), await opens(amy, amysScan)], [[0, false], [0, false], [1, true]])
+  const till = await scan(boss, j)
+  const paidBack = await spent(boss, { file_id: till })
+  const [there, asItWas] = [await opens(amy, till), (await amy.get(`cp_costs?id=eq.${paidBack.id}`)).data[0]]
+  await amy.del(`cp_costs?id=eq.${paidBack.id}`)
+  const gone = await opens(amy, till)
+  await amy.add('cp_costs', asItWas)
+  is('one that the creator put on theirs they can open, and it is still on it once they have deleted that and put it back', [there, gone, await opens(amy, till), has('costs', paidBack.id)], [[1, true], [0, false], [1, true], `${till} 0`])
+  await amy.set(`cp_costs?id=eq.${paidBack.id}`, { file_id: null })
+  await amy.set(`cp_costs?id=eq.${paidBack.id}`, { file_id: till, pages: [bossScan] })
+  is('or taken it off and put it back, by itself', [has('costs', paidBack.id), await opens(amy, till), await opens(amy, bossScan)], [`${till} 0`, [1, true], [0, false]])
+  // the scan itself is kept for some days after its line has gone
+  await boss.del(`cp_files?id=eq.${till}`)
+  const tillAt = `jobs/${j.id}/${till}.jpg`
+  is('one that has been deleted is nobody’s to open but the creator’s', [(await amy.file(tillAt)).ok, (await ben.file(tillAt)).ok, (await boss.file(tillAt)).ok, (await amy.add('cp_files', { job_id: j.id, kind: 'photo', path: tillAt })).ok], [false, false, true, false])
+  const fresh = `jobs/${j.id}/${id()}.jpg`
+  is('and one that has only just been sent is open to whoever sent it, and can be sent again', [(await amy.put(fresh, 'image/jpeg')).ok, (await amy.file(fresh)).ok, (await call(`/storage/v1/object/certiphase/${fresh}`, { token: amy.token, method: 'POST', body: 'picture', headers: { 'content-type': 'image/jpeg', 'x-upsert': 'true' } })).ok, (await ben.file(fresh)).ok, (await amy.add('cp_files', { job_id: j.id, kind: 'photo', path: fresh })).ok, (await ben.file(fresh)).ok], [true, true, true, false, true, true])
+  is('what somebody was paid back for, they can look at', await (async () => {
+    const x = id()
+    await amy.put(`staff/${amy.id}/${x}.jpg`, 'image/jpeg')
+    await amy.add('cp_files', { id: x, staff_id: amy.id, kind: 'receipt', path: `staff/${amy.id}/${x}.jpg`, type: 'image/jpeg' })
+    return [(await amy.file(`staff/${amy.id}/${x}.jpg`)).ok, (await ben.file(`staff/${amy.id}/${x}.jpg`)).ok, (await ben.get(`cp_files?id=eq.${x}&select=id`)).rows]
+  })(), [true, false, 0])
+}
+
+// ── private notes about a client ──
+{
+  const c = await one(boss, 'clients', { name: 'Miss Lane', notes: 'Key safe by the back door' })
+  await jobFor([ben.id], { client_id: c.id })
+  const keep = (who, notes) => call('/rest/v1/cp_client_notes?on_conflict=id', { token: who.token, method: 'POST', body: { id: c.id, notes }, headers: { prefer: 'resolution=merge-duplicates' } })
+  is('the creator writes one down, and changes it', [(await keep(boss, 'Slow payer')).ok, (await keep(boss, 'Slow payer, half up front')).ok, (await pull(boss, 'client_notes')).filter((x) => x.id === c.id).map((x) => x.notes)], [true, true, ['Slow payer, half up front']])
+  is('whoever goes there reads what is for them, and not that', [(await line(ben, 'clients', c.id))?.notes, (await pull(ben, 'client_notes')).length, (await ben.rpc('cp_pull')).data.counts.client_notes, (await ben.get('cp_client_notes?select=notes')).rows], ['Key safe by the back door', 0, 0, 0])
+  is('nor writes there', [(await keep(ben, 'x')).ok, (await ben.set(`cp_client_notes?id=eq.${c.id}`, { notes: 'x' })).rows, (await ben.del(`cp_client_notes?id=eq.${c.id}`)).rows], [false, 0, 0])
+  const d = await one(boss, 'clients', { name: 'Gone' })
+  await boss.add('cp_client_notes', { id: d.id, notes: 'x' })
+  await boss.del(`cp_clients?id=eq.${d.id}`)
+  is('it goes with the client', sql(`select count(*) from cp_client_notes where id = '${d.id}'`), '0')
+}
+
+// ── the VAT in an expense, and the day that it was paid ──
+{
+  const j = await jobFor([ben.id])
+  await boss.add('cp_money', { id: j.id, basis: 'hourly', rate_pence: 0, vat_rate: 20 })
+  const worth = () => Number(sql(`select private.cp_worth('${j.id}')`))
+  const e = await one(ben, 'costs', { staff_id: ben.id, job_id: j.id, kind: 'materials', on_day: today(), pence: 2400, vat_pence: 0 })
+  is('what somebody bought with no VAT in it costs all of it', [e.vat_pence, worth()], [0, 2400])
+  await ben.set(`cp_costs?id=eq.${e.id}`, { vat_pence: 300 })
+  is('and with some, the rest', worth(), 2100)
+  await ben.set(`cp_costs?id=eq.${e.id}`, { vat_pence: null })
+  is('where nobody has said, a fifth is taken to be on top', worth(), 2000)
+  await boss.set(`cp_money?id=eq.${j.id}`, { vat_rate: null })
+  await ben.set(`cp_costs?id=eq.${e.id}`, { vat_pence: 300 })
+  is('and with none to claim back it is all of it', worth(), 2400)
+  is('it cannot be more than was paid', [(await ben.set(`cp_costs?id=eq.${e.id}`, { vat_pence: 2401 })).data.message, (await ben.add('cp_costs', { staff_id: ben.id, kind: 'materials', on_day: today(), pence: 10, vat_pence: 11 })).ok, (await ben.set(`cp_costs?id=eq.${e.id}`, { vat_pence: -1 })).ok], ['The VAT cannot be more than the amount paid.', false, false])
+  // what an app from before this sends
+  const old = (pence) => ben.set(`cp_costs?id=eq.${e.id}`, { staff_id: ben.id, kind: 'materials', on_day: today(), pence, miles: null, job_id: j.id, note: '', file_id: null, state: 'asked', reply: '' })
+  is('saved without it, it stays', [(await old(2300)).ok, sql(`select vat_pence from cp_costs where id = '${e.id}'`)], [true, '300'])
+  is('unless there is no room for it any more', [(await old(200)).ok, sql(`select vat_pence is null from cp_costs where id = '${e.id}'`)], [true, 't'])
+
+  const paid = async () => (await boss.get(`cp_costs?id=eq.${e.id}&select=paid_on`)).data[0].paid_on
+  const here = sql(`select (now() at time zone 'Europe/London')::date`)
+  is('an expense is paid on no day until it is', [await paid(), (await ben.set(`cp_costs?id=eq.${e.id}`, { paid_on: today(-1) })).data[0].paid_on], [null, null])
+  await boss.set(`cp_costs?id=eq.${e.id}`, { state: 'agreed', paid_on: today(-1) })
+  is('agreed is not paid', await paid(), null)
+  await boss.set(`cp_costs?id=eq.${e.id}`, { state: 'paid' })
+  is('paid, it is today', await paid(), here)
+  await boss.set(`cp_costs?id=eq.${e.id}`, { paid_on: today(-4) })
+  is('or the day that the creator says', await paid(), today(-4))
+  await boss.set(`cp_costs?id=eq.${e.id}`, { note: 'Paid with the wages' })
+  is('which something else about it does not change', await paid(), today(-4))
+  await boss.set(`cp_costs?id=eq.${e.id}`, { state: 'agreed' })
+  is('set back, there is none', await paid(), null)
+  await boss.set(`cp_costs?id=eq.${e.id}`, { state: 'paid', paid_on: today(-9) })
+  is('and it can be said as it is paid', await paid(), today(-9))
+  is('they see when it was', (await line(ben, 'costs', e.id)).paid_on, today(-9))
+  const whole = (await boss.get(`cp_costs?id=eq.${e.id}`)).data[0]
+  await boss.del(`cp_costs?id=eq.${e.id}`)
+  await boss.add('cp_costs', whole)
+  is('taken out and put back, it is as it was', await paid(), today(-9))
+  await boss.del(`cp_costs?id=eq.${e.id}`)
+  await boss.add('cp_costs', { ...whole, paid_on: undefined, created_at: ago(24 * 40) })
+  is('one from before this was kept has no day put to it by being put back', await paid(), null)
+  await boss.set(`cp_costs?id=eq.${e.id}`, { note: 'x' })
+  is('nor by being changed', await paid(), null)
+}
+
+// ── what an hour is worth, from a day ──
+{
+  const rates = () => sql(`select coalesce(string_agg(from_on || ' ' || hour_pence || '/' || cost_pence, ', ' order by from_on), 'none') from cp_rates where staff_id = '${ben.id}'`)
+  const profile = async () => (await pull(boss, 'pay')).filter((x) => x.id === ben.id).map((x) => `${x.hour_pence}/${x.cost_pence}`)[0]
+  const on = (day) => sql(`select hour_pence || '/' || cost_pence from private.cp_rate_on('${ben.id}', '${day}')`)
+  const here = sql(`select (now() at time zone 'Europe/London')::date`)
+  const back = (n) => sql(`select '${here}'::date - ${n}`)
+  const type = async (k, what) => {
+    for (let i = 1; i <= what.length; i++) await boss.set(`cp_pay?id=eq.${ben.id}`, { [k]: Number(what.slice(0, i)) })
+  }
+  is('somebody new has no rate', [rates(), on(here)], ['none', '0/0'])
+  await type('hour_pence', '1800')
+  is('put in on their profile, one digit after another, it is one rate', [rates(), await profile()], [`${here} 1800/0`, '1800/0'])
+  is('which holds for all that they have worked before it was put in', on(back(200)), '1800/0')
+  await type('cost_pence', '2400')
+  is('what the hour costs goes with it', rates(), `${here} 1800/2400`)
+  longAgo('rates', `staff_id = '${ben.id}'`, ['from_on'], '100 days')
+  await type('hour_pence', '1950')
+  is('changed later, it is a new one from today', [rates(), await profile()], [`${back(100)} 1800/2400, ${here} 1950/2400`, '1950/2400'])
+  is('and what was worked before stays at what it was', [on(back(1)), on(here), on(back(101))], ['1800/2400', '1950/2400', '1800/2400'])
+  await boss.set(`cp_pay?id=eq.${ben.id}`, { hour_pence: 1800 })
+  is('put back the same day, there was no change', [rates(), await profile()], [`${back(100)} 1800/2400`, '1800/2400'])
+  const r = await one(boss, 'rates', { staff_id: ben.id, from_on: back(10), hour_pence: 2000, cost_pence: 2600 })
+  is('the creator can say from which day', [await profile(), on(back(11)), on(back(10)), on(here)], ['2000/2600', '1800/2400', '2000/2600', '2000/2600'])
+  const twice = await boss.add('cp_rates', { staff_id: ben.id, from_on: back(10), hour_pence: 2050, cost_pence: 2600 })
+  is('there is one for each day, and the last word is the one that counts', [twice.ok, rates(), await profile()], [true, `${back(100)} 1800/2400, ${back(10)} 2050/2600`, '2050/2600'])
+  await boss.del(`cp_rates?id=eq.${twice.data[0].id}`)
+  is('taken out, the one before it holds again', [await profile(), (await boss.get(`cp_rates?id=eq.${r.id}&select=id`)).rows], ['1800/2400', 0])
+  const ahead = await one(boss, 'rates', { staff_id: ben.id, from_on: sql(`select '${here}'::date + 5`), hour_pence: 2200, cost_pence: 2900 })
+  is('one for a day to come changes nothing yet', [await profile(), on(here)], ['1800/2400', '1800/2400'])
+  // the day comes, and nobody has touched anything
+  sql(`set session_replication_role = replica; update cp_rates set from_on = '${here}' where id = '${ahead.id}'`)
+  is('when it comes, that is the rate', on(here), '2200/2900')
+  await boss.set(`cp_pay?id=eq.${ben.id}`, { hour_pence: 2300 })
+  is('changing the one does not bring back the other', [rates(), await profile()], [`${back(100)} 1800/2400, ${here} 2300/2900`, '2300/2900'])
+  sql(`set session_replication_role = replica; update cp_pay set hour_pence = 1, cost_pence = 1 where id = '${ben.id}'`)
+  await boss.rpc('cp_loose')
+  is('and the creator’s own device sees to it that the profile says so, once a day', await profile(), '2300/2900')
+
+  is('nobody sees their rates unless they are shown to them', [(await pull(ben, 'rates')).length, (await ben.get('cp_rates?select=id')).rows], [0, 0])
+  await boss.set(`cp_pay?id=eq.${ben.id}`, { shown: true })
+  is('and then only what they are paid, and not what it costs', [(await pull(ben, 'rates')).map((x) => [x.hour_pence, 'cost_pence' in x]).sort(), (await pull(ben, 'pay')).map((x) => [x.hour_pence, 'cost_pence' in x])], [[[1800, false], [2300, false]], [[2300, false]]])
+  const raise = await one(boss, 'rates', { staff_id: ben.id, from_on: sql(`select '${here}'::date + 30`), hour_pence: 2500 })
+  is('one from a day to come is the creator’s to tell them of', [(await pull(ben, 'rates')).length, (await ben.get(`cp_rates?id=eq.${raise.id}&select=id`)).rows, (await pull(boss, 'rates')).filter((x) => x.staff_id === ben.id).length], [2, 0, 3])
+  is('nor anybody else’s', [(await pull(amy, 'rates')).length, (await amy.get('cp_rates?select=id')).rows], [0, 0])
+  is('they are not theirs to change', [(await ben.set(`cp_rates?staff_id=eq.${ben.id}`, { hour_pence: 9999 })).rows, (await ben.add('cp_rates', { staff_id: ben.id, from_on: back(1), hour_pence: 9999 })).ok, (await ben.del(`cp_rates?staff_id=eq.${ben.id}`)).rows, (await ben.set(`cp_pay?id=eq.${ben.id}`, { hour_pence: 9999 })).rows], [0, false, 0, 0])
+  await boss.del(`cp_rates?staff_id=eq.${ben.id}`)
+  is('with none left there is none', [rates(), await profile()], ['none', '0/0'])
+  // somebody who has not started yet
+  await boss.add('cp_rates', { staff_id: amy.id, from_on: sql(`select '${here}'::date + 20`), hour_pence: 1500 })
+  await boss.set(`cp_pay?id=eq.${amy.id}`, { hour_pence: 1600 })
+  is('for somebody who has not started, it is the rate that they are to start on', sql(`select string_agg(from_on - '${here}'::date || ' ' || hour_pence, ', ') from cp_rates where staff_id = '${amy.id}'`), '20 1600')
+}
+
+// ── leave that was agreed, and is then on other days ──
+{
+  const l = await one(ben, 'leave', { staff_id: ben.id, kind: 'holiday', from_on: '2030-07-01', to_on: '2030-07-05' })
+  await boss.set(`cp_leave?id=eq.${l.id}`, { state: 'agreed', days: 5 })
+  sql(`delete from cp_alerts where ref = '${l.id}'`)
+  await boss.set(`cp_leave?id=eq.${l.id}`, { days: 4, reply: 'See you then' })
+  is('changed in some other way, they are not told of it', await news(ben, l.id), [])
+  await boss.set(`cp_leave?id=eq.${l.id}`, { from_on: '2030-07-02', to_on: '2030-07-08' })
+  is('put on other days, they are', (await ben.get(`cp_alerts?ref=eq.${l.id}&select=title,text,page`)).data, [{ title: 'The dates of your leave have changed', text: `Now ${sql(`select private.cp_days('2030-07-02', '2030-07-08')`)} · See you then`, page: 'leave' }])
+  await boss.set(`cp_leave?id=eq.${l.id}`, { to_half: true })
+  is('and when a day of it becomes half a day', (await ben.get(`cp_alerts?ref=eq.${l.id}&select=text`)).data.map((x) => /, including a half day · See you then$/.test(x.text)), [true])
+  const s = await one(ben, 'leave', { staff_id: ben.id, kind: 'sick', from_on: today(), to_on: today() })
+  await boss.set(`cp_leave?id=eq.${s.id}`, { to_on: today(1) })
+  is('being ill is called what it is', await news(ben, s.id), ['Your sickness record has been changed'])
+  const a = await one(ben, 'leave', { staff_id: ben.id, kind: 'holiday', from_on: '2030-08-01', to_on: '2030-08-05' })
+  await boss.set(`cp_leave?id=eq.${a.id}`, { from_on: '2030-08-02' })
+  is('what has not been agreed yet they are told of with the answer', await news(ben, a.id), [])
+}
+
+// ── a visit that goes past midnight ──
+{
+  const night = async (ends, left) => {
+    const j = await jobFor([])
+    await boss.add('cp_visits', { job_id: j.id, starts: at(today(-3), '22:00'), ends, staff: [ben.id] })
+    await ben.add('cp_times', { staff_id: ben.id, job_id: j.id, starts: at(today(-3), '22:05'), ends: left, outcome: 'unfinished' })
+    return stands(j)
+  }
+  is('left before midnight, what is left of the night is not another visit', await night(at(today(-2), '05:00'), at(today(-3), '22:30')), ['unfinished', 1])
+  is('left in the small hours, neither', await night(at(today(-2), '05:00'), at(today(-2), '03:00')), ['unfinished', 1])
+  is('one that goes on the next day is', await night(at(today(-2), '17:00'), at(today(-3), '22:30')), ['going', 0])
+}
+
+// ── somebody who leaves ──
+{
+  const left = async () => (await boss.get(`cp_people?id=eq.${amy.id}&select=left_on`)).data[0].left_on
+  const go = (active) => boss.set(`cp_staff?id=eq.${amy.id}`, { active })
+  await boss.set(`cp_people?id=eq.${amy.id}`, { left_on: today(9) })
+  await go(false)
+  is('the day that was put in beforehand is the day that they left', await left(), today(9))
+  await go(true)
+  is('back again, there is none', await left(), null)
+  await go(false)
+  is('with none put in, it is today', await left(), sql('select current_date'))
+  await go(true)
+}
+
+// ── what somebody puts in about themselves ──
+{
+  const from = sql('select now()')
+  sql('select pg_sleep(0.05)')
+  await amy.set(`cp_people?id=eq.${amy.id}`, { postcode: 'CT9 9ZZ' })
+  is('it reaches the devices that had the rest already, their own and the creator’s', [(await pull(amy, 'people', from)).map((x) => x.postcode), (await pull(boss, 'people', from)).map((x) => x.postcode)], [['CT9 9ZZ'], ['CT9 9ZZ']])
+}
+
+// ── taking back what was pressed by mistake ──
+{
+  const j = await jobFor([])
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'finished' })
+  const when = async () => Date.parse((await boss.get(`cp_jobs?id=eq.${j.id}&select=closed_at`)).data[0].closed_at)
+  const near = (a, b) => Math.abs(a - Date.parse(b)) < 60000
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'closed', closed_at: ago(72) })
+  is('put away on the day that the creator says', near(await when(), ago(72)))
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { closed_at: new Date(Date.now() + 9e8).toISOString() })
+  is('and never on one that is still to come', near(await when(), ago(0)))
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { closed_at: ago(48) })
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { title: 'Try this' })
+  is('something else about it leaves that alone', near(await when(), ago(48)))
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'finished' })
+  is('brought back, it has not been put away', await when(), NaN)
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'closed' })
+  is('with no day said, it is now', near(await when(), ago(0)))
+}
+{
+  // clocked on to the wrong job
+  const on = async (who, j, more = {}) => one(who, 'times', { staff_id: who.id, job_id: j.id, starts: ago(0.01), ...more })
+  const booked = async (staff = [ben.id]) => {
+    const j = await jobFor([])
+    await boss.add('cp_visits', { job_id: j.id, starts: at(today(2), '08:00'), ends: at(today(2), '12:00'), staff })
+    return j
+  }
+  const history = (j) => sql(`select coalesce(string_agg(detail, ' ' order by created_at), '') from cp_log where job_id = '${j.id}' and what = 'status'`)
+  const j = await booked()
+  sql('delete from cp_alerts')
+  const t = await on(ben, j)
+  is('clocked on, it is under way', [await stands(j), history(j)], [['going', 0], 'booked going'])
+  await ben.del(`cp_times?id=eq.${t.id}`)
+  is('and taken back, it is booked in as before, as if it had not been', [await stands(j), history(j), await news(boss, j.id)], [['booked', 0], 'booked', []])
+  const plain = await jobFor([ben.id])
+  await ben.del(`cp_times?id=eq.${(await on(ben, plain)).id}`)
+  is('one that nobody had been booked in for is new again', await stands(plain), ['new', 0])
+  await boss.set(`cp_jobs?id=eq.${plain.id}`, { status: 'unfinished' })
+  await ben.del(`cp_times?id=eq.${(await on(ben, plain)).id}`)
+  is('and one that needed another visit still does, counted once', [await stands(plain), await news(boss, plain.id)], [['unfinished', 1], []])
+  const byHand = await jobFor([ben.id])
+  await boss.set(`cp_jobs?id=eq.${byHand.id}`, { status: 'booked' })
+  await ben.del(`cp_times?id=eq.${(await on(ben, byHand)).id}`)
+  is('however it came to stand like that', await stands(byHand), ['booked', 0])
+  const other = await booked()
+  const m = await on(ben, j)
+  await ben.set(`cp_times?id=eq.${m.id}`, { job_id: other.id })
+  is('the time was for another job: the one is put back and the other is under way', [await stands(j), await stands(other)], [['booked', 0], ['going', 0]])
+  await ben.del(`cp_times?id=eq.${m.id}`)
+  is('and that too', await stands(other), ['booked', 0])
+  // anything else on it, and it is under way
+  const withSome = async (what) => {
+    const k = await booked([ben.id, amy.id])
+    const x = await on(ben, k)
+    await what(k)
+    await ben.del(`cp_times?id=eq.${x.id}`)
+    return (await stands(k))[0]
+  }
+  is('with a note, a photo, a material or somebody else on it, it is under way', [
+    await withSome((k) => ben.add('cp_notes', { job_id: k.id, text: 'Started' })),
+    await withSome((k) => ben.add('cp_files', { job_id: k.id, kind: 'before', path: `jobs/${k.id}/${id()}.jpg` })),
+    await withSome((k) => ben.add('cp_materials', { job_id: k.id, name: 'Clips' })),
+    await withSome((k) => amy.add('cp_times', { staff_id: amy.id, job_id: k.id, starts: ago(0.01), ends: ago(0.005) })),
+  ], ['going', 'going', 'going', 'going'])
+  is('booked in while they were on it, or taken out of the calendar, it goes by that', [
+    await (async () => {
+      const k = await jobFor([ben.id])
+      const x = await on(ben, k)
+      await boss.add('cp_visits', { job_id: k.id, starts: at(today(2), '08:00'), ends: at(today(2), '12:00'), staff: [ben.id] })
+      await ben.del(`cp_times?id=eq.${x.id}`)
+      return stands(k)
+    })(),
+    await (async () => {
+      const k = await booked()
+      const x = await on(ben, k)
+      await boss.del(`cp_visits?job_id=eq.${k.id}`)
+      await ben.del(`cp_times?id=eq.${x.id}`)
+      return stands(k)
+    })(),
+  ], [['booked', 0], ['new', 0]])
+  // the creator, whose app puts the job back by itself as well
+  const mine = await one(boss, 'times', { staff_id: boss.id, job_id: plain.id, starts: ago(0.01) })
+  await boss.del(`cp_times?id=eq.${mine.id}`)
+  await boss.set(`cp_jobs?id=eq.${plain.id}`, { status: 'unfinished', returns: 0 })
+  is('put back twice, it is counted once', await stands(plain), ['unfinished', 1])
+  is('how often is not something that is typed in', (await boss.set(`cp_jobs?id=eq.${plain.id}`, { returns: 9 })).data[0].returns, 1)
+}
+{
+  // said to be finished, and it was not
+  const to = (who, j, status) => who.set(`cp_jobs?id=eq.${j.id}`, { status })
+  const j = await jobFor([ben.id, amy.id])
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'booked' })
+  sql('delete from cp_alerts')
+  await to(ben, j, 'finished')
+  is('the creator is told that it is', await news(boss, j.id), [`${j.number} completed by Ben`])
+  is('nobody else can set it back to how it stood', (await to(amy, j, 'booked')).data.message, 'Only the creator can change that.')
+  is('whoever said so can, and then nothing has been said', [(await to(ben, j, 'booked')).ok, await stands(j), await news(boss, j.id), (await boss.get(`cp_jobs?id=eq.${j.id}&select=finished_at,finished_by`)).data], [true, ['booked', 0], [], [{ finished_at: null, finished_by: null }]])
+  await to(ben, j, 'finished')
+  await to(ben, j, 'unfinished')
+  is('not finished after all is not somebody having to go back', [await stands(j), await news(boss, j.id)], [['unfinished', 0], [`${j.number} needs a return visit`]])
+  const v = await one(boss, 'visits', { job_id: j.id, starts: at(today(2), '08:00'), ends: at(today(2), '12:00'), staff: [ben.id] })
+  await boss.del(`cp_visits?id=eq.${v.id}`)
+  is('and it still needs somebody when a visit for it is taken out', await stands(j), ['unfinished', 0])
+  await to(ben, j, 'finished')
+  is('finished in the end, nobody had to go back', await stands(j), ['finished', 0])
+  await to(amy, j, 'unfinished')
+  is('said by somebody else, it is', await stands(j), ['unfinished', 1])
+  await to(amy, j, 'finished')
+  is('and put right by them, it is not', await stands(j), ['finished', 0])
+  sql('delete from cp_alerts')
+  await to(amy, j, 'unfinished')
+  await boss.set(`cp_alerts?ref=eq.${j.id}`, { read_at: new Date().toISOString() })
+  await to(amy, j, 'finished')
+  await one(amy, 'notes', { job_id: j.id, text: 'Waiting for a part', outcome: 'unfinished' })
+  await to(amy, j, 'unfinished')
+  is('what they say as they set it back reaches the creator, though how it stood before was told already', (await boss.get(`cp_alerts?ref=eq.${j.id}&select=title,text,read_at`)).data.filter((x) => !x.read_at).map((x) => [x.title, x.text]), [[`Amy added a note to ${j.number} Try`, 'Waiting for a part']])
+  await to(amy, j, 'finished')
+  longAgo('log', `job_id = '${j.id}'`, ['created_at'], '11 minutes')
+  await to(amy, j, 'unfinished')
+  is('ten minutes later it is as well', await stands(j), ['unfinished', 1])
+  longAgo('log', `job_id = '${j.id}'`, ['created_at'], '11 minutes')
+  is('and how it stood before is the creator’s to say by then', [(await to(amy, j, 'finished')).ok, longAgo('log', `job_id = '${j.id}'`, ['created_at'], '11 minutes'), (await to(amy, j, 'booked')).ok], [true, '', false])
+  // from the timesheet
+  const k = await jobFor([ben.id])
+  await ben.add('cp_times', { staff_id: ben.id, job_id: k.id, starts: ago(3), ends: ago(2), outcome: 'finished' })
+  await to(ben, k, 'unfinished')
+  is('it is the same from a timesheet', await stands(k), ['unfinished', 0])
+  // another day for it straight after that is one that somebody does go on
+  const book = (who, x) => who.add('cp_visits', { job_id: x.id, starts: at(today(2), '08:00'), ends: at(today(2), '12:00'), staff: [ben.id] })
+  const [m, n] = [await jobFor([ben.id]), await jobFor([ben.id])]
+  for (const [who, x] of [[ben, m], [boss, n]]) {
+    await book(boss, x)
+    await to(who, x, 'unfinished')
+    await book(who, x)
+  }
+  is('booked in again as soon as it needs another visit, that is counted, and the creator is still told', [await stands(m), await stands(n), (await news(boss, m.id)).length], [['booked', 1], ['booked', 1], 1])
+  // for today, when the day has begun, their app says so by itself
+  const o = await jobFor([ben.id])
+  await book(boss, o)
+  await to(boss, o, 'unfinished')
+  await boss.add('cp_visits', { job_id: o.id, starts: ago(1), ends: ago(-1), staff: [ben.id] })
+  is('and so it is for a day that has begun', [await stands(o), await (async () => (await to(boss, o, 'booked'), stands(o)))()], [['unfinished', 1], ['booked', 1]])
+  // the creator’s own, with an app that works the number out for itself and one that does not
+  const c = await jobFor([])
+  await to(boss, c, 'unfinished')
+  await to(boss, c, 'finished')
+  await boss.set(`cp_jobs?id=eq.${c.id}`, { status: 'unfinished', returns: 0 })
+  is('the creator puts back what they have just done, and the number is as it was', await stands(c), ['unfinished', 1])
+  await to(boss, c, 'closed')
+  await to(boss, c, 'unfinished')
+  is('either way', await stands(c), ['unfinished', 1])
+}
+{
+  // what somebody has said
+  const check = id()
+  const b = await one(boss, 'bonuses', { name: 'Standards', metric: 'photos', period: 'month', staff: [ben.id], checks: [{ id: check, name: 'Van tidy', about: '', photo: false }] })
+  const todo = await one(boss, 'todos', { title: 'Hand in the keys', every: 'once', starts_on: today(), staff: [ben.id], photo: false })
+  sql('delete from cp_alerts')
+  const answer = () => one(ben, 'answers', { bonus_id: b.id, check_id: check, staff_id: ben.id, from_on: today().slice(0, 8) + '01', said: 'done' })
+  const mark = () => one(ben, 'dones', { todo_id: todo.id, staff_id: ben.id, due_on: today(), said: 'done' })
+  let [a, d] = [await answer(), await mark()]
+  is('the creator is told of both', [(await news(boss, a.id)).length, (await news(boss, d.id)).length], [1, 1])
+  is('nobody else can take them back', [(await amy.del(`cp_answers?id=eq.${a.id}`)).rows, (await amy.del(`cp_dones?id=eq.${d.id}`)).rows], [0, 0])
+  is('whoever said it can, and what the creator was told goes too', [(await ben.del(`cp_answers?id=eq.${a.id}`)).rows, (await ben.del(`cp_dones?id=eq.${d.id}`)).rows, await news(boss, a.id), await news(boss, d.id)], [1, 1, [], []])
+  a = await answer()
+  d = await mark()
+  const tick = await one(boss, 'ticks', { bonus_id: b.id, check_id: check, staff_id: ben.id, from_on: today().slice(0, 8) + '01', passed: false, reply: 'Not yet' })
+  const pass = await one(boss, 'passes', { todo_id: todo.id, staff_id: ben.id, due_on: today(), passed: false, reply: 'The spare as well' })
+  is('answered, it can be changed and not taken back', [(await ben.del(`cp_answers?id=eq.${a.id}`)).data.message, (await ben.del(`cp_dones?id=eq.${d.id}`)).ok, (await ben.set(`cp_answers?id=eq.${a.id}`, { note: 'Now it is' })).rows], ['Your manager has replied to this, so you can change it but not withdraw it.', false, 1])
+  await boss.set(`cp_ticks?id=eq.${tick.id}`, { passed: true })
+  await boss.set(`cp_passes?id=eq.${pass.id}`, { passed: true })
+  is('and signed off, neither', [(await ben.del(`cp_answers?id=eq.${a.id}`)).data.message, (await ben.del(`cp_dones?id=eq.${d.id}`)).data.message], ['This measure has been signed off, so it can no longer be changed.', 'This task has been signed off, so it can no longer be changed.'])
+  is('the creator can take their own away, with what they were told', [(await news(ben, tick.id)).length, (await boss.del(`cp_ticks?id=eq.${tick.id}`)).rows, (await boss.del(`cp_passes?id=eq.${pass.id}`)).rows, await news(ben, tick.id), await news(ben, pass.id)], [1, 1, 1, [], []])
+
+  const [must, may] = [await one(boss, 'posts', { title: 'New policy', text: 'x', must_read: true }), await one(boss, 'posts', { title: 'Van day', text: 'x' })]
+  const read = async (p) => one(ben, 'seen', { what: p.id, staff_id: ben.id })
+  const unread = async (s) => (await ben.del(`cp_seen?id=eq.${s.id}`)).rows
+  is('what was marked as read by mistake can be unread', [await unread(await read(may)), await unread(await read(must))], [1, 1])
+  const [s1, s2] = [await read(may), await read(must)]
+  longAgo('seen', `staff_id = '${ben.id}'`, ['updated_at', 'created_at'], '25 hours')
+  is('for something that had to be read, only on the day', [await unread(s1), (await ben.del(`cp_seen?id=eq.${s2.id}`)).data.message], [1, 'You confirmed that you had read this, so that stays on record.'])
+  is('and not for somebody else', (await amy.del(`cp_seen?id=eq.${s2.id}`)).rows, 0)
+}
+
+// ── messages go with what they were about ──
+{
+  const f = await (async () => {
+    const x = id()
+    await boss.put(`staff/${ben.id}/${x}.pdf`, 'application/pdf')
+    return one(boss, 'files', { id: x, staff_id: ben.id, kind: 'payslip', path: `staff/${ben.id}/${x}.pdf`, name: 'June', type: 'application/pdf' })
+  })()
+  const j = await jobFor([ben.id])
+  sql('delete from cp_alerts')
+  const j2 = await jobFor([ben.id])
+  const note = await one(ben, 'notes', { job_id: j.id, text: 'Left the key next door' })
+  const cost = await one(ben, 'costs', { staff_id: ben.id, kind: 'parking', on_day: today(), pence: 300 })
+  const bill = await one(ben, 'bills', { supplier: 'City Supplies', job_id: j.id, net_pence: 100 })
+  const leave = await one(ben, 'leave', { staff_id: ben.id, kind: 'holiday', from_on: '2030-03-01', to_on: '2030-03-02' })
+  const award = await one(boss, 'awards', { staff_id: ben.id, title: 'Thank you', pence: 5000 })
+  const post = await one(boss, 'posts', { title: 'Van day', text: 'x', staff: [ben.id] })
+  const review = await one(boss, 'reviews', { job_id: j.id, staff: [ben.id], stars: 5, text: 'Tidy' })
+  const visit = await one(boss, 'visits', { job_id: j.id, starts: at(today(2), '08:00'), ends: at(today(2), '12:00'), staff: [ben.id] })
+  const has = async (who, ref) => (await news(who, ref)).length
+  is('there is one about each', [await has(ben, j2.id), await has(boss, j.id), await has(boss, cost.id), await has(boss, bill.id), await has(boss, leave.id), await has(ben, award.id), await has(ben, post.id), await has(ben, review.id), await has(ben, visit.id)], Array(9).fill(1))
+  await ben.del(`cp_notes?id=eq.${note.id}`)
+  await ben.del(`cp_costs?id=eq.${cost.id}`)
+  await ben.del(`cp_bills?id=eq.${bill.id}`)
+  for (const [t, x] of [['leave', leave], ['jobs', j2], ['awards', award], ['posts', post], ['reviews', review]]) await boss.del(`cp_${t}?id=eq.${x.id}`)
+  is('and none once it has gone', [await has(ben, j2.id), await has(boss, j.id), await has(boss, cost.id), await has(boss, bill.id), await has(boss, leave.id), await has(ben, award.id), await has(ben, post.id), await has(ben, review.id)], Array(8).fill(0))
+  await boss.add('cp_awards', { id: award.id, staff_id: ben.id, title: 'Thank you', pence: 5000 })
+  is('put back, they are told of it once', await has(ben, award.id), 1)
+  await boss.del(`cp_visits?id=eq.${visit.id}`)
+  is('a visit that is taken out is said to be, and that is all that is left of it', (await news(ben, visit.id)).map((x) => / removed from your calendar$/.test(x)), [true])
+  sql(`insert into cp_alerts (to_id, kind, title, ref) values ('${ben.id}', 'paper', 'A new document', '${f.id}'), ('${ben.id}', 'award', 'Something else', '${f.id}')`)
+  await boss.del(`cp_files?id=eq.${f.id}`)
+  is('only what is about that', await news(ben, f.id), ['Something else'])
+}
+
+// ── bonuses that are not to be given, and schemes that are switched off ──
+{
+  const here = sql(`select (now() at time zone 'Europe/London')::date`)
+  const b = await one(boss, 'bonuses', { name: 'Jobs finished', metric: 'jobs', period: 'month', staff: [ben.id], steps: [{ at: 1, pence: 100 }] })
+  const w = await one(boss, 'withheld', { bonus_id: b.id, staff_id: ben.id, from_on: '2026-03-01' })
+  is('the creator says that one is not to be given', (await pull(boss, 'withheld')).filter((x) => x.bonus_id === b.id).map((x) => x.from_on), ['2026-03-01'])
+  is('nobody else is told, or can say so', [(await pull(ben, 'withheld')).length, (await ben.get('cp_withheld?select=id')).rows, (await ben.add('cp_withheld', { bonus_id: b.id, staff_id: ben.id, from_on: '2026-04-01' })).ok, (await ben.del(`cp_withheld?id=eq.${w.id}`)).rows], [0, 0, false, 0])
+  is('said twice, it is once', [(await boss.add('cp_withheld', { bonus_id: b.id, staff_id: ben.id, from_on: '2026-03-01' })).ok, (await pull(boss, 'withheld')).filter((x) => x.bonus_id === b.id).length], [true, 1])
+  // where it was kept before
+  const data = JSON.parse(sql('select data from cp_settings'))
+  const put = (left) => boss.set('cp_settings?only_row=eq.true', { data: { ...data, company: { name: 'Carter Electrical' }, left } })
+  is('one that an earlier app puts with everybody’s settings gets there too', [(await put({ [`${b.id} ${ben.id}`]: ['2026-05-01'], [`${id()} ${ben.id}`]: ['2026-05-01'], nonsense: ['x', null] })).ok, sql(`select string_agg(from_on::text, ' ' order by from_on) from cp_withheld where bonus_id = '${b.id}'`)], [true, '2026-03-01 2026-05-01'])
+  is('and is not sent to everybody with them', [(await pull(ben, 'settings'))[0].data.company.name, 'left' in (await pull(ben, 'settings'))[0].data, 'left' in (await pull(boss, 'settings'))[0].data], ['Carter Electrical', false, true])
+  const held = () => sql(`select string_agg(from_on::text, ' ' order by from_on) from cp_withheld where bonus_id = '${b.id}'`)
+  await put({ [`${b.id} ${ben.id}`]: ['2026-06-01'] })
+  is('put back on the list by that app, it is not kept from them here either, and only that one', held(), '2026-03-01 2026-06-01')
+  await boss.set('cp_settings?only_row=eq.true', { data: { ...data, left: undefined } })
+  is('an app that knows nothing of them takes none of them out', held(), '2026-03-01 2026-06-01')
+  await put({ [`${b.id} ${ben.id}`]: ['2026-05-01'] })
+  await boss.del(`cp_withheld?bonus_id=eq.${b.id}`)
+  await boss.set('cp_settings?only_row=eq.true', { data: { ...data, left: { [`${b.id} ${ben.id}`]: ['2026-05-01'] }, mile_pence: 45 } })
+  is('one that has been taken out does not come back with the next change to something else', sql(`select count(*) from cp_withheld where bonus_id = '${b.id}'`), '0')
+  sql(`update cp_settings set data = '${JSON.stringify(data)}'`)
+
+  const off = async () => (await boss.get(`cp_bonuses?id=eq.${b.id}&select=off_on`)).data[0].off_on
+  is('a scheme that is on has no day', await off(), null)
+  await boss.set(`cp_bonuses?id=eq.${b.id}`, { active: false })
+  is('switched off, it has', await off(), here)
+  longAgo('bonuses', `id = '${b.id}'`, ['off_on', 'updated_at'], '30 days')
+  const then = await off()
+  await boss.set(`cp_bonuses?id=eq.${b.id}`, { note: 'x' })
+  is('which a later change to it does not move', [await off(), then < here], [then, true])
+  await boss.set(`cp_bonuses?id=eq.${b.id}`, { active: true })
+  is('on again, it has none', await off(), null)
+  sql(`set session_replication_role = replica; update cp_bonuses set active = false, updated_at = now() - interval '50 days' where id = '${b.id}'`)
+  await boss.set(`cp_bonuses?id=eq.${b.id}`, { note: 'y' })
+  is('one that was off before this was kept is given the day that it was last changed, before that is written over', await off(), sql(`select ((now() - interval '50 days') at time zone 'Europe/London')::date`))
+}
+
+// ── somebody is taken off a job, with something of theirs still on it ──
+{
+  const [j, other] = [await jobFor([]), await jobFor([])]
+  const v = await one(boss, 'visits', { job_id: j.id, starts: at(today(0), '00:00'), ends: at(today(1), '00:00'), staff: [ben.id] })
+  const been = await one(ben, 'times', { staff_id: ben.id, job_id: j.id, starts: ago(30), ends: ago(28) })
+  const spent = await one(ben, 'costs', { staff_id: ben.id, job_id: j.id, kind: 'materials', on_day: today(), pence: 1200 })
+  const bill = await one(ben, 'bills', { supplier: 'City Supplies', job_id: j.id, net_pence: 1000 })
+  const on = await one(ben, 'times', { staff_id: ben.id, job_id: j.id, starts: ago(2) })
+  await boss.set(`cp_costs?id=eq.${spent.id}`, { state: 'declined', reply: 'Which shop was it?' })
+  // the booking is taken out of the calendar, and they come off the job along with it
+  await boss.del(`cp_visits?id=eq.${v.id}`)
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { staff: [] })
+  is('the job is not theirs to see any more', (await ben.get(`cp_jobs?id=eq.${j.id}`)).rows, 0)
+  is('they can still clock out of it', [(await ben.set(`cp_times?id=eq.${on.id}`, { ends: ago(0.1), outcome: 'finished', note: 'All done', break_mins: 0 })).rows, (await ben.get(`cp_times?id=eq.${on.id}&select=job_id,note`)).data], [1, [{ job_id: j.id, note: 'All done' }]])
+  is('though how it stands is not theirs to say any more', await stands(j), ['going', 0])
+  is('and clock in to something else', (await ben.add('cp_times', { staff_id: ben.id, kind: 'yard', starts: ago(0.05), ends: ago(0.01) })).ok)
+  is('send the hours in', [(await ben.set(`cp_times?id=eq.${been.id}`, { state: 'sent' })).rows, (await boss.get(`cp_times?id=eq.${been.id}&select=state,job_id`)).data], [1, [{ state: 'sent', job_id: j.id }]])
+  is('put an expense for it right, which has been declined', [(await ben.set(`cp_costs?id=eq.${spent.id}`, { note: 'City Supplies', state: 'asked', reply: '' })).rows, (await boss.get(`cp_costs?id=eq.${spent.id}&select=state,job_id`)).data], [1, [{ state: 'asked', job_id: j.id }]])
+  is('and an invoice', (await ben.set(`cp_bills?id=eq.${bill.id}`, { net_pence: 1100 })).rows, 1)
+  is('but not put any of them on another job that is not theirs', [(await ben.set(`cp_times?id=eq.${been.id}`, { job_id: other.id })).ok, (await ben.set(`cp_costs?id=eq.${spent.id}`, { job_id: other.id })).ok, (await ben.set(`cp_bills?id=eq.${bill.id}`, { job_id: other.id })).ok], [false, false, false])
+  is('or anything of somebody else’s', [(await amy.set(`cp_times?id=eq.${been.id}`, { note: 'x' })).rows, (await amy.set(`cp_costs?id=eq.${spent.id}`, { note: 'x' })).rows, (await amy.set(`cp_bills?id=eq.${bill.id}`, { supplier: 'x' })).rows], [0, 0, 0])
+  // put in with no signal before that, and sent once they were off it
+  const late = [await one(ben, 'times', { staff_id: ben.id, job_id: j.id, starts: ago(8), ends: ago(6), outcome: 'finished' }), await one(ben, 'costs', { staff_id: ben.id, job_id: j.id, kind: 'parking', on_day: today(), pence: 350 }), await one(ben, 'bills', { supplier: 'Trade Counter', job_id: j.id, net_pence: 900 })]
+  is('what they had done and paid for with no signal is kept, without the job', late.map((x) => [!!x?.id, x?.job_id]), [[true, null], [true, null], [true, null]])
+  is('which it does nothing to', await stands(j), ['going', 0])
+}
+
+// ── somebody is moved from one job to another while their phone is shut ──
+{
+  const [first, second, third] = [await one(boss, 'clients', { name: 'Miss Lane' }), await one(boss, 'clients', { name: 'Mr Obi', phone: '01632 960222' }), await one(boss, 'clients', { name: 'Mrs Obi', phone: '01632 960333' })]
+  const [was, is_] = [await jobFor([ben.id], { client_id: first.id }), await jobFor([ben.id], { client_id: second.id })]
+  // as much on the one as on the other, so that how many there are of each does not say that anything has come or gone
+  for (const x of [was, is_]) {
+    await one(boss, 'notes', { job_id: x.id, text: 'The code of the gate is 4711' })
+    await one(boss, 'tasks', { job_id: x.id, text: 'Test the RCDs' })
+    await one(boss, 'materials', { job_id: x.id, name: 'Cable', qty: 1, pence: 250 })
+    await one(boss, 'certs', { job_id: x.id, kind: 'eicr' })
+    await one(boss, 'files', { job_id: x.id, kind: 'photo', path: `jobs/${x.id}/${id()}.jpg` })
+    await one(ben, 'bills', { supplier: 'City Supplies', job_id: x.id, net_pence: 700, vat_pence: 140 })
+    await one(boss, 'bills', { supplier: 'Wholesale', job_id: x.id, net_pence: 900, vat_pence: 180 })
+  }
+  const clean = id()
+  const team = await one(boss, 'bonuses', { name: 'A clean van', metric: 'count', who: 'team', steps: [{ at: 1, pence: 100 }], checks: [{ id: clean, name: 'Van left clean', how: 'tick', at: 1, every: 'day' }], staff: [amy.id] })
+  const said = await amy.add('cp_answers', { bonus_id: team.id, check_id: clean, staff_id: amy.id, from_on: today(), said: 'done' })
+  await boss.set(`cp_jobs?id=eq.${is_.id}`, { staff: [] })
+  // all of that is on their phone, or was before they came off it
+  const then = sql('select clock_timestamp()')
+  const asks = async (who) => (await who.rpc('cp_pull', { since: then })).data
+  is('with nothing changed there is nothing to send', Object.keys((await asks(ben)).rows), [])
+  await boss.set(`cp_jobs?id=eq.${was.id}`, { staff: [] })
+  await boss.set(`cp_jobs?id=eq.${is_.id}`, { staff: [ben.id] })
+  await boss.set(`cp_bonuses?id=eq.${team.id}`, { staff: [amy.id, ben.id] })
+  const { rows } = await asks(ben)
+  const onIt = ['notes', 'tasks', 'materials', 'certs', 'files', 'bills', 'log']
+  is('what has been on the new one for a while comes with it', onIt.map((t) => (rows[t] ?? []).filter((x) => x.job_id === is_.id).length > 0), onIt.map(() => true))
+  is('and who it is for', (rows.clients ?? []).map((x) => [x.name, x.phone]), [['Mr Obi', '01632 960222']])
+  is('and nothing of the other', onIt.flatMap((t) => rows[t] ?? []).filter((x) => x.job_id !== is_.id).length, 0)
+  is('with the prices of what they put in themselves, and none of the rest', [(rows.bills ?? []).map((b) => [b.supplier, price(b, 'net_pence')]).sort(), (rows.materials ?? []).map((m) => price(m))], [[['City Supplies', 700], ['Wholesale', 'not said']], ['not said']])
+  is('and what the others have said of a bonus that they now share', [said.ok, (rows.answers ?? []).map((x) => x.staff_id)], [true, [amy.id]])
+  is('the creator is sent only what has changed', Object.keys((await asks(boss)).rows).filter((t) => ['notes', 'tasks', 'materials', 'certs', 'files', 'bills', 'clients', 'answers'].includes(t)), [])
+  await boss.set(`cp_jobs?id=eq.${is_.id}`, { client_id: third.id })
+  is('another client put to it comes as well', ((await asks(ben)).rows.clients ?? []).map((x) => x.name), ['Mrs Obi'])
+}
+
 // ── a job is taken away ──
 is('a job goes, with what was on it, and the hours are kept', [(await boss.del(`cp_jobs?id=eq.${j1.id}`)).rows, (await boss.get(`cp_notes?job_id=eq.${j1.id}`)).rows, (await boss.get(`cp_times?staff_id=eq.${sam.id}&select=job_id`)).data], [1, 0, [{ job_id: null }, { job_id: null }]])
+{
+  const j = await jobFor([ben.id, amy.id])
+  const put = async (kind) => {
+    const x = id()
+    const path = `jobs/${j.id}/${x}.jpg`
+    await ben.put(path, 'image/jpeg')
+    await ben.add('cp_files', { id: x, job_id: j.id, kind, path, type: 'image/jpeg' })
+    return { id: x, path }
+  }
+  const [first, second, photo] = [await put('invoice'), await put('invoice'), await put('photo')]
+  const bill = await one(ben, 'bills', { supplier: 'City Supplies', job_id: j.id, net_pence: 5000, file_id: first.id, pages: [second.id] })
+  const kept = async () => (await boss.get(`cp_bills?id=eq.${bill.id}&select=supplier,job_id,file_id,pages`)).data[0]
+  await boss.del(`cp_jobs?id=eq.${j.id}`)
+  is('an invoice is kept when the job goes', await kept(), { supplier: 'City Supplies', job_id: null, file_id: first.id, pages: [second.id] })
+  is('with every page of it, and nothing else that was on the job', (await boss.get(`cp_files?id=in.(${first.id},${second.id},${photo.id})&select=id,job_id,staff_id,hidden`)).data.sort((a, b) => (a.id < b.id ? -1 : 1)), [first.id, second.id].sort().map((x) => ({ id: x, job_id: null, staff_id: null, hidden: true })))
+  is('which the creator can open and nobody else can', [(await boss.file(first.path)).ok, (await boss.file(second.path)).ok, (await ben.file(first.path)).ok, (await amy.file(first.path)).ok, (await ben.get(`cp_files?id=in.(${first.id},${second.id})&select=id`)).rows, (await amy.get(`cp_files?id=in.(${first.id},${second.id})&select=id`)).rows], [true, true, false, false, 0, 0])
+  is('whoever put it in can still put it right, and the pages stay', [(await ben.set(`cp_bills?id=eq.${bill.id}`, { supplier: 'City Supplies Ltd', file_id: null, pages: [] })).rows, await kept()], [1, { supplier: 'City Supplies Ltd', job_id: null, file_id: first.id, pages: [second.id] }])
+  sql(`set session_replication_role = replica; update cp_files set created_at = now() - interval '15 days' where id = '${first.id}'; update storage.objects set created_at = now() - interval '15 days' where name = '${first.path}'`)
+  is('and are not cleared away', [(await boss.rpc('cp_loose')).data.includes(first.path), (await boss.get(`cp_files?id=eq.${first.id}&select=id`)).rows], [false, 1])
+}
 is('a client with jobs cannot go before them', [(await boss.add('cp_jobs', { title: 'z', client_id: client.id })).ok, (await boss.del(`cp_clients?id=eq.${client.id}`)).ok], [true, false])
 
 // ── what is stored that nothing points at any more ──

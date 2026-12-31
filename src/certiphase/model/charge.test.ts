@@ -61,6 +61,15 @@ describe('a job charged by the hour', () => {
     const reverse = standingOf(on({ vat_rate: 0, markup: 10 }, things), J)!
     expect([reverse.cost, reverse.sofar.vat]).toEqual([8000, 0])
   })
+  it('goes by the VAT that the receipt says, for what somebody paid for themselves', () => {
+    // £24.00: £1.00 of it is VAT, then none at all, then nobody has said, and it is a fifth on top of £20.00
+    const cost = (vat_rate: number | null) => [100, 0, null].map((vat_pence) => standingOf(on({ vat_rate, markup: 0 }, { costs: [{ staff_id: 'me', kind: 'materials', on_day: '2027-01-04', pence: 2400, vat_pence, state: 'agreed', note: '' }] }), J)!.cost)
+    expect(cost(20)).toEqual([2300, 2400, 2000])
+    // none to claim back: it is all of what was paid
+    expect(cost(null)).toEqual([2400, 2400, 2400])
+    // and from an account that has no place for it, nobody has said
+    expect(standingOf(on({ markup: 0 }, { costs: [{ staff_id: 'me', kind: 'materials', on_day: '2027-01-04', pence: 2400, state: 'agreed', note: '' }] }), J)!.cost).toBe(2000)
+  })
   it('counts what is there and not what is still to come, and nothing twice', () => {
     const b = { id: 'b1', ...bill(5000) }
     const item = (x: object) => ({ name: 'RCBO', qty: 2, pence: 1000, state: 'used', bill_id: null, ...x })

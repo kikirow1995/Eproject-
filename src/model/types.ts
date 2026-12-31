@@ -3,6 +3,8 @@
 // above the finished floor of the item's level.
 
 import type { Schematic } from '../sim/types'
+import type { ExampleId } from './examples'
+import type { LibThing } from './library'
 
 export type ID = string
 
@@ -65,7 +67,30 @@ export interface Room {
   unwalled?: boolean
   /** Which way the joists under this room run, where that differs from the rest of the storey. */
   joists?: JoistDir
+  /** What its floor, the inside of its walls and its ceiling are finished in (see surfaces.ts). Undefined: what is usual for that type of room. */
+  floor?: ID
+  walls?: ID
+  ceiling?: ID
+  /** What the walls that it builds are made of, where they are not solid: a conservatory's are glass. */
+  make?: WallMake
+  /** A roof of its own, over this room and nothing else: the main one stops at the wall of the house, as it does at a conservatory, a porch or a carport. */
+  roof?: Roof
+  /** The part from the library that it was put up as. Only for saying so: nothing is looked up there to draw it. */
+  built?: ID
   notes?: string
+}
+
+/** A wall that is glass, from the floor up or on top of a low wall. */
+export interface WallMake {
+  glass: true
+  /** How high the low wall under it is, metres. Undefined or 0: glass from the floor. */
+  dwarf?: number
+  /** Where the top of it is, if not at the ceiling. */
+  tall?: number
+  /** About how wide each pane is, metres. */
+  pane?: number
+  /** What the frame is painted, '#rrggbb'. Undefined: white. */
+  colour?: string
 }
 
 /** Which way joists run on plan: 'x' is left to right, 'y' is up and down the drawing. */
@@ -78,6 +103,17 @@ export interface Wall {
   b: Vec2
   /** Metres. Undefined: worked out from what the wall separates. */
   thickness?: number
+  /** What it is made of, where it is not solid. */
+  make?: WallMake
+  /** This stretch faced with something else than the rest of the building. */
+  clad?: ID
+}
+
+/** A stretch of the outside of a storey, and what it is faced with. */
+export interface Facing {
+  a: Vec2
+  b: Vec2
+  clad: ID
 }
 
 /** A change of direction part-way up a staircase. */
@@ -138,7 +174,26 @@ export interface Opening {
   /** A door hung on its other side, and one that opens the other way: across the plan of it, and through the wall. Undefined: as it was put in. */
   hinge?: 'other'
   swing?: 'other'
+  /** What sort of door or window it is (see openstyles.ts). Undefined: the plain one that its size and place have always been given. */
+  style?: OpeningStyle
+  /** How far a door is open: 0 is shut, 1 is wide open. Undefined: open, and walked through. */
+  open?: number
+  /** Leaves of a folding or a sliding door, or lights of a window. */
+  panels?: number
+  /** What it is painted, '#rrggbb'. Undefined: white, or what is usual for the style. */
+  colour?: string
+  /** How far a bay or a bow window stands out, metres. */
+  out?: number
+  /** Glazing bars in each light. In a garage door, the small windows in a row across it. */
+  bars?: number
+  /** The glass cannot be seen through. */
+  frosted?: boolean
+  /** The part from the library that it was put in as. Only for saying so. */
+  lib?: ID
 }
+export type DoorStyle = 'panel' | 'flush' | 'half' | 'glazed' | 'french' | 'stable' | 'bifold' | 'sliding' | 'steel' | 'shopdoor' | 'roller' | 'upover' | 'sectional' | 'sidehung'
+export type WindowStyle = 'casement' | 'sash' | 'fixed' | 'tilt' | 'louvre' | 'shopfront' | 'bay' | 'bow'
+export type OpeningStyle = DoorStyle | WindowStyle
 
 /** A drawing — a photo of one, or a page of a PDF — put under the plan of a storey to trace over. */
 export interface Underlay {
@@ -203,6 +258,8 @@ export interface Level {
   }
   /** Windows in the slopes of the roof over an attic, and dormers built out of them. */
   roofWindows?: RoofWindow[]
+  /** What stretches of the walls round its rooms are faced with outside, where that is not what the rest of the building has. A wall that was drawn as one says so itself. */
+  facings?: Facing[]
 }
 
 /** A window in the slope of a roof, or a dormer standing out of it. */
@@ -243,6 +300,8 @@ export interface Building {
   noAtticOver?: ID[]
   /** What the outside walls are faced with. */
   finish?: WallFinish
+  /** One of the finishes in the library, in place of that one, which stays the nearest to it of the five. */
+  clad?: ID
   /** Short code used at the front of this building's asset codes, such as B01 or GATE. */
   code?: string
   /**
@@ -265,6 +324,8 @@ export interface Road {
   pts: Vec2[]
   /** Width of a road or path, metres. */
   width: number
+  /** What it is laid with. Undefined: what is usual for its kind. */
+  look?: ID
   notes?: string
 }
 
@@ -288,6 +349,8 @@ export interface Ground {
   to?: number
   /** Which way a slope or a flight of steps climbs, in quarter turns: 0 up the drawing, 1 to the right, 2 down it, 3 to the left. */
   dir?: number
+  /** What it is laid with. Undefined: what is usual for its kind. */
+  look?: ID
   notes?: string
 }
 
@@ -300,6 +363,14 @@ export interface Roof {
   overhang: number
   /** Quarter turns: which way the ridge runs, or which side a lean-to falls to. */
   turn?: number
+  /** What it is covered with (see surfaces.ts): glass, on a conservatory. Undefined: tiles, or sheeting on a metal building. */
+  cover?: ID
+  /** That can be seen through, where it is not one of those the app comes with: it has to be known before the library has been fetched. */
+  clear?: true
+  /** It goes by the sides of the outline as they lie, with a hip a slope to each of them: over a bay, or out from a wall at a slant. */
+  facets?: true
+  /** A flat one has glass standing up out of the middle of it, as that of an orangery does. */
+  lantern?: true
 }
 export type WallFinish = 'brick' | 'render' | 'stone' | 'timber' | 'metal'
 
@@ -576,6 +647,8 @@ export interface Point extends Placed {
   id: ID
   kind: string
   label: string
+  /** The one in the library that it looks like. What it is wired, counted and priced as is still its kind. */
+  lib?: ID
   circuitId?: ID
   /** What it takes, off its plate: kilowatts, or amps where that is what it says. Undefined: nobody has looked, and the usual figure for its kind is only a guess. */
   kw?: number
@@ -712,6 +785,21 @@ export interface PatRecord {
   irMOhm?: number
   /** The fuse in its plug, amps, or N/A where it has none: as it goes on the certificate. */
   fuse?: string
+  /** The voltage its insulation was tested at. */
+  irV?: number
+  /** Protective conductor or touch current, mA. */
+  leakMa?: number
+  /** The plug, the lead, and which way round it is wired. Undefined: not said. */
+  plug?: boolean
+  lead?: boolean
+  polarity?: boolean
+  /** It was switched on, and did what it is for. */
+  works?: boolean
+  /** The tester it was done with, and the number on the label that was put on it where that is not its own. */
+  with?: string
+  label?: string
+  /** What was done about it there and then: its fuse changed, taken out of use. */
+  did?: string
   result: 'pass' | 'fail'
   by: string
   note: string
@@ -723,9 +811,29 @@ export interface PatRecord {
   before?: { last: string; next: string }
 }
 
+/** What is known of something that plugs in before anybody has tested it. */
+export interface Elec {
+  cls: 'I' | 'II' | 'III'
+  /** The fuse that belongs in its plug, amps. */
+  fuse?: number
+  plug?: boolean
+  lead?: { m?: number; csa?: number; detachable?: boolean }
+  watts?: number
+  sort?: 'hand-held' | 'portable' | 'movable' | 'stationary' | 'fixed' | 'IT' | 'lead'
+  /** Which of these somebody has read off its plate, or measured. The others are what is usual for one of its kind, as the library has it: something to start from. */
+  read?: Partial<Record<'cls' | 'fuse' | 'watts' | 'lead', boolean>>
+}
+
 export interface Asset extends Placed {
   id: ID
   name: string
+  /** The one in the library that it is one of: what it looks like, and what its number starts with. */
+  lib?: ID
+  /** Furniture and fittings: it has a number and a place, and is not equipment. It is not counted as such, dated, inspected or tested. */
+  plain?: true
+  /** The colours chosen for it, where its kind can be had in more than one. */
+  tints?: string[]
+  elec?: Elec
   tag: string
   category: AssetCategory
   make: string
@@ -738,6 +846,8 @@ export interface Asset extends Placed {
   circuitId?: ID
   /** What it is, from the list of asset types (a lighting column, a feeder pillar…). */
   kind?: string
+  /** Its front is where its angle says. Equipment put down before that was kept has its front worked out from the walls round it: see asDrawn. */
+  front?: true
   /** The wired point this record belongs to: the two are one thing, and the record follows the point about. */
   pointId?: ID
   /** The board this record belongs to, in the same way (on a site, every board and pillar is on the register). */
@@ -748,6 +858,8 @@ export interface Asset extends Placed {
   d: number
   ht: number
   pat: PatRecord[]
+  /** It was to be tested and could not be: on what day, and why. Gone once it has been. */
+  missed?: { on: string; why: string }
 }
 
 export type ObsCode = 'C1' | 'C2' | 'C3' | 'FI' | 'NOTE'
@@ -990,6 +1102,8 @@ export interface Project {
   only?: 'certs' | 'paper'
   /** Another firm's job, opened by the creator from their account: whose it is, and what they know it as. */
   from?: { firm: ID; id: ID; name: string; company?: Partial<Settings['company']> }
+  /** One of the app's own examples, or a copy of one: everybody in it is made up. */
+  example?: ExampleId | 'house' | 'plots'
   created: string
   updated: string
   supply: Supply
@@ -1009,6 +1123,10 @@ export interface Project {
   /** Stages of the work and the daily log of how far on it is. */
   progress?: JobProgress
   assets: Asset[]
+  /** How far each run of asset numbers had got when what had the last number in it was taken away: that number is not given to anything else. */
+  numbered?: Record<string, number>
+  /** A copy of each thing from somebody's own library that is used on this job, so that it looks the same wherever the job goes. What comes with the app is not copied. They are as they came, whoever they came from: they are had by way of libOf or thingsIn (library.ts), which read them first. */
+  lib?: LibThing[]
   observations: Observation[]
   certificates: Certificate[]
   /** Added to modelled cable lengths for terminations and slack, %. */
@@ -1298,6 +1416,8 @@ export interface Note {
   due?: string
   /** Who wrote it. */
   by?: string
+  /** What the app had pointed out, where it was made from that: so that it is not said twice. */
+  from?: string
   created: string
   updated?: string
   /** What it is about and where that is, in words, as it was when it last went to the account: for a list of everybody's notes, which is made without opening the jobs. */
@@ -1446,12 +1566,16 @@ export interface ProjectMeta {
   progress?: number
   /** Notes, issues and hold-ups still asking for something to be done, and the days the ones with a date are due. */
   open?: number
+  /** What the app sees that is to be put right or checked, and nobody has answered yet: counted a moment after the job is left alone. */
+  look?: number
   dues?: string[]
   /** What those notes say, with the day each is due. */
   todo?: { id: ID; due: string; text: string }[]
   status?: JobStatus
   /** Another firm's job, opened from their account. */
   from?: { firm: ID; id: ID; name: string }
+  /** A copy of one of the app's own examples: nothing on it is really owed or due (see `isExample`). */
+  example?: true
   /** A read-only copy handed over by someone else: who it came from. */
   sharedBy?: string
   sharedAt?: string
@@ -1520,6 +1644,10 @@ export interface Settings {
   recentKinds?: string[]
   /** The usual points for each kind of room, where somebody's own are not what the app starts with: how many more or fewer of a thing, and whether it is ticked. */
   usual?: Partial<Record<RoomType, Record<string, { by?: number; on?: boolean }>>>
+  /** What was put in lately out of the library, newest first: offered again before all the rest of it. */
+  recentThings?: ID[]
+  /** What somebody has made for the library, kept here until the account has it. It is read before it is shown (see thingsIn in library.ts). */
+  myThings?: LibThing[]
 }
 
 /** A folder for jobs. One that has been taken away is kept as a line that says so, so that another device does not bring it back. */

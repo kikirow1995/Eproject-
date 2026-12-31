@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Host } from '../host'
+import { LATEST, type Table } from '../model/types'
 import type { Backend, Pulled } from './backend'
 import type { Op } from './rules'
 
@@ -42,20 +43,23 @@ function phone() {
   return at
 }
 
-/** The account that they are signed in to. `away`: there is no signal. `deaf`: it takes a file, and never says so. */
+/** The account that they are signed in to. `away`: there is no signal. `shut`: they do not work there any more. `from`: since when it was last asked what is new. `deaf`: it takes a file, and never says so. `lacks`: tables that it has not been given yet. `whole`: what is in the ones that are asked for from the beginning, where that is something else. */
 function account() {
-  const at = { away: false, deaf: false, sent: [] as string[], asked: 0, up: [] as string[], rows: {} as Pulled['rows'], counts: {} as Pulled['counts'], tidied: 0, answer: undefined as ((b: Blob) => void) | undefined }
+  const at = { shut: false, from: undefined as string | undefined, lacks: [] as Table[], whole: undefined as Pulled['rows'] | undefined, wholes: [] as string[], ops: [] as Op[], away: false, deaf: false, sent: [] as string[], asked: 0, up: [] as string[], rows: {} as Pulled['rows'], counts: {} as Pulled['counts'], tidied: 0, answer: undefined as ((b: Blob) => void) | undefined }
   const reach = () => {
     if (at.away) throw new Error('No connection')
   }
   const backend = {
-    pull: async () => {
+    pull: async (from?: string, only?: Table[]) => {
       reach()
+      if (at.shut) throw new (await import('./backend')).NotOnTeam()
+      at.from = from
       at.asked++
+      if (only) at.wholes.push(only.join(' '))
       // it has everything that this version of the app knows of
-      return { at: `2027-02-08T09:00:0${at.asked}Z`, rows: at.rows, counts: new Proxy(at.counts, { get: (c, t) => c[t as keyof typeof c] ?? 0 }) }
+      return { at: `2027-02-08T09:00:0${at.asked}Z`, rows: (only && at.whole) ?? at.rows, counts: new Proxy(at.counts, { get: (c, t) => (at.lacks.includes(t as Table) ? undefined : (c[t as keyof typeof c] ?? 0)) }) }
     },
-    send: async (o: Op) => (reach(), void at.sent.push(`${o.do} ${o.t} ${Object.values(o.do === 'del' ? {} : o.row)[0]}`)),
+    send: async (o: Op) => (reach(), at.ops.push(o), void at.sent.push(`${o.do} ${o.t} ${Object.values(o.do === 'del' ? {} : o.row)[0]}`)),
     putFile: async (path: string) => {
       reach()
       if (at.deaf) return new Promise<void>(() => {})
@@ -64,7 +68,7 @@ function account() {
     getFile: () => new Promise<Blob>((done) => (at.answer = done)),
     tidy: async () => void at.tidied++,
   } as unknown as Backend
-  const host = (id = 'sam'): Host => ({ me: { id, name: id, email: `${id}@carter.example`, boss: false }, backend }) as unknown as Host
+  const host = (id = 'sam', boss = false): Host => ({ me: { id, name: id, email: `${id}@carter.example`, boss }, backend }) as unknown as Host
   return { at, host }
 }
 /** The app, as it is when it has just been opened. Whatever it was doing before has stopped. */
@@ -125,6 +129,33 @@ describe('closed and opened again', () => {
     await app.start(acc.host())
     await soon()
     expect([acc.at.sent, acc.at.up.length, app.useCp.getState().queue]).toEqual([['set jobs finished', 'set jobs EICR'], 1, []])
+  })
+})
+
+describe('taken off the staff while it is open, and let in again', () => {
+  it('has all of it as on a new phone, and keeps what is done after that', async () => {
+    acc.at.rows = { clients: [{ id: 'c', name: 'Mrs Patel', updated_at: '' }] } as unknown as Pulled['rows']
+    acc.at.counts = { clients: 1 }
+    const said: string[] = []
+    await app.start(acc.host())
+    acc.at.shut = true
+    await app.sync()
+    expect([app.useCp.getState().phase, app.useCp.getState().all.clients, device.in('sam').size]).toEqual(['closed', {}, 0])
+    acc.at.shut = false
+    await app.sync()
+    expect([app.useCp.getState().phase, acc.at.from]).toEqual(['ready', undefined])
+    // something done with no signal, and the app opened again before it has gone
+    acc.at.away = true
+    app.add('dones', { todo_id: 't', staff_id: 'sam', due_on: '2027-02-08', said: 'done', note: '' })
+    await soon()
+    app = await opened()
+    app.onTrouble((w) => said.push(w))
+    await app.start(acc.host())
+    expect(Object.keys(app.useCp.getState().all.clients)).toEqual(['c'])
+    acc.at.away = false
+    await app.sync()
+    expect([acc.at.ops.map((o) => `${o.do} ${o.t}`), said]).toEqual([['add dones'], []])
+    app.onTrouble(() => {})
   })
 })
 
@@ -229,5 +260,67 @@ describe('once somebody has signed out', () => {
     await soon()
     expect((device.in('priya').get('queue') as { row: object }[]).map((o) => o.row)).toEqual([expect.objectContaining({ text: 'Isolated at the board' })])
     expect(device.in('sam').get('queue') ?? []).toEqual([])
+  })
+})
+
+describe('an account that has not been brought up to date yet', () => {
+  const NOT_YET = 'This needs the Certiphase account update, which has not been applied yet.'
+  const rows = { costs: [{ id: 'e', staff_id: 'sam', pence: 2400, state: 'paid', updated_at: '' }], bonuses: [{ id: 'b', name: 'Jobs', active: true, updated_at: '' }] } as unknown as Pulled['rows']
+  const sent = () => acc.at.ops.splice(0).map((o) => [o.t, Object.fromEntries(Object.entries(o.do === 'del' ? {} : o.row).filter(([k]) => k !== 'id' && k !== 'created_at'))])
+  it('is sent nothing that it has no place for, and all of it once it says that it has', async () => {
+    Object.assign(acc.at, { rows, counts: { costs: 1, bonuses: 1 }, lacks: LATEST })
+    const said: string[] = []
+    app.onTrouble((w) => said.push(w))
+    await app.start(acc.host('boss', true))
+    const all = async () => {
+      app.add('costs', { id: 'x', staff_id: 'sam', pence: 1200, vat_pence: 200 })
+      app.set('bonuses', 'b', { active: false, off_on: '2026-12-01' })
+      app.set('costs', 'e', { paid_on: '2026-12-30' })
+      app.add('rates', { id: 'r', staff_id: 'sam', from_on: '2027-02-01', hour_pence: 2000 })
+      await soon()
+      return sent()
+    }
+    expect(app.useCp.getState().latest).toBe(false)
+    expect(await all()).toEqual([['costs', { staff_id: 'sam', pence: 1200 }], ['bonuses', { active: false }]])
+    // what was refused is taken back off the screen, and nothing is left waiting
+    expect([said, app.useCp.getState().all.rates, app.useCp.getState().queue]).toEqual([[NOT_YET], {}, []])
+    acc.at.lacks = []
+    await app.sync()
+    expect(app.useCp.getState().latest).toBe(true)
+    expect(await all()).toEqual([['costs', { staff_id: 'sam', pence: 1200, vat_pence: 200 }], ['bonuses', { active: false, off_on: '2026-12-01' }], ['costs', { paid_on: '2026-12-30' }], ['rates', { staff_id: 'sam', from_on: '2027-02-01', hour_pence: 2000 }]])
+    expect(said).toEqual([NOT_YET])
+    app.onTrouble(() => {})
+  })
+  it('is remembered to have been, when the app is opened with no signal', async () => {
+    await app.start(acc.host())
+    await soon()
+    acc.at.away = true
+    app = await opened()
+    await app.start(acc.host())
+    expect([app.useCp.getState().phase, app.useCp.getState().latest]).toEqual(['ready', true])
+  })
+  it('says to an employee, once it has been, which prices they are not told of: that is asked for once, and the creator has them all', async () => {
+    const line = { id: 'm', job_id: 'j', name: 'Cable', updated_at: '' }
+    for (const [who, boss] of [['sam', false], ['boss', true]] as const) {
+      Object.assign(acc.at, { rows: { materials: [{ ...line, pence: 250 }] }, whole: undefined, counts: { materials: 1 }, lacks: LATEST, wholes: [], asked: 0 })
+      app = await opened()
+      await app.start(acc.host(who, boss))
+      expect(app.useCp.getState().all.materials.m).toMatchObject({ pence: 250 })
+      // nothing has been changed since
+      Object.assign(acc.at, { rows: {}, whole: { materials: [line] }, lacks: [] })
+      await app.sync()
+      await app.sync()
+      const m = app.useCp.getState().all.materials.m
+      expect([acc.at.wholes, m.pence, !!m.untold]).toEqual(boss ? [[], 250, false] : [['bills materials'], null, true])
+    }
+  })
+  it('is never sent what is only said to the page', async () => {
+    Object.assign(acc.at, { rows: { materials: [{ id: 'm', job_id: 'j', name: 'Cable', updated_at: '' }] }, counts: { materials: 1 } })
+    await app.start(acc.host())
+    const { m } = app.useCp.getState().all.materials
+    expect(m.untold).toBe(true)
+    app.set('materials', 'm', { name: 'Cable, 2.5', untold: m.untold })
+    await soon()
+    expect(sent()).toEqual([['materials', { name: 'Cable, 2.5' }]])
   })
 })

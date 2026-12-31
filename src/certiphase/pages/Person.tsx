@@ -3,14 +3,15 @@
 
 import { Award as AwardIcon, BriefcaseBusiness, CalendarPlus, Camera, ChevronRight, FilePlus, FileText, IdCard, KeyRound, LogOut, Moon, Plus, Sun, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { balanceOf, sawIt } from '../data/acts'
+import { balanceOf } from '../data/acts'
 import { putBlob, shrink } from '../data/files'
-import { add, change, del, set, theHost, useCp, useMe, useRow, useRows } from '../data/store'
+import { add, change, del, set, theHost, useCp, useLatest, useMe, useRow, useRows } from '../data/store'
 import { CARDS, FILE_KIND } from '../model/choices'
 import { dayHours, expected, weekFor } from '../model/hours'
 import { byFinished, byNewest, goesAhead, inTurn, isDone, isLive, onlyChanged } from '../model/jobs'
 import { days as inDays, holidayLeft, leaveYear } from '../model/leave'
 import { pounds } from '../model/money'
+import { ratesOf } from '../model/rates'
 import type { Filed, FileKind, ID, Kit, Person, Qual, Staff } from '../model/types'
 import { addMonths, ago, daysBetween, full, near, dayOf, span, timesSaid, today, weekOf } from '../model/when'
 import { whereIs } from '../model/whereabouts'
@@ -21,6 +22,7 @@ import { LiveDay } from '../ui/liveday'
 import { close, go, oops, open, say, turn, useNav, useShut } from '../ui/nav'
 import { OnPhone } from '../ui/OnPhone'
 import { AddPhotos, Look } from '../ui/photos'
+import { haveRead } from '../ui/reading'
 import { signOut, useNight } from '../ui/ways'
 import { choicesNow } from '../data/store'
 import { BookIn } from './BookIn'
@@ -29,6 +31,7 @@ import { GiveAward } from './later'
 import { HandedLink, HandedList } from './Handed'
 import { Mine } from './Leave'
 import { Marks } from './Measures'
+import { Rates } from './Rates'
 import { Needed, TheirTasks } from './Tasks'
 import { Access, Reach } from './Team'
 
@@ -295,11 +298,14 @@ function Looks({ s, colours }: { s: Staff; colours?: boolean }) {
 function Details({ s }: { s: Staff }) {
   const p = useRow('people', s.id)
   const pay = useRow('pay', s.id)
+  const latest = useLatest()
   const key = leaveYear(today(), choicesNow().leave.starts)
   const put = (x: Partial<Staff>) => set('staff', s.id, x)
   if (!p) return <Empty title="Loading…" />
   const them = (x: Partial<Person>) => set('people', s.id, x)
   const extra = Number(p.leave_extra[key.key]) || 0
+  const shows = pay && !s.boss && <Toggle on={pay.shown} set={(shown) => set('pay', s.id, { shown })} hint="Shown on their own profile only.">Show hourly rate to employee</Toggle>
+  // for an account with no place for a rate that holds from a day
   const rate = (what: string, x: { hour_pence?: number; cost_pence?: number }, to: number) => say(to ? `${what} for ${firstName(s)} set to ${pounds(to)}` : `${what} for ${firstName(s)} removed`, { name: 'Undo', act: change('pay', s.id, x) })
   return (
     <div className="cp-cols even">
@@ -316,7 +322,7 @@ function Details({ s }: { s: Staff }) {
             <Line label="Postcode"><Live value={p.postcode} save={(postcode) => them({ postcode })} /></Line>
             <Line label="Start date"><LiveDay value={p.started_on} save={(started_on) => them({ started_on })} /></Line>
           </div>
-          {(!s.active || p.left_on) && <Line label="Leaving date" hint="Set when their access is removed. Holiday and payroll are worked out up to this date, so change it if their last day was different."><LiveDay value={p.left_on} save={(left_on) => them({ left_on })} /></Line>}
+          {(!s.active || p.left_on || (latest && !s.boss)) && <Line label="Leaving date" hint={s.active && latest ? 'Once it is known. Holiday and payroll are worked out up to this date. Their access is removed separately.' : 'Set when their access is removed. Holiday and payroll are worked out up to this date, so change it if their last day was different.'}><LiveDay value={p.left_on} save={(left_on) => them({ left_on })} /></Line>}
         </div>
       </Card>
       <div className="cp-col">
@@ -340,13 +346,13 @@ function Details({ s }: { s: Staff }) {
         </Card>
         {pay && (
           <Card title="Pay" more={<span className="cp-3 cp-sm">{pay.shown && !s.boss ? `Hourly rate visible to ${firstName(s)}` : 'Visible to you only'}</span>}>
-            <div className="cp-col">
+            {latest ? <Rates s={s}>{shows}</Rates> : <div className="cp-col">
               <div className="cp-two half">
                 <Rate label="Hourly rate" value={pay.hour_pence} save={(v) => rate('Hourly rate', { hour_pence: v }, v)} hint="Payroll uses this rate for every period, so export earlier periods before you change it." />
                 <Rate label="Hourly cost to the business" value={pay.cost_pence} save={(v) => rate('Hourly cost', { cost_pence: v }, v)} hint="Including employer costs. Used to calculate job profitability." />
               </div>
-              {!s.boss && <Toggle on={pay.shown} set={(shown) => set('pay', s.id, { shown })} hint="Shown on their own profile only.">Show hourly rate to employee</Toggle>}
-            </div>
+              {shows}
+            </div>}
           </Card>
         )}
         <Access s={s} />
@@ -539,6 +545,7 @@ export function MyFile() {
   const s = useRow('staff', me.id)
   const p = useRow('people', me.id)
   const pay = useRow('pay', me.id)
+  const rates = useCp((x) => ratesOf(x.all, me.id)).filter((r) => r.hour_pence > 0).reverse()
   const at = useNav((x) => x.at)
   const tab = oneOf(at.tab, MINE)
   const files = useRows('files')
@@ -546,7 +553,8 @@ export function MyFile() {
   const kit = useRows('kit').filter((k) => k.staff_id === me.id && !k.retired)
   const [night, flip] = useNight()
   const host = theHost()
-  const everybody = files.filter((f) => !f.job_id && !f.staff_id).sort(byNewest)
+  // the scans of an invoice stay when the job that it was on is deleted, and are on none after that
+  const everybody = files.filter((f) => !f.job_id && !f.staff_id && !f.hidden && f.kind !== 'invoice').sort(byNewest)
   const toRead = everybody.filter((f) => f.must_read && !seen.some((x) => x.what === f.id))
   if (!s || !p) return <div className="cp-page"><Empty title="Loading…" /></div>
   return (
@@ -557,7 +565,7 @@ export function MyFile() {
       {tab === 'papers' && (
         <>
           {toRead.map((f) => (
-            <Note key={f.id} more={<Btn small as="lead" onClick={() => (sawIt(f.id), say('Marked as read'))}>Mark as read</Btn>}>
+            <Note key={f.id} more={<Btn small as="lead" onClick={() => haveRead(f.id)}>Mark as read</Btn>}>
               <button type="button" className="cp-b cp-link" onClick={() => open(<Look files={[f]} at={0} />)}>{f.name.replace(/\.\w{2,5}$/, '')}</button>
               <div className="cp-2 cp-sm">Read this document and confirm that you have done so.</div>
             </Note>
@@ -591,7 +599,7 @@ export function MyFile() {
                 <dt>Holiday</dt>
                 <dd>{Number(p.leave_days)} days a year</dd>
                 {p.started_on && (<><dt>Start date</dt><dd>{full(p.started_on)}</dd></>)}
-                {pay?.shown && pay.hour_pence > 0 && (<><dt>Hourly rate</dt><dd>{pounds(pay.hour_pence)} an hour</dd></>)}
+                {pay?.shown && pay.hour_pence > 0 && (<><dt>Hourly rate</dt><dd>{rates.length > 1 ? rates.map((r) => <div key={r.id}>{pounds(r.hour_pence)} from {full(r.from_on)}</div>) : `${pounds(rates[0]?.hour_pence ?? pay.hour_pence)} an hour`}</dd></>)}
               </dl>
             </Card>
             <Card title="Workwear sizes" >

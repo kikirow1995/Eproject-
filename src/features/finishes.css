@@ -1,0 +1,255 @@
+/* The menu of finishes, and the lines in the panels that open it. */
+
+/* what something is finished in, in its panel */
+.fin-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 3px 6px 3px 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fin-row:hover {
+  border-color: var(--line-2);
+}
+.fin-row > .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fin-row b {
+  font-size: 13px;
+  line-height: 1.25;
+}
+.fin-row > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.fin-row .fin-pic {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 37px;
+  border-radius: 7px;
+}
+.fin-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* a picture of one: the edge is for what is as white, or as black, as what it is on */
+.fin-pic {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.fin-pic canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fin-pic::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(127, 142, 164, 0.45);
+}
+.fin-pic.none {
+  background: repeating-linear-gradient(135deg, var(--panel-2) 0 7px, var(--panel) 7px 14px);
+}
+
+/* the menu, with what it is for under its name */
+.inspector .head h3 small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+}
+/* a colour is judged by what is round it, so nothing shows through this one */
+.inspector.finishes {
+  background: var(--panel);
+}
+/* its name goes with the picture on the buttons that open it: in here the room is wanted for what it is for */
+.inspector.finishes .head > svg {
+  display: none;
+}
+/* along the bottom of a phone it is as high whatever is in it: what is to be seen of the job stays where it is while something is looked for */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .inspector.finishes:not(.shut) {
+    height: 62%;
+  }
+  /* what is over the menu is there to see what is being chosen by */
+  .workspace:has(> .finishes:not(.shut)) .minimap {
+    display: none;
+  }
+}
+/* on its side, it has one half of the screen and what is being chosen for the other: the tools are back as soon as it is folded or shut */
+@media (min-width: 520px) and (max-height: 520px) {
+  .workspace:has(> .finishes:not(.shut)) > :is(.dock, .minimap, .joystick),
+  .workspace:has(> .finishes:not(.shut)) .hud-actions {
+    display: none;
+  }
+  .workspace:not(.plan2d) > .inspector.finishes {
+    right: 10px;
+  }
+}
+.fin-seg {
+  container-type: inline-size;
+}
+.fin-seg .seg {
+  display: flex;
+  width: 100%;
+}
+/* four ways side by side take 282 px, and a panel beside the drawing has less: two and two, and not one left over on a line by itself */
+@container (max-width: 285px) {
+  .fin-seg .seg:has(> :nth-child(4)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.fin-seg .seg button {
+  flex: 1 1 auto;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .fin-seg .seg button {
+    height: 40px;
+  }
+}
+.fin-find > .btn {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 11px;
+}
+.fin-find {
+  position: sticky;
+  top: -12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* over what goes by under it, right to the edges */
+  margin: -4px -14px;
+  padding: 6px 14px;
+  background: var(--panel);
+}
+.fin-find .search-box {
+  position: relative;
+  flex: 1 1 96px;
+  min-width: 0;
+  margin: 0;
+}
+.fin-find .search-box > svg {
+  position: absolute;
+  left: 10px;
+  pointer-events: none;
+}
+.fin-find .search-box input {
+  width: 100%;
+  height: 40px;
+  padding: 0 8px 0 32px;
+}
+.fin-find .search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+.fin-find .search-box .icon-btn {
+  position: absolute;
+  right: 0;
+  height: 40px;
+}
+.fin-find select {
+  flex: 0 1 136px;
+  min-width: 0;
+  height: 40px;
+  text-overflow: ellipsis;
+}
+.fin-list {
+  position: relative;
+  flex: 0 0 auto;
+}
+.fin-list h4 {
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding-top: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 18px;
+  color: var(--muted);
+}
+.fin-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 6px;
+}
+.fin-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  height: 92px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.fin-tile:hover {
+  border-color: var(--line-2);
+}
+.fin-tile.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.fin-face {
+  position: relative;
+  flex: 0 0 auto;
+}
+.fin-face .fin-pic {
+  height: 54px;
+  border-radius: 7px;
+}
+.fin-face i {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.fin-face i > svg {
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.fin-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+}

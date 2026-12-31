@@ -7,7 +7,7 @@ import { at } from './when'
 // Thursday 4 February 2027. A scheme that was made on Wednesday 6 January pays £20 for three jobs in a week.
 const DAY = '2027-02-04'
 const staff = (id: string, x: Partial<Staff> = {}): Staff => ({ id, created_at: at('2026-11-02', '09:00'), updated_at: '', name: id, title: '', phone: '', colour: 0, photo: null, boss: false, active: true, ...x })
-const scheme = (x: Partial<Bonus> = {}): Bonus => ({ id: 'b', created_at: at('2027-01-06', '10:00'), updated_at: at('2027-01-06', '10:00'), name: 'Jobs completed', metric: 'jobs', period: 'week', who: 'each', staff: [], steps: [{ at: 3, pence: 2000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, checks: [], ...x })
+const scheme = (x: Partial<Bonus> = {}): Bonus => ({ id: 'b', created_at: at('2027-01-06', '10:00'), updated_at: at('2027-01-06', '10:00'), name: 'Jobs completed', metric: 'jobs', period: 'week', who: 'each', staff: [], steps: [{ at: 3, pence: 2000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, off_on: null, sort: 0, checks: [], ...x })
 /** So many jobs that somebody finished on a day. */
 const done = (who: string, day: string, n: number): Job[] => Array.from({ length: n }, (_, i) => ({ id: `${who} ${day} ${i}`, status: 'finished', finished_at: at(day, '15:00'), finished_by: who, staff: [who], returns: 0, due_on: null }) as unknown as Job)
 const award = (staff_id: string, from_on: string, to_on: string, x: Partial<Award> = {}): Award => ({ id: `${staff_id} ${from_on}`, created_at: at(to_on, '18:00'), updated_at: '', staff_id, bonus_id: 'b', title: '', note: '', pence: 2000, paid_by: 'wages', paid_how: '', from_on, to_on, paid_on: null, by_id: null, ...x })
@@ -31,6 +31,14 @@ describe('bonuses earned and not given', () => {
     expect(week('2027-01-11')).toEqual([['jo', false, true]])
     // a week that is not over, or was before the scheme was made, is not there to be looked at
     expect([week(DAY), week('2026-12-28')]).toEqual([[], []])
+  })
+  it('has nothing for a week that is withheld, whether it is in the table for that or where an older version of the app put it', () => {
+    const withheld = [{ id: 'w', bonus_id: 'b', staff_id: 'sam', from_on: '2027-01-18' }]
+    const both = world({ staff: team, bonuses: [scheme()], jobs, withheld }, { 'b jo': ['2027-01-11'] })
+    expect(said(both)).toEqual([['sam', '2027-01-25', 2000], ['sam', '2027-01-04', 2000]])
+    expect(earnedIn(both, periodOf('week', '2027-01-18'), DAY).map((x) => [x.s.id, x.left])).toEqual([['sam', true]])
+    // the one table by itself, and somebody else's or another scheme's is no different to it
+    expect(said(world({ staff: team, bonuses: [scheme()], jobs, withheld: [...withheld, { id: 'x', bonus_id: 'c', staff_id: 'sam', from_on: '2027-01-25' }] as never }))).toHaveLength(3)
   })
   it('leaves out what is not to be given, and has it back', () => {
     const all = world({ staff: team, bonuses: [scheme()], jobs })
@@ -71,6 +79,11 @@ describe('bonuses earned and not given', () => {
     expect(pausesOf({ b: off }, b)).toEqual([])
     // a second time
     expect(switched([{ from: '2027-01-12', to: '2027-01-26' }], false, '2027-02-04')).toEqual([{ from: '2027-01-12', to: '2027-01-26' }, { from: '2027-02-04' }])
+  })
+  it('goes by the day that is with a scheme that was switched off, before the day that it was last changed', () => {
+    const off = scheme({ active: false, off_on: '2027-01-12', updated_at: at('2027-02-03', '17:00') })
+    expect(endedOf(off, DAY).map((p) => p.from)).toEqual(['2027-01-11', '2027-01-04'])
+    expect(switched(pausesOf(undefined, off), true, '2027-02-03')).toEqual([{ from: '2027-01-12', to: '2027-02-03' }])
   })
   it('has what was earned up to when a scheme was switched off, and nothing after it', () => {
     const off = scheme({ active: false, updated_at: at('2027-01-20', '17:00') })

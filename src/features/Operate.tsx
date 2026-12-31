@@ -53,7 +53,7 @@ export function OperateHud() {
   const pt = at?.t === 'point' ? p.points.find((x) => x.id === at.id) : undefined
   const board = at?.t === 'board' ? p.boards.find((x) => x.id === at.id) : undefined
   const anyOff = w.dead.size > 0
-  const pressed = Object.values(ui.sw ?? {}).some(Boolean)
+  const pressed = Object.values(ui.sw ?? {}).some(Boolean) || Object.keys(ui.doors ?? {}).length > 0
 
   const gangRow = (g: SwitchGroup, switchId: ID, naming: 'load' | 'switch') => {
     const sw = p.points.find((x) => x.id === switchId)
@@ -118,6 +118,7 @@ export function OperateHud() {
     body = (
       <div className="small muted">
         {p.switching.length ? 'Tap a switch to work it, a light to see what switches it, or a board to turn its circuits off.' : 'Tap a board to turn its circuits off and see what goes dead. There are no switches working lights yet.'}
+        {' A door that is tapped opens or shuts.'}
       </div>
     )
 
@@ -132,7 +133,7 @@ export function OperateHud() {
             {ui.day ? <Moon size={16} /> : <Sun size={16} />}
           </button>
         )}
-        <button className="btn sm" onClick={() => setUi(pressed || anyOff ? { sw: {}, off: {} } : { sw: allTo(p, true), off: {} })}>
+        <button className="btn sm" onClick={() => setUi(pressed || anyOff ? { sw: {}, off: {}, doors: undefined } : { sw: allTo(p, true), off: {} })}>
           {pressed || anyOff ? 'Reset' : 'All on'}
         </button>
         <button className="btn sm primary" onClick={() => setOperate(false)}>

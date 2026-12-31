@@ -335,12 +335,12 @@ function Wording() {
   )
 }
 
-/** Dark or light, and whether the app may remark on wiring that looks unusual. */
+/** Dark or light, and whether what the app has to point out is marked on the drawing too. */
 function Looks() {
   const theme = useStore((x) => x.settings.theme)
   const hints = useHints()
   return (
-    <Part id="looks" icon={<SunMoon size={19} />} title="How it looks, and what it tells you" say={said([theme === 'light' ? 'Light' : 'Dark', hints ? 'says when something looks wrong' : 'takes your wiring as you draw it'], '')}>
+    <Part id="looks" icon={<SunMoon size={19} />} title="How it looks, and what it tells you" say={said([theme === 'light' ? 'Light' : 'Dark', hints ? 'points things out on the drawing' : 'points things out in Notes only'], '')}>
       <Seg
         value={theme}
         onChange={(v) => st().setSettings((d) => void (d.theme = v))}
@@ -363,8 +363,8 @@ function Looks() {
           },
         ]}
       />
-      <Toggle label="Tell me when something looks wrong" checked={hints} onChange={(v) => st().setSettings((s) => void (s.hints = v))} />
-      <div className="tiny muted">Off: cables, switching and routes are taken just as you draw them, with nothing marked or questioned. On: anything unusual is pointed out on the plan and in the panels. Test results and the design figures for each circuit are not affected.</div>
+      <Toggle label="Point things out on the drawing" checked={hints} onChange={(v) => st().setSettings((s) => void (s.hints = v))} />
+      <div className="tiny muted">Off: the drawing stays clean, and whatever looks out of place is only listed in Notes, under Faults. On: it is marked on the plan and in the panels as well.</div>
     </Part>
   )
 }

@@ -4,7 +4,7 @@ import { defaultSupply, newProject } from '../model/ops'
 import { say } from '../model/supply'
 import type { Project, Supply } from '../model/types'
 import { intakeIssues, table548 } from './intake'
-import { siteFaults } from './readings'
+import { siteFaults } from './faults'
 
 /** A supply with these put in by somebody. */
 const supply = (s: Partial<Supply>, ...said: Parameters<typeof say>[1][]): Supply => {
@@ -48,14 +48,13 @@ describe('what the supply comes in on', () => {
     expect([25, 35, 50, 95, 150, 185].map(table548)).toEqual([10, 10, 16, 25, 35, 50])
   })
 
-  it('is on the list of faults only with hints on, and can be put away', () => {
+  it('is on the list of faults, and can be put away', () => {
     const p: Project = newProject('t')
     Object.assign(p.supply, { tailsCsa: 16, fuseRating: 100 })
     say(p.supply, 'tailsCsa', 'fuse')
-    expect(siteFaults({ ...p })).toEqual([])
-    const [f] = siteFaults({ ...p }, true)
+    const [f] = siteFaults({ ...p })
     expect(f).toMatchObject({ key: 's:tails', level: 'warn', title: 'Supply', reg: '433.1.1' })
     putAway(p, f.key, f.title, f.text)
-    expect(siteFaults({ ...p }, true)).toEqual([])
+    expect(siteFaults({ ...p }).filter((x) => x.kind === f.kind)).toEqual([])
   })
 })

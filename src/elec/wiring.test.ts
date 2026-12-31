@@ -4,7 +4,7 @@ import { buildDemo } from '../model/demo'
 import { isSwitch, lightingIssues, wireKey } from '../model/lighting'
 import { ensureGrounds } from '../model/site'
 import type { Project } from '../model/types'
-import { siteFaults } from './readings'
+import { siteFaults } from './faults'
 
 vi.mock('../model/lighting', async (real) => {
   const m = await real<typeof import('../model/lighting')>()
@@ -16,24 +16,24 @@ beforeEach(() => void asked.mockClear())
 const demo = () => freeze(structuredClone(buildDemo()), true)
 const lit = (p: Project) => p.circuits.filter((c) => c.kind === 'lighting')
 /** What is said in the list of faults, and what there is to say when nobody remembers anything. */
-const told = (p: Project) => siteFaults(p, true).flatMap((f) => (f.key.startsWith('w:') ? [`${f.key} ${f.level} ${f.text}`] : [])).sort()
+const told = (p: Project) => siteFaults(p).flatMap((f) => (f.key.startsWith('w:') ? [`${f.key} ${f.level} ${f.text}`] : [])).sort()
 const afresh = (p: Project) => lit(p).flatMap((c) => lightingIssues(p, c.id).flatMap((x) => (x.level === 'info' ? [] : [`${wireKey(c.id, x)} ${x.level} ${x.text}`]))).sort()
 
 describe('what is wrong with the way the lights are wired', () => {
   it('is worked out again for the circuit that something was done to, and for no other', () => {
     let p = demo()
-    siteFaults(p, true)
+    siteFaults(p)
     expect(asked).toHaveBeenCalledTimes(lit(p).length)
     expect(lit(p).length).toBeGreaterThan(1)
     asked.mockClear()
     const on = (id: string | undefined) => lit(p).some((c) => c.id === id)
     const socket = p.points.findIndex((x) => x.circuitId && !on(x.circuitId))
     p = produce(p, (d) => void (d.points[socket].x += 0.3))
-    siteFaults(p, true)
+    siteFaults(p)
     expect(asked).not.toHaveBeenCalled()
     const lamp = p.points.findIndex((x) => on(x.circuitId))
     p = produce(p, (d) => void (d.points[lamp].x += 0.3))
-    siteFaults(p, true)
+    siteFaults(p)
     expect(asked.mock.calls.map(([, id]) => id)).toEqual([p.points[lamp].circuitId])
   })
 

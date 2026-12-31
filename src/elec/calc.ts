@@ -3,9 +3,9 @@
 import { roomForItem } from '../geom/geom'
 import { whileStill } from '../geom/still'
 import { isAway } from '../model/away'
-import { hasBath, isLuminaire, pointKind } from '../model/catalog'
+import { hasBath, isLuminaire, kindName, pointKind } from '../model/catalog'
 import { saidOf } from '../model/supply'
-import type { Board, Cable, Circuit, ID, NodeRef, Point, Project, RcdType } from '../model/types'
+import type { Away, Board, Cable, Circuit, ID, NodeRef, Point, Project, RcdType } from '../model/types'
 import {
   CABLE_TYPE,
   CC_BURIED,
@@ -35,9 +35,9 @@ import {
 } from './bs7671'
 import { cableSize, ownSize, usualCpc } from './cables'
 import { cookerAmps, forSockets, givesBack, isSocket, onlyGives, plateLoad } from './load'
-import { buildGraph, effectiveLength, lengthsFrom, pathEdges, pathsFrom, ringInfo, weighted, type CircuitGraph, type RingInfo } from './network'
+import { behindPanel, buildGraph, effectiveLength, lengthsFrom, pathEdges, pathsFrom, ringInfo, weighted, type CircuitGraph, type RingInfo } from './network'
 import { ringChecks, ringLoad, ringSum, spurDraw, SPUR_A, type RingCheck } from './ring'
-import { cableLength, findLevel, nodeKey, nodeName } from './routes'
+import { cableLength, findLevel, nodeKey, nodeName, routeOf } from './routes'
 import { lampRuns, type LampRun } from './switched'
 import { COOKER_SOCKET, faultAlong, shareOf } from './tools'
 
@@ -51,6 +51,8 @@ export interface Issue {
   sub?: string
   /** It follows from the lengths drawn. */
   measured?: boolean
+  /** What it went by, where that is not simply the figures in its words: once one of these is new, it is another thing to look at. */
+  mark?: { of?: string[]; n?: number[] }
 }
 
 /** What a check on a circuit is put away under. */
@@ -61,6 +63,8 @@ export interface CircuitResult {
   circuit: Circuit
   board?: Board
   graph: CircuitGraph
+  /** What of it is only fed by way of a fire alarm panel, by its place in the network: it is no part of what this circuit is worked out for, and nothing is expected to be read there. */
+  behind?: ReadonlySet<number>
   phases: 1 | 3
   In: number
   Ib: number
@@ -455,10 +459,45 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
   return whileStill(() => calc(p, jobOf(p), c))
 }
 
+/** Down as three-phase, in a cable that has only two live cores. */
+export const shortOfCores = (c: Circuit) => c.phase === '3P' && tabulatedIt(c.cable, c.method, c.csa, 3) === undefined && tabulatedIt(c.cable, c.method, c.csa, 1) !== undefined
+
+export const isCharger = (kind: string) => kind === 'ev' || kind === 'ev-post'
+/** Things run by an inverter, whose fault current has d.c. in it. */
+export const INVERTERS: ReadonlySet<string> = new Set(['heat-pump', 'air-con', 'inverter', 'battery'])
+
+/** Metres of a cable drawn in the ground, where it has been said that it goes there. */
+const inGround = (p: Project, k: Cable, c: Circuit): number => (k.outside === 'buried' || k.outside === 'duct' ? routeOf(p, k, c).outdoor : 0)
+
 /** Circuits that are plainly for power. Alarms, and whatever is put down as "other", may be wired as lighting is. */
 const POWER = new Set<Circuit['kind']>(['radial', 'cooker', 'shower', 'immersion', 'heating', 'ev', 'motor', 'solar', 'distribution'])
 
 const putBy = (p: Project, c: Circuit, i: Issue) => isAway(p, issueKey(c.id, i), issueKind(i), i.measured)
+
+/** Each branch off a ring: the places along it, from where it leaves the ring. What is past a place that `stops` it is left out. */
+function branches(g: CircuitGraph, ring: RingInfo, stops?: (key: string) => boolean): number[][] {
+  const seen = new Set(ring.ringNodes)
+  const out: number[][] = []
+  for (const from of ring.ringNodes) {
+    for (const ei of g.adj[from]) {
+      const first = g.edges[ei].a === from ? g.edges[ei].b : g.edges[ei].a
+      if (seen.has(first)) continue
+      const branch = [first]
+      seen.add(first)
+      for (let k = 0; k < branch.length; k++) {
+        if (stops?.(g.keys[branch[k]])) continue
+        for (const ej of g.adj[branch[k]]) {
+          const w = g.edges[ej].a === branch[k] ? g.edges[ej].b : g.edges[ej].a
+          if (seen.has(w)) continue
+          seen.add(w)
+          branch.push(w)
+        }
+      }
+      out.push(branch)
+    }
+  }
+  return out
+}
 
 /**
  * What each spur off a ring carries, for every point on it: the things on that
@@ -468,29 +507,49 @@ const putBy = (p: Project, c: Circuit, i: Issue) => isAway(p, issueKey(c.id, i),
 function spurLoads(g: CircuitGraph, ring: RingInfo, pts: readonly Point[], Ib: number): { amps: number[]; along: number[] } {
   const amps = new Array<number>(g.keys.length).fill(Ib)
   const kinds = new Map(pts.map((pt) => [nodeKey({ t: 'p', id: pt.id }), pt.kind]))
-  const seen = new Set(ring.ringNodes)
-  for (const from of ring.ringNodes) {
-    for (const ei of g.adj[from]) {
-      const first = g.edges[ei].a === from ? g.edges[ei].b : g.edges[ei].a
-      if (seen.has(first)) continue
-      const branch = [first]
-      seen.add(first)
-      let draw = 0
-      for (let k = 0; k < branch.length; k++) {
-        const kind = kinds.get(g.keys[branch[k]])
-        if (kind) draw += spurDraw(kind)
-        for (const ej of g.adj[branch[k]]) {
-          const w = g.edges[ej].a === branch[k] ? g.edges[ej].b : g.edges[ej].a
-          if (seen.has(w)) continue
-          seen.add(w)
-          branch.push(w)
-        }
-      }
-      for (const i of branch) amps[i] = Math.min(Ib, draw || Ib)
-    }
+  for (const branch of branches(g, ring)) {
+    const draw = branch.reduce((sum, i) => {
+      const kind = kinds.get(g.keys[i])
+      return kind ? sum + spurDraw(kind) : sum
+    }, 0)
+    for (const i of branch) amps[i] = Math.min(Ib, draw || Ib)
   }
   // things no cable reaches are left out by whoever asks
   return { amps, along: (g.mixed ? (ringInfo(weighted(g, 'drop')) ?? ring) : ring).spur }
+}
+
+/** Has a fuse in it, for whatever comes after it. */
+export const isFused = (kind: string) => kind === 'fcu' || kind === 'fcu-unsw'
+/** Something is taken from the cable here. A joint, a switch, or the 20 A switch on the way to an appliance only passes it on. */
+export const takesLoad = (kind: string) => isSocket(kind) || (!pointKind(kind).control && pointKind(kind).watts > 0 && kind !== 'dp-switch')
+
+/** What is on each spur off a ring before anything that has a fuse in it: one with no fuse is for one thing. */
+export function spursOf(g: CircuitGraph, ring: RingInfo, pts: readonly Point[]): Point[][] {
+  const at = new Map(pts.map((pt) => [nodeKey({ t: 'p', id: pt.id }), pt]))
+  return branches(g, ring, (key) => isFused(at.get(key)?.kind ?? '')).map((branch) => branch.map((i) => at.get(g.keys[i])).filter((pt): pt is Point => !!pt && takesLoad(pt.kind)))
+}
+
+/** What some items are called, the same name once, and no more of them than can be taken in: "Freezer and 2 × Double socket". */
+export function calledOf(pts: readonly Point[]): string {
+  const n = new Map<string, number>()
+  for (const x of pts) {
+    const name = x.label?.trim() || kindName(x.kind)
+    n.set(name, (n.get(name) ?? 0) + 1)
+  }
+  const all: string[] = []
+  let letters = 0
+  let left = pts.length
+  for (const [name, many] of n) {
+    const words = many > 1 ? `${many} × ${name}` : name
+    // a line has to be read at a glance, on a phone, whatever things have been called
+    if (all.length === 4 || (all.length && letters + words.length > 60)) break
+    all.push(words)
+    letters += words.length + 2
+    left -= many
+  }
+  if (left) all.push(`${left} more`)
+  const last = all.pop() ?? ''
+  return all.length ? `${all.join(', ')} and ${last}` : last
 }
 
 /** What so many checks come to between them. */
@@ -506,6 +565,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const issues: Issue[] = []
   const pts = j.points.get(c.id) ?? NONE
   const g = graphFor(p, j, c)
+  const behind = behindPanel(g, pts)
   const In = c.ocpd.rating
   const Ib = currentOf(p, j, c)
   const buried = isBuried(c)
@@ -529,7 +589,10 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   if (It === undefined) {
     issues.push({
       code: 'method', level: 'fail',
-      text: `${cable.short} ${c.csa} mm² has no tabulated rating for Reference Method ${c.method}. Choose a method that applies to this cable.`,
+      text:
+        shortOfCores(c)
+          ? `This circuit is three-phase, and ${cable.short} has only two live cores. Use a cable with enough of them, or put the circuit on one phase.`
+          : `${cable.short} ${c.csa} mm² has no tabulated rating for Reference Method ${c.method}. Choose a method that applies to this cable.`,
       reg: `Table ${cable.table}`,
     })
   } else if (Iz !== undefined) {
@@ -543,7 +606,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     const least = new Map<string, number>()
     const thin = new Set<string>()
     for (const e of g.edges) {
-      if (!e.cable.spec || !ownSize(c, e.cable)) continue
+      if (!e.cable.spec || !ownSize(c, e.cable) || behind.has(e.a) || behind.has(e.b)) continue
       const z = cableSize(c, e.cable)
       const t = CABLE_TYPE[z.type]
       if (z.csa < smallest && z.type !== 'flex' && c.csa >= smallest) thin.add(`${t.short} ${z.csa} mm²`)
@@ -554,6 +617,23 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     }
     for (const [what, iz] of least) issues.push({ code: 'leg-capacity', sub: what, level: 'warn', text: `The ${what} cable on this circuit carries ${iz.toFixed(1)} A, less than the ${asRing ? '20 A a ring needs' : `device rating of ${In} A`}.`, reg: '433.1.1' })
     for (const what of thin) issues.push({ code: 'leg-size', sub: what, level: 'warn', text: `The ${what} cable on this circuit is smaller than the ${smallest} mm² ${asRing ? 'a ring final needs' : 'a power circuit needs'}.`, reg: asRing ? '433.1.204' : 'Table 52.3' })
+    // the circuit goes by one way of running it: what is drawn in the ground carries less there than on a wall, even with nothing beside it
+    if (!buried && !asRing && Iz >= In) {
+      let metres = 0
+      let least = Infinity
+      for (const k of j.cables.get(c.id) ?? NONE) {
+        const m = inGround(p, k, c)
+        const z = cableSize(c, k)
+        const it = m ? tabulatedIt(z.type, k.outside === 'duct' ? 'D1' : 'D2', z.csa, phases) : undefined
+        if (it === undefined) continue
+        const iz = it * factorCa(CABLE_TYPE[z.type].temp, c.groundTemp ?? 20, true) * Cf * CC_BURIED
+        // the figures for one laid straight in the soil are those of a duct, where it carries up to an eighth less
+        if (iz * (k.outside === 'duct' ? 1 : 1.12) >= In) continue
+        metres += m
+        least = Math.min(least, iz)
+      }
+      if (metres > 1) issues.push({ code: 'ground', measured: true, level: 'warn', text: `About ${Math.round(metres)} m of this is drawn in the ground, where it carries about ${least.toFixed(0)} A: less than its ${In} A device. The sums here are for method ${c.method}.`, reg: '433.1.1' })
+    }
     if (Ib > In) issues.push({ code: 'design-current', level: 'fail', text: `Design current Ib ${Ib.toFixed(1)} A exceeds the device rating In ${In} A.`, reg: '433.1.1' })
   }
 
@@ -586,7 +666,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const earth = g.mixed && reach.length ? lengthsFrom(weighted(g, 'earth'), g.board) : reach
   const drop = g.mixed && reach.length ? lengthsFrom(weighted(g, 'drop'), g.board) : reach
   for (let i = 0; i < reach.length; i++) {
-    if (i === g.board || !isFinite(reach[i])) continue
+    if (i === g.board || behind.has(i) || !isFinite(reach[i])) continue
     lengthSource = 'model'
     const lamp = lamps?.get(i)
     if (reach[i] > designLength) designLength = reach[i]
@@ -635,6 +715,11 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     const legs = g.adj[g.board]?.length ?? 0
     issues.push({ code: 'ring-open', level: 'warn', text: legs > 1 ? 'The ring is broken part-way round: both its legs are at the board, but they do not meet.' : 'Ring is not closed: the last point is not connected back to the board.' })
   }
+  if (ring) {
+    for (const on of spursOf(g, ring, pts)) {
+      if (on.length > 1) issues.push({ code: 'spur', sub: on[0].id, level: 'warn', text: `${on.length} things are on one spur off this ring: ${calledOf(on)}. A spur with no fuse in it is for one: a single socket, a double one, or one fixed appliance.`, reg: 'Appendix 15', mark: { of: on.map((x) => x.id) } })
+    }
+  }
   if (looped) {
     issues.push({ code: 'looped', level: 'warn', text: 'This goes out from the board and comes back to it, so it is worked out as a ring. Its type is still set to radial: make it a ring final, and the ring tests go with it.' })
   }
@@ -666,7 +751,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     if (vdPct > vdLimit) {
       issues.push({
         code: 'volt-drop', measured: byDrawing, level: 'fail',
-        text: `Voltage drop ${vdPct.toFixed(2)} % exceeds the ${vdLimit} % limit: ${vd.toFixed(2)} V in this circuit${zb.drop > 0.005 ? `, and ${zb.drop.toFixed(2)} % before it gets to ${board?.name || 'the board'}` : ''}.`,
+        text: `Voltage drop ${vdPct.toFixed(2)} % exceeds the ${vdLimit} % limit: ${vd.toFixed(2)} V in this circuit${zb.drop > 0.005 ? `, and ${zb.drop.toFixed(2)} % before it gets to ${board?.name?.trim() || 'the board'}` : ''}.`,
         reg: '525 / Appendix 4',
       })
     }
@@ -770,11 +855,15 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     })
     if (inBath) issues.push({ code: 'rcd-bath', level: 'warn', text: 'Circuits serving a location containing a bath or shower need 30 mA RCD protection.', reg: '701.411.3.3' })
   }
-  if (c.kind === 'ev' && p.supply.earthing === 'TN-C-S (PME)') {
+  const charger = c.kind === 'ev' || pts.some((pt) => isCharger(pt.kind))
+  if (charger && p.supply.earthing === 'TN-C-S (PME)') {
     issues.push({ code: 'ev-pme', level: 'info', text: 'This supply is PME. A charge point for a car outdoors must not be left with a live earth if the supply neutral breaks: check that the charger has open-PEN protection built in, or fit a device for it, or give it an earth electrode of its own.', reg: '722.411.4.1' })
   }
-  if (c.kind === 'ev' && rcd?.type === 'AC') {
-    issues.push({ code: 'ev-rcd', level: 'warn', text: 'EV charging needs a Type A RCD with DC fault protection, or a Type B RCD.', reg: '722.531.3.101' })
+  if (charger) {
+    const reg = '722.531.3.101'
+    if (rcd?.type === 'AC') issues.push({ code: 'ev-rcd', level: 'warn', text: 'A type AC RCD will not do for a charge point. It needs type B, or type A or F where the charger has its own 6 mA d.c. protection.', reg })
+    if (!rcd?.idn || rcd.idn > 30) issues.push({ code: 'ev-none', level: 'warn', text: 'No 30 mA RCD is down for this charge point. It needs one of its own: type B, or type A or F where the charger has 6 mA d.c. protection. Some chargers have it built in.', reg })
+    else if (rcd.type === 'A' || rcd.type === 'F') issues.push({ code: 'ev-dc', level: 'info', text: `Type ${rcd.type} is right only if the charge point has its own 6 mA d.c. protection. Check its instructions.`, reg })
   }
   if (givesBack(c, pts)) {
     // a fuse does not mind which way it goes
@@ -784,8 +873,13 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       issues.push({ code: 'both-ways', level: 'info', text: `Power comes back to the board along this circuit, so ${both} must be made for it to flow either way. One marked “in” and “out”, or “line” and “load”, is not.${rcd ? ' The maker of the inverter says which type of RCD it needs.' : ''}`, reg: '530.3.201' })
     }
   }
-  if (rcd?.type === 'AC') {
-    issues.push({ code: 'type-ac', level: 'info', text: 'Type AC RCDs suit only loads with no DC components; Type A is the usual minimum.', reg: '531.3.3' })
+  if (rcd?.type === 'AC' && !charger) {
+    const drives = pts.filter((pt) => INVERTERS.has(pt.kind))
+    issues.push(
+      drives.length
+        ? { code: 'type-ac', level: 'warn', text: `With ${calledOf(drives)} on it, a fault here can have d.c. in it, and that can stop a type AC RCD from tripping. The maker says which type it needs: type A is the least.`, reg: '531.3.3' }
+        : { code: 'type-ac', level: 'info', text: 'Type AC RCDs suit only loads with no DC components; Type A is the usual minimum.', reg: '531.3.3' },
+    )
   }
 
   // ── Ring expected values ──
@@ -824,6 +918,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     circuit: c,
     board,
     graph: g,
+    ...(behind.size ? { behind } : {}),
     phases,
     In,
     Ib,
@@ -877,6 +972,23 @@ let memo = new Map<ID, CircuitResult>()
 /** Each circuit's last result, with everything it was worked out from. */
 let kept = new Map<ID, { from: unknown[]; result: CircuitResult }>()
 
+const putAways = new WeakMap<Away, { all: string; of: Map<ID, string> }>()
+/** What has been put away of the checks: what goes for every circuit, and what is of this one alone. Anything else that is put away has no circuit worked out again. */
+function awayFrom({ away }: Project, c: Circuit): [string, string?] {
+  if (!away) return ['']
+  let x = putAways.get(away)
+  if (!x) {
+    const checks = (of: object | undefined) => Object.keys(of ?? {}).filter((k) => k.startsWith('d:')).sort()
+    x = { all: [away.loose ? 'loose' : '', ...checks(away.kinds)].join(' '), of: new Map() }
+    for (const key of checks(away.one)) {
+      const id = key.split(':')[1]
+      x.of.set(id, `${x.of.get(id) ?? ''} ${key}`)
+    }
+    putAways.set(away, x)
+  }
+  return [x.all, x.of.get(c.id)]
+}
+
 /**
  * Everything one circuit's result follows from. While none of it changes the
  * result stands, whatever is done to the rest of the job.
@@ -886,11 +998,15 @@ function worksFrom(p: Project, j: Job, c: Circuit): unknown[] {
   const up = upstream(p, j, board)
   const pts = j.points.get(c.id) ?? NONE
   const cables = j.cables.get(c.id) ?? NONE
-  const from: unknown[] = [c, board, p.supply, p.premises, p.away, up.z, up.hot, up.source, up.drop, up.noZ, up.noDrop, up.ipf, currentOf(p, j, c), board && feedsItself(p, board.id), pts.length, cables.length]
+  const [every, own] = awayFrom(p, c)
+  const from: unknown[] = [c, board, p.supply, p.premises, every, own, up.z, up.hot, up.source, up.drop, up.noZ, up.noDrop, up.ipf, currentOf(p, j, c), board && feedsItself(p, board.id), pts.length, cables.length]
   if (c.kind === 'lighting') from.push(p.switching)
   for (const b of j.fed.get(c.id) ?? NONE) from.push(b)
   for (const pt of pts) from.push(pt)
-  for (const k of cables) from.push(k, measured(p, j, c)(k))
+  for (const k of cables) from.push(k, measured(p, j, c)(k), inGround(p, k, c))
+  // an RCD further up the supply is no part of its own board
+  const further = c.rcd ? undefined : rcdOf(c, board, p)?.up
+  from.push(further?.circuit, further?.board)
   // whether it serves a bathroom comes from the rooms its points are in
   if (!c.rcd || c.rcdIdn > 30) for (const pt of pts) from.push(findLevel(p, pt.buildingId, pt.levelId)?.l)
   return from
@@ -941,6 +1057,9 @@ export interface PointExpectation {
   connected: boolean
 }
 
+/** Whether a point is only fed by way of a fire alarm panel on the circuit: it is wired, and nothing of the circuit's own is expected to be read at it. */
+export const isBehindPanel = (r: Pick<CircuitResult, 'behind' | 'graph'>, id: ID): boolean => !!r.behind?.has(r.graph.index.get(`p:${id}`) ?? -1)
+
 // asked for by several screens at once: worked out once for each result
 const expected = new WeakMap<CircuitResult, Map<string, PointExpectation>>()
 
@@ -961,7 +1080,7 @@ export function pointExpectations(_p: Project, res: CircuitResult): Map<string, 
   const routes = pathsFrom(g, g.board).dist
   const k = res.stretch
   for (let i = 0; i < g.keys.length; i++) {
-    if (i === g.board) continue
+    if (i === g.board || res.behind?.has(i)) continue
     const eff = effs[i]
     const connected = isFinite(eff)
     const via = res.lamps?.get(i)?.extra ?? 0

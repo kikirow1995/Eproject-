@@ -4,6 +4,7 @@
 
 import { ArrowLeftRight, Check, ChevronDown, CircleCheck, Copy, DatabaseZap, Download, FolderInput, LayoutTemplate, List, ListTree, Repeat2, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useStore } from '../model/store'
 import type { Certificate, Project, Settings } from '../model/types'
 import { Do, DoPick } from '../ui/Arrange'
 import '../ui/arrange.css'
@@ -18,7 +19,7 @@ import { nextOf, whereNow, type At } from './parts'
 import { useOnePress } from './pressed'
 import type { FormDef } from './schema'
 
-const NOTHING: Looked = { open: [], know: [], fine: [] }
+export const NOTHING: Looked = { open: [], know: [], fine: [] }
 
 /**
  * What there is to say about it. While somebody may be typing it is worked out again once they have stopped for a moment: on a
@@ -155,6 +156,8 @@ export function MoreSheet(props: {
 }) {
   const { cert, can } = props
   const issued = cert.status === 'issued'
+  // what is on an example is made up: it does not go to a real job from there, as it is, as a file or as a template
+  const sample = useStore((s) => !!s.project?.example)
   return (
     <Modal title={nameAndNo(cert)} onClose={props.onClose}>
       <div className="cx-root col gap12">
@@ -190,18 +193,22 @@ export function MoreSheet(props: {
               Use a template
             </Do>
           )}
-          <Do icon={<LayoutTemplate size={18} />} small="To start others from" onClick={() => props.onGo('keep')} tour="cert-save-template">
-            Save as a template
-          </Do>
-          <Do icon={<Download size={18} />} small="To keep, or for somebody else to carry on with in EProject" onClick={props.onFile}>
-            Save as a file
-          </Do>
+          {!sample && (
+            <>
+              <Do icon={<LayoutTemplate size={18} />} small="To start others from" onClick={() => props.onGo('keep')} tour="cert-save-template">
+                Save as a template
+              </Do>
+              <Do icon={<Download size={18} />} small="To keep, or for somebody else to carry on with in EProject" onClick={props.onFile}>
+                Save as a file
+              </Do>
+            </>
+          )}
           {!issued && !cert.rev && (
             <Do icon={<Repeat2 size={18} />} small="Change it, and keep what is filled in" onClick={() => props.onGo('form')} tour="cert-form">
               Wrong form?
             </Do>
           )}
-          {(!issued || cert.from) && !cert.rev && (
+          {(!issued || cert.from) && !cert.rev && !sample && (
             <>
               <Do icon={<FolderInput size={18} />} small="Move it to the right one" onClick={() => props.onGo('move')}>
                 Wrong job?

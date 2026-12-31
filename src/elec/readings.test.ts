@@ -4,7 +4,8 @@ import { defaultSupply, today } from '../model/ops'
 import { say, unsay } from '../model/supply'
 import type { CircuitTest, Project } from '../model/types'
 import { calcAll, locateFault, pointExpectations } from './calc'
-import { boardLeft, calcZs, dateTest, findings, fromPoints, high, ifBroken, legRows, putExpected, putReading, readBack, recordReading, reworkZs, sameReading, siteFaults, takeCalcR1R2, takeCalcZs, takeFromPoints, testSteps, zsStale } from './readings'
+import { siteFaults } from './faults'
+import { boardLeft, calcZs, dateTest, findings, fromPoints, high, ifBroken, legRows, putExpected, putReading, readBack, recordReading, reworkZs, sameReading, takeCalcR1R2, takeCalcZs, takeFromPoints, testSteps, zsStale } from './readings'
 
 /** The demo with sound readings everywhere, before one of them is made wrong. */
 function sound(): Project {
@@ -414,13 +415,13 @@ describe('what is left to read at a board', () => {
     const main = p.boards.find((b) => b.fedBy === 'origin')!
     const sub = p.boards.find((b) => b.fedBy !== 'origin')!
     p.supply = { ...defaultSupply(), said: [] }
-    Object.assign(main, { spd: true, said: true })
+    Object.assign(main, { spd: true, spdOk: undefined, said: true })
     expect(boardLeft(p, main)).toEqual(['Ze', 'Ipf', 'polarity of the supply', 'the earthing conductor', 'the main bonding', 'the surge device'])
     say(p.supply, 'ze', 'pfc')
     Object.assign(p.supply, { polarityConfirmed: true, earthChecked: true, bondChecked: true })
     main.spdOk = true
     expect(boardLeft(p, main)).toEqual([])
-    Object.assign(sub, { spd: false, phases: 3 })
+    Object.assign(sub, { spd: false, phases: 3, zdb: undefined, ipf: undefined, polarity: undefined })
     expect(boardLeft(p, sub)).toEqual(['Zdb', 'Ipf', 'polarity', 'phase sequence'])
     Object.assign(sub, { zdb: 0.4, ipf: 1.1, polarity: true, phaseSeq: true })
     expect(boardLeft(p, sub)).toEqual([])

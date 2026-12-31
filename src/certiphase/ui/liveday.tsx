@@ -32,4 +32,4 @@ export function DayBox({ value, set, live, ...rest }: Omit<InputHTMLAttributes<H
 }
 
 /** One that is acted on as it is picked. `must`: it cannot be left empty, and goes back to what it was. */
-export const LiveDay = ({ id, value, save, must }: { id?: string; value: Day | null; save: (v: Day | null) => void; must?: boolean }) => <DayBox live id={id} value={value ?? ''} set={(v) => (v || !must) && save(v || null)} />
+export const LiveDay = ({ id, value, save, must, max }: { id?: string; value: Day | null; save: (v: Day | null) => void; must?: boolean; max?: Day }) => <DayBox live id={id} {...(max ? { max } : {})} value={value ?? ''} set={(v) => (v || !must) && save(v || null)} />

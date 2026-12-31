@@ -2,7 +2,7 @@
 
 import { GARDEN_KINDS, POINT_KINDS, QUICK_KINDS, SITE_KINDS, kindName, type PointKind } from './catalog'
 
-const words = (s: string): string[] => s.toLowerCase().match(/[a-z0-9]+/g) ?? []
+const words = (s: string): string[] => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) ?? []
 /** One of something, for words said of several: sockets, switches, boxes. */
 const one = (w: string) => (w.length > 3 ? w.replace(/(?<=ch|sh|x|ss)es$|(?<!s)s$/, '') : w)
 
@@ -38,9 +38,9 @@ export function farOff(q: string, { own, also, group = '' }: Names): number | un
     if (best === Infinity) return undefined
     sum += best
   }
-  // the very words, one after another
+  // the very words, one after another, whether they are written as one or not: a foot stool is a footstool
   const phrase = asked.join(' ')
-  if (own.some((x) => words(x).join(' ') === phrase)) return sum - 2
+  if (own.some((x) => words(x).join('') === asked.join(''))) return sum - 2
   return ` ${words(also).join(' ')} `.includes(` ${phrase} `) ? sum - (asked.length > 1 ? 1.5 : 0) : sum
 }
 

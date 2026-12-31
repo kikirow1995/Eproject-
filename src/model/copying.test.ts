@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bbox, dist, rectPoly, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
+import { startAgain } from './again'
 import { placeAuto } from './auto'
 import { copyBuilding, copyFloor, copyRoom } from './copying'
 import { groupLetter, groupOfLight } from './lighting'
@@ -61,6 +62,28 @@ describe('copying a room', () => {
     const sets = lamps.map((x) => p.switching.find((g) => g.lights.includes(x.id))!)
     expect(sets[0].id).not.toBe(sets[1].id)
     expect(sets.map((g) => g.switches.length)).toEqual([1, 1])
+  })
+
+  it('gives what stands in it numbers of their own, and none of its history', () => {
+    const { p, b, l, bed } = flat()
+    const at = { buildingId: b.id, levelId: l.id, angle: 0, h: 0 }
+    const put = (name: string, y: number, more: object) => addAsset(p, { ...at, x: 1, y }, name, 'other', { lib: 'x', plain: true, w: 0.5, d: 0.5, ht: 0.9, ...more })
+    const chair = (n: number) => put('Dining chair', 0.5 + n * 0.6, { tag: `CHR-00${n + 1}` })
+    const chairs = [chair(0), chair(1), chair(2)]
+    const kettle = put('Kettle', 2.4, { category: 'appliance', plain: undefined, tag: 'APP-001', serial: 'K1', pat: [{ date: '2026-01-05', cls: 'I', visual: true, result: 'pass', by: 'Sam Carter', note: '' }], missed: { on: '2026-12-01', why: 'In use' } })
+    const nid = copyRoom(p, bed.id, { wiring: 'none' })!
+    const made = p.assets.filter((a) => a.x > 4)
+    expect(roomOf(l, nid)).toBeTruthy()
+    // six of a chair are told apart by their numbers, and all go on being called a chair
+    expect(made.map((a) => a.name)).toEqual(['Dining chair', 'Dining chair', 'Dining chair', 'Kettle'])
+    expect(new Set(p.assets.map((a) => a.tag)).size).toBe(8)
+    expect(chairs.map((a) => a.tag)).toEqual(['CHR-001', 'CHR-002', 'CHR-003'])
+    const k = made.find((a) => a.name === 'Kettle')!
+    expect([k.pat, k.serial, k.missed]).toEqual([[], '', undefined])
+    expect(kettle.pat).toHaveLength(1)
+    // the same house somewhere else begins with nothing tested, and nothing that could not be
+    startAgain(p, {})
+    expect(p.assets.every((a) => !a.pat.length && !a.missed)).toBe(true)
   })
 
   it('turns it over for a mirror image', () => {

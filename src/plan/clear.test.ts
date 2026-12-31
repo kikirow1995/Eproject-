@@ -72,6 +72,15 @@ describe('where a message comes up', () => {
     const to = messagePlace({ x: 262, y: 270, w: 230, h: 41 }, 610, 350, over)!
     expect(to).toEqual({ x: 197, y: 301 })
   })
+  it('never comes up over what is being looked at, though nothing stands there', () => {
+    const at = { x: 195, y: 200, w: 260, h: 41 }
+    expect(messagePlace(at, 390, 650, [tools, zoom])).toBeUndefined()
+    const see = box(161, 191, 68, 68)
+    const to = messagePlace(at, 390, 650, [tools, zoom], [see])!
+    expect(to.y + 41 <= see.top || to.y >= see.bottom).toBe(true)
+    // nor does it go over a button to be out of its way
+    expect([tools, zoom].every((b) => to.x + 130 <= b.left || to.x - 130 >= b.right || to.y + 41 <= b.top || to.y >= b.bottom)).toBe(true)
+  })
   it('and does the least harm where there is no clear place at all', () => {
     const over = [box(0, 0, 320, 120), box(0, 200, 320, 200)]
     const to = messagePlace({ x: 160, y: 20, w: 280, h: 90 }, 320, 400, over)!

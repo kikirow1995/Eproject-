@@ -60,8 +60,10 @@ const lookedAt = (c: Certificate): string | undefined => [c.data.inspDateTo, c.d
  * last inspected, and when it is next due. One for an extra circuit says
  * nothing about when the rest was looked at.
  */
-export function lastInspection(p: Project): { last?: string; next?: string } {
-  const whole = (c: Certificate) => !!c.whole || (!!c.covers && p.circuits.length > 0 && p.circuits.every((x) => c.covers!.includes(x.id)))
+export function lastInspection(p: Project, board?: string): { last?: string; next?: string } {
+  // of one board, a certificate that has every circuit on it is for the whole of it: each house on a site has one of its own
+  const on = board ? p.circuits.filter((x) => x.boardId === board) : p.circuits
+  const whole = (c: Certificate) => !!c.whole || (!!c.covers && on.length > 0 && on.every((x) => c.covers!.includes(x.id)))
   const all = p.certificates.filter((c) => (c.formId === 'eicr' || c.formId === 'eic') && c.status === 'issued' && !c.replacedBy && lookedAt(c)).sort((a, b) => lookedAt(b)!.localeCompare(lookedAt(a)!))
   // a report brought in is taken to be for all of it, unless somebody has said otherwise; so is anything that does not say, where there is nothing better
   const c = all.find((x) => whole(x) || (x.formId === 'eicr' && !x.covers)) ?? all.find((x) => !x.covers)

@@ -1,0 +1,131 @@
+/* The pieces of a building to choose from, beside the tools (features/Parts.tsx) */
+.parts-bar {
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+  /* as high before they are here as it is with them in it: nothing is moved aside twice */
+  min-height: 84px;
+}
+/* what sort of piece there is to choose from: a list to choose out of, as big as the pictures beside it */
+.part-group {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 92px;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-align: center;
+  text-wrap: balance;
+}
+.part-group select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+.part-group:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.part-picks {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.part-pick {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 92px;
+  padding: 4px 3px 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+.part-pick span {
+  display: grid;
+  place-content: center;
+  min-height: 2.3em;
+  text-wrap: balance;
+}
+.part-pick:hover {
+  color: var(--text);
+}
+.part-pick.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* what stands over the bar goes up by as much as it is higher than others are */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .workspace:has(> .wirebar > .parts-bar) :is(.zoombar, .diagram-fab, .hud-actions, .joystick) {
+    margin-bottom: 53px;
+  }
+}
+@media (max-height: 520px) and (min-width: 520px) {
+  .workspace[data-narrow]:has(> .wirebar > .parts-bar) .joystick {
+    margin-bottom: 42px;
+  }
+}
+@media (max-height: 520px) {
+  .parts-bar {
+    min-height: 68px;
+  }
+  .part-pick {
+    width: 84px;
+    padding-block: 2px;
+    font-size: 10px;
+  }
+  .part-pick svg {
+    width: 58px;
+    height: 34px;
+  }
+}
+
+/* a door or a window in its own colour, whatever the page is */
+.leaf-picture {
+  --mark: #3c4650;
+  display: block;
+  flex: 0 0 auto;
+}
+.leaf-picture.dark {
+  --mark: #dfe5ea;
+}
+.leaf-picture .leaf-body {
+  stroke: #7f8b97;
+  stroke-width: 1;
+}
+.leaf-picture :is(.face-edge, .face-line, .face-way, .face-dark, .face-frame) {
+  stroke: var(--mark);
+}
+.leaf-picture .face-glass {
+  fill: #bcd9e8;
+  stroke: var(--mark);
+}
+.leaf-picture.frosted .face-glass {
+  fill: #e3ecf0;
+}

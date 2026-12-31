@@ -9,10 +9,12 @@ import { isLine } from '../model/ground'
 import { legsOf } from '../model/legs'
 import { nextLeg, siteOf } from '../model/placing'
 import { ROAD_KIND } from '../model/site'
+import { readOnly, useStore } from '../model/store'
 import type { ID, Leg, Vec2 } from '../model/types'
 import { Follow } from './Follow'
 import { GardenDraft } from './GardenLayer'
 import type { Ink } from './ink'
+import { KitInHand, ThingInHand } from './ThingMarks'
 import { outlining, type Tools } from './tools'
 
 interface Props {
@@ -40,6 +42,10 @@ export function Handle({ ink, q, high, hit, cursor = 'grab', wide = 16, below = 
       <circle data-hit={hit} cx={c.x} cy={c.y} r={ink.px(wide)} fill="transparent" style={{ cursor }} />
     </g>
   )
+}
+/** One to change the build by: whoever has a copy only to look at has none of these, as there is nothing that they would do. */
+export function Grip(props: Parameters<typeof Handle>[0]) {
+  return useStore(readOnly) ? null : <Handle {...props} />
 }
 const Knob = ({ at, px, r = 6.5 }: { at: Vec2; px: Ink['px']; r?: number }) => <circle cx={at.x} cy={at.y} r={px(r)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} {...LINE} />
 const Pad = ({ at, px, size = 14 }: { at: Vec2; px: Ink['px']; size?: number }) => <rect x={at.x - px(size / 2)} y={at.y - px(size / 2)} width={px(size)} height={px(size)} rx={px(3)} fill="var(--plan-bg)" stroke="var(--accent)" strokeWidth={2} {...LINE} />
@@ -104,13 +110,13 @@ function CornerHandles({ ink, id, pts, closed, kind, midways }: { ink: Ink; id: 
         return (
           <g key={i}>
             {hasNext && midways && (
-              <Handle ink={ink} q={lerp(q, n, 0.5)} hit={`${kind}m:${id}:${i}`} cursor="copy" wide={14}>
+              <Grip ink={ink} q={lerp(q, n, 0.5)} hit={`${kind}m:${id}:${i}`} cursor="copy" wide={14}>
                 {(c) => <circle cx={c.x} cy={c.y} r={ink.px(4.5)} fill="var(--plan-bg)" stroke="var(--accent)" strokeWidth={1.5} {...LINE} />}
-              </Handle>
+              </Grip>
             )}
-            <Handle ink={ink} q={q} hit={`${kind}v:${id}:${i}`} cursor="move">
+            <Grip ink={ink} q={q} hit={`${kind}v:${id}:${i}`} cursor="move">
               {(c) => <circle cx={c.x} cy={c.y} r={ink.px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={1.5} {...LINE} />}
-            </Handle>
+            </Grip>
           </g>
         )
       })}
@@ -160,6 +166,7 @@ function RoomHandles({ t, ink }: Props) {
   const mid = ink.at(at(centroid(room.poly)))
   // a space that has been closed in by walls goes by its walls: those are what is moved
   const own = room.source !== 'walls'
+  const only = t.glassEnds?.sides
   return (
     <g>
       {room.poly.map((a, i) => {
@@ -176,19 +183,20 @@ function RoomHandles({ t, ink }: Props) {
                 {dist(a, b).toFixed(2)}
               </text>
             )}
-            {own && (
-              <Handle ink={ink} q={at(lerp(a, b, 0.5))} hit={`edge:${room.id}:${i}`} cursor="move">
+            {own && (!only || only.includes(i)) && (
+              <Grip ink={ink} q={at(lerp(a, b, 0.5))} hit={`edge:${room.id}:${i}`} cursor="move">
                 {(c) => <Pad at={c} px={ink.px} />}
-              </Handle>
+              </Grip>
             )}
           </g>
         )
       })}
       {own &&
+        !only &&
         room.poly.map((q, i) => (
-          <Handle key={`v${i}`} ink={ink} q={at(q)} hit={`vertex:${room.id}:${i}`}>
+          <Grip key={`v${i}`} ink={ink} q={at(q)} hit={`vertex:${room.id}:${i}`}>
             {(c) => <Knob at={c} px={ink.px} />}
-          </Handle>
+          </Grip>
         ))}
     </g>
   )
@@ -205,9 +213,9 @@ function WallHandles({ t, ink }: Props) {
       {/* in 3D there is a handle in the middle of it, to move it by */}
       {t.ui.layers.dims && <LengthTag ink={ink} a={ends.a} b={ends.b} off={ink.flat ? 14 : 24} />}
       {(['a', 'b'] as const).map((end) => (
-        <Handle key={end} ink={ink} q={ends[end]} hit={`wend:${w.id}:${end}`}>
+        <Grip key={end} ink={ink} q={ends[end]} hit={`wend:${w.id}:${end}`}>
           {(c) => <Knob at={c} px={ink.px} />}
-        </Handle>
+        </Grip>
       ))}
     </g>
   )
@@ -228,9 +236,9 @@ function WellHandles({ t, ink }: Props) {
         const b = well[(i + 1) % well.length]
         if (steppedOver(lay, st.width, a, b) || ink.far(at(a), at(b), high) < 26) return null
         return (
-          <Handle key={i} ink={ink} q={at(lerp(a, b, 0.5))} high={high} hit={`well:${st.id}:${i}`} cursor="move">
+          <Grip key={i} ink={ink} q={at(lerp(a, b, 0.5))} high={high} hit={`well:${st.id}:${i}`} cursor="move">
             {(c) => <Pad at={c} px={ink.px} size={12} />}
-          </Handle>
+          </Grip>
         )
       })}
     </g>
@@ -415,15 +423,15 @@ function CableHandles({ t, ink }: Props) {
         const half = lerp(a, all[i + 1], 0.5)
         if (ink.far(a, all[i + 1], high(half)) < 44) return null
         return (
-          <Handle key={`m${i}`} ink={ink} q={half} high={high(half)} hit={`mid:${selCable.id}:${i}`} wide={15}>
+          <Grip key={`m${i}`} ink={ink} q={half} high={high(half)} hit={`mid:${selCable.id}:${i}`} wide={15}>
             {(c) => <circle cx={c.x} cy={c.y} r={px(5)} fill="var(--plan-bg)" stroke={color} strokeWidth={2} {...LINE} />}
-          </Handle>
+          </Grip>
         )
       })}
       {mids.map((q, i) => (
-        <Handle key={`c${i}`} ink={ink} q={q} high={high(q)} hit={`via:${selCable.id}:${i}`}>
+        <Grip key={`c${i}`} ink={ink} q={q} high={high(q)} hit={`via:${selCable.id}:${i}`}>
           {(c) => <rect x={c.x - px(6)} y={c.y - px(6)} width={px(12)} height={px(12)} rx={px(2.5)} fill={selCable.manual ? 'var(--accent)' : color} stroke="var(--plan-bg)" strokeWidth={2} {...LINE} />}
-        </Handle>
+        </Grip>
       ))}
     </g>
   )
@@ -458,6 +466,7 @@ export function Handles({ t, ink, cable }: Props & { cable: boolean }) {
       {outlining(ui.tool) && t.poly.length > 0 && <ShapeDraft t={t} ink={ink} />}
       {ui.tool === 'connect' && ink.flat && <CableDraft t={t} ink={ink} />}
       {cable && !t.siteMode && <CableHandles t={t} ink={ink} />}
+      {ui.tool === 'asset' && (ui.placeLib ? <ThingInHand t={t} ink={ink} /> : <KitInHand t={t} ink={ink} />)}
     </g>
   )
 }

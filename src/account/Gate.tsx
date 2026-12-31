@@ -1,9 +1,10 @@
 // The door to the app where there are accounts: nobody is past it until they have signed in, and
 // what is on the device is kept apart for each person who has.
 
-import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
+import { Fragment, lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { isAside, useStore } from '../model/store'
 import { setSpaceOf } from '../platform/storage'
+import { useTry } from '../try/state'
 import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { Hosts } from '../ui/Hosts'
 import { Loading } from '../ui/Loading'
@@ -27,6 +28,13 @@ const TeamWelcome = lazy(() => doors().then((m) => ({ default: m.TeamWelcome }))
 const TeamClosed = lazy(() => doors().then((m) => ({ default: m.TeamClosed })))
 const NotOnTeam = lazy(() => doors().then((m) => ({ default: m.NotOnTeam })))
 const CertiphaseScreen = lazy(() => twice(() => import('./Certiphase')))
+const TeamTry = lazy(() => twice(() => import('../try/team')))
+/** Along the top while the creator tries the app out as somebody made up. Nobody else has a use for it, so nobody else fetches it. */
+const TryBar = soon(
+  () => import('../try/Bar').then((m) => m.default),
+  Loading,
+  () => useAccount.getState().me?.role === 'creator',
+)
 /** One of the pages that are Certiphase's own. */
 const theirs = (page: ReactNode) => (
   <ErrorBoundary>
@@ -37,6 +45,23 @@ const theirs = (page: ReactNode) => (
 let space: string | undefined
 
 export default function Gate() {
+  const on = useTry((s) => s.on)
+  const busy = useTry((s) => !!s.busy)
+  const page = usePage()
+  return (
+    <>
+      {(on || busy) && <TryBar />}
+      {/* Nothing half typed or half pressed by one of them is left for the next: each has the page afresh, and there is none
+          while they are being got ready, so that whatever a page puts away as it closes goes where it belongs. One that breaks
+          is what they are looking for, and does not take the strip with it: that has the ways out, and is where it is written down */}
+      {!busy && <Fragment key={on ?? ''}>{on ? <ErrorBoundary>{page}</ErrorBoundary> : page}</Fragment>}
+    </>
+  )
+}
+
+/** The page for whoever this is, and what has to be set going for them. */
+function usePage(): ReactNode {
+  const on = useTry((s) => s.on)
   const phase = useAccount((s) => s.phase)
   const me = useAccount((s) => s.me)
   const { side, door } = useSide()
@@ -62,7 +87,7 @@ export default function Gate() {
     if (wanted) void fetchTheRest()
   }, [wanted])
   // somebody made up for a demo has nowhere of their own on the device
-  if (inside && me && space !== me.id && !isAside()) {
+  if (inside && me && !me.madeUp && space !== me.id && !isAside()) {
     // before the app reads anything: whose it is decides where it looks
     space = me.id
     setSpaceOf(me.id)
@@ -74,6 +99,8 @@ export default function Gate() {
     if (go()) return
     return useStore.subscribe((s, was) => void (s.ready && !was.ready && go()))
   }, [inside])
+  // these two are seen in a made-up company, and are never anywhere near the real one
+  if (on === 'employee' || on === 'certiphase') return <OneSide>{theirs(<TeamTry who={on} />)}</OneSide>
   const was = phase === 'loading' ? lastRole() : undefined
   if (phase === 'loading' && (side === 'certiphase' || was === 'employee' || (!was && door === 'certiphase'))) return <Waiting />
   if (phase === 'loading') return <Loading />
@@ -81,7 +108,7 @@ export default function Gate() {
   if (phase === 'out') return door === 'certiphase' ? theirs(<TeamSignIn />) : <SignIn />
   if (phase === 'new') {
     const onDone = () => {
-      chosen()
+      if (!me?.madeUp) chosen()
       useAccount.setState((s) => ({ phase: 'in', me: s.me && { ...s.me, agreed: true } }))
       void check()
     }

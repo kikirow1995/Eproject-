@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { v } from '../geom/geom'
 import { addAsset, addPoint, addRoom, newProject } from '../model/ops'
 import type { Point, Vec2 } from '../model/types'
-import { Fitted, frontOf } from './fitted'
+import { asDrawn, frontOf } from '../model/stand'
+import { Fitted } from './fitted'
 import type { Paint } from './paint'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
@@ -48,6 +49,16 @@ describe('which way round something stands', () => {
     const other = produce(l, (x) => void (x.rooms[0].poly = box(0, -4, 6, 0.7)))
     expect(frontOf(other, a)).not.toBe(back)
     expect(frontOf(l, a)).toBe(back)
+  })
+  it('is written down as it is drawn, and goes by that from then on', () => {
+    const { p, l, at } = room()
+    // a tall thin one against the left-hand wall, drawn before anybody said which way it looks
+    const a = addAsset(p, at(0.4, 2.5), 'Rack', 'it', { w: 0.62, d: 0.6, ht: 1.8 })
+    const now = asDrawn(l, a)
+    expect([Math.round(-Math.sin(now.angle)), Math.round(Math.cos(now.angle)), now.w, now.d]).toEqual([1, 0, 0.6, 0.62])
+    expect(asDrawn(l, now)).toBe(now)
+    const turned = { ...now, angle: 0 }
+    expect(asDrawn(l, turned)).toBe(turned)
   })
 })
 

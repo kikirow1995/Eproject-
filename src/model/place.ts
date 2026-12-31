@@ -5,6 +5,7 @@ import { findLevel } from '../elec/routes'
 import { dist, levelWalls, nearestWall, pointInPoly, round, snapV, v } from '../geom/geom'
 import { OTHER, kindName, pointKind } from './catalog'
 import { headAt } from '../geom/attic'
+import { holding } from '../geom/glass'
 import { retypeRecord } from './site'
 import type { Building, ID, Level, Placed, Point, Project, Vec2 } from './types'
 
@@ -34,6 +35,8 @@ export function swapKind(p: Project, pt: Point, kind: string) {
   const usual = (k: ReturnType<typeof pointKind>) => (k.mount === 'ceiling' && loc && !loc.b.grounds ? headOver(loc.b, loc.l, pt) : k.h)
   const [was, now] = [pointKind(pt.kind), pointKind(kind)]
   if (was.mount !== now.mount || Math.abs(pt.h - usual(was)) < 0.005) pt.h = usual(now)
+  // nor does it look any more like what it was in the library
+  if (pt.kind !== kind) delete pt.lib
   pt.kind = kind
   retypeRecord(p, pt, was.id)
 }
@@ -76,16 +79,20 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Pla
     const { out } = hit
     // near a corner it is the wall that was tapped, not the one it meets; and always on the side it was tapped from
     const alike = out && walls.filter((w) => Math.abs((w.b.y - w.a.y) * out.x - (w.b.x - w.a.x) * out.y) > 0.7 * dist(w.a, w.b))
-    const nw = (alike && nearestWall(alike, local, 0.7)) ?? nearestWall(walls, local, hit.surface === 'wall' ? 0.7 : 1.2)
+    const on = (alike && nearestWall(alike, local, 0.7)) ?? nearestWall(walls, local, hit.surface === 'wall' ? 0.7 : 1.2)
+    const nw = on?.wall.make ? holding(walls, on, local, board ? 1.6 : k.h, loc.l.height).on : on
     if (!nw) return { error: 'That goes on a wall — tap a wall, or the floor right beside one.' }
-    const n = out && nw.normal.x * out.x + nw.normal.y * out.y < -0.1 ? v(-nw.normal.x, -nw.normal.y) : nw.normal
+    const n = out && nw === on && nw.normal.x * out.x + nw.normal.y * out.y < -0.1 ? v(-nw.normal.x, -nw.normal.y) : nw.normal
     const at = { ...base, x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), h: board ? 1.6 : k.h, angle: Math.atan2(n.y, n.x) }
     if (high) at.h = high(at)
     if (hit.surface === 'wall') {
+      // the roof over a room of glass goes up to the wall of the house: as high as it is on that side of the wall
+      const under = loc.l.attic ? nw.pt : v(nw.pt.x + n.x * 0.15, nw.pt.y + n.y * 0.15)
       // the standard height when tapped near it, else wherever was tapped (above a worktop, say)
       const up = round(hit.up, 0.05)
-      if (Math.abs(up - at.h) > near) at.h = Math.max(0.05, Math.min(headAt(loc.b, loc.l, nw.pt) - 0.05, up))
+      if (Math.abs(up - at.h) > near) at.h = Math.max(0.05, Math.min(headAt(loc.b, loc.l, under) - 0.05, up))
     }
+    if (nw.wall.make) at.h = holding(walls, nw, local, at.h, loc.l.height).h
     return at
   }
   if (hit.surface === 'wall') return { error: k.mount === 'ceiling' ? 'That goes on the ceiling — tap the floor underneath where you want it.' : 'That stands on the floor — tap the floor where you want it.' }

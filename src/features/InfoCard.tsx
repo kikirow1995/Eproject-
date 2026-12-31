@@ -9,21 +9,26 @@ import { cableLength, findLevel, nodeName } from '../elec/routes'
 import { andAttics, headAt, storeys } from '../geom/attic'
 import { findRoofWindow } from '../model/attic'
 import { bbox, fmtM, polyArea, roomNameAt, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
+import { openRoof, underGlass } from '../geom/glass'
 import { enclosedRooms, floorArea, levelFootprint, regionArea } from '../geom/regions'
 import { partSummary, roofForm } from '../geom/roof'
-import { ASSET_CATEGORY, BOARD_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
+import { typeName } from '../model/assets'
+import { BOARD_KIND_LABEL, kindName, pointKind, ROOM_TYPE } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
 import { JOINT, cableMakeup, coreLetters, canSwitch, groupOfLight, groupsOfSwitch, isSwitch, switchSummary, worked } from '../model/lighting'
 import { NOTE_KIND, obsWhere, placeWords, subjectOf } from '../model/notes'
 import { circuitRef, findOpening, findRoom, findStair, findWall, itemName, roomContents, sameNode, today } from '../model/ops'
-import { ASSET_TYPE, ROAD_KIND, buildingCode } from '../model/site'
+import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Circuit, ID, Placed, Point, Project, Selection } from '../model/types'
 import { ItemIcon, OBS_COLOR } from '../plan/symbols'
 import { fmtDate, fmtOhm } from '../ui/kit'
+import { Finishes } from './FinishRow'
 import { NotesOn } from './NoteBits'
+import { OpenShut } from './Openings'
 import { PhotosOn } from './Photos'
+import { ThingRows } from './ThingRows'
 
 const act = () => useStore.getState()
 
@@ -50,6 +55,12 @@ export function deviceWords(c: Circuit): string {
   const curve = t?.curves ? ` type ${c.ocpd.curve}` : ''
   const rcd = c.rcd ? `, ${c.rcdIdn} mA RCD` : ''
   return `${c.ocpd.rating} A${curve} ${name}${rcd}`
+}
+
+/** What something has been finished in: nothing where nobody has said. */
+const chosen = (p: Project, ...of: (ID | undefined)[]): ReactNode => {
+  const has = of.filter((x): x is ID => !!x)
+  return has.length ? <Finishes p={p} of={has} /> : ''
 }
 
 function Facts({ rows }: { rows: [string, ReactNode][] }) {
@@ -153,12 +164,14 @@ function WallButton({ at }: { at: Placed }) {
 
 /** One reading: what was measured beside what it should be. */
 function Reading({ label, value, unit, expect, limit, bad, only }: { /** Only the expected figure, not measured. */ only?: boolean; label: string; value?: number; unit: string; expect?: number; limit?: string; bad?: boolean }) {
+  // a customer has the figure, and not what the app makes of it
+  const theirs = useStore((s) => !!s.project?.shared)
   return (
-    <div className={`info-reading ${value === undefined || only ? 'none' : bad ? 'bad' : 'ok'}`}>
+    <div className={`info-reading ${value === undefined || only ? 'none' : theirs ? '' : bad ? 'bad' : 'ok'}`}>
       <div className="tiny muted">{label}</div>
       <div className="mono bold">
         {value === undefined ? '—' : readingText(unit === 'MΩ' ? 'ir' : 'ohm', value)} <span className="tiny muted">{unit}</span>
-        {value !== undefined && !only && (bad ? <TriangleAlert size={13} style={{ verticalAlign: -2, marginLeft: 4 }} /> : <Check size={13} style={{ verticalAlign: -2, marginLeft: 4 }} />)}
+        {value !== undefined && !only && !theirs && (bad ? <TriangleAlert size={13} style={{ verticalAlign: -2, marginLeft: 4 }} /> : <Check size={13} style={{ verticalAlign: -2, marginLeft: 4 }} />)}
       </div>
       {only ? <div className="tiny exp-mark">expected, not measured</div> : (expect !== undefined || limit) && <div className="tiny muted">{limit ?? `expected ${fmtOhm(expect)}`}</div>}
     </div>
@@ -170,14 +183,14 @@ export function AssetFacts({ a, sheet }: { a: Asset; sheet?: { where: string; on
   const p = useProject()
   const overdue = !!a.nextDue && a.nextDue < today()
   const cond = CONDITION[a.condition]
-  const type = (a.kind && ASSET_TYPE[a.kind]?.label) || ASSET_CATEGORY[a.category]?.label
+  const type = typeName(a, p)
   const c = p.circuits.find((x) => x.id === a.circuitId)
   const pat = [...(a.pat ?? [])].sort((x, y) => y.date.localeCompare(x.date))
   return (
     <>
       <Facts
         rows={[
-          ['Asset code', a.tag ? <span className="mono bold">{a.tag}</span> : ''],
+          [a.plain ? 'Number' : 'Asset code', a.tag ? <span className="mono bold">{a.tag}</span> : ''],
           ['What it is', type],
           ['Where it is', sheet?.where],
           ['Make and model', [a.make, a.model].filter(Boolean).join(' ')],
@@ -185,7 +198,7 @@ export function AssetFacts({ a, sheet }: { a: Asset; sheet?: { where: string; on
           ['Installed', a.installed ? fmtDate(a.installed) : ''],
           ['Last serviced', a.lastService ? fmtDate(a.lastService) : ''],
           ['Next due', a.nextDue ? <span className={overdue ? 'bad-text bold' : ''}>{fmtDate(a.nextDue)}{overdue ? ' — overdue' : ''}</span> : ''],
-          ['Condition', <span className={`chip ${cond.cls}`}>{cond.label}</span>],
+          ['Condition', !a.plain && <span className={`chip ${cond.cls}`}>{cond.label}</span>],
         ]}
       />
       {c && <CircuitRow p={p} c={c} onGo={sheet?.onGo} />}
@@ -262,7 +275,7 @@ function PointInfo({ pt }: { pt: Point }) {
             <Reading label="R1+R2" value={mR} only={isExpected(pt.test, 'r1r2')} unit="Ω" expect={exp.r1r2} bad={isOpen(mR) || (!!res && over(res, mR, exp.r1r2))} />
             <Reading label="Earth loop, Zs" value={mZ} only={isExpected(pt.test, 'zs')} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={zs?.level === 'fail'} />
           </div>
-          {zs?.level === 'warn' && <div className="tiny muted">Above the limit for the breaker, so it is the {res?.rcd?.idn} mA RCD that disconnects.</div>}
+          {zs?.level === 'warn' && !p.shared && <div className="tiny muted">Above the limit for the breaker, so it is the {res?.rcd?.idn} mA RCD that disconnects.</div>}
           {exp.viaSwitch !== undefined && <div className="tiny muted">R1+R2 here includes {exp.viaSwitch.toFixed(1)} m of line to the switch and back.</div>}
           {pt.test.polarity !== undefined && (
             <div className={`small ${pt.test.polarity ? '' : 'bad-text'}`}>
@@ -368,6 +381,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       const kinds = new Map<string, number>()
       for (const pt of inside.points) kinds.set(pt.kind, (kinds.get(pt.kind) ?? 0) + 1)
       const circuits = [...new Set(inside.points.map((x) => x.circuitId).filter(Boolean))].map((id) => p.circuits.find((c) => c.id === id)).filter((c): c is Circuit => !!c)
+      const highest = () => fmtM(Math.max(...spotsIn(f.r.poly, 14).map((q) => headAt(f.b, f.l, q))))
       return (
         <>
           <div className="small muted">
@@ -378,7 +392,11 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['Kind of room', ROOM_TYPE[f.r.type]?.label],
               ['Floor area', `${floorArea(f.l, f.r).toFixed(1)} m²`],
               ['Size', `${fmtM(bb.maxX - bb.minX)} × ${fmtM(bb.maxY - bb.minY)}`],
-              f.l.attic ? ['Headroom', `${fmtM(Math.max(...spotsIn(f.r.poly, 14).map((q) => headAt(f.b, f.l, q))))} at the most, under the slope`] : ['Ceiling height', fmtM(f.l.height)],
+              ['Floor', chosen(p, f.r.floor)],
+              ['Walls', chosen(p, f.r.walls) || (f.r.make && 'Glass')],
+              ['Ceiling', chosen(p, f.r.ceiling)],
+              // a conservatory has no ceiling to say the height of
+              f.l.attic ? ['Headroom', `${highest()} at the most, under the slope`] : openRoof(f.b, f.l, f.r) ? ['Height', `${highest()} at the most, under the ${underGlass(f.b, f.l, f.r) ? 'glass' : 'roof'}`] : ['Ceiling height', fmtM(f.l.height)],
             ]}
           />
           {(inside.boards.length > 0 || kinds.size > 0 || inside.assets.length > 0) && (
@@ -402,14 +420,8 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
                   </div>
                 )
               })}
-              {inside.assets
-                .filter((a) => !a.pointId && !a.boardId)
-                .map((a) => (
-                  <div key={a.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().goTo({ t: 'asset', id: a.id })}>
-                    <span className="chip blue">{a.tag || 'Asset'}</span>
-                    <div className="grow ellipsis small">{a.name}</div>
-                  </div>
-                ))}
+              <ThingRows list={inside.assets.filter((a) => !isLinked(a) && !a.plain)} />
+              <ThingRows list={inside.assets.filter((a) => a.plain)} />
             </div>
           )}
           {circuits.length > 0 && (
@@ -456,10 +468,10 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
                 <div className="section-title" style={{ margin: 0 }}>
                   Readings on this leg
                 </div>
-                {row.status === 'ok' && <span className="chip ok">as expected</span>}
-                {row.status === 'high' && <span className="chip bad">reads high</span>}
-                {row.status === 'open' && <span className="chip bad">open circuit</span>}
-                {row.status === 'low-ir' && <span className="chip bad">low insulation</span>}
+                {row.status === 'ok' && !p.shared && <span className="chip ok">as expected</span>}
+                {row.status === 'high' && !p.shared && <span className="chip bad">reads high</span>}
+                {row.status === 'open' && !p.shared && <span className="chip bad">open circuit</span>}
+                {row.status === 'low-ir' && !p.shared && <span className="chip bad">low insulation</span>}
               </div>
               {measured ? (
                 <div className="info-readings">
@@ -520,7 +532,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       if (!f) return null
       return (
         <>
-          <Facts rows={[['Length', fmtM(Math.hypot(f.w.b.x - f.w.a.x, f.w.b.y - f.w.a.y))], ['Thickness', f.w.thickness ? `${Math.round(f.w.thickness * 1000)} mm` : '']]} />
+          <Facts rows={[['Length', fmtM(Math.hypot(f.w.b.x - f.w.a.x, f.w.b.y - f.w.a.y))], ['Thickness', f.w.thickness ? `${Math.round(f.w.thickness * 1000)} mm` : ''], ['Outside', chosen(p, f.w.clad)]]} />
           <NotesOn on={{ t: 'wall', id: f.w.id }} />
         </>
       )
@@ -530,6 +542,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       if (!f) return null
       return (
         <>
+          <OpenShut id={f.o.id} />
           <Facts
             rows={[
               ['Width', fmtM(f.o.width)],
@@ -607,7 +620,8 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['Storeys', b.grounds ? '' : storeys(b).length + andAttics(b)],
               ['Rooms', rooms.length ? String(rooms.length) : ''],
               ['Floor area', rooms.length ? `${b.levels.reduce((s, l) => s + regionArea(levelFootprint(l)), 0).toFixed(0)} m²` : ''],
-              ['Outside walls', b.finish ? WALL_FINISH[b.finish]?.label : ''],
+              ['Outside walls', chosen(p, b.clad ?? b.finish, ...b.levels.flatMap((l) => [...(l.walls ?? []), ...(l.facings ?? [])].map((x) => x.clad)))],
+              ['Roof', chosen(p, b.roof?.cover)],
               ['Boards', boards.length ? boards.map((x) => x.name).join(', ') : ''],
               ['Circuits', circuits.length ? String(circuits.length) : ''],
               ['Electrical items', String(p.points.filter((x) => x.buildingId === b.id).length || '')],
@@ -626,6 +640,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
           <Facts
             rows={[
               ['What it is', partSummary(part)],
+              ['Covering', chosen(p, part.cover)],
               ['Over', part.over],
               ['Overhang', `${Math.round(part.roof.overhang * 1000)} mm`],
               ['Highest point', `${part.top.toFixed(1)} m above the ground`],
@@ -649,6 +664,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['Code', r.code ? <span className="mono bold">{r.code}</span> : ''],
               k?.area ? ['Area', `${polyArea(r.pts).toFixed(0)} m²`] : ['Length', fmtM(len)],
               ['Width', k?.area ? '' : fmtM(r.width)],
+              ['Finish', chosen(p, r.look)],
             ]}
           />
           <Remark text={r.notes} />
@@ -670,6 +686,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['What it is', k?.label],
               k?.line ? ['Length', fmtM(len)] : ['Area', `${polyArea(g.pts).toFixed(0)} m²`],
               k?.line ? ['Height', fmtM(g.level)] : ['Level', g.level ? `${g.level > 0 ? 'Raised' : 'Sunk'} ${fmtM(Math.abs(g.level))}` : ''],
+              ['Finish', chosen(p, g.look)],
             ]}
           />
           <Remark text={g.notes} />

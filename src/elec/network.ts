@@ -187,6 +187,23 @@ export function effectiveLength(g: CircuitGraph, from: number, to: number, skipE
   return A[src][m]
 }
 
+const NOTHING: ReadonlySet<number> = new Set()
+/**
+ * What is only reached by way of a fire alarm panel, by its place in the network. The mains stops at the panel, so none of it is part of
+ * the circuit that feeds that: no length, volt drop, R1+R2 or Zs of the circuit goes by it.
+ */
+export function behindPanel(g: CircuitGraph, on: readonly { id: ID; kind: string }[]): ReadonlySet<number> {
+  const panels = new Set(on.flatMap((x) => (x.kind === 'fire-panel' ? [g.index.get(`p:${x.id}`)] : [])))
+  if (!panels.size || g.board < 0) return NOTHING
+  const walk = (past: boolean) => {
+    const seen = new Set([g.board])
+    for (const u of seen) if (past || !panels.has(u)) for (const ei of g.adj[u]) seen.add(g.edges[ei].a === u ? g.edges[ei].b : g.edges[ei].a)
+    return seen
+  }
+  const near = walk(false)
+  return new Set([...walk(true)].filter((i) => !near.has(i)))
+}
+
 export interface PathTree {
   /** Shortest route length to each node, metres. Infinity where no cable reaches it. */
   dist: number[]

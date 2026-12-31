@@ -7,6 +7,7 @@ import { worldPos } from '../elec/routes'
 import { headAt } from '../geom/attic'
 import { add, centroid, lerp, mul, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
 import { roomMiddle } from '../geom/regions'
+import { glassTop } from '../geom/glass'
 import { FLAT_THICK, ROOF_THICK, roofForm } from '../geom/roof'
 import { groundHeight, isLine } from '../model/ground'
 import { tiedTo } from '../model/lighting'
@@ -20,6 +21,7 @@ import { Follow } from '../plan/Follow'
 import { CableEnd, Handle, Handles, OutdoorHandles } from '../plan/Handles'
 import type { Ink } from '../plan/ink'
 import { BoardSymbol, PointSymbol } from '../plan/symbols'
+import { TurnThing } from '../plan/ThingMarks'
 import type { Tools } from '../plan/tools'
 import { floorOf, useHands } from './hands'
 import type { Viewer } from './viewer'
@@ -48,8 +50,8 @@ function Marks({ vw, t, drawn }: { vw: Viewer; t: Tools; drawn: RefObject<() => 
   const svg = useRef<SVGSVGElement>(null)
   const locked = useStore(readOnly)
   const { ui, p } = t
-  // with nothing in hand and nothing picked there is nothing to draw
-  const some = (!locked || ui.tool === 'wish' || ui.selection?.t === 'wish') && !ui.operate && (!!ui.selection || !!ui.pickGroup || ui.tool !== 'select')
+  // with nothing in hand and nothing picked there is nothing to draw, and what is being given another finish is to be seen as it is
+  const some = ui.panel !== 'finishes' && (!locked || ui.tool === 'wish' || ui.selection?.t === 'wish') && !ui.operate && (!!ui.selection || !!ui.pickGroup || ui.tool !== 'select')
   useLayoutEffect(() => {
     drawn.current = some ? () => flushSync(again) : () => {}
   }, [drawn, some])
@@ -71,24 +73,27 @@ function Marks({ vw, t, drawn }: { vw: Viewer; t: Tools; drawn: RefObject<() => 
   // what is laid out of doors is on the ground, whichever building is being worked on
   const outside = vw.pen((q) => groundHeight(p, q))
   return (
-    <svg
-      ref={svg}
-      className="marks3d"
-      onPointerDown={(e) => {
-        const hit = (e.target as Element).getAttribute('data-hit')
-        if (!hit) return
-        e.stopPropagation()
-        vw.press(e.nativeEvent, hit)
-      }}
-    >
-      {ui.tool === 'select' && <Picked t={t} ink={ink} outside={outside} />}
-      {ui.tool === 'select' && <Tied t={t} ink={ink} />}
-      <OutdoorHandles t={t} ink={outside} live />
-      <Handles t={t} ink={ink} cable={ui.tool === 'select'} />
-      {(ui.tool === 'select' || ui.selection?.t === 'wish') && !ui.pickGroup && <Movers t={t} ink={ink} outside={outside} />}
-      {ui.tool === 'connect' && <CableInHand t={t} ink={ink} />}
-      {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && <InHand t={t} ink={ink} />}
-    </svg>
+    <>
+      <svg
+        ref={svg}
+        className="marks3d"
+        onPointerDown={(e) => {
+          const hit = (e.target as Element).getAttribute('data-hit')
+          if (!hit) return
+          e.stopPropagation()
+          vw.press(e.nativeEvent, hit)
+        }}
+      >
+        {ui.tool === 'select' && <Picked t={t} ink={ink} outside={outside} />}
+        {ui.tool === 'select' && <Tied t={t} ink={ink} />}
+        <OutdoorHandles t={t} ink={outside} live />
+        <Handles t={t} ink={ink} cable={ui.tool === 'select'} />
+        {(ui.tool === 'select' || ui.selection?.t === 'wish') && !ui.pickGroup && <Movers t={t} ink={ink} outside={outside} />}
+        {ui.tool === 'connect' && <CableInHand t={t} ink={ink} />}
+        {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && <InHand t={t} ink={ink} />}
+      </svg>
+      <TurnThing t={t} at={ink.at} size={vw.size()} />
+    </>
   )
 }
 
@@ -101,7 +106,8 @@ function Picked({ t, ink, outside }: Props & { outside: Ink }) {
   if (selRoom) return shape(selRoom.poly.map(at), l.elevation)
   if (selWall) {
     const [q, r] = [selWall.a, selWall.b]
-    return shape([q, r, r, q].map(at), [l.elevation, l.elevation, head(r), head(q)])
+    const top = (x: Vec2) => (selWall.make ? l.elevation + glassTop(selWall.make, l.height) : head(x))
+    return shape([q, r, r, q].map(at), [l.elevation, l.elevation, top(r), top(q)])
   }
   if (selGround) return isLine(selGround) ? <path className="mark-on line" d={outside.path(selGround.pts)} /> : <path className="mark-on" d={outside.path(selGround.pts, true)} />
   if (selRoad) return <path className={`mark-on ${selRoad.kind === 'parking' ? '' : 'line'}`} d={outside.path(selRoad.pts, selRoad.kind === 'parking')} />

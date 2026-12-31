@@ -4,7 +4,9 @@
 import { type Put, BELOW_GROUND, acrossOf, bbox, clearMiddle, closestOnSeg, detectFaces, dist, hasOwnWalls, insetPoly, interiorPoint, lerp, levelBelow, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomBehind, roomForItem, roomsAt, round, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
 import { carriedOn, meets, type Run } from '../geom/joins'
 import { enclosedRooms, levelFootprint, merge, moved, overlap } from '../geom/regions'
-import { keepOpenings } from './openings'
+import { nowIso, today, uid } from './basics'
+import { facedLike } from './facings'
+import { keepOpenings } from './inwall'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { AREA_COLORS, CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catalog'
 import { mergeSpec, usualCpc } from '../elec/cables'
@@ -36,19 +38,13 @@ import type {
   Wall,
 } from './types'
 
-export const uid = (): ID => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+export { nowIso, today, uid }
 /** "1 room", "3 rooms". */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 /** "a, b and c". */
 export const inWords = (xs: readonly string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : (xs[0] ?? ''))
 /** More than one building on the job, not counting its garden: only then is the building said along with the room. */
 export const severalBuildings = (p: Project) => p.buildings.filter((b) => !b.grounds).length > 1
-export const nowIso = () => new Date().toISOString()
-/** Today's date where the engineer is (not in UTC, which is yesterday or tomorrow for part of the day), yyyy-mm-dd. */
-export const today = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 /**
  * The supply a new job starts with. The figures are assumptions for the
@@ -282,12 +278,15 @@ export function findStair(p: Project, id: ID): { b: Building; l: Level; s: Stair
   return undefined
 }
 
+/** How deep the treads of new stairs are: what is usual in a home, and at work the least that is asked for there. */
+export const usualGoing = (p: Pick<Project, 'premises'>) => (p.premises === 'domestic' ? 0.22 : 0.25)
+
 export function addStair(p: Project, buildingId: ID, levelId: ID, o: Partial<Stair> & { x: number; y: number }): Stair | undefined {
   const l = getLevel(p, buildingId, levelId)
   if (!l) return undefined
   l.stairs ??= []
   const n = l.stairs.length
-  const s: Stair = { id: uid(), name: n ? `Stairs ${n + 1}` : 'Stairs', angle: -Math.PI / 2, width: 0.9, going: 0.22, turns: [], ...o }
+  const s: Stair = { id: uid(), name: n ? `Stairs ${n + 1}` : 'Stairs', angle: -Math.PI / 2, width: 0.9, going: usualGoing(p), turns: [], ...o }
   l.stairs.push(s)
   return s
 }
@@ -387,25 +386,28 @@ export function addLevelLike(p: Project, buildingId: ID, levelId: ID): Level | u
   return wallsLike(src, nl)
 }
 
-/** Give a storey with nothing on it the walls and windows of another. */
+/** Give a storey with nothing on it the walls and windows of another. What has a roof of its own there, as a conservatory has, stops at that; and over glass and a shop front the wall is a plain one. */
 export function wallsLike(src: Level, nl: Level): Level {
-  nl.walls = (src.walls ?? []).map((w) => ({ ...w, id: uid(), a: { ...w.a }, b: { ...w.b } }))
+  nl.walls = (src.walls ?? []).map(({ make: _, ...w }) => ({ ...w, id: uid(), a: { ...w.a }, b: { ...w.b } }))
+  if (src.facings) nl.facings = src.facings.map((f) => ({ ...f, a: { ...f.a }, b: { ...f.b } }))
   // the same shapes, but left unlabelled: the rooms upstairs are rarely the rooms downstairs
   nl.rooms = src.rooms
-    .filter((r) => !r.open && r.source !== 'zone')
+    .filter((r) => !r.open && r.source !== 'zone' && !r.roof)
     .map((r, i) => ({ id: uid(), name: `Space ${i + 1}`, type: 'other' as const, poly: r.poly.map((q) => ({ ...q })), source: r.source }))
-  nl.openings = src.openings.filter((o) => o.kind === 'window').map((o) => ({ ...o, id: uid() }))
+  const low = levelWalls(src).filter((w) => w.make)
+  nl.openings = src.openings.filter((o) => o.kind === 'window' && o.style !== 'shopfront' && !low.some((w) => closestOnSeg(o, w.a, w.b).d < 0.06)).map((o) => ({ ...o, id: uid() }))
   syncSpaces(nl)
   return nl
 }
 
 /** Give a storey with nothing on it just the outside walls of another: one open space, to be divided up however it is wanted. */
 export function outsideLike(src: Level, nl: Level): Level {
-  const outer = levelWalls(src).filter((w) => w.out)
+  const outer = levelWalls(src).filter((w) => w.out && !w.make)
+  facedLike(src, nl)
   // rooms drawn a hand's breadth apart are the one building: their outline goes over the gap
   const over = 0.08
   const yards: Vec2[] = []
-  for (const reg of moved(moved(merge(enclosedRooms(src).map((r) => r.poly)), over), -over))
+  for (const reg of moved(moved(merge(enclosedRooms(src).flatMap((r) => (r.roof ? [] : [r.poly]))), over), -over))
     for (const [k, ring] of reg.entries()) {
       const line = ring.map((q) => ({ x: round(q.x, 0.001), y: round(q.y, 0.001) }))
       if (line.length < 3 || Math.abs(polyArea(line)) < 0.6) continue
@@ -519,10 +521,13 @@ export function syncSpaces(l: Level, went?: Map<ID, Vec2[]>) {
     const poly = shape.get(r.id)!
     const mine = faces.filter((f) => !f.taken && pointInPoly(f.at, poly))
     if (!mine.length) continue
+    // the sides of it that are glass go on being, and not the one that is the wall of the house
+    const glass = r.make ? levelWalls(l).filter((w) => w.make) : []
     for (const e of edgesOf(poly)) {
       if (dist(e.a, e.b) < 0.05) continue
       if (l.walls.some((w) => (dist(w.a, e.a) < 0.012 && dist(w.b, e.b) < 0.012) || (dist(w.a, e.b) < 0.012 && dist(w.b, e.a) < 0.012))) continue
-      l.walls.push({ id: uid(), a: { ...e.a }, b: { ...e.b } })
+      const make = glass.find((w) => closestOnSeg(lerp(e.a, e.b, 0.5), w.a, w.b).d < 0.02)?.make
+      l.walls.push({ id: uid(), a: { ...e.a }, b: { ...e.b }, ...(make && { make: { ...make } }) })
     }
     const common = new Map(mine.map((f) => [f, overlapArea(poly, f.poly)]))
     const heir = mine.reduce((m, f) => (common.get(f)! > common.get(m)! + 0.001 ? f : m))

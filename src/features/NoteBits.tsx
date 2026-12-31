@@ -19,7 +19,8 @@ const act = () => useStore.getState()
 /** Remember a trade that was typed in, so it can be picked next time. */
 function rememberTrade(who: string | undefined) {
   const w = who?.trim()
-  if (!w || WAITING_ON.some((x) => x.toLowerCase() === w.toLowerCase())) return
+  // one on an example is as made up as the rest of it
+  if (!w || act().project?.example || WAITING_ON.some((x) => x.toLowerCase() === w.toLowerCase())) return
   act().setSettings((s) => {
     s.trades = [w, ...(s.trades ?? []).filter((x) => x.toLowerCase() !== w.toLowerCase())].slice(0, 20)
   })

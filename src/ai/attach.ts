@@ -5,7 +5,7 @@
 import { pictureOf } from '../features/explaining'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
-import { ask } from '../account/api'
+import { ask, whichAccount } from '../account/api'
 import { isPdf } from '../platform/pdf'
 import { readPicture, type Picture } from '../platform/pictures'
 import { storage } from '../platform/storage'
@@ -78,11 +78,14 @@ export async function thumbOf(data: string): Promise<string> {
   return ''
 }
 
-async function add(pic: Picture, x: Partial<Att> & Pick<Att, 'kind' | 'name'>): Promise<Att> {
+/** `of`: the account that was being asked as it was chosen. A picture takes a moment to read, and what somebody made up chose is not put with what the person themselves is writing. */
+async function add(pic: Picture, x: Partial<Att> & Pick<Att, 'kind' | 'name'>, of: number): Promise<Att> {
   const key = uid()
-  const kv = await storage()
-  await (kv.put ? kv.put(KEY(key), pic.data) : kv.set(KEY(key), pic.data))
   const att: Att = { key, label: '', note: '', read: '', thumb: await thumbOf(pic.data), w: pic.w, h: pic.h, ...x }
+  const kv = await storage()
+  if (of !== whichAccount()) return att
+  await (kv.put ? kv.put(KEY(key), pic.data) : kv.set(KEY(key), pic.data))
+  if (of !== whichAccount()) return att
   put((d) => ({ ...d, pics: [...d.pics, att] }))
   return att
 }
@@ -106,6 +109,7 @@ export function pageWords(bits: readonly { s: string; x: number; y: number }[], 
 export async function addFiles(files: readonly File[], as?: PicKind): Promise<Att[]> {
   const out: Att[] = []
   const bad: string[] = []
+  const of = whichAccount()
   let over = false
   const { toast } = useStore.getState()
   for (const f of files) {
@@ -122,14 +126,14 @@ export async function addFiles(files: readonly File[], as?: PicKind): Promise<At
           if (n < pdf.pages) toast(`The first ${n} of its ${pdf.pages} pages have been added.`)
           for (let i = 1; i <= n; i++) {
             const [pic, on, bits] = [await pdf.page(i, SIDE.plan), await pdf.size(i), await pdf.words(i).catch(() => [])]
-            out.push(await add(pic, { kind: as ?? 'plan', name: pdf.pages > 1 ? `${f.name}, page ${i}` : f.name, read: pageWords(bits, on.w, on.h) }))
+            out.push(await add(pic, { kind: as ?? 'plan', name: pdf.pages > 1 ? `${f.name}, page ${i}` : f.name, read: pageWords(bits, on.w, on.h) }, of))
           }
         } finally {
           pdf.close()
         }
       } else {
         const kind = as ?? 'photo'
-        out.push(await add(await readPicture(f, SIDE[kind], 0.85), { kind, name: f.name }))
+        out.push(await add(await readPicture(f, SIDE[kind], 0.85), { kind, name: f.name }, of))
       }
     } catch (e) {
       console.warn('Not taken:', e)
@@ -143,18 +147,20 @@ export async function addFiles(files: readonly File[], as?: PicKind): Promise<At
 
 /** What has been drawn by hand, or the same one again after more has been done to it. */
 export async function addSketch(s: Sketch, was?: string): Promise<void> {
+  const of = whichAccount()
   const pic = drawSketch(s, SIDE.sketch)
   if (was) await drop([was])
-  await add(pic, { kind: 'sketch', name: 'Drawn by hand', label: s.floor, read: sketchWords(s).slice(0, 5900), sketch: s })
+  await add(pic, { kind: 'sketch', name: 'Drawn by hand', label: s.floor, read: sketchWords(s).slice(0, 5900), sketch: s }, of)
 }
 
 /** The drawing as it is on the screen now. */
 export async function addView(): Promise<void> {
   const { ui, toast } = useStore.getState()
+  const of = whichAccount()
   const view = ui.mode === '2d' ? (ui.face === 'wall' ? 'wall' : 'plan') : ui.mode
   const pic = await pictureOf(view, SIDE.view, 4000).catch(() => undefined)
   if (!pic) return toast('There is no drawing on the screen to take a picture of.')
-  await add(pic, { kind: 'view', name: 'What is on the screen', label: { plan: 'The plan', wall: 'A wall', '3d': 'In 3D', walk: 'On foot' }[view] })
+  await add(pic, { kind: 'view', name: 'What is on the screen', label: { plan: 'The plan', wall: 'A wall', '3d': 'In 3D', walk: 'On foot' }[view] }, of)
 }
 
 /** Hand the pictures over, three at a time, those that are not there already. `tell`: how many have gone. */

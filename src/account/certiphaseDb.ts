@@ -1,6 +1,7 @@
 // How both halves of keeping the two sides the same (certiphaseLink.ts, certiphaseRedraw.ts) get at what is there and here.
 
-import { DEMO_ID } from '../model/demoid'
+import { isExample } from '../model/demoid'
+import { withJob } from '../model/job'
 import { migrate, useStore } from '../model/store'
 import type { ID, Project, ProjectMeta } from '../model/types'
 import { storage } from '../platform/storage'
@@ -14,8 +15,8 @@ export const fine = <T>(r: { data: T; error: { message: string } | null }): T =>
 }
 export const table = <T>(name: string, cols: string) => everything<T>((a, b) => db.from(name).select(cols).order('id').range(a, b))
 
-/** The company's own jobs here: not one that somebody else has shared, nor the example. */
-export const mine = (): ProjectMeta[] => useStore.getState().index.filter((m) => !m.sharedBy && !m.from && m.id !== DEMO_ID)
+/** The company's own jobs here: not one that somebody else has shared, nor anything made up. */
+export const mine = (): ProjectMeta[] => useStore.getState().index.filter((m) => !m.sharedBy && !m.from && !isExample(m))
 
 /** A job here with everything in it, whether or not it is the one that is open. */
 export async function jobAt(id: ID): Promise<Project | undefined> {
@@ -23,6 +24,7 @@ export async function jobAt(id: ID): Promise<Project | undefined> {
   const open = now.own ?? now.project
   if (open?.id === id) return open
   const raw = await (await storage()).get<Project>(`project:${id}`).catch(() => undefined)
+  await withJob()
   return raw && migrate(raw)
 }
 

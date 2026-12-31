@@ -3,7 +3,7 @@
 import { create } from 'zustand'
 import type { Certificate, Project } from '../model/types'
 import { fmtDate } from '../ui/kit'
-import { hadBy } from './front'
+import { hadBy } from './due'
 
 export interface Going {
   cert: Certificate

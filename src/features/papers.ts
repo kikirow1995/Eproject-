@@ -1,10 +1,10 @@
 // What can be done with a quote or an invoice from anywhere in the app: looked at, sent, gone to, changed.
 // It may belong to the job that is open, or to one that is not.
 
-import { create } from 'zustand'
 import { buildOf } from '../model/backup'
 import type { Place } from '../model/address'
 import { settingsOn } from '../model/company'
+import { withJob } from '../model/job'
 import { allClients } from '../account/theirs'
 import { atPlace, forClient, noJob } from '../model/jobstart'
 import { addPaper, copyPaper, dropInvoice, dropPaper, freeSeq, paperId, paperJob, papersOf, putBack, setInvoiceStep, setQuoteStep, sumsFor, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
@@ -15,21 +15,17 @@ import { addProposal } from '../model/quotefor'
 import { migrate, useStore, wayBack } from '../model/store'
 import type { ID, Party, Project, Quote, Trade } from '../model/types'
 import { twice } from '../ui/lazy'
-import { showPdf } from '../ui/pdf'
-import { changeJob, openAt, run } from './jobs'
+import { showPdfSoon } from '../ui/pdf'
+import { changeJob, run } from './jobs'
+import { openPaper, type PaperAt, sendPaper } from './sending'
 
-export interface PaperAt {
-  job: ID
-  paper: ID
-  kind: PaperKind
-  /** They have had it: this is to ask for an answer, or for the money. */
-  again?: boolean
-}
+export { doneSending, openPaper, sendPaper, useSending, type PaperAt } from './sending'
+
 const st = () => useStore.getState()
 const openId = () => (st().own ?? st().project)?.id
 
 export async function readPaper(at: Pick<PaperAt, 'job' | 'paper'>): Promise<{ p: Project; q: Quote } | undefined> {
-  const raw = await buildOf(at.job)
+  const [raw] = await Promise.all([buildOf(at.job), withJob()])
   const p = raw && (openId() === at.job ? raw : migrate(raw))
   const q = p && papersOf(p).find((x) => paperId(x) === at.paper)
   return p && q ? { p, q } : undefined
@@ -98,17 +94,23 @@ export const setTrade = (fn: (t: Trade) => void) =>
 /** The same, with the next numbers to give out being ones that nothing here has. */
 export function tradeNext(): Trade {
   const t = trade()
-  const { index } = st()
-  return { ...t, quoteSeq: freeSeq(index, 'quote', t.quoteSeq), invoiceSeq: freeSeq(index, 'invoice', t.invoiceSeq) }
+  const { index, project: p } = st()
+  // on an example they follow on from the ones that are on it, and whoever is looking has their own next ones still
+  const on = p?.example ? papersOf(p) : []
+  const after = (seq: number, had: (string | undefined)[]) => Math.max(seq, ...had.map((no) => Number(no?.replace(/\D/g, '') || 0) + 1))
+  return { ...t, quoteSeq: after(freeSeq(index, 'quote', t.quoteSeq), on.map((q) => q.number)), invoiceSeq: after(freeSeq(index, 'invoice', t.invoiceSeq), on.map((q) => q.invoice?.number)) }
 }
-/** The number of this sort that `t` had next has been used. */
-export const took = (kind: PaperKind, t: Trade) => setTrade((x) => void (kind === 'invoice' ? (x.invoiceSeq = t.invoiceSeq + 1) : (x.quoteSeq = t.quoteSeq + 1)))
+/** The number of this sort that `t` had next has been used. One on an example is as made up as the rest of it, and the next real one has the number still. */
+export const took = (kind: PaperKind, t: Trade) => st().project?.example ? undefined : setTrade((x) => void (kind === 'invoice' ? (x.invoiceSeq = t.invoiceSeq + 1) : (x.quoteSeq = t.quoteSeq + 1)))
 
 export async function lookAtPaper(at: PaperAt): Promise<void> {
+  const show = showPdfSoon()
   const got = await readPaper(at)
   if (!got) return st().toast('That one could not be found.')
   const file = await makePaper(got.p, got.q, at.kind)
-  if (file) showPdf({ ...file, ...coverOf(got.p, got.q, at.kind), send: () => sendPaper(at), sendLabel: at.kind === 'invoice' ? 'Send the invoice' : 'Send the quote' })
+  // on an example that is only looked at there is nobody to send it to, and nothing to mark as sent
+  const send = got.p.example && !st().index.some((m) => m.id === at.job) ? {} : { send: () => sendPaper(at), sendLabel: at.kind === 'invoice' ? 'Send the invoice' : 'Send the quote' }
+  if (file) show({ ...file, ...coverOf(got.p, got.q, at.kind), ...send })
 }
 
 /**
@@ -156,9 +158,6 @@ export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at
   st().setUi({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: kind, paperId: id, from })
   return { job, paper: id }
 }
-
-/** Go to where it is written, with a way straight back to here. */
-export const openPaper = (at: PaperAt): Promise<boolean> => openAt(at.job, { tab: 'more', moreView: 'prices', pricePage: at.kind, paperId: at.paper })
 
 /** Delete one, with a way to have it back. */
 export async function deletePaper(at: PaperAt): Promise<void> {
@@ -288,8 +287,3 @@ export function askingOf(p: Project, q: Quote, kind: PaperKind, longer = false):
     text: [p.client.name.trim() ? `Hello ${p.client.name.trim()},` : 'Hello,', ...said, [company.name, company.phone].map((x) => x.trim()).filter(Boolean).join('\n')].filter(Boolean).join('\n\n'),
   }
 }
-
-/** The one being sent: its sheet opens over whatever is on the screen. */
-export const useSending = create<{ at?: PaperAt }>(() => ({}))
-export const sendPaper = (at: PaperAt): void => useSending.setState({ at })
-export const doneSending = (): void => useSending.setState({ at: undefined })

@@ -1,0 +1,204 @@
+/* A door or a window square on: on its wall, and in the pictures that one is chosen by. Then those to choose from, beside the tools and in its panel. */
+.face-edge,
+.face-line,
+.face-glass,
+.face-way,
+.face-dark,
+.face-frame {
+  fill: none;
+  stroke: var(--plan-wall);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.face-line {
+  stroke-width: 0.9;
+  opacity: 0.55;
+}
+.face-glass {
+  fill: color-mix(in srgb, var(--blue) 13%, transparent);
+  stroke-width: 0.9;
+}
+.face-way {
+  stroke-width: 0.9;
+  stroke-dasharray: 3 3;
+  opacity: 0.6;
+}
+.face-dark {
+  stroke-width: 2;
+}
+.style-picture {
+  display: block;
+  flex: 0 0 auto;
+}
+.style-picture :is(.face-edge, .face-line, .face-glass, .face-way, .face-dark, .face-frame) {
+  stroke: currentColor;
+}
+.style-picture .face-frame {
+  stroke-width: 1.5;
+}
+.style-picture .face-dark {
+  stroke-width: 1.6;
+}
+/* Its name is written over whatever is marked on it. */
+.elev-note.on-face {
+  opacity: 1;
+  paint-order: stroke;
+  stroke: var(--plan-bg);
+  stroke-linejoin: round;
+}
+
+.style-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.style-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+.style-pick:hover {
+  color: var(--text);
+}
+.style-pick.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.style-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.style-bar .style-picks {
+  display: flex;
+  gap: 4px;
+}
+.style-bar .style-pick {
+  flex: 0 0 auto;
+  min-width: 54px;
+  padding-inline: 6px;
+  font-size: 11px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.style-bar .style-size {
+  flex: 0 0 auto;
+  width: 178px;
+  height: 40px;
+}
+/* There is little enough of the drawing to be seen as it is, with the bar over the tools of a phone */
+@media (max-width: 760px), (max-height: 520px) {
+  .style-bar .style-pick {
+    min-height: 40px;
+    padding-block: 3px;
+    gap: 2px;
+  }
+  .style-bar .style-picture {
+    width: 27px;
+    height: 27px;
+  }
+}
+/* The bar with the pictures in it is higher than the others are: what stands over it goes up by as much */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .workspace:has(> .wirebar > .style-bar) :is(.zoombar, .diagram-fab, .hud-actions, .joystick) {
+    margin-bottom: 12px;
+  }
+}
+@media (max-height: 520px) and (min-width: 520px) {
+  .workspace[data-narrow]:has(> .wirebar > .style-bar) .joystick {
+    margin-bottom: 12px;
+  }
+}
+/* On a phone the pictures in the panel go along in a row, so that what is under them is not pushed out of sight */
+@media (max-width: 640px), (max-height: 520px) {
+  .inspector .style-picks {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+  .inspector .style-picks::-webkit-scrollbar {
+    display: none;
+  }
+  .inspector .style-pick {
+    flex: 0 0 66px;
+    scroll-snap-align: start;
+  }
+}
+.open-shut {
+  gap: 8px;
+}
+.open-shut > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.open-shut .seg {
+  flex: 1;
+}
+:is(.open-shut, .opening-kind) .seg {
+  display: flex;
+}
+:is(.open-shut, .opening-kind) .seg button {
+  flex: 1 1 auto;
+}
+
+/* What it is painted */
+.paints {
+  display: flex;
+  flex-wrap: wrap;
+}
+.paint {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
+}
+.paint i {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+}
+.paint.on i {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* as it comes: no colour of its own */
+.paint.none i {
+  background: linear-gradient(to top left, transparent 47%, var(--muted) 47% 53%, transparent 53%);
+}
+.paint.own i {
+  background: conic-gradient(#d2604f, #d8b13f, #5fa35e, #4e8fc4, #8d62b5, #d2604f);
+}
+.paint.own input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}

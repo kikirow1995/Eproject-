@@ -23,6 +23,15 @@ export const STALE_MS = 5000
 /** For this long after a pen was last heard from, a touch is the hand that holds it. */
 export const PEN_MS = 700
 
+/** A finger that is up again within this long of coming down has tapped. */
+const TAP_MS = 600
+
+/**
+ * Whether it was a tap, told by when the finger came down and when it went up. An event says that of itself, and it is not when it is
+ * heard of: a phone that is busy drawing hears that a finger has gone long after it went, and the tap would be lost.
+ */
+export const wasTap = (down: { timeStamp: number }, up: { timeStamp: number }): boolean => up.timeStamp - down.timeStamp <= TAP_MS
+
 export class PointerSet {
   private m = new Map<number, Ptr>()
   private penAt = -Infinity

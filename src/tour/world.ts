@@ -3,18 +3,26 @@
 
 import type { StoreApi } from 'zustand'
 import { accountsOn } from '../account/config'
-import { type Standing, useAccount } from '../account/state'
+import { type Prices, type Standing, useAccount } from '../account/state'
 import { useImporting } from '../certs/importing'
+import { useAsking } from '../certs/looked'
 import { useSendingCert } from '../certs/sending'
+import { useShot } from '../features/shot'
+import { useFine } from '../features/faultList'
 import { useTelling } from '../features/feedback'
 import { useClientPage, useJobMenu, useJobSheet, useLogging, useSettingsAt, useSought } from '../features/jobs'
 import { useSending } from '../features/papers'
+import { useWhichJob } from '../features/putItIn'
 import { useShareNote } from '../features/shareNote'
+import { useMenu } from '../features/things'
 import { useToSee } from '../features/Today'
+import { useJustPut } from '../model/putting'
 import { addQuietly, useStore } from '../model/store'
+import type { ID } from '../model/types'
 import { useConfirm } from '../ui/kit'
 import { usePdf } from '../ui/pdf'
 import { madeFirm } from './firm'
+import type { Files, Tables, Ways } from './server'
 import type { As } from './step'
 
 export interface World {
@@ -35,8 +43,10 @@ export const hereAs = (me: Standing | undefined): As | undefined => (me?.role ==
 
 type AnyStore = StoreApi<any>
 /** What comes up over a page, or is on its way to one. */
-const OVER: AnyStore[] = [useSending, useSendingCert, useShareNote, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee]
+const OVER: AnyStore[] = [useSending, useSendingCert, useShareNote, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee, useShot, useAsking, useMenu, useJustPut, useFine, useWhichJob]
 const afresh = (of: AnyStore[]) => of.forEach((s) => s.setState(s.getInitialState(), true))
+/** Whatever has come up over the pages, put away. */
+export const nothingOver = () => afresh(OVER)
 
 /** The jobs and the settings of the made-up company, on the device. */
 async function jobsOut(): Promise<void> {
@@ -60,57 +70,118 @@ const accountParts = () =>
         import('../account/people'),
         import('../account/packs'),
         import('../account/feedback'),
+        import('../account/lessons'),
         import('../account/shown'),
         import('../account/boardPhoto'),
+        import('../account/library'),
+        import('../features/things/making'),
+        import('../account/theirs'),
+        import('../ai/state'),
         import('../platform/me'),
         import('../platform/who'),
       ])
     : undefined
 
-export async function makeWorld(): Promise<World> {
+/** Somebody made up in the place of whoever is signed in: for a demo of the accounts, and for trying everything out (src/try). */
+export interface Stand {
+  /** Waits for whatever of the person's own is on its way to their account, and has nothing more asked of it from then on. */
+  settled(): Promise<void>
+  /** This is who is signed in, in these lists. `more`: where everything is tried out. */
+  signIn(tables: Tables, files: Files, id: ID, more?: Ways): Promise<Standing>
+  /** What is fetched and counted for them as they come in. After their jobs are there. */
+  look(): Promise<void>
+  /** Nobody there to be asked. What was still going on for somebody finds that out, and ends. */
+  shut(): void
+  /** The person's own account back, and what was known of it. Before their jobs are, while nothing on the screen is theirs yet. */
+  gone(): void
+}
+
+export async function makeStand(): Promise<Stand | undefined> {
   const parts = accountsOn && accountParts()
-  if (!parts)
+  if (!parts) return undefined
+  const [, { openServer, shutServer }, api, sync, papers, requests, people, packs, feedback, lessons, shown, boardPhoto, library, { useMaking }, { useTheirs }, { useAi }, { signedInAs }, { setWho, who }] = await parts
+  /** All that is known of the account of whoever is signed in. One that is not here would show them their own things in a demo. */
+  const theirs: AnyStore[] = [useAccount, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, lessons.useLessons, shown.useShown, boardPhoto.useBoards, library.useLibrary, useMaking, useAi]
+  const asItIs = () => ({ of: theirs.map((s) => s.getState()), who: who(), name: useAccount.getState().me?.name })
+  let had = asItIs()
+  /** Somebody else has been put in their place. */
+  let away = false
+  const shut = () => {
+    away = true
+    api.pretend(shutServer())
+  }
+  return {
+    async settled() {
+      if (useAi.getState().busy) throw new Error('Your AI is at work on a job. Wait for it to finish, or stop it, then try again.')
+      if (boardPhoto.sending()) throw new Error('Your photos are still being sent to be read. Try again in a moment.')
+      // not for ever: with a poor signal it may be a long time
+      const until = Date.now() + 8000
+      const late = () => new Error('Your work is still being saved to your account. Try again in a moment.')
+      await Promise.race([sync.syncDone(), new Promise<void>((_, no) => setTimeout(() => no(late()), 8000))])
+      // the last of what is done by itself goes on after that. It has their customers in hand, and is to be over before there are any others here
+      for (; useTheirs.getState().at.busy; await new Promise((r) => setTimeout(r, 50))) if (Date.now() > until) throw late()
+      if (!(await api.quiet())) throw late()
+      // as it is now, with whatever has come in meanwhile
+      had = asItIs()
+      shut()
+    },
+    async signIn(tables, files, id, more) {
+      away = true
+      api.pretend(openServer(tables, files, id, more))
+      const { data, error } = await api.db.rpc('standing')
+      if (error) throw new Error(error.message)
+      const me = data as Standing
+      setWho(id)
+      signedInAs(me.name)
+      afresh(theirs)
+      useAccount.setState({ phase: me.status === 'removed' ? 'closed' : me.agreed ? 'in' : 'new', me, prices: tables.prices[0] as Prices, synced: Date.now() })
+      return me
+    },
+    async look() {
+      if (useAccount.getState().me?.role === 'customer') await sync.syncCopies()
+      await Promise.all([sync.countAsks(), sync.lookForOffers(), papers.lookForPapers(), feedback.countFeedback(), sync.countShown(), library.lookForLibrary()])
+    },
+    shut,
+    gone() {
+      nothingOver()
+      if (!away) return
+      away = false
+      api.pretend()
+      setWho(had.who)
+      signedInAs(had.name)
+      theirs.forEach((s, i) => s.setState(had.of[i], true))
+      // one of theirs may still be being read
+      boardPhoto.follow()
+    },
+  }
+}
+
+export async function makeWorld(): Promise<World> {
+  const stand = await makeStand()
+  if (!stand)
     return {
       canKeep: true,
       async reset(_as, bare) {
-        afresh(OVER)
+        nothingOver()
         if (!bare) await jobsOut()
       },
-      away: () => afresh(OVER),
-      gone: () => afresh(OVER),
+      away: nothingOver,
+      gone: nothingOver,
     }
 
-  const [{ madeAccount }, { openServer }, api, sync, papers, requests, people, packs, feedback, shown, boardPhoto, { signedInAs }, { setWho, who }] = await parts
+  const { madeAccount } = await import('./account')
   const { me } = useAccount.getState()
-  const theirs: AnyStore[] = [useAccount, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, shown.useShown, boardPhoto.useBoards]
-  const had = theirs.map((s) => s.getState())
-  const whose = who()
   return {
     canKeep: me?.role !== 'customer' && !!me?.may,
-    away: () => afresh(OVER),
-    // not for ever: with a poor signal it may be a long time
-    settled: () => Promise.race([sync.syncDone(), new Promise<void>((_, no) => setTimeout(() => no(new Error('Your jobs are still being saved to your account. Try again in a moment.')), 8000))]),
+    away: nothingOver,
+    settled: stand.settled,
     async reset(as = hereAs(me) ?? 'engineer', bare) {
       const { me: id, tables, files } = madeAccount(as)
-      afresh(OVER)
-      api.pretend(openServer(tables, files, id))
-      const { data } = await api.db.rpc('standing')
-      const name = tables.profiles.find((p) => p.id === id)!.name as string
-      setWho(id)
-      signedInAs(name)
-      const { prices } = useAccount.getState()
-      afresh(theirs)
-      useAccount.setState({ phase: 'in', me: data, prices: tables.prices[0] as typeof prices, synced: Date.now() })
-      if (as === 'customer') await sync.syncCopies()
-      else if (!bare) await jobsOut()
-      await Promise.all([sync.countAsks(), sync.lookForOffers(), papers.lookForPapers(), feedback.countFeedback()])
+      nothingOver()
+      await stand.signIn(tables, files, id)
+      if (as !== 'customer' && !bare) await jobsOut()
+      await stand.look()
     },
-    gone() {
-      afresh(OVER)
-      api.pretend()
-      setWho(whose)
-      signedInAs(me?.name)
-      theirs.forEach((s, i) => s.setState(had[i], true))
-    },
+    gone: stand.gone,
   }
 }

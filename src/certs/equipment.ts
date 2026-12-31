@@ -2,7 +2,7 @@
 // panel it is, where there are several, and who made it. Once the certificate is issued, what it says goes on the records of
 // that equipment: the test, when the next is due, and what was read off the plate. Kept apart from the forms.
 
-import { addTest, correctTest } from '../model/assets'
+import { addTest, correctTest, readOff } from '../model/assets'
 import { pointKind } from '../model/catalog'
 import { circuitRef, today } from '../model/ops'
 import type { Asset, Certificate, Circuit, ID, PatRecord, Placed, Point, Project } from '../model/types'
@@ -249,15 +249,23 @@ export function devicesListed(d: Record<string, unknown>): string {
 
 // ───────── Onto its record ─────────
 
+/** What was said of something. Where nothing was, that is not a no. */
+const tickOf = (v: boolean | undefined): string => (v === undefined ? '' : v ? '✓' : '✗')
 /** A test on an appliance's record, in the boxes of the certificate. */
 export const testCells = (r: PatRecord): Row => ({
   cls: r.cls,
   date: r.date,
   visual: r.visual ? '✓' : '✗',
+  polarity: tickOf(r.polarity),
   earth: measured('ohm', r.earthOhm),
+  irV: r.irV === undefined ? '' : String(r.irV),
   ir: irText(r.irMOhm),
+  leak: r.leakMa === undefined ? '' : String(r.leakMa),
   fuse: r.fuse ?? '',
+  works: tickOf(r.works),
   result: r.result === 'pass' ? 'Pass' : 'Fail',
+  action: r.did ?? '',
+  label: r.label ?? '',
   notes: r.note,
 })
 
@@ -269,11 +277,14 @@ const signedOn = (d: Certificate['data']): string | undefined =>
     .at(-1)
 
 /** One line of a register of appliances, onto the record of the appliance it is for. `visit`: the next visit, where the certificate says: a date of its own comes before that. */
-function testOn(a: Asset, r: Row, by: string, visit: string | undefined) {
+function testOn(a: Asset, r: Row, by: string, visit: string | undefined, tester: string) {
   const last = a.pat[0]
   const own = isDate(r.next) && r.next > r.date ? r.next : undefined
   const next = own ?? visit
-  const [earth, ir] = [reading(r.earth), reading(r.ir)]
+  const [earth, ir, irV, leakMa] = [r.earth, r.ir, r.irV, r.leak].map(reading)
+  const said = (k: 'polarity' | 'works') => (r[k] === '✓' || r[k] === '✗' ? { [k]: r[k] === '✓' } : {})
+  // what the register asks and the certificate does not stays as it was
+  const { plug, lead } = a.pat.find((x) => x.date === r.date) ?? {}
   const rec: PatRecord = {
     date: r.date,
     // one with a functional earth is a Class II to its record
@@ -281,7 +292,16 @@ function testOn(a: Asset, r: Row, by: string, visit: string | undefined) {
     visual: r.visual !== '✗',
     ...(earth === undefined ? {} : { earthOhm: earth }),
     ...(ir === undefined ? {} : { irMOhm: ir }),
+    ...(irV === undefined ? {} : { irV }),
+    ...(leakMa === undefined ? {} : { leakMa }),
+    ...(plug === undefined ? {} : { plug }),
+    ...(lead === undefined ? {} : { lead }),
+    ...said('polarity'),
+    ...said('works'),
     ...(blank(r.fuse) ? {} : { fuse: r.fuse.trim() }),
+    ...(tester ? { with: tester } : {}),
+    ...(blank(r.action) ? {} : { did: r.action.trim() }),
+    ...(blank(r.label) ? {} : { label: r.label.trim() }),
     result: r.result === 'Fail' ? 'fail' : 'pass',
     by,
     note: r.notes ?? '',
@@ -326,6 +346,20 @@ function offPlate(a: Asset | undefined, plate: { make?: unknown; model?: unknown
   if (a) for (const k of ['make', 'model', 'serial'] as const) if (blank(a[k]) && !blank(plate[k]) && str(plate[k]).trim() !== a.tag) a[k] = str(plate[k]).trim()
 }
 
+/** The same of what kind of thing it is, its lead and the fuse it needs, so that they are there the next time. What is only usual for such a thing gives way to what somebody wrote down of this one. */
+function offLead(a: Asset | undefined, r: Row) {
+  if (!a) return
+  const sort = (['hand-held', 'portable', 'movable', 'stationary', 'fixed', 'IT', 'lead'] as const).find((x) => x.toLowerCase() === str(r.sort).trim().toLowerCase())
+  const [m, csa] = /^\s*(\d+(?:\.\d+)?)\s*m?\s*[×x*]\s*(\d+(?:\.\d+)?)/i.exec(r.lead ?? '')?.slice(1).map(Number) ?? []
+  const fuse = reading(r.fuseNeeded)
+  const was = a.elec
+  const cls = was?.cls ?? (['I', 'II', 'III'] as const).find((x) => x === str(r.cls).split(' ')[0]) ?? a.pat[0]?.cls
+  if (!cls) return
+  if (sort && !was?.sort) a.elec = { cls, ...was, sort }
+  const more = { ...(m && csa && !was?.read?.lead ? { lead: { ...was?.lead, m, csa } } : {}), ...(fuse && !was?.read?.fuse ? { fuse } : {}) }
+  if (Object.keys(more).length) a.elec = readOff(a.elec ?? { cls }, more)
+}
+
 /** Put what a certificate says on the records of the equipment it is about. Gives back which of them it changed. */
 export function toRegister(d: Project, c: Certificate): ID[] {
   const x = c.data
@@ -342,8 +376,9 @@ export function toRegister(d: Project, c: Certificate): ID[] {
       const a = recordOf(r.rid) ?? (blank(r.tag) ? undefined : d.assets.find((k) => k.tag === r.tag.trim()))
       // one with no day of its own was tested on the day of the visit
       const date = [r.date, x.visitDate].find(isDate)
-      if (a && date && (r.result === 'Pass' || r.result === 'Fail')) testOn(a, { ...r, date }, str(x['sig:engineer:name']).trim(), next)
+      if (a && date && (r.result === 'Pass' || r.result === 'Fail')) testOn(a, { ...r, date }, str(x['sig:engineer:name']).trim(), next, [x.instMake, x.instMft].map((v) => str(v).trim()).filter(Boolean).join(' '))
       offPlate(a, r)
+      offLead(a, r)
     }
   if (c.formId === 'extinguishers')
     for (const r of rows(x, 'extinguishers')) {

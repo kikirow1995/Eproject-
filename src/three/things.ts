@@ -566,24 +566,30 @@ export function boardThing(b: Pick<Board, 'kind' | 'ways' | 'phases'>, ways: boo
   })
 }
 
-/** What kind of thing a record on the asset register is, by the type it was given or else by what it is called. */
+/**
+ * What kind of thing a record on the asset register is by what it is called, where its type does not say: by whole words, since there is
+ * a range in an orange chair and a rack in a tracker. The first that fits. What has a word in common with something and is nothing like it
+ * comes before that, and is a plain box.
+ */
 const KNOWN: [RegExp, string][] = [
-  [/wash|tumble|dryer|drier/i, 'washer'],
-  [/dish/i, 'dishwasher'],
-  [/fridge|freez|cooler|chiller/i, 'fridge'],
-  [/oven|cooker|range|hob/i, 'cooker'],
-  [/boiler|combi/i, 'boiler'],
-  [/smoke|heat (alarm|detector)|detector/i, 'alarm'],
-  [/fire.*panel|panel.*fire/i, 'fire'],
-  [/\bev\b|charge ?point|charger/i, 'ev'],
-  [/compressor/i, 'compressor'],
-  [/heat ?pump|condens/i, 'outdoor'],
-  [/cylinder|tank|vessel/i, 'cylinder'],
-  [/inverter|battery|solar|pv\b/i, 'inverter'],
-  [/rack|server|comms|switchboard|cabinet/i, 'cabinet'],
-  [/generator/i, 'generator'],
-  [/extract|ahu|air handling|ventilat|fan\b/i, 'air'],
-  [/drill|lathe|saw|press|grinder/i, 'drill'],
+  [/\b(hair|hand) ?-?dr[iy]er|\b(pressure|jet|power) washer|\bmicrowave|\b(slow|rice|egg) cooker|\b(fish|toilet|septic) tank|\bmetal detector|\b(smoke|fog|coffee) machine|\b(coffee|bean|pepper|trouser|garlic|flower) (grinder|press)|\b(shoe|coat|bike|cycle|wine|plate|hat|towel|magazine|spice|dish) rack|\bbattery charger/i, 'plain'],
+  [/\b(dish|glass) ?-?washer/i, 'dishwasher'],
+  [/\bwashers?\b|\bwashing machine|\bwasher-dryer|\btumble\b|\bdr[iy]ers?\b/i, 'washer'],
+  [/\b(air|evaporative) cooler/i, 'air'],
+  [/\bfridges?\b|\bfreezers?\b|\brefrigerat|\bcoolers?\b|\bchillers?\b/i, 'fridge'],
+  [/\bovens?\b|\bcookers?\b|\brange\b|\bhobs?\b/i, 'cooker'],
+  [/\bdrills?\b|\blathes?\b|\bsaws?\b|\bpress\b|\bgrinders?\b/i, 'drill'],
+  [/\bboilers?\b|\bcombi\b/i, 'boiler'],
+  [/\bsmoke\b|\bheat (alarm|detector)|\bdetectors?\b/i, 'alarm'],
+  [/\bfire\b.*\bpanel|\bpanel\b.*\bfire\b/i, 'fire'],
+  [/\bev\b|\bcharge ?-?points?\b|\b(car|vehicle|wall) charger/i, 'ev'],
+  [/\bcompressors?\b/i, 'compressor'],
+  [/\bheat ?-?pumps?\b|\bcondens(er|ing)\b/i, 'outdoor'],
+  [/\bcylinders?\b|\btanks?\b|\bvessels?\b/i, 'cylinder'],
+  [/\binverters?\b|\bbatter(y|ies)\b|\bsolar\b|\bpv\b/i, 'inverter'],
+  [/\b(server|comms|data|network|patch|switch|equipment) (rack|cabinet)|^racks?\b( \w+)?$|\bservers?\b|\bcomms\b|\bswitchboards?\b|\bcontrol cabinet/i, 'cabinet'],
+  [/\bgenerators?\b|\bgen ?set\b/i, 'generator'],
+  [/\bextract(ors?|ion)?\b|\bahu\b|\bair handling|\bventilat|\bfans?\b/i, 'air'],
 ]
 const KINDS: Record<string, string> = {
   'feeder-pillar': 'pillar',
@@ -604,6 +610,8 @@ const KINDS: Record<string, string> = {
   'heat-pump': 'outdoor',
   inverter: 'inverter',
   'comms-rack': 'cabinet',
+  'ev-point': 'ev',
+  alarm: 'alarm',
 }
 export function assetLooks(a: Pick<Asset, 'kind' | 'name' | 'category' | 'ht'>): string {
   const post = a.kind && { 'lighting-column': 'lamp-post', 'floodlight-mast': 'flood-mast', 'illuminated-sign': 'sign-light', 'bollard-light': 'bollard-light', 'cctv-column': 'cctv-column', gate: 'gate-motor', 'hook-up': 'hook-up', 'pump-station': 'pump' }[a.kind]

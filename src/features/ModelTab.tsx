@@ -1,7 +1,10 @@
-import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, SquareDashed, Trash2, Trees } from 'lucide-react'
+import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, SquareDashed, Trash2, Trees, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { fetchTheRest, soon, twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
+import { ConservatoryBar, MadeOf } from './Conservatory'
+import { PartsBar } from './Parts'
+import { OpeningBar } from './Openings'
 import { AtticRow, RoofIcon, RoofSheet } from './Roof'
 import { CablePen } from './CablePick'
 import { another, Dock, IN_HAND, OUTDOORS, STRUCTURE, takeUp, TOOLS, WALL_TOOLS } from './Dock'
@@ -22,6 +25,7 @@ import { placeHint } from '../model/place'
 import { ARROWS, nudge, paceOf } from '../model/placing'
 import { WALL_THICKNESS } from '../model/rooms'
 import { addBasement, levelOf, setStoreyHeight } from '../model/storeys'
+import { partHint } from '../model/putup'
 import { chooseLayers, readOnly, useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
 import type { Building, GroundKind, ID, JoistDir, Level, RouteMode } from '../model/types'
 import { ElevationView, WallHead } from '../plan/ElevationView'
@@ -29,13 +33,14 @@ import { BackToWalk } from '../three/BackToWalk'
 import { PlanView } from '../plan/PlanView'
 import { DRAGGED } from '../plan/tools'
 import { DrawingPicker, pickDrawing } from '../plan/Tracing'
-import { dialogOpen, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
+import { dialogOpen, Drawer, Modal, NumInput, PHONE, Seg, SIDEWAYS, Toggle } from '../ui/kit'
 import { useKept } from '../platform/kept'
 import { sayRoom } from '../ui/room'
 import { SizeInput } from '../ui/size'
 import { anotherBuilding, CopyCard, type FloorCopy } from './CopyBits'
 import { DiagramHud } from './Diagram'
 import { ExplainBar, ThroughBar } from './ExplainBits'
+import { leaveRound } from './goRound'
 import { OperateHud } from './Operate'
 import { setOperate } from '../model/operate'
 import { Inspector } from './Inspector'
@@ -47,11 +52,29 @@ import { UndoRedo } from '../ui/Undo'
 import { useRole } from '../account/state'
 import { OTHER } from '../model/wishes'
 import { OfferBar, WishBar, WishTray } from './Wishes'
+import { PopUp } from '../ui/ErrorBoundary'
+import { closeThings, menuUp, openThings } from './things'
+import { putting } from '../model/atHand'
 
 const Propose = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Propose'))) : undefined
 const Coming3D = () => <div className="canvas-fill row center muted">Loading 3D…</div>
 // the biggest part of the app by far, and wanted only by somebody with a building to look at: it comes last of all, and is there by the time 3D is pressed
 const View3D = soon(() => import('../three/View3D').then((m) => m.View3D), Coming3D, () => !!useStore.getState().project && !useStore.getState().project!.only)
+// what it goes by is a good part of the rules: it comes when somebody goes round what they found
+const RoundBar = soon(() => import('./Round').then((m) => m.RoundBar), () => null, () => !!useStore.getState().project && !useStore.getState().project!.shared)
+
+/** What is shown of the menu of furniture until it is here. */
+const MenuToCome = () => (
+  <div className={`float things ${window.matchMedia(PHONE).matches ? 'foot' : window.matchMedia(SIDEWAYS).matches ? 'side' : 'beside'}`}>
+    <div className="row" style={{ padding: '6px 4px 6px 14px' }}>
+      <span className="grow small muted">Fetching the furniture…</span>
+      <button className="icon-btn" onClick={closeThings} aria-label="Put the menu away">
+        <X size={18} />
+      </button>
+    </div>
+  </div>
+)
+const ThingsPanel = soon(() => import('./ThingsPanel').then((m) => m.default), MenuToCome, () => !!useStore.getState().project && !readOnly(useStore.getState()))
 
 /** What a storey can be looked at as: its plan, its ceiling, what is under its floor, or any one wall. */
 const FACES: { id: Face; label: string; short: string; icon: ReactNode; title: string }[] = [
@@ -130,12 +153,16 @@ export function ModelTab() {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd' && !readOnly(st) && another(st.ui.selection)) return e.preventDefault()
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {
-        if (st.ui.panel !== 'none') st.setUi({ panel: 'none' })
+        // what is in hand is put down first, and then the menu that it came out of is put away
+        if (st.ui.tool === 'asset' && st.ui.placeLib && menuUp(st.ui)) putting()?.putDown(true)
+        else if (menuUp(st.ui)) closeThings()
+        else if (st.ui.panel !== 'none') st.setUi({ panel: 'none' })
         else if (st.ui.operate) st.setUi(st.ui.opAt ? { opAt: undefined } : { operate: false })
         else if (st.ui.pickWall) st.setUi({ pickWall: false })
         else if (st.ui.pickGroup) st.setUi({ pickGroup: undefined })
         else if (st.ui.tool !== 'select') st.setUi({ tool: 'select', chainFrom: undefined })
         else if (st.ui.selection) st.select(null)
+        else if (st.ui.looking) leaveRound()
         else if (st.ui.target) st.setUi({ target: undefined, highlightCables: [] })
         return
       }
@@ -145,8 +172,11 @@ export function ModelTab() {
         void deleteSelection()
         return
       }
+      // the furniture in hand, or the piece that is picked, goes round a quarter turn: the other way with Shift
+      if (e.key.toLowerCase() === 'r' && (st.ui.tool === 'asset' ? st.ui.placeLib : st.ui.tool === 'select' && st.ui.selection?.t === 'asset')) return putting()?.turnHand(e.shiftKey ? -1 : 1)
       // on foot the arrows and the letters are for walking about with
       if (st.ui.mode === 'walk') return
+      if (e.key.toLowerCase() === 'f') return openThings()
       const way = ARROWS[e.key]
       if (way) {
         // in the panel they go up and down it; and in 3D it is for the view to say which way is across the screen
@@ -164,7 +194,7 @@ export function ModelTab() {
   // out on the grounds there are no walls to draw; indoors there are no roads
   useEffect(() => {
     // and above an attic there is only the roof: no stairs go up from it
-    if (onGrounds ? STRUCTURE.includes(ui.tool) : OUTDOORS.includes(ui.tool) || (!!level?.attic && ui.tool === 'stairs')) setUi({ tool: 'select' })
+    if (onGrounds ? STRUCTURE.includes(ui.tool) : OUTDOORS.includes(ui.tool) || (!!level?.attic && (ui.tool === 'stairs' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'garage'))) setUi({ tool: 'select' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onGrounds, !!level?.attic, ui.tool])
   // Choosing lights is done with the Select tool: any other tool ends it.
@@ -235,7 +265,7 @@ export function ModelTab() {
   const tool = TOOLS.find((t) => t.id === ui.tool)
   const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
   const hasBar =
-    !ui.operate && (ui.tool === 'explain' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
+    !ui.operate && (ui.tool === 'explain' || ui.tool === 'room' || ui.tool === 'poly' || (ui.tool === 'asset' && !ui.placeLib) || ui.tool === 'wall' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
   /** The storey has walls to look at, and a ceiling and a floor. */
   const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
 
@@ -293,6 +323,7 @@ export function ModelTab() {
   let hint = ro ? (tip === 'on' ? 'Tap anything to see what it is and what was measured there' : '') : (tool?.hint ?? '')
   if (tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, !is2d, onGrounds, ui.placeH?.kind === ui.placeKind ? ui.placeH.h : undefined)
   if (!is2d && !ro) hint = HINT_3D[ui.tool] ?? hint
+  if (ui.placePart || ui.tool === 'conservatory') hint = partHint() ?? hint
   if (onWall) hint = wishing ? (ui.placeKind === OTHER ? hint : (WALL_HINT.point ?? '')) : ro ? '' : (WALL_HINT[ui.tool] ?? '')
   else if (voidFace && ui.tool === 'select')
     hint = voidFace === 'ceiling' ? 'Above the ceiling. Runs up here are drawn in full, the rest dotted — a dot marks where each comes up a wall' : 'Under the floor. Runs down here are drawn in full, the rest dotted — a dot marks where each comes down'
@@ -300,8 +331,11 @@ export function ModelTab() {
     hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
   // the same in every view, and for a customer on a copy that is only to look at
   if (ui.tool === 'explain') hint = tool!.hint
+  // the menu says it, beside what is in hand
+  const menu = !ro && !ui.operate && menuUp(ui)
+  if (menu) hint = ''
   // with a drawing under it there is something to look at, and the card would be in the way
-  const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
+  const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select' && !menu
   // the storey nearest to an empty one, the one below first, that has walls to start it from
   const like = empty ? [...building.levels].filter((l) => !l.attic && (l.walls.length > 0 || l.rooms.length > 0)).sort((a, b) => Math.abs(a.elevation - level.elevation) - Math.abs(b.elevation - level.elevation) || a.elevation - b.elevation)[0] : undefined
   /** Start an empty storey off with something of that one. */
@@ -362,7 +396,7 @@ export function ModelTab() {
         </button>
       </div>
 
-      {hiddenCount > 0 && (
+      {hiddenCount > 0 && !ui.looking && (
         <div className="only-bar" role="status">
           <EyeOff size={15} />
           <span className="grow ellipsis">{solo ? `Showing only ${solo.name}` : `${hiddenCount} circuit${hiddenCount === 1 ? ' is' : 's are'} hidden`}</span>
@@ -533,8 +567,12 @@ export function ModelTab() {
                     </option>
                   ))}
                 </select>
+                <MadeOf bar value={ui.wallMake} onChange={(wallMake) => setUi({ wallMake })} />
               </>
             )}
+            {ui.tool === 'conservatory' && <ConservatoryBar />}
+            {(ui.tool === 'part' || ui.placePart) && <PartsBar outside={onGrounds} />}
+            {(ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window') && !ui.placePart && <OpeningBar key={ui.tool} />}
             {ui.tool === 'connect' && <CablePen />}
             {ui.tool === 'connect' && voidFace && (
               <span className="small void-note">
@@ -580,7 +618,7 @@ export function ModelTab() {
                 <StairShapePicker compact value={ui.stairShape ?? 'straight'} onChange={(sh) => setUi({ stairShape: sh })} />
               </>
             )}
-            {ui.tool === 'asset' && (
+            {ui.tool === 'asset' && !ui.placeLib && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
                   Asset
@@ -693,9 +731,15 @@ export function ModelTab() {
         )}
 
         <Inspector />
+        {menu && (
+          <PopUp onGone={closeThings}>
+            <ThingsPanel />
+          </PopUp>
+        )}
         {ui.panel === 'circuits' && <CircuitsPanel />}
         {ui.panel === 'layers' && <LayersPanel />}
       </div>
+      {ui.looking && !shownRound && !p.shared && !ui.viewAs && <RoundBar />}
 
       {ui.panel === 'palette' && <PalettePanel />}
       {ui.panel === 'levels' && <LevelsPanel />}
@@ -798,9 +842,11 @@ const LAYERS: { id: keyof Layers; label: string; sub?: string }[] = [
   { id: 'cables', label: 'Cable runs' },
   { id: 'switching', label: 'Switch letters', sub: 'Plan — the same letter on a switch and the lights it works' },
   { id: 'structure', label: 'Joists', sub: 'Plan — which way the joists run. 3D — the floor boards and ceilings lifted to show the joists and the cables among them' },
+  { id: 'finishes', label: 'Finishes', sub: 'Plan — floors and the ground in the colours of what has been chosen for them' },
   { id: 'points', label: 'Accessories and boards' },
   { id: 'labels', label: 'Room and point labels' },
-  { id: 'assets', label: 'Assets' },
+  { id: 'assets', label: 'Assets', sub: 'Boilers, panels, machines and other equipment put down from the list' },
+  { id: 'furniture', label: 'Furniture and appliances', sub: 'Off, none of it is drawn or tapped, and nothing is in the way when you walk' },
   { id: 'obs', label: 'Observations and notes' },
   { id: 'dims', label: 'Dimensions', sub: 'Plan view' },
   { id: 'allLevels', label: 'Whole building', sub: '3D view — every storey and the roof, rather than a cut-away of the current level' },

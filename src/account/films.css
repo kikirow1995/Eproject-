@@ -1,4 +1,4 @@
-/* The creator's films: four cards, the film itself, and what goes with one when it is sent */
+/* The creator's films and the builds that are in them: four cards, the film itself, and what goes with one when it is sent */
 .films {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr));
@@ -24,6 +24,19 @@
 }
 .film-card > .btn {
   align-self: flex-start;
+}
+.film-build {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.film-build p {
+  margin: 2px 0 10px;
+}
+/* a fingertip high */
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .film-card .btn {
+    height: 40px;
+  }
 }
 .film-who {
   font-size: 12.5px;

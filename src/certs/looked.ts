@@ -18,7 +18,7 @@ import { said } from './said'
 /** What a row stands for: the same words may be about several circuits, and each of them is looked at by itself. */
 const eachOf = (r: CheckRow): readonly CheckRow[] => r.each ?? [r]
 /** What it says, without what it is about. r1 stays small: R1 is another reading. */
-const plainly = (r: CheckRow): string => {
+export const plainly = (r: CheckRow): string => {
   const t = r.about && r.text.startsWith(r.about) ? r.text.slice(r.about.length).replace(/^:\s*/, '') : r.text
   return /^r[12n]\b/.test(t) ? t : t.charAt(0).toUpperCase() + t.slice(1)
 }

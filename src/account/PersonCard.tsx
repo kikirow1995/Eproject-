@@ -76,7 +76,8 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
   const off = p.status === 'removed'
   // as the jobs here have them, which may be more than they have put in themselves
   const known = clientNamed(clientsOf(index), p.name)
-  const ours = index.filter((x) => !x.sharedBy)
+  // what is on an example is made up, and is sent to nobody
+  const ours = index.filter((x) => !x.sharedBy && !x.example)
   const here = (j: Job) => (j.firm_id === mine ? ours.find((x) => (x.from?.id ?? x.id) === j.id) : undefined)
   const who: Party = { name: p.name, email: p.email, phone: p.phone || known?.phone || '', address: known?.address ?? '', postcode: known?.postcode ?? '' }
   if (up === 'job') return <NewJob who={who} onClose={() => setUp(undefined)} />

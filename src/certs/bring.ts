@@ -172,7 +172,7 @@ export function jobAt(address: string, index: readonly ProjectMeta[]): ID | unde
   // a flat's number says nothing without the building
   const key = (l: string[]) => (l.length > 1 && l[0].length < 7 ? l.slice(0, 2).join('') : l[0])
   return index.find((m) => {
-    if (m.sharedBy || m.from) return false
+    if (m.sharedBy || m.from || m.example) return false
     const have = lines(splitAddress(m.siteAddress).address)
     if (have.length && key(have) === key(want)) {
       const [a, b] = [have.slice(1), want.slice(1)]

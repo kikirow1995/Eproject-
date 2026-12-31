@@ -14,7 +14,11 @@ import type { Request } from './requests'
 /** Open one of their builds, as it will look with none of the wiring over it. */
 async function openTheirs(copy: ID): Promise<boolean> {
   const st = useStore.getState
-  if (st().project?.id === copy) return true
+  // it may be open already, behind another page
+  if (st().project?.id === copy) {
+    st().jump({ screen: 'project' })
+    return true
+  }
   await st().openProject(copy)
   if (st().project?.id !== copy) return false
   keep(`looked:${copy}`, st().project!.shared?.at ?? today())

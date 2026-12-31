@@ -141,8 +141,8 @@ export function CheckRest({ know, fine, cert, setCert, onGo }: RowsProps & { kno
       {know.length > 0 && (
         <Fold title={`Good to know: ${know.length}`} say="Nothing waits for these">
           <Found>
-            {know.map((r, i) => (
-              <Line key={r.key} r={r} onGo={() => onGo({ row: r, i })}>
+            {know.map((r) => (
+              <Line key={r.key} r={r} onGo={() => onGo({ row: r, i: -1 })}>
                 <FixIt r={r} cert={cert} setCert={setCert} />
               </Line>
             ))}
@@ -152,8 +152,8 @@ export function CheckRest({ know, fine, cert, setCert, onGo }: RowsProps & { kno
       {fine.length > 0 && (
         <Fold title={`Checked: ${fine.length}`} say="Looked at, and right as they are">
           <Found>
-            {fine.map((r, i) => (
-              <Line key={r.key} r={r} icon={<CircleCheck size={17} />} onGo={() => onGo({ row: r, i })}>
+            {fine.map((r) => (
+              <Line key={r.key} r={r} icon={<CircleCheck size={17} />} onGo={() => onGo({ row: r, i: -1 })}>
                 <button type="button" className="btn sm" onClick={() => again([r])}>
                   Look again
                 </button>

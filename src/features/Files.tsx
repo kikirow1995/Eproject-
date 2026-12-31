@@ -1,16 +1,18 @@
 // Everything there is on a job, in one place: its certificates, quotes, photos and drawings, each a tap away.
 
-import { ClipboardList, DatabaseBackup, Eye, FileDown, FileText, FolderOpen, Images, PanelTop, Printer, ReceiptText, ScanLine } from 'lucide-react'
+import { Armchair, ClipboardList, DatabaseBackup, Eye, FileDown, FileText, FolderOpen, Images, PanelTop, Printer, ReceiptText, ScanLine } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { lookAtPdf } from '../certs/actions'
 import { nameAndNo } from '../certs/names'
 import { registerRow, statusChip, statusLabel, type RegisterRow } from '../certs/register'
 import { hasWords } from '../model/arrange'
+import { equipmentOf } from '../model/assets'
 import { exportProject } from '../model/backup'
+import { count } from '../model/included'
 import { linesOf, paperRows, STATE_WORD, type PaperRow } from '../model/papers'
 import { photoSubject } from '../model/photos'
 import { money, tradeOf } from '../model/quote'
-import { readOnly, useProject, useStore } from '../model/store'
+import { lookedAt, readOnly, useProject, useStore } from '../model/store'
 import type { ID, ProjectMeta } from '../model/types'
 import { sheets } from '../print/sheets'
 import { FindBox, Some, Under } from '../ui/Arrange'
@@ -47,6 +49,8 @@ const paperWords = (r: PaperRow) => [`${r.kind === 'invoice' ? 'Invoice' : 'Quot
 export function FilesView() {
   const p = useProject()
   const ro = useStore(readOnly)
+  // an example that is looked round has its quotes and invoices to look at as well. What its client sees of it never has
+  const sample = useStore((s) => lookedAt(s) && !s.own)
   const trade = useStore((s) => s.settings.trade)
   const { setUi, jump } = useStore.getState()
   const [typed, setTyped] = useState('')
@@ -61,7 +65,7 @@ export function FilesView() {
         .sort((a, b) => Number(!!a.c.replacedBy) - Number(!!b.c.replacedBy) || (b.c.issued ?? b.c.updated).localeCompare(a.c.issued ?? a.c.updated)),
     [p],
   )
-  const papers = useMemo(() => (ro ? [] : paperRows([{ id: p.id, name: p.name, ref: p.ref, siteAddress: p.siteAddress, clientName: p.client.name, papers: linesOf(p, tradeOf(useStore.getState().settings)) } as ProjectMeta])), [p, ro, trade]) // eslint-disable-line react-hooks/exhaustive-deps
+  const papers = useMemo(() => (ro && !sample ? [] : paperRows([{ id: p.id, name: p.name, ref: p.ref, siteAddress: p.siteAddress, clientName: p.client.name, papers: linesOf(p, tradeOf(useStore.getState().settings)) } as ProjectMeta])), [p, ro, sample, trade]) // eslint-disable-line react-hooks/exhaustive-deps
   const photos = useMemo(() => [...(p.photos ?? [])].sort((a, b) => b.created.localeCompare(a.created)), [p.photos])
   const floors = useMemo(() => (p.only ? [] : sheets(p)), [p])
   const boards = p.only ? [] : p.boards.filter((b) => b.kind !== 'meter')
@@ -80,8 +84,12 @@ export function FilesView() {
     ...(floors.length && boards.length ? [{ key: 'chart', icon: <PanelTop size={18} />, title: 'The chart for the board door', sub: boards.map((b) => b.name).join(', '), go: () => setUi({ moreView: 'drawings' }) }] : []),
     ...under.map(({ b, l }) => ({ key: l.id, icon: <ScanLine size={18} />, title: `The plan under ${l.name}`, sub: `The picture that is being drawn over${p.buildings.length > 1 ? `, in ${b.name}` : ''}`, go: () => jump({ tab: 'model', mode: '2d', buildingId: b.id, levelId: l.id }) })),
   ].filter((d) => has('drawing', d.title, d.sub))
+  // furniture is on the job as well, and not on the register
+  const kit = equipmentOf(p).length
+  const furniture = p.assets.length - kit
   const lists = [
-    ...(p.assets.length ? [{ key: 'assets', icon: <ClipboardList size={18} />, title: 'The register of assets', sub: p.assets.length === 1 ? '1 of them' : `${p.assets.length} of them, with tags and service dates`, go: () => jump({ tab: 'assets' }) }] : []),
+    ...(kit ? [{ key: 'assets', icon: <ClipboardList size={18} />, title: 'The register of assets', sub: kit === 1 ? '1 of them' : `${kit} of them, with numbers and service dates`, go: () => jump({ tab: 'assets' }) }] : []),
+    ...(furniture ? [{ key: 'furniture', icon: <Armchair size={18} />, title: 'The furniture, room by room', sub: `${count(furniture, 'piece')}, each with its number`, go: () => jump({ tab: 'assets' }) }] : []),
     ...(ro ? [] : [{ key: 'backup', icon: <DatabaseBackup size={18} />, title: 'The whole job in one file', sub: 'To keep, or to send to a colleague', go: () => run(exportProject(p.id)) }]),
   ].filter((d) => has('list', d.title, d.sub))
   const all = certs.length + papers.length + photos.length + floors.length + under.length
@@ -122,7 +130,7 @@ export function FilesView() {
           <div className="col gap8">
             {q.map((r) => {
               const at = { job: p.id, paper: r.line.id, kind: r.kind }
-              return <Row key={r.key} mark={<PaperIcon kind={r.kind} />} title={r.title} sub={paperWords(r)} chips={<span className="chip">{STATE_WORD[r.state]}</span>} onClick={() => run(openPaper(at))} look={() => run(lookAtPaper(at))} />
+              return <Row key={r.key} mark={<PaperIcon kind={r.kind} />} title={r.title} sub={paperWords(r)} chips={<span className="chip">{STATE_WORD[r.state]}</span>} onClick={() => run(sample ? lookAtPaper(at) : openPaper(at))} look={() => run(lookAtPaper(at))} />
             })}
           </div>
         </Under>

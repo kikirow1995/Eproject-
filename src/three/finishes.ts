@@ -2,7 +2,12 @@
 // and kept: one thrown away with the wall it was on would simply have to be sent to the graphics card again.
 
 import * as THREE from 'three'
-import type { Room, RoomType, WallFinish } from '../model/types'
+import { tileOf, type Surface } from '../model/surfaces'
+import type { WallFinish } from '../model/types'
+import { getPicture } from '../platform/pictures'
+import { surfaceCanvas } from './drawSurface'
+
+export { floorOf, type FloorFinish } from '../model/underfoot'
 
 export function canvas(size: number, base: string): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas')
@@ -13,12 +18,12 @@ export function canvas(size: number, base: string): [HTMLCanvasElement, CanvasRe
   return [c, g]
 }
 
-/** A pattern that repeats every `tile` metres, on shapes whose patterns are measured in metres. */
-export function tiled(c: HTMLCanvasElement, tile: number, sharp = 4): THREE.CanvasTexture {
+/** A pattern that repeats every `tile` metres, on shapes whose patterns are measured in metres. `high`: how often it does up them, where that is not the same. */
+export function tiled(c: HTMLCanvasElement, tile: number, sharp = 4, high = tile): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c)
   t.wrapS = t.wrapT = THREE.RepeatWrapping
   t.colorSpace = THREE.SRGBColorSpace
-  t.repeat.set(1 / tile, 1 / tile)
+  t.repeat.set(1 / tile, 1 / high)
   t.anisotropy = sharp
   return t
 }
@@ -61,6 +66,46 @@ export function pattern(kind: Pattern): THREE.CanvasTexture {
   let t = DRAWN.get(kind)
   if (!t) DRAWN.set(kind, (t = drawn(kind)))
   return t
+}
+
+/** Finishes out of the library, by what each goes by. */
+const MADE = patterns<string>()
+/** What each of them was drawn from: one that somebody has changed since is not that one any more. */
+const from = new WeakMap<THREE.CanvasTexture, string>()
+const recipe = (s: Surface) => s.base + JSON.stringify(s.look)
+/** The pattern of a finish out of the library, if that has been drawn already. */
+export function madeNow(s: Surface): THREE.CanvasTexture | undefined {
+  const t = MADE.get(s.id)
+  return t && from.get(t) === recipe(s) ? t : undefined
+}
+/** The pattern of a finish out of the library. `come`: told once the picture that it is made of, if it is made of one, has been read and is on it. */
+export function made(s: Surface, come?: () => void): THREE.CanvasTexture {
+  const had = madeNow(s)
+  if (had) return had
+  MADE.get(s.id)?.dispose()
+  const [wide, high] = tileOf(s.look)
+  const t = tiled(surfaceCanvas(s), wide, 8, high)
+  from.set(t, recipe(s))
+  MADE.set(s.id, t)
+  if (s.look.kind === 'picture') void pictured(t, s, s.look.pic, come)
+  return t
+}
+/** Let go of the pattern of one that is not wanted just now. It is drawn again when it is. */
+export function forget(id: string) {
+  MADE.get(id)?.dispose()
+  MADE.delete(id)
+}
+/** Put the picture on a finish that is made of one. Where it is not to be had, the colour of it is there all the same. */
+async function pictured(t: THREE.CanvasTexture, s: Surface, pic: string, come?: () => void) {
+  const data = await getPicture(pic).catch(() => undefined)
+  if (!data) return
+  const img = new Image()
+  img.src = data
+  await img.decode().catch(() => {})
+  if (!img.naturalWidth) return
+  t.image = surfaceCanvas(s, undefined, img)
+  t.needsUpdate = true
+  come?.()
 }
 
 /** Size of one tile of the rough grass, metres. */
@@ -330,53 +375,4 @@ function drawn(kind: Pattern): THREE.CanvasTexture {
       return tiled(c, 1.1, 8)
     }
   }
-}
-
-/** What a floor is laid with, and the colour it is. */
-export interface FloorFinish {
-  pattern: 'boards' | 'tiles' | 'carpet' | 'concrete' | 'lawn' | 'patio' | 'decking' | 'paving' | 'gravel'
-  tone: number
-  /** The size of the pattern, where it is not the usual one: half gives small tiles. */
-  size?: number
-}
-
-const PLAIN: FloorFinish = { pattern: 'concrete', tone: 0xd3d1cb }
-const FLOORS: Record<RoomType, FloorFinish> = {
-  living: { pattern: 'boards', tone: 0xffffff },
-  dining: { pattern: 'boards', tone: 0xffffff },
-  hall: { pattern: 'boards', tone: 0xffffff },
-  cupboard: { pattern: 'boards', tone: 0xf2ede4 },
-  loft: { pattern: 'boards', tone: 0xf4e9d6 },
-  kitchen: { pattern: 'tiles', tone: 0xe0d9cd },
-  utility: { pattern: 'tiles', tone: 0xd3d2cc, size: 0.5 },
-  porch: { pattern: 'tiles', tone: 0xcfc3b2, size: 0.5 },
-  conservatory: { pattern: 'tiles', tone: 0xe3dac9 },
-  bathroom: { pattern: 'tiles', tone: 0xcddcde, size: 0.5 },
-  ensuite: { pattern: 'tiles', tone: 0xcddcde, size: 0.5 },
-  wc: { pattern: 'tiles', tone: 0xcddcde, size: 0.5 },
-  bedroom: { pattern: 'carpet', tone: 0xcfc8bd },
-  landing: { pattern: 'carpet', tone: 0xc8bfb0 },
-  stairs: { pattern: 'carpet', tone: 0xc8bfb0 },
-  corridor: { pattern: 'carpet', tone: 0xb9bbb9 },
-  office: { pattern: 'carpet', tone: 0xa6b1bd },
-  garage: { pattern: 'concrete', tone: 0xbfbeba },
-  plant: { pattern: 'concrete', tone: 0xbfbeba },
-  store: { pattern: 'concrete', tone: 0xc9c6bf },
-  commercial: { pattern: 'concrete', tone: 0xd6d6d2 },
-  outdoor: { pattern: 'lawn', tone: 0xffffff },
-  other: PLAIN,
-}
-
-/** Words in the name of somewhere out of doors that say what is underfoot there. Anything else is grass. */
-const UNDERFOOT: [RegExp, FloorFinish][] = [
-  [/\b(deck|decking)\b/i, { pattern: 'decking', tone: 0xffffff }],
-  [/\b(patio|terrace|balcony|slabs?)\b/i, { pattern: 'patio', tone: 0xffffff }],
-  [/\b(gravel|shingle)\b/i, { pattern: 'gravel', tone: 0xffffff }],
-  [/\b(drive|driveway|parking|car ?park|yard|courtyard|path|forecourt|paving|carport|loading|street|road|pavement)\b/i, { pattern: 'paving', tone: 0xd9d2cb }],
-]
-
-/** What there is underfoot in a room, by the kind of room it is — or, out of doors, by what it is called. */
-export function floorOf(r: Pick<Room, 'type' | 'name'>): FloorFinish {
-  if (r.type !== 'outdoor') return FLOORS[r.type] ?? PLAIN
-  return UNDERFOOT.find(([say]) => say.test(r.name))?.[1] ?? FLOORS.outdoor
 }

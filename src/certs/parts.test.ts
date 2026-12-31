@@ -5,7 +5,7 @@ import { newCertificate } from './autofill'
 import { checkCertificate, type CheckRow } from './check'
 import { FORM } from './forms'
 import { nameAndNo } from './names'
-import { gist, isFinished, nextOf, offTogether, partsOff, stateOf, waitsFor, whereNow } from './parts'
+import { gist, isFinished, nextOf, offTogether, partsOff, stateOf, waitsFor, WANTED, whereNow } from './parts'
 import { allItems, boards, chkKey, sigKey, tblKey, type FormDef, type SectionDef } from './schema'
 
 const settings: Settings = {
@@ -258,6 +258,19 @@ describe('going through what the check found', () => {
   it('starts again at the top where the last one was put right, and stops when there are no more', () => {
     expect(nextOf(list.slice(0, 3), { row: list[3], i: 3 })).toEqual({ row: list[0], i: 0 })
     expect(nextOf([], { row: list[3], i: 3 })).toBeUndefined()
+  })
+
+  it('knows what is to be in sight of a declaration, whichever of its boxes is still to be filled in', () => {
+    const says = (name: string, signature: string, date: string) => {
+      const c = start()
+      Object.assign(c.data, { [sigKey('inspector', 'name')]: name, [sigKey('inspector', 'signature')]: signature, [sigKey('inspector', 'date')]: date })
+      return check(c).filter((r) => r.field === 'sig:inspector').map((r) => r.code)
+    }
+    expect(says('', '', '')).toEqual(['no-name'])
+    expect(says('Alex Carter', '', '')).toEqual(['unsigned'])
+    expect(says('Alex Carter', 'data:image/png;base64,AA', '')).toEqual(['undated'])
+    expect(says('Alex Carter', 'data:image/png;base64,AA', '2026-04-01')).toEqual(['future'])
+    for (const code of ['no-name', 'unsigned', 'undated', 'future']) expect(WANTED[code], code).toBeTruthy()
   })
 })
 

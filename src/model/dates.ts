@@ -3,9 +3,8 @@
 
 import type { CalendarEvent } from '../platform/calendar'
 import { inOneLine } from './address'
-import { typeName } from './assets'
-import { allNotes } from './notes'
-import { addDays } from './quote'
+import { addDays } from './basics'
+import { allNotes, equipmentOf, typeName } from './job'
 import type { Booked, Project, ProjectMeta } from './types'
 
 const at = (iso: string) => new Date(`${iso}T12:00:00`)
@@ -65,8 +64,8 @@ export const noteDates = (p: Project): CalendarEvent[] =>
 
 /** Assets with a next service or test date. */
 export const assetDates = (p: Project): CalendarEvent[] =>
-  p.assets.flatMap((a) =>
+  equipmentOf(p).flatMap((a) =>
     a.nextDue
-      ? [{ uid: `asset-${a.id}@eproject`, date: a.nextDue, title: `${a.name} due — ${p.name}`, note: [`${typeName(a)}${a.tag ? `, ${a.tag}` : ''}: service or test due.`, [a.make, a.model].filter(Boolean).join(' '), a.serial && `Serial number ${a.serial}`, p.siteAddress].filter(Boolean).join('\n') }]
+      ? [{ uid: `asset-${a.id}@eproject`, date: a.nextDue, title: `${a.name} due — ${p.name}`, note: [`${typeName(a, p)}${a.tag ? `, ${a.tag}` : ''}: service or test due.`, [a.make, a.model].filter(Boolean).join(' '), a.serial && `Serial number ${a.serial}`, p.siteAddress].filter(Boolean).join('\n') }]
       : [],
   )

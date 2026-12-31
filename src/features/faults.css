@@ -1,0 +1,165 @@
+/* ───────── What the app has pointed out, as the Notes page lists it ───────── */
+.fault-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.fault-top > .btn {
+  margin-left: auto;
+}
+/* its words from side to side with the cross at the top of them, and what can be done about it in a row underneath */
+.fault {
+  flex-direction: column;
+  gap: 8px;
+}
+.fault.info {
+  border-left-color: var(--line-2);
+}
+.fault.fine {
+  border-left-color: var(--ok);
+  color: var(--muted);
+}
+.fault-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+.fault-head > .swatch,
+.fault-head > .ok-ink {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+.fault-since {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.fault .note-tag.fail {
+  color: var(--bad);
+}
+.fault .note-tag.warn {
+  color: var(--warn);
+}
+.fault-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.fault-do .btn {
+  height: 34px;
+}
+/* the first of them is the one that is wanted most, and it is the largest */
+.fault-do .fault-fine {
+  min-width: 132px;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+/* the two ways to it stay side by side */
+.fault-ways {
+  display: flex;
+  gap: 6px;
+}
+/* the many of a card, one by one */
+.fault-all {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.fault-one {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.fault-one > div {
+  flex: 1 1 125px;
+  min-width: 0;
+}
+.fault-one.long > div {
+  flex-basis: 230px;
+}
+.fault-one > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.fault-one .fault-ways {
+  gap: 0;
+}
+
+/* on a phone every button is big enough for a thumb, and the row of them fills the width */
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .page .fault-do .btn,
+  .page .fault-one .btn,
+  .page .fault-top > .btn {
+    height: 40px;
+  }
+  .page .fault-one .icon-btn,
+  .page .fault .rid {
+    width: 40px;
+    height: 40px;
+  }
+  .page .fault .rid {
+    margin: -8px -6px -6px 0;
+  }
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .fault-do .btn,
+  .fault-do .fault-ways {
+    flex: 1 1 auto;
+    padding-inline: 9px;
+  }
+  .fault-do .fault-ways {
+    padding: 0;
+  }
+  .fault-do .fault-fine {
+    flex: 3 1 40%;
+  }
+}
+
+/* all of them in one row on a phone on its side */
+@media (max-height: 520px) and (min-width: 520px) {
+  .fault-do .fault-fine {
+    min-width: 0;
+  }
+}
+
+/* ───────── Who says that it is fine, and why ───────── */
+/* the reasons are a press each: one under the other on a phone, two abreast where there is no height */
+.whys {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 6px;
+}
+.whys .btn {
+  height: auto;
+  min-height: 40px;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.25;
+}
+.why-own > span {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.why-own .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .why-own .btn,
+  .why-own .input,
+  .why-sheet .btn.ghost {
+    min-height: 40px;
+  }
+}

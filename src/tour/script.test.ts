@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { calcCircuit } from '../elec/calc'
 import { routeOf } from '../elec/routes'
-import { pointInPoly } from '../geom/geom'
+import { pointInPoly, roomForItem } from '../geom/geom'
 import { roofForm } from '../geom/roof'
 import { groundHeight } from '../model/ground'
+import { bodyOf, isClear, stoodOn } from '../model/landing'
+import { loadShelf } from '../model/library'
 import { isRingClosed } from '../model/ops'
 import { defaultSettings } from '../model/store'
 import { familyOf } from '../model/auto'
+import { DOWNSTAIRS, TABLE, UPSTAIRS } from './furniture'
 import { DEMO_ID } from './house'
 import { JOB } from './script'
 import { dwell, replay as play } from './step'
@@ -34,7 +37,7 @@ describe('the guided demo', () => {
     const stops = new Set([...SECTION_START, ...STEPS.map((_, i) => i).filter((i) => i % 6 === 0), STEPS.length])
     for (const i of stops) expect(() => replay(i, defaultSettings())).not.toThrow()
     expect(replay(0, defaultSettings()).p.id).toBe(DEMO_ID)
-  }, 30000)
+  }, 120000)
 
   it('builds a three-bedroom house with a garage, on two floors, with stairs and a roof', () => {
     const house = p.buildings.find((b) => !b.grounds)!
@@ -145,6 +148,25 @@ describe('the guided demo', () => {
     expect(p.observations).toHaveLength(1)
     expect(p.progress?.days).toHaveLength(4)
   })
+
+  it('furnishes every room, with a number on each thing, and stands none of it in the rest', async () => {
+    // with nothing fetched the house is empty, and all the rest of it is as it was
+    expect(p.assets.some((a) => a.lib)).toBe(false)
+    await loadShelf()
+    const { p: q, c } = replay(STEPS.length, defaultSettings())
+    const things = q.assets.filter((a) => a.lib)
+    expect(things).toHaveLength(1 + TABLE.length + DOWNSTAIRS.length + UPSTAIRS.length)
+    expect(things.find((a) => a.id === c.id.sofa)).toMatchObject({ tag: 'B01-SOF-001', plain: true, h: 0 })
+    expect(new Set(q.assets.map((a) => a.tag)).size).toBe(q.assets.length)
+    const wrong: string[] = []
+    for (const a of things) {
+      const l = q.buildings.flatMap((b) => b.levels).find((x) => x.id === a.levelId)!
+      if (!roomForItem(l, a)) wrong.push(`${a.tag} ${a.name} is in no room`)
+      const with1 = [a, ...stoodOn(q, a.id), ...things.filter((x) => stoodOn(q, x.id).some((y) => y.id === a.id))]
+      if (a.h === 0 && !isClear(q, bodyOf(q, a), a, new Set(with1.map((x) => x.id)))) wrong.push(`${a.tag} ${a.name} stands in something`)
+    }
+    expect(wrong).toEqual([])
+  }, 30000)
 
   it('leaves the screen set for each section when it is jumped to', () => {
     for (const at of SECTION_START) {

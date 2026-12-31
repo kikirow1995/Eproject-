@@ -145,7 +145,7 @@ describe('keeping the two the same', () => {
     await go()
     const phone = async (id: string) => (await one.st().openProject(id), one.st().project!.client.phone)
     expect([await phone(his), await phone(other)]).toEqual(['01632 960111', ''])
-    one.st().mutate((p) => void (p.client.phone = '01904 960555'))
+    one.st().mutate((p) => void (p.client.phone = '01632 960555'))
     await one.st().closeProject()
     await go()
     expect([c.id, 'smith-2'].map((id) => db.rows.clients.get(id)!.phone)).toEqual(['01632 960111', ''])

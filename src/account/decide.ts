@@ -79,7 +79,7 @@ export function onlyAnswered(base: Base, there: There, answers: readonly string[
 }
 
 /** Did it fail for want of a signal, and not for some reason of its own? */
-export const noSignal = (e: unknown): boolean => /failed to fetch|fetch failed|load failed|network ?error|network request|network connection|needs a signal/i.test(e instanceof Error ? e.message : String((e as { message?: string } | null)?.message ?? e))
+export const noSignal = (e: unknown): boolean => /failed to fetch|fetch failed|load failed|network ?error|network request|network connection|needs a signal|did not download/i.test(e instanceof Error ? e.message : String((e as { message?: string } | null)?.message ?? e))
 
 const ODD = /[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]|\u0000/g
 /** Without the few characters that the account's database will not take: they come in with words read from a PDF, or an emoji cut in half. */

@@ -9,6 +9,7 @@ import { useAi } from '../ai/state'
 import { inPence } from '../ai/text'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
+import { useTry } from '../try/state'
 import { Field, Fold, fmtDate, Modal, Num, Seg, Select, Text, Toggle } from '../ui/kit'
 import { tryTo } from './Account'
 import { type Entry, days } from './aiDays'
@@ -289,6 +290,7 @@ export function AiMine() {
   const me = useAccount((s) => s.me)
   const can = useAi((s) => s.can)
   const off = useStore((s) => !!s.settings.noAi)
+  const trying = useTry((s) => !!s.on)
   const [amount, setAmount] = useState<number | undefined>(20)
   const [list, setList] = useState<Entry[]>()
   const pays = !!can?.may && !!can.pays
@@ -302,7 +304,7 @@ export function AiMine() {
       .limit(200)
       .then(({ data }) => data && setList(data as Entry[]))
   }, [pays, can?.pence])
-  if (!me || me.madeUp || (me.role !== 'creator' && !(can?.on && can.may))) return null
+  if (!me || (me.madeUp && !trying) || (me.role !== 'creator' && !(can?.on && can.may))) return null
   const rows = days(list ?? [])
   return (
     <div className="card col gap12">

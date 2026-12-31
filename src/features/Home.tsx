@@ -18,7 +18,7 @@ import { offerDemos, openTourMenu } from '../tour/state'
 import { CompanyStrip } from '../ui/Company'
 import { PopUp } from '../ui/ErrorBoundary'
 import { useIsPhone } from '../ui/kit'
-import { OnItsWay, sheet, soon } from '../ui/lazy'
+import { OnItsWay, sheet, soon, withFirst } from '../ui/lazy'
 import '../ui/arrange.css'
 import { Examples } from './Examples'
 import { JobLine } from './JobLine'
@@ -28,7 +28,7 @@ import { TodayList, useToDo } from './Today'
 import { useImport } from './useImport'
 
 // what is begun from here. The first is what is pressed most by somebody new, and is small: it is fetched before anything else is
-const NewJob = soon(() => import('./NewJob').then((m) => m.NewJob), OnItsWay, worksHere)
+const NewJob = soon(() => withFirst(import('./NewJob')).then((m) => m.NewJob), OnItsWay, worksHere)
 const NewPaper = sheet(() => import('./Papers').then((m) => m.NewPaper), worksHere)
 const NewCertificate = sheet(() => import('../certs/NewCert').then((m) => m.default), worksHere)
 

@@ -1,6 +1,7 @@
 // What the job comes to: the take-off priced from the electrician's own price list, the time to
 // fit it, anything added by hand, the mark-up and the VAT — for a quote, and for the invoice after it.
 
+import { addDays } from './basics'
 import { pointKind } from './catalog'
 import { includedIn, proposedIn, whereIn } from './included'
 import { takeOff, type MatRow } from './materials'
@@ -8,9 +9,10 @@ import { uid } from './ops'
 import { localToday } from './progress'
 import { proposedAt, proposedRows } from './proposed'
 import { who } from '../platform/who'
-import type { Bank, HeldRow, Price, Project, Quote, Settings, Trade } from './types'
+import type { Bank, HeldRow, Price, Project, Quote, Trade } from './types'
 
-export const defaultTrade = (): Trade => ({ prices: {}, rate: 45, markup: 15, validDays: 30, dueDays: 14, detail: 'sections', terms: '', payTo: '', quoteSeq: 1, invoiceSeq: 1 })
+export { addDays }
+export { defaultTrade, money, pounds, tradeOf } from './basics'
 
 /** Minutes to first- and second-fix one of each, to start from: a rough guess until the electrician puts in a figure of their own. */
 const KIND_MINS: Record<string, number> = {
@@ -28,9 +30,6 @@ export function usualMins(r: Pick<MatRow, 'group' | 'kind' | 'label'>): number {
 }
 
 const pence = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
-export const money = (n: number): string => `${n < 0 ? '−' : ''}£${Math.abs(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-/** To the nearest pound, where it is only to give an idea. */
-export const pounds = (n: number): string => money(Math.round(n)).slice(0, -3)
 
 export interface PricedRow extends MatRow {
   /** Left out of the price. */
@@ -224,13 +223,6 @@ export function standsFor(q: Quote, days: number, today: string): void {
   q.validDays = Math.round((Date.parse(`${addDays(today, days)}T12:00:00Z`) - Date.parse(`${q.date}T12:00:00Z`)) / 86400000)
 }
 
-export function addDays(iso: string, n: number): string {
-  const d = new Date(`${iso}T12:00:00Z`)
-  if (isNaN(d.getTime())) return iso
-  d.setUTCDate(d.getUTCDate() + n)
-  return d.toISOString().slice(0, 10)
-}
-
 /** Whether two sums of money are different ones. */
 export const differs = (a: number, b: number): boolean => Math.abs(a - b) > 0.004
 
@@ -253,6 +245,3 @@ export function chargeAgreed(q: Quote, now: Sums, agreed = q.sent?.total): void 
   if (q.sent?.total === agreed) q.sent.total = comes
   if (q.invoice?.total === agreed) q.invoice.total = comes
 }
-
-/** The electrician's own way of pricing, with anything never set filled in. */
-export const tradeOf = (s: Settings): Trade => ({ ...defaultTrade(), ...s.trade })

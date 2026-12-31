@@ -3,7 +3,7 @@ import { pointInPoly } from '../geom/geom'
 import { addRoom, newProject } from '../model/ops'
 import type { Point, Room, Vec2 } from '../model/types'
 import { equipAt, faceOut, letterAt, offWall, spanOf, standOff } from './marks'
-import { kitBlots, kitSides, letterSides, placeName, roomNames, roughWidth, rowsOf, shorter, type Blot, type Lettering } from './names'
+import { kitBlots, kitSides, letterSides, onOrBy, placeName, roomNames, roughWidth, rowsOf, shorter, type Blot, type Lettering } from './names'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]
 /** Letters of 10 pixels at so many pixels to the metre. */
@@ -242,6 +242,17 @@ describe('the names by the equipment', () => {
     const [, words] = kitBlots([a], 0.14, named, new Map([['a', 2]]))
     expect(words.pts[0].x).toBeCloseTo(boxOf(a, 2)[0])
     expect(kitBlots([a], 0.14)).toHaveLength(1)
+  })
+
+  it('go on it on paper where it is big enough, or else beside it where that hides the least, and are left out where they would only be in the way', () => {
+    const [mid, words] = [{ x: 2, y: 2 }, { w: 0.8, h: 0.1 }]
+    const spanOfBox = (pts: Vec2[]) => [pts[0].x, pts[0].y, pts[2].x, pts[2].y].map((n) => Math.round(n * 1000) / 1000)
+    expect(spanOfBox(onOrBy(l, mid, [1.2, 0.8], words, 0.03, [])!.pts)).toEqual([1.6, 1.95, 2.4, 2.05])
+    // too narrow for them: under it, and to the right where there is something under it
+    expect(spanOfBox(onOrBy(l, mid, [0.6, 0.8], words, 0.03, [])!.pts)).toEqual([1.6, 2.43, 2.4, 2.53])
+    expect(spanOfBox(onOrBy(l, mid, [0.6, 0.8], words, 0.03, [spot(2, 2.5)])!.pts)).toEqual([2.33, 1.95, 3.13, 2.05])
+    const crowd = [spot(2, 2.5, 0.4), spot(2.8, 2, 0.4), spot(1.2, 2, 0.4), spot(2, 1.5, 0.4)]
+    expect(onOrBy(l, mid, [0.6, 0.8], words, 0.03, crowd)).toBeUndefined()
   })
 })
 

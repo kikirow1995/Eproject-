@@ -5,7 +5,7 @@
 import type { Certificate } from '../model/types'
 import { withUnit } from './answers'
 import { WHOSE } from './both'
-import type { CheckRow } from './check'
+import type { CheckRow, Looked } from './check'
 import { codesOn, dayInFull, verdictOf } from './front'
 import { chosen, isCrossed } from './lists'
 import { allItems, askedFor, blank, boards, chkKey, counted, isCode, isSpare, ITEM_KEYS, manyOf, observations, partsOn, rolesOn, rowsOf, saidRows, sectionProgress, sigKey, str, tblKey, type FieldDef, type FormDef, type Row, type SectionDef } from './schema'
@@ -244,10 +244,28 @@ const plain = (t: string) => t.replace(/\d+/g, '').trim()
 /** The same point as before: one that is partly put right says something else, and may point at the next box along. */
 const same = (a: CheckRow, b: CheckRow) => a.section === b.section && (placeOf(a) || placeOf(b) ? placeOf(a) === placeOf(b) : plain(a.text) === plain(b.text))
 
-/** The point somebody was last taken to, and where in the list it was. */
+/** The point somebody was last taken to, and where in the list it was. -1: it is none of those that are gone through one after another. */
 export interface At {
   row: CheckRow
   i: number
+}
+
+/** What is to be in sight of a declaration, which is taller than a phone, by what its check has found: the name, then the one press that signs it or else the pad, or only the date. */
+export const WANTED: Record<string, string> = { 'no-name': 'input, select', unsigned: 'button.cx-edit, select.cx-as, canvas', undated: '[data-f$="date"] input', future: '[data-f$="date"] input' }
+
+/**
+ * What somebody has been brought to the certificate for, from a list that is somewhere else: by what its check calls the row, or by
+ * the box where no row is about it. Undefined: it has been put right since, and there is no telling where it was.
+ */
+export function broughtFor(form: FormDef, { open, know, fine }: Looked, { key, at }: { key?: string; at?: string }): At | undefined {
+  const is = (r: CheckRow) => r.key === key
+  const i = open.findIndex((r) => is(r) || r.each?.some(is))
+  // the one line that stands for several circuits is what is gone through, at the circuit that was asked for
+  if (i >= 0) return { row: { ...open[i], field: (open[i].each?.find(is) ?? open[i]).field }, i }
+  const row = [...know, ...fine].flatMap((r) => r.each ?? [r]).find(is)
+  if (row) return { row, i: -1 }
+  const part = at?.startsWith('obs:') ? form.sections.find((s) => s.kind === 'observations') : undefined
+  return part && { row: { key: '', code: '', level: 'info', text: '', section: part.id, field: at }, i: -1 }
 }
 
 /** Where the point somebody was taken to is in the list now. -1: it is there no longer. */

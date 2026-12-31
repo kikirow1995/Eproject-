@@ -5,6 +5,7 @@
 
 import type { Building, JoistDir, Level, Room, Vec2 } from '../model/types'
 import { bbox, closestOnSeg, dist, insetPoly, levelAbove, levelBelow, levelWalls, pointInPoly, v } from './geom'
+import { lanternsOver, openRoof } from './glass'
 import { enclosedRooms, inRegions, merge, type Region } from './regions'
 import { stairWells } from './stairs'
 import { kept, keptFor } from './still'
@@ -45,6 +46,8 @@ export interface VoidSpace {
   region: Region[]
   /** Openings through it, where a cable has nothing to be fixed to. */
   wells: Vec2[][]
+  /** Rooms on the storey that have no ceiling, a conservatory or a greenhouse: a cable up there is along the frame of the roof. */
+  open?: Vec2[][]
   /** A solid floor: nothing can be run through it. */
   solid: boolean
   /** The underside of a roof: cables are clipped along the rafters, not taken through them. */
@@ -72,10 +75,14 @@ function remember(b: Building, key: string, make: () => VoidSpace): VoidSpace {
 export function voidAbove(b: Building, l: Level): VoidSpace {
   return remember(b, `a:${l.id}`, () => {
     const up = levelAbove(b, l)
+    // over a room with no ceiling there is only the roof: with nothing else on the storey to run a cable over, that is said by a hole
+    const open = l.rooms.filter((r) => openRoof(b, l, r))
+    const region = merge([...roomsOut(open.length ? { ...l, rooms: l.rooms.filter((r) => !open.includes(r)) } : l), ...(up ? roomsOut(up) : [])])
     return {
       key: `a:${l.id}`,
-      region: merge([...roomsOut(l), ...(up ? roomsOut(up) : [])]),
-      wells: up ? stairWells(b, l, 0) : [],
+      region,
+      wells: [...(up ? stairWells(b, l, 0) : []), ...lanternsOver(b, l), ...(region.length ? [] : open.map((r) => r.poly))],
+      ...(open.length ? { open: open.map((r) => r.poly) } : {}),
       solid: up ? floorType(b, up) === 'solid' : false,
       floorOf: up,
       ceilingOf: l,

@@ -37,9 +37,11 @@ export interface Choices {
   tasks: string[]
   suppliers: string[]
   mile_pence: number
+  /** Employees see what was paid for the materials on their jobs, and the invoices they came on. They do not unless this has been switched on. */
+  costs_seen?: boolean
   /** Measures to pick from for a bonus, kept from the ones that have been made. */
   measures: Omit<Check, 'pence' | 'since'>[]
-  /** Bonuses that were earned and are not to be given: under the scheme and whose they are, the days that their periods began (model/owed.ts). */
+  /** Bonuses that were earned and are not to be given: under the scheme and whose they are, the days that their periods began. Where the account has a place for them they are kept there instead (Withheld). */
   left?: Record<string, Day[]>
   /** When each scheme was switched off, and on again: nothing is owed for what falls in between. */
   paused?: Record<ID, { from: Day; to?: Day }[]>
@@ -88,9 +90,17 @@ export interface Person extends Row {
 }
 
 export interface Pay extends Row {
+  /** As it is today. Where there are rates, what somebody was paid on some other day is there. */
   hour_pence: number
   cost_pence: number
   shown: boolean
+}
+/** What somebody is paid for an hour and what that hour costs the company, from a day on. It holds until the next one begins. */
+export interface Rate extends Row {
+  staff_id: ID
+  from_on: Day
+  hour_pence: number
+  cost_pence: number
 }
 
 export type ClientKind = 'home' | 'business' | 'landlord' | 'builder' | 'agent' | 'other'
@@ -103,8 +113,13 @@ export interface Client extends Row {
   email: string
   address: string
   postcode: string
+  /** For whoever goes there. What is only for the creator is a ClientNote. */
   notes: string
   archived: boolean
+}
+/** What the creator has written down about a client for nobody else. It goes by the client's own id. */
+export interface ClientNote extends Row {
+  notes: string
 }
 
 /** Who a job was for, as they were when it was put away. */
@@ -265,6 +280,8 @@ export interface Bill extends Row {
   /** The rest of it, when it runs to more than one page. */
   pages: ID[]
   by_id: ID | null
+  /** There is a price, and it is kept from whoever has this device. Only ever said here. */
+  untold?: true
 }
 
 export type MaterialState = 'needed' | 'ordered' | 'got' | 'used' | 'spare'
@@ -278,6 +295,8 @@ export interface Material extends Row {
   pence: number | null
   state: MaterialState
   by_id: ID | null
+  /** As it is for a bill. */
+  untold?: true
 }
 
 export interface Cert extends Row {
@@ -371,6 +390,8 @@ export interface Bonus extends Row {
   note: string
   icon: string
   active: boolean
+  /** The day it was switched off, for as long as it is. */
+  off_on: Day | null
   sort: number
   /**
    * The measures, where there are several. Then `steps` has one line: what all of them pay together. With `pays` as "per" there is
@@ -423,6 +444,12 @@ export interface Award extends Row {
   to_on: Day | null
   paid_on: Day | null
   by_id: ID | null
+}
+/** A bonus that somebody has earned and is not to be given: the scheme, and the day that its period began. */
+export interface Withheld extends Row {
+  bonus_id: ID
+  staff_id: ID
+  from_on: Day
 }
 export interface Review extends Row {
   job_id: ID | null
@@ -552,6 +579,8 @@ export interface Cost extends Row {
   kind: CostKind
   on_day: Day
   pence: number
+  /** As much of it as was VAT. Nothing: nobody has said. */
+  vat_pence: number | null
   miles: number | null
   job_id: ID | null
   note: string
@@ -560,6 +589,8 @@ export interface Cost extends Row {
   state: 'asked' | 'agreed' | 'declined' | 'paid'
   reply: string
   decided_at: Moment | null
+  /** The day it was paid back. Nothing, for one that was before this was kept. */
+  paid_on: Day | null
 }
 export interface Alert extends Row {
   to_id: ID
@@ -576,6 +607,9 @@ export interface Logged extends Row {
   by_id: ID | null
   what: 'made' | 'status' | 'booked' | 'moved' | 'unbooked'
   detail: string
+  /** With a status: what it was before, and how often somebody had had to go back by then. */
+  was: Status | null
+  returns: number | null
 }
 
 /** Every table there is, by the name it has here. In the database each starts with cp_. */
@@ -584,7 +618,9 @@ export interface Tables {
   staff: Staff
   people: Person
   pay: Pay
+  rates: Rate
   clients: Client
+  client_notes: ClientNote
   jobs: Job
   money: Money
   payments: Payment
@@ -605,6 +641,7 @@ export interface Tables {
   answers: Answer
   ticks: Ticked
   awards: Award
+  withheld: Withheld
   reviews: Review
   todos: Todo
   dones: Done
@@ -621,7 +658,7 @@ export interface Tables {
 export type Table = keyof Tables
 export type All = { [T in Table]: Record<ID, Tables[T]> }
 
-export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
+export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'rates', 'clients', 'client_notes', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'withheld', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
 /** The ones that came later. An account that has not been brought up to date has none of them, and nothing is sent to it for them. */
 export const LATER: Table[] = ['payments', 'links', 'answers', 'ticks']
 /** And the columns. */
@@ -631,6 +668,9 @@ export const NEWEST: Table[] = ['todos', 'dones', 'passes', 'handovers']
 /** And after those: jobs that are charged by the hour, with an invoice for each part of the work. */
 export const HOURLY: Table[] = ['charges']
 export const HOURLY_IN: Partial<Record<Table, string[]>> = { money: ['basis', 'rate_pence', 'markup', 'vat_rate'] }
+/** And after those: rates that hold from a day, notes for the creator alone, and the bonuses that are not to be given in a place of their own. */
+export const LATEST: Table[] = ['rates', 'client_notes', 'withheld']
+export const LATEST_IN: Partial<Record<Table, string[]>> = { costs: ['vat_pence', 'paid_on'], bonuses: ['off_on'] }
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 
 /** How somebody has done: one of these for each person and thing measured, and one with nobody's name for the whole team. */

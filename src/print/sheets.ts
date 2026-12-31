@@ -3,7 +3,7 @@
 import { goingUp, levelPoints } from '../geom/geom'
 import { untouched } from '../model/attic'
 import { today } from '../model/ops'
-import { groundsOf } from '../model/site'
+import { groundsOf, isLinked } from '../model/site'
 import type { Building, DrawingInfo, ID, Level, Project } from '../model/types'
 
 export interface PlanOpts {
@@ -13,12 +13,14 @@ export interface PlanOpts {
   sizes: boolean
   /** The number of its circuit beside each item. */
   numbers: boolean
+  /** The furniture and the appliances, in thin grey lines under everything else, and the equipment with its names. */
+  furniture?: boolean
   /** The storeys to draw. Undefined: every one with something on it. */
   levels?: ID[]
   /** Who drew it, where the job does not say. */
   by?: string
 }
-export const defaultPlanOpts = (): PlanOpts => ({ paper: 'a3', cables: true, sizes: true, numbers: true })
+export const defaultPlanOpts = (): PlanOpts => ({ paper: 'a3', cables: true, sizes: true, numbers: true, furniture: true })
 
 /** What goes on the chart for the door of a board. */
 export interface ChartOpts {
@@ -50,7 +52,7 @@ export function sheets(p: Project, all = false): Sheet[] {
       if (l.attic ? l.rooms.length && (all || !untouched(p, l)) : levelPoints(l, b).length || on(l.id)) out.push({ b, l, title: [several ? b.name : '', l.name].filter(Boolean).join(' — ') })
   }
   const g = groundsOf(p)
-  if (g && (p.points.some((x) => x.buildingId === g.id) || p.boards.some((x) => x.buildingId === g.id) || p.roads?.length || p.ground?.length)) out.push({ b: g, l: g.levels[0], title: g.name })
+  if (g && (p.points.some((x) => x.buildingId === g.id) || p.boards.some((x) => x.buildingId === g.id) || p.roads?.length || p.ground?.length || p.assets.some((x) => x.buildingId === g.id && !isLinked(x)))) out.push({ b: g, l: g.levels[0], title: g.name })
   return out
 }
 

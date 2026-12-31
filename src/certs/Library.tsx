@@ -10,6 +10,7 @@ import { downloadText } from '../model/actions'
 import { hasWords, monthOf, underHeadings, whenOf, type Heading } from '../model/arrange'
 import { buildOf } from '../model/backup'
 import { byName, filingOf, folderOf, isAway, pathName } from '../model/filing'
+import { withJob } from '../model/job'
 import { today } from '../model/ops'
 import { migrate, useStore } from '../model/store'
 import type { Certificate, CertLine, Filing, ID, Project, ProjectMeta } from '../model/types'
@@ -113,7 +114,7 @@ export function LibraryScreen() {
 }
 
 const readJob = async (id: ID): Promise<Project | undefined> => {
-  const p = await buildOf(id)
+  const [p] = await Promise.all([buildOf(id), withJob()])
   return p && migrate(p)
 }
 /** These certificates with their jobs, for what has all of it: a spreadsheet, or the calendar. */
@@ -132,7 +133,8 @@ function useListed(): Listed[] | undefined {
   const index = useStore((s) => s.index)
   // the open one may have changes that are not saved yet
   const open = useStore((s) => s.own ?? s.project)
-  const now = useMemo(() => open && certLines(open), [open])
+  // those on an example are made up. Its line in the list has none, and so there are none of it here while it is the one that is open
+  const now = useMemo(() => (open && !open.example ? certLines(open) : undefined), [open])
   const [read, setRead] = useState<Record<string, CertLine[]>>({})
   const key = (m: ProjectMeta) => `${m.id}@${m.updated}`
   const without = useMemo(() => index.filter((m) => !m.certs || m.certs.some((c) => c.file && c.by === undefined)), [index])

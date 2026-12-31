@@ -2,7 +2,7 @@
 
 import { CalendarDays, CalendarOff, Camera, CheckCheck, ChevronRight, CircleAlert, ClipboardCheck, Clock, FileText, Gauge, IdCard, LogOut, NotebookPen, ReceiptText, Replace, Stethoscope } from 'lucide-react'
 import { useMemo } from 'react'
-import { balanceOf, clockOn, sawIt, useOn, usual } from '../data/acts'
+import { balanceOf, clockOn, useOn, usual } from '../data/acts'
 import { listOf, useCp, useMe, useRow, useRows } from '../data/store'
 import { handedOf } from '../model/handed'
 import { dayHours, expected, weekFor } from '../model/hours'
@@ -18,6 +18,7 @@ import { Btn, Card, cls, Empty, Head, Item, Name, Pill, useNow, useSome } from '
 import { useClientOf, VisitRow, Ways } from '../ui/jobbits'
 import { go, open } from '../ui/nav'
 import { OnPhoneOnce } from '../ui/OnPhone'
+import { haveRead } from '../ui/reading'
 import { AddNote, AskLeave, ClockOff, ClockOnTo, KitSheet, leftOver, openWrap, PhotosFor, ReceiptForm } from './later'
 import { DailyMeasures, Marks } from './Measures'
 import { FeedbackCard } from './Feedback'
@@ -278,7 +279,7 @@ function Notices() {
                 <Name who={p.by_id} />, {saying(dayOf(p.created_at))}
               </div>
               {p.must_read && !read && (
-                <Btn small style={{ marginTop: 10 }} onClick={() => sawIt(p.id)}>
+                <Btn small style={{ marginTop: 10 }} onClick={() => haveRead(p.id)}>
                   Mark as read
                 </Btn>
               )}

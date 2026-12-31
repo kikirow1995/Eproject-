@@ -1,13 +1,13 @@
 // A job in a list of them: as one line, or as a card.
 
-import { Archive, CalendarDays, Check, Clock, Ellipsis, Eye, Folder, NotebookText, Pin, Send } from 'lucide-react'
+import { Archive, CalendarDays, Check, Clock, Ellipsis, Eye, Folder, NotebookText, Pin, Send, TriangleAlert } from 'lucide-react'
 import type { DragEvent } from 'react'
 import { accountsOn } from '../account/config'
 import { kindsOn, sideOf } from '../certs/kinds'
 import { lateOn } from '../model/arrange'
 import { bookedWord, dayShort, daysOf, dayTitle } from '../model/dates'
 import { folderOf, isAway, isPinned, pathName } from '../model/filing'
-import { today } from '../model/ops'
+import { today } from '../model/basics'
 import { underName } from '../model/party'
 import { JOB_STATUS } from '../model/progress'
 import { useStore } from '../model/store'
@@ -84,6 +84,11 @@ function Marks({ m, f, where, notes = true }: { m: ProjectMeta; f: Filing; where
           <NotebookText size={12} /> {m.open}
         </span>
       )}
+      {notes && !m.sharedBy && !!m.look && (
+        <span className="chip warn" title={`${m.look} ${m.look === 1 ? 'thing looks' : 'things look'} out of place`}>
+          <TriangleAlert size={12} /> {m.look}
+        </span>
+      )}
       {away && (
         <span className="chip">
           <Archive size={12} /> In the archive
@@ -102,7 +107,7 @@ export function JobLine({ m, f, where, said, picking, on, onPick, onDrag, draggi
   const now = today()
   const next = picking || said ? undefined : nextStep(m, now)
   const under = underName(m)
-  const marks = kindsShown(m).length > 0 || !!m.sharedBy || !!m.status || !!dayOn(m, now) || lateOn(m, now) > 0 || !!m.open || (where && (!!folderOf(f, m.id) || isAway(f, m.id)))
+  const marks = kindsShown(m).length > 0 || !!m.sharedBy || !!m.status || !!dayOn(m, now) || lateOn(m, now) > 0 || !!m.open || !!m.look || (where && (!!folderOf(f, m.id) || isAway(f, m.id)))
   return (
     <div className={`job-line ${on ? 'on' : ''} ${picking ? 'picking' : ''} ${dragging ? 'drag' : ''}`} data-job={m.id} draggable={!!onDrag} onDragStart={onDrag} onDragEnd={onDragEnd}>
       <button className="job-main" onClick={() => (picking ? onPick?.() : open(m))} role={picking ? 'checkbox' : undefined} aria-checked={picking ? !!on : undefined}>

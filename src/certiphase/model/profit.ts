@@ -2,7 +2,9 @@
 
 import { costOf, forTime, minsOf, worthOf } from './charge'
 import { worked } from './hours'
+import { hourOn } from './rates'
 import type { All, ID } from './types'
+import { dayOf } from './when'
 
 export interface Profit {
   worth: number
@@ -26,7 +28,8 @@ export function profits(all: All): Map<ID, Profit> {
   for (const t of Object.values(all.times)) {
     const p = t.job_id && t.ends ? are.get(t.job_id) : undefined
     if (!p) continue
-    const rate = Number(all.pay[t.staff_id]?.cost_pence ?? 0)
+    // what they cost on the day, so that a rise does not change what a job from before it made
+    const rate = hourOn(all, t.staff_id, dayOf(t.starts), 'cost_pence')
     const h = worked(t)
     p.hours += h
     // each line in whole pence, so that what is shown of them adds up

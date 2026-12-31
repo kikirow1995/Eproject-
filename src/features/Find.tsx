@@ -6,7 +6,8 @@ import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownL
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from '../account/state'
 import { type Put, goingUp, roomForItem } from '../geom/geom'
-import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
+import { ROOM_TYPE, pointKind } from '../model/catalog'
+import { withJob } from '../model/job'
 import { circuitRef } from '../model/ops'
 import { FIND_GROUPS, buildIndex, find, lineFound, papersFound, tally, terms, type FindGroup, type Found } from '../model/search'
 import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
@@ -18,8 +19,9 @@ import type { Asset, Board, ID, Level, Observation, Point, Project, ProjectMeta,
 import { ItemIcon, KindIcon, OBS_COLOR } from '../plan/symbols'
 import { AssetIcon } from './AssetIcon'
 import { storage } from '../platform/storage'
-import { useSought } from './jobs'
+import { run, useSought } from './jobs'
 import { pagesFound } from './pages'
+import { ThingRows, type RowOf } from './ThingRows'
 
 type Group = 'all' | FindGroup
 
@@ -61,7 +63,7 @@ async function readOthers(jobs: readonly ProjectMeta[], tell: (b: Beyond) => boo
   let read = jobs.filter(inside).length
   const say = () => tell({ list: parts.flat(), read, of: jobs.length })
   if (!say() || read === jobs.length) return
-  const kv = await storage()
+  const [kv] = await Promise.all([storage(), withJob()])
   let at = performance.now()
   for (const [i, m] of jobs.entries()) {
     if (inside(m)) continue
@@ -94,7 +96,7 @@ export async function goFound(f: Found, walk?: boolean) {
   }
   // another job opens as it does from the list. The one that is open already has nothing to show but what it says about itself
   if (f.type === 'job') s.setUi({ screen: 'project', explorer: false, from, ...(other ? {} : { tab: 'more', moreView: 'project' }) })
-  else if (f.type === 'cert') s.setUi({ screen: 'project', tab: 'certs', certId: f.id, explorer: false, from })
+  else if (f.type === 'cert' || f.cert) s.setUi({ screen: 'project', tab: 'certs', certId: f.cert?.id ?? f.id, certAt: f.cert && { at: f.cert.at }, explorer: false, from })
   else if (f.type === 'quote' || f.type === 'invoice') s.setUi({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: f.type, paperId: f.id, explorer: false, from })
   else if (f.type === 'day' || (f.type === 'photo' && !walk)) {
     s.setUi({ screen: 'project', ...(f.type === 'day' ? { tab: 'progress' } : { tab: 'more', moreView: 'photos' }), explorer: false, from })
@@ -273,12 +275,14 @@ function FindPanel() {
   useEffect(() => {
     if (!everywhere) return
     let live = true
-    void readOthers(
-      metas.filter((m) => m.id !== p?.id),
-      (b) => {
-        if (live) setRest(b)
-        return live
-      },
+    run(
+      readOthers(
+        metas.filter((m) => m.id !== p?.id),
+        (b) => {
+          if (live) setRest(b)
+          return live
+        },
+      ),
     )
     return () => {
       live = false
@@ -493,20 +497,8 @@ function Tree({ p }: { p: Project }) {
       {n.boards.map((b) => (
         <Row key={b.id} pad={pad} on={selId === b.id} icon={<span className="chip accent">DB</span>} name={b.name} sub={`${p.circuits.filter((c) => c.boardId === b.id).length} circuits`} target={{ t: 'board', id: b.id }} />
       ))}
-      {n.assets
-        // the record kept for a board or a lamp post is that item: it is listed once, as the item
-        .filter((a) => !isLinked(a))
-        .map((a) => (
-          <Row
-            key={a.id}
-            pad={pad}
-            on={selId === a.id}
-            icon={<AssetIcon kind={a.kind ?? a.category} size={16} color={ASSET_CATEGORY[a.category]?.color} />}
-            name={a.name}
-            sub={[a.tag, ASSET_CATEGORY[a.category]?.label].filter(Boolean).join(' · ')}
-            target={{ t: 'asset', id: a.id }}
-          />
-        ))}
+      {/* the record kept for a board or a lamp post is that item: it is listed once, as the item */}
+      <ThingRows list={n.assets.filter((a) => !isLinked(a) && !a.plain)} pad={pad + 6} on={selId} Row={ThingRow} />
       {n.points.map((pt) => {
         const c = p.circuits.find((x) => x.id === pt.circuitId)
         return (
@@ -536,6 +528,7 @@ function Tree({ p }: { p: Project }) {
           target={{ t: 'obs', id: o.id }}
         />
       ))}
+      <ThingRows list={n.assets.filter((a) => a.plain)} pad={pad + 6} on={selId} Row={ThingRow} />
     </>
   )
 
@@ -684,6 +677,9 @@ function RoadRow({ r, pad, on }: { r: Road; pad: number; on?: boolean }) {
     <Row pad={pad} on={on} icon={<Route size={16} color="var(--muted)" />} name={r.name} sub={[r.code, ROAD_KIND[r.kind].label].filter(Boolean).join(' · ')} target={{ t: 'road', id: r.id }} />
   )
 }
+
+/** The same line for what `ThingRows` lists, which goes by where its picture is. */
+const ThingRow = ({ pad, ...x }: RowOf) => <Row pad={pad - 6} {...x} />
 
 function Row(props: { pad: number; icon: ReactNode; name: string; sub?: string; target: Target; on?: boolean; walkTitle?: string; diagram?: boolean }) {
   return (

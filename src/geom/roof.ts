@@ -1,8 +1,8 @@
 // The shape of a building's roof, worked out from the storey it sits on.
 
-import type { Building, Level, Roof, RoofKind, Vec2 } from '../model/types'
+import type { Building, ID, Level, Roof, RoofKind, Room, Vec2 } from '../model/types'
 import { bbox, clearMiddle, dist, levelAbove, levelWalls, pointInPoly, polyArea, v } from './geom'
-import { roofed, sideOf, spanning, tallSides } from './oneroof'
+import { clearRoof, faceted, lanternIn, plainly, roofed, roofedRooms, sideOf, spanning, tallSides } from './oneroof'
 import { builtArea, cutOut, enclosedRooms, inRegions, levelFootprint, overlap, regionArea, subtract, uncovered, type Region } from './regions'
 import { planeOf, roofHole, type RoofHole } from './roofwindows'
 import { kept } from './still'
@@ -13,6 +13,14 @@ export const ROOF_KINDS: { id: RoofKind; label: string; sub: string }[] = [
   { id: 'mono', label: 'Lean-to', sub: 'One slope' },
   { id: 'flat', label: 'Flat', sub: 'Follows the outline' },
 ]
+
+/** How steep a roof is built, in degrees, and how far out over its walls it goes at the most, in metres. */
+export const PITCH = { least: 5, most: 75 } as const
+export const OVERHANG = 5
+export const pitchAsBuilt = (degrees: number): number => Math.max(PITCH.least, Math.min(PITCH.most, degrees))
+export const overhangAsBuilt = (metres: number): number => Math.max(0, Math.min(OVERHANG, metres))
+/** How much it rises for each metre across. */
+const steepness = (r: Roof): number => Math.tan((pitchAsBuilt(r.pitch ?? 35) * Math.PI) / 180)
 
 export const defaultRoof = (kind: RoofKind): Roof => ({ kind, pitch: kind === 'mono' ? 15 : 35, overhang: kind === 'flat' ? 0.15 : 0.3 })
 
@@ -64,6 +72,10 @@ export interface RoofPart {
   area: Region
   rect: Rect
   at: Vec2
+  /** The room that it is the own roof of, and goes over nothing else than. */
+  room?: ID
+  /** It is glass that stands up out of a flat roof: which of them that is. */
+  lantern?: number
   /** The one roof over the whole of an outline, and not one of several over parts of it; and whether that outline could have been given several. */
   all: boolean
   several: boolean
@@ -73,6 +85,8 @@ export interface RoofPart {
   /** The roof it has, and whether that was chosen for it or worked out. */
   roof: Roof
   own: boolean
+  /** What it is covered with: what was chosen for it, or else the same as the main one, where that is as steep or as flat as this is, and is no glass. */
+  cover?: ID
   /** Whether there is a wall beside it for a lean-to to fall away from. */
   leans: boolean
   /** What is built higher up beside a lower roof, on plan: nothing of the roof goes in there. */
@@ -84,31 +98,36 @@ export interface RoofPart {
 }
 export interface RoofForm {
   kind: RoofKind
-  /** The storey the main roof sits on. */
+  /** The storey the main roof sits on, or would. */
   levelId: string
   /** Height of the top of that storey's walls. */
   base: number
   /** The highest point of the roof. */
   top: number
   faces: RoofFace[]
+  /** Those of them that an attic can be under: all but those over a room with a roof of its own, which come after them. */
+  over: RoofFace[]
   /** Flat coverings: a flat main roof, and any other part that has been given one. */
   flats: { region: Region; h: number; part: number; levelId: string }[]
   /** Windows in the slopes, and dormers. */
   holes: RoofHole[]
   /** Outer face of the walls the main roof sits on. */
   rect: Rect
-  /** Every roof the building has, the main one first. */
+  /** Every roof the building has, the main one first if it has one, and those of single rooms last. */
   parts: RoofPart[]
 }
 
 /** Thickness the roof covering is drawn with. */
 export const ROOF_THICK = 0.09
 export const FLAT_THICK = 0.2
+/** How far the glass in the middle of a flat one is up from that, on a kerb of its own; and how steep it is, degrees. */
+const KERB = 0.12
+const LANTERN_PITCH = 25
 
 /** The storey that carries the roof: the highest one with rooms, or failing that with anything drawn. */
 export function roofLevel(b: Building): Level | undefined {
   const down = b.levels.filter((l) => !l.attic).sort((p, q) => q.elevation - p.elevation)
-  return down.find((l) => enclosedRooms(l).length > 0) ?? down.find((l) => (l.walls ?? []).length > 0)
+  return down.find((l) => enclosedRooms(plainly(l)).length > 0) ?? down.find((l) => enclosedRooms(l).length > 0) ?? down.find((l) => (l.walls ?? []).length > 0)
 }
 
 const rectRegion = (r: Rect): Region => [
@@ -211,7 +230,7 @@ export function roofChoices(b: Building): RoofChoice[] {
   if (!lv) return []
   return b.levels.flatMap((l) => {
     if (l.attic || l.elevation > lv.elevation) return []
-    const areas = l.id === lv.id ? builtArea(l) : uncovered(b, l)
+    const areas = l.id === lv.id ? builtArea(plainly(l)) : uncovered(b, plainly(l))
     const parts = areas.flatMap((region) => {
       const rects = roofRects(region).filter((r) => !tooNarrow(r.rect))
       return rects.length > 1 ? rects.map((r) => ({ rect: r.rect, over: roomsUnder(l, (q) => inRect(q, r.rect)) })) : []
@@ -220,6 +239,8 @@ export function roofChoices(b: Building): RoofChoice[] {
   })
 }
 
+/** One of several, and one that is somebody's, is not "the". */
+const theOf = (name: string) => (/\d$|['’]s\b/.test(name) ? '' : 'the ')
 /** The rooms with their middle over a part of a storey, the biggest first, as they are spoken of: "the Kitchen and Utility", "Bedroom 2 and Bathroom". */
 function roomsUnder(l: Level, within: (q: Vec2) => boolean): string {
   const names = enclosedRooms(l)
@@ -228,13 +249,12 @@ function roomsUnder(l: Level, within: (q: Vec2) => boolean): string {
     .map((r) => r.name)
   const [some, more] = [names.slice(0, names.length === 3 ? 3 : 2), names.length > 3 ? names.length - 2 : 0]
   if (!some.length) return ''
-  // one of several, and one that is somebody's, is not "the"
-  const the = /\d$|['’]s\b/.test(some[0]) ? '' : 'the '
+  const the = theOf(some[0])
   if (more) return `${the}${some.join(', ')} and ${more} more rooms`
   return `${the}${some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some[some.length - 1]}` : some[0]}`
 }
 
-type Which = Pick<RoofPart, 'levelId' | 'rect' | 'at' | 'area' | 'all' | 'several'>
+type Which = Pick<RoofPart, 'levelId' | 'rect' | 'at' | 'area' | 'all' | 'several' | 'room'>
 /** The roof chosen for a part of a building, if one has been. */
 function chosen(b: Building, x: Omit<Which, 'at'>): number {
   const list = b.roofParts ?? []
@@ -250,6 +270,12 @@ function chosen(b: Building, x: Omit<Which, 'at'>): number {
 
 /** Give a part of a building a roof of its own, or (with null) go back to the one worked out for it. */
 export function setPartRoof(b: Building, part: Which, roof: Roof | null) {
+  if (part.room) {
+    const r = b.levels.find((l) => l.id === part.levelId)?.rooms.find((x) => x.id === part.room)
+    if (r && roof) r.roof = roof
+    else if (r) delete r.roof
+    return
+  }
   if (!part.all) setRoofEach(b, part.levelId, true)
   // settings for storeys that have gone are of no use to anyone
   b.roofParts = (b.roofParts ?? []).filter((x) => b.levels.some((l) => l.id === x.levelId))
@@ -333,26 +359,26 @@ export function roofForm(b: Building): RoofForm | null {
   return kept(forms, b, () => ({ form: deriveForm(b) })).form
 }
 
-function deriveForm(b: Building): RoofForm | null {
-  const roof = b.roof
-  const lv = roofLevel(b)
-  if (!roof || !lv) return null
-  const print = builtArea(lv)
-  const pts: Vec2[] = print.length ? print.flatMap((reg) => reg[0]) : (lv.walls ?? []).flatMap((w) => [w.a, w.b])
-  if (pts.length < 2) return null
-  const bb = bbox(pts)
-  if (bb.maxX - bb.minX < 0.25 || bb.maxY - bb.minY < 0.25) return null
+/** A piece of a building that wants a roof. */
+interface Piece {
+  level: Level
+  rect: Rect
+  region: Region
+  whole: boolean
+  lower: boolean
+  several: boolean
+  size: number
+  /** The room, where it has a roof of its own. */
+  room?: Room
+}
 
-  // every piece that wants a roof: the top storey, and whatever is uncovered lower down. One that is not a plain rectangle is split into those that are only where that was asked for
-  interface Piece {
-    level: Level
-    rect: Rect
-    region: Region
-    whole: boolean
-    lower: boolean
-    several: boolean
-    size: number
-  }
+/** Every piece of it that goes by the roof of the building, the main one first: the top storey, and whatever is uncovered lower down. One that is not a plain rectangle is split into those that are only where that was asked for. */
+function piecesOf(b: Building, lv: Level): Piece[] {
+  const print = builtArea(plainly(lv))
+  const pts: Vec2[] = print.length ? print.flatMap((reg) => reg[0]) : (lv.walls ?? []).flatMap((w) => [w.a, w.b])
+  if (pts.length < 2) return []
+  const bb = bbox(pts)
+  if (bb.maxX - bb.minX < 0.25 || bb.maxY - bb.minY < 0.25) return []
   const pieces: Piece[] = []
   const split = (level: Level, regions: Region[], lower: boolean) => {
     const each = eachPart(b, level.id)
@@ -374,7 +400,7 @@ function deriveForm(b: Building): RoofForm | null {
   for (const l of b.levels) {
     if (l.id === lv.id || l.attic || l.elevation > lv.elevation) continue
     const n = pieces.length
-    split(l, uncovered(b, l), true)
+    split(l, uncovered(b, plainly(l)), true)
     lowers.push(...pieces.splice(n))
   }
   lowers.sort((p, q) => q.size - p.size)
@@ -383,31 +409,58 @@ function deriveForm(b: Building): RoofForm | null {
   const [first, ...more] = tops
   const single = new Set(more.filter(alone))
   const order = [first, ...more.filter((x) => single.has(x)), ...more.filter((x) => !single.has(x)), ...lowers]
-  if (rectArea(order[0].rect) < 0.25) return null
+  return rectArea(order[0].rect) < 0.25 ? [] : order
+}
 
-  const form: RoofForm = { kind: roof.kind, levelId: lv.id, base: lv.elevation + lv.height, top: lv.elevation + lv.height, faces: [], flats: [], holes: [], rect: order[0].rect, parts: [] }
+/** Each room that has a roof of its own. They are there whether or not a roof has been chosen for the building. */
+const roomPieces = (b: Building, lv: Level): Piece[] =>
+  b.levels.flatMap((level) =>
+    level.attic
+      ? []
+      : roofedRooms(level).flatMap((room): Piece[] => {
+          const o = bbox(room.poly)
+          const size = Math.abs(polyArea(room.poly))
+          return size < 0.25 ? [] : [{ level, rect: { x0: o.minX, y0: o.minY, x1: o.maxX, y1: o.maxY }, region: [room.poly], whole: true, lower: level.id !== lv.id, several: false, size, room }]
+        }),
+  )
+
+function deriveForm(b: Building): RoofForm | null {
+  const roof = b.roof
+  const lv = roofLevel(b) ?? b.levels.find((l) => roofedRooms(l).length > 0)
+  if (!lv) return null
+  const order = [...(roof ? piecesOf(b, lv) : []), ...roomPieces(b, lv)]
+  if (!order.length) return null
+
+  const form: RoofForm = { kind: roof?.kind ?? 'flat', levelId: lv.id, base: lv.elevation + lv.height, top: lv.elevation + lv.height, faces: [], over: [], flats: [], holes: [], rect: order[0].rect, parts: [] }
   const built: Built[] = []
+  const lanterns: { on: number; ring: Vec2[] }[] = []
+  let loft = -1
 
   order.forEach((piece, index) => {
-    const main = index === 0
-    const { level, rect } = piece
-    const H = level.elevation + level.height
+    const { level, rect, room } = piece
+    const main = index === 0 && !room
+    if (room && loft < 0) loft = form.faces.length
+    // glass stops where it was told to, and the roof goes on top of it
+    const H = level.elevation + (room?.make?.tall ?? level.height)
     /** One roof right across an outline that is not a plain rectangle, and cut to it. */
     const spans = piece.whole && (piece.region.length > 1 || rectArea(rect) - piece.size > 0.01)
     const at = spans ? clearMiddle(piece.region[0], piece.region.slice(1)) : { x: (rect.x0 + rect.x1) / 2, y: (rect.y0 + rect.y1) / 2 }
     const round = piece.region.reduce((s, ring) => s + ring.reduce((t, q, i) => t + dist(q, ring[(i + 1) % ring.length]), 0), 0)
-    const fixed = !main && (piece.size < 0.5 || (piece.lower && (piece.size * 2) / round < NARROW))
-    const pick = main ? -1 : chosen(b, { levelId: level.id, area: piece.region, rect, all: piece.whole, several: piece.several })
-    const own = pick >= 0 && !fixed
-    const r: Roof = main ? roof : fixed ? { kind: 'flat', pitch: 15, overhang: 0.05 } : own ? b.roofParts![pick].roof : partDefault(roof, piece.lower, rect)
-    // out to the face of the outside walls, facing included
-    const out = Math.max(0.05, ...levelWalls(level).filter((w) => w.shared === 1).map((w) => w.thickness / 2)) + 0.014
-    const o = Math.max(0, Math.min(1.5, r.overhang ?? 0.3))
+    const fixed = !main && !room && (piece.size < 0.5 || (piece.lower && (piece.size * 2) / round < NARROW))
+    const pick = main || room ? -1 : chosen(b, { levelId: level.id, area: piece.region, rect, all: piece.whole, several: piece.several })
+    const own = !!room || (pick >= 0 && !fixed)
+    const r: Roof = room ? room.roof! : main ? roof! : fixed ? { kind: 'flat', pitch: 15, overhang: 0.05 } : own ? b.roofParts![pick].roof : partDefault(roof!, piece.lower, rect)
+    // out to the face of the outside walls, facing included; or of the frame of the glass, or the posts
+    const out = room && (room.make || room.open) ? 0.05 : Math.max(0.05, ...levelWalls(level).filter((w) => w.shared === 1).map((w) => w.thickness / 2)) + 0.014
+    const asked = overhangAsBuilt(r.overhang ?? 0.3)
+    // a slope comes down as it goes out: one that goes a long way out stops before it gets to the ground
+    const o = r.kind === 'flat' ? asked : Math.min(asked, Math.max(1.5, (H - 0.1) / steepness(r)))
     const up = levelAbove(b, level)
     const same = levelFootprint(level)
     const above = up && piece.lower ? levelFootprint(up) : []
     // it is built against what is there already, and takes no notice of what is to join it later, bar leaving its eaves off there
-    const before = order.slice(0, index).flatMap((x) => (x.level === level ? [x.region] : []))
+    const house = room ? levelFootprint(plainly(level)) : []
+    const before = room && !roof ? house : order.slice(0, index).flatMap((x) => (x.level === level ? [x.region] : []))
     const sides = [0, 1, 2, 3].map((k) => lookAlong(rect, k, before, above))
     const eaveCuts = [0, 1, 2, 3].map((k) => lookAlong(rect, k, same, above).cuts)
     const joined = sides.map((s) => s.joined > 0.5)
@@ -446,23 +499,29 @@ function deriveForm(b: Building): RoofForm | null {
       return most
     }
 
-    const name = enclosedRooms(level).find((rm) => pointInPoly(at, rm.poly))?.name ?? level.name
-    const part: RoofPart = { key: `${level.id}:${index}`, name, title: '', over: roomsUnder(level, (q) => (spans ? inRegions(q, [piece.region]) : inRect(q, rect))), levelId: level.id, main, lower: piece.lower, fixed, area: piece.region, rect, at, all: piece.whole, several: piece.several, base: H, top: H, roof: r, own, leans: against >= 0, beside: above, rooms: same }
+    const name = room?.name ?? enclosedRooms(level).find((rm) => pointInPoly(at, rm.poly))?.name ?? level.name
+    const over = room ? `${theOf(name)}${name}` : roomsUnder(plainly(level), (q) => (spans ? inRegions(q, [piece.region]) : inRect(q, rect)))
+    const covering = r.cover ?? (roof && !clearRoof(roof) && (r.kind === 'flat') === (roof.kind === 'flat') ? roof.cover : undefined)
+    const part: RoofPart = { key: `${level.id}:${index}`, name, title: '', over, ...(room && { room: room.id }), levelId: level.id, main, lower: piece.lower, fixed, area: piece.region, rect, at, all: piece.whole, several: piece.several, base: H, top: H, roof: r, own, ...(covering && { cover: covering }), leans: against >= 0, beside: above, rooms: same }
     form.parts.push(part)
 
     if (r.kind === 'flat') {
       // a rectangle is taken out past its outside walls only; an awkward outline is grown all round
       const grown = piece.whole
-        ? roofed(piece.region, piece.lower ? Math.min(0.15, out + o) : out + o)
+        ? roofed(piece.region, piece.lower && !room ? Math.min(0.15, out + o) : out + o)
         : [rectRegion({ x0: rect.x0 - (joined[3] ? 0 : out + o), x1: rect.x1 + (joined[1] ? 0 : out + o), y0: rect.y0 - (joined[0] ? 0 : out + o), y1: rect.y1 + (joined[2] ? 0 : out + o) })]
-      for (const region of above.length ? subtract(grown, above) : grown) form.flats.push({ region, h: H, part: index, levelId: level.id })
+      const beside = [...above, ...house]
+      const ring = r.lantern && lanternIn(piece.region)
+      const off = ring ? [...beside, [ring]] : beside
+      for (const region of off.length ? subtract(grown, off) : grown) form.flats.push({ region, h: H, part: index, levelId: level.id })
+      if (ring) lanterns.push({ on: index, ring })
       part.top = H + FLAT_THICK
       form.top = Math.max(form.top, part.top)
       built.push({ levelId: level.id, rect, edge, kind: 'flat', t: 0, alongX: true, hs: -1, run: 0 })
       return
     }
 
-    let t = Math.tan((Math.max(5, Math.min(75, r.pitch ?? 35)) * Math.PI) / 180)
+    let t = steepness(r)
     const turn = (((r.turn ?? 0) % 4) + 4) % 4
     const W = edge.x1 - edge.x0
     const D = edge.y1 - edge.y0
@@ -508,7 +567,51 @@ function deriveForm(b: Building): RoofForm | null {
     }
     const cut = (side: number) => eaveCuts[side].length > 0
 
-    if (spans) {
+    /** As steep as it can be with its top no higher than the eaves of the storey beside it, and under the sill of every window that looks out over it. `rise` is how far up the slope a place is. */
+    const under = (rise: (q: Vec2) => number, full: number): number => {
+      if (!up) return t
+      let least = Math.min(t, Math.max(0.3, up.elevation + up.height - H) / full)
+      for (const w of up.openings) {
+        const [c, n] = [Math.cos(w.angle), Math.sin(w.angle)]
+        const reach = [-0.5, -0.25, 0, 0.25, 0.5].flatMap((k) => {
+          const q = v(w.x + c * k * w.width, w.y + n * k * w.width)
+          const over = [1, -1].map((side) => v(q.x - n * side * 0.3, q.y + c * side * 0.3)).filter((x) => inRegions(x, [piece.region]) && !inRegions(x, above))
+          return over.length ? [Math.max(rise(q), ...over.map(rise))] : []
+        })
+        const far = Math.max(0, ...reach)
+        if (far > 0.01) least = Math.min(least, Math.max(0.3 / full, (up.elevation + w.sill - 0.1 - H) / far))
+      }
+      return least
+    }
+    // a gable that comes out square from the roof beside it is run into that, as any other is
+    const square = !spans && r.kind === 'gable' && against >= 0 && !tall[against]
+    const sided =
+      r.facets && !square
+        ? faceted(piece.region, {
+            H,
+            out,
+            over: o,
+            kind: r.kind,
+            turn,
+            tall: above,
+            level: room ? house : before,
+            t,
+            // up against the house on its own storey, a lean-to goes in under the eaves of that
+            hold: (rise, full, low) => Math.min(above.length ? under(rise, full) : t, low ? Math.max(0.04, (level.elevation + level.height - 0.03 - H) / full) : Infinity),
+          })
+        : undefined
+    if (sided) {
+      t = sided.t
+      within = sided.edge
+      cover = sided.cover
+      part.leans = !!sided.leans
+      part.beside = [...above, ...house]
+      if (main) form.rect = sided.edge
+      for (const q of sided.slopes) slope(...q)
+      for (const q of sided.walls) wall(...q)
+      part.top = sided.top + ROOF_THICK
+      built.push({ levelId: level.id, rect, edge, kind: 'flat', t: 0, alongX, hs: -1, run: 0 })
+    } else if (spans) {
       const tallBy = tallSides(piece.region, above)
       const most = Math.max(...tallBy)
       // the wall it is built against: as for any other where it is all but a plain rectangle
@@ -530,21 +633,7 @@ function deriveForm(b: Building): RoofForm | null {
         falls,
         above,
         t,
-        hold: (rise, full) => {
-          if (!up || back < 0) return t
-          let least = Math.min(t, Math.max(0.3, up.elevation + up.height - H) / full)
-          for (const w of up.openings) {
-            const [c, n] = [Math.cos(w.angle), Math.sin(w.angle)]
-            const reach = [-0.5, -0.25, 0, 0.25, 0.5].flatMap((k) => {
-              const q = v(w.x + c * k * w.width, w.y + n * k * w.width)
-              const over = [1, -1].map((side) => v(q.x - n * side * 0.3, q.y + c * side * 0.3)).filter((x) => inRegions(x, [piece.region]) && !inRegions(x, above))
-              return over.length ? [Math.max(rise(q), ...over.map(rise))] : []
-            })
-            const far = Math.max(0, ...reach)
-            if (far > 0.01) least = Math.min(least, Math.max(0.3 / full, (up.elevation + w.sill - 0.1 - H) / far))
-          }
-          return least
-        },
+        hold: (rise, full) => (back < 0 ? t : under(rise, full)),
       })
       t = s.t
       within = s.edge
@@ -613,8 +702,8 @@ function deriveForm(b: Building): RoofForm | null {
           // a hip comes in by half the width; two that would pass each other meet in the middle
           const run = Math.min(half, ends[1 - i].joined ? L : L / 2)
           if (!e.joined) return { u, cover: u + sign * o, ridge: hip ? u - sign * run : u + sign * o, free: true, close: !hip }
-          // run on into the roof next door until the ridge meets its slope
-          const into = e.next.t > 0 ? Math.max(0, Math.min(rise / e.next.t, e.next.run) - e.next.early) + 0.02 : 0
+          // run on into the roof next door until the ridge meets its slope, which starts from the top of the storey
+          const into = e.next.t > 0 ? Math.max(0, Math.min((rise - (level.elevation + level.height - H)) / e.next.t, e.next.run) - e.next.early) + 0.02 : 0
           return { u, cover: u + sign * into, ridge: u + sign * into, free: false, close: !e.tall && e.next.t <= 0 }
         })
         const [a, c] = end
@@ -647,19 +736,33 @@ function deriveForm(b: Building): RoofForm | null {
         built.push({ levelId: level.id, rect, edge, kind: r.kind, t, alongX, hs: -1, run: half })
       }
     }
-    const asked = Math.tan((Math.max(5, Math.min(75, r.pitch ?? 35)) * Math.PI) / 180)
-    if (t < asked - 1e-6) part.held = Math.round((Math.atan(t) * 180) / Math.PI)
+    if (t < steepness(r) - 1e-6) part.held = Math.round((Math.atan(t) * 180) / Math.PI)
     form.top = Math.max(form.top, part.top)
   })
-  if (form.parts[0]) form.base = form.parts[0].base
-  const listed = form.parts.filter((x) => !x.fixed)
+  if (form.parts[0]?.main) form.base = form.parts[0].base
+  form.over = loft < 0 && !lanterns.length ? form.faces : form.faces.slice(0, loft < 0 ? undefined : loft)
+  for (const { on, ring } of lanterns) {
+    const host = form.parts[on]
+    const base = host.base + FLAT_THICK + KERB
+    const t = Math.tan((LANTERN_PITCH * Math.PI) / 180)
+    const s = faceted([ring], { H: base, out: 0.04, over: 0.04, kind: 'hip', turn: 0, tall: [], level: [], t, hold: () => t })
+    if (!s) continue
+    const top = s.top + ROOF_THICK
+    const cover = 'glass-clear'
+    form.parts.push({ ...host, key: `${host.key}:lantern`, title: `${host.name} lantern`, lantern: on, main: false, fixed: true, area: [ring], base, top, cover, roof: { kind: 'hip', pitch: LANTERN_PITCH, overhang: 0.04, cover }, leans: false, beside: [] })
+    for (const pts of s.slopes) form.faces.push({ pts, kind: 'slope', levelId: host.levelId, part: form.parts.length - 1, within: s.edge, cover: s.cover })
+    host.top = Math.max(host.top, top)
+    form.top = Math.max(form.top, top)
+  }
+  const listed = form.parts.filter((x) => !x.fixed && !x.room)
+  for (const x of form.parts) if (x.room && x.lantern === undefined) x.title = `${x.name} roof`
   for (const x of listed) {
     const mates = listed.filter((q) => q.levelId === x.levelId)
     x.title = `${b.levels.find((l) => l.id === x.levelId)!.name} roof${mates.length > 1 ? ` ${mates.indexOf(x) + 1} of ${mates.length}` : ''}`
   }
   for (const l of b.levels)
     for (const w of (l.attic && l.roofWindows) || []) {
-      const h = roofHole(form.faces, l, l.attic!.over ?? form.levelId, w)
+      const h = roofHole(form.over, l, l.attic!.over ?? form.levelId, w)
       if (h) form.holes.push(h)
     }
   return form
@@ -680,8 +783,12 @@ function solidOf(f: RoofFace): ((q: Vec2) => number)[] {
     ...sidesOf(f.within),
   ]
 }
-/** The other slopes a face may run in under: those of the other roofs of its storey. One that is cut to its outline has none of them against it. */
-const others = (form: RoofForm, f: RoofFace) => (f.cover ? [] : form.faces.filter((g) => g.kind === 'slope' && g.levelId === f.levelId && g.part !== f.part && !g.cover))
+/**
+ * The other slopes a face may run in under: those of the other roofs of its storey. One that is cut to its outline has none of them against it.
+ * The roof of a conservatory or a porch is put up against a house that is finished: the tiles of that go on under it, and the end of it stays shut behind it, or anybody in there would look up into the loft.
+ */
+const others = (form: RoofForm, f: RoofFace) =>
+  f.cover ? [] : form.faces.filter((g) => g.kind === 'slope' && g.levelId === f.levelId && g.part !== f.part && !g.cover && (!form.parts[g.part].room || !!form.parts[f.part].room))
 
 /** Where a slope is out of sight under another roof of the same storey, as outlines on plan; and the valleys along the edges of that. */
 export function buried(form: RoofForm, f: RoofFace): { under: Vec2[][]; valleys: [Vec2, Vec2][] } {
@@ -779,9 +886,9 @@ export function partSummary(part: RoofPart): string {
 /** One line to describe the roof of a building by, or all of them where it has several. */
 export function roofSummary(b: Building): string {
   const r = b.roof
-  if (!r) return 'No roof'
   const name = (kind: RoofKind) => ROOF_KINDS.find((k) => k.id === kind)?.label ?? 'Roof'
   const all = roofForm(b)?.parts.filter((x) => !x.fixed) ?? []
+  if (!r) return all.length ? `No main roof · ${all.length > 1 ? `${all.length} others` : `one over ${all[0].over}`}` : 'No roof'
   if (all.length > 1) return `${all.length} roofs · ${[...new Set(all.map((x) => name(x.roof.kind).toLowerCase()))].join(', ')}`
   return r.kind === 'flat' ? `${name(r.kind)} roof` : `${name(r.kind)} roof · ${Math.round(r.pitch)}°`
 }

@@ -6,8 +6,9 @@ import { hungOn } from '../geom/doors'
 import { clearMiddle, levelBelow, levelWalls, pointInPoly, spotsIn, stairCount, stairLayout, stairRise } from '../geom/geom'
 import { wellOf } from '../geom/stairs'
 import { roomsIn } from '../geom/regions'
+import { marksOver, sideOut } from '../model/doormarks'
 import type { Asset, Board, Building, ID, Level, Point, Room, Vec2 } from '../model/types'
-import { NAMED_FROM, boardOff, boardWords, equipAt, faceOut, letterAt, nameAt, offWall, sidesOf, spanOf, type WordsAt } from './marks'
+import { NAMED_FROM, boardOff, boardWords, equipAt, faceOut, letterAt, nameAt, offWall, sidesOf, spanOf, wordsOut, type WordsAt } from './marks'
 
 /** Something a name is not to be written over: a spot, a line or an outline, and how far out from that it reaches. In metres, the way of the storey. */
 export interface Blot {
@@ -283,7 +284,7 @@ type Full = { b: Blot; box: number[] }
 const full = (b: Blot): Full => ({ b, box: bounds(b.pts, b.r) })
 const inWall = (l: Level): Full[] => levelWalls(l).map((w) => full({ of: w, pts: [w.a, w.b], r: w.thickness / 2, cost: 4 }))
 /** Which of the places there are for some words hides the least: the first of them, unless another is clearly better. */
-function bestSide(c: Vec2, size: { w: number; h: number }, places: number, at: (side: number) => WordsAt, near: Full[]): { side: number; pts: Vec2[] } {
+function bestSide(c: Vec2, size: { w: number; h: number }, places: number, at: (side: number) => WordsAt, near: Full[]): { side: number; pts: Vec2[]; cost: number } {
   let best: { cost: number; side: number; pts: Vec2[] } | undefined
   for (let side = 0; side < places && !(best && best.cost <= side * 0.4); side++) {
     const pts = wordsBox(c, at(side), size.w, size.h)
@@ -354,6 +355,18 @@ export function kitSides(l: Level, kit: Kit[], there: Blot[], sym: number, named
   }
   return out
 }
+/**
+ * Where the name of a thing goes that is drawn as big as it is, as on paper: on it, where it goes in, or else under it, beside it or over it,
+ * wherever it hides the least. Nowhere, where it would hide too much. `span`: how far across and down it goes, and `gap` how far out from that.
+ */
+export function onOrBy(l: Level, a: Vec2, span: [number, number], size: { w: number; h: number }, gap: number, there: Blot[]): { at: WordsAt; pts: Vec2[] } | undefined {
+  const [across, down] = [span[0] / 2 + gap, span[1] / 2 + gap]
+  const places = [wordsOut(Math.PI / 2, down), wordsOut(0, across), wordsOut(Math.PI, across), wordsOut(-Math.PI / 2, down)]
+  if (size.w < span[0] && size.h < span[1]) places.unshift({ x: 0, y: 0, textAnchor: 'middle', dominantBaseline: 'middle' })
+  const about = bounds([a], Math.max(across, down) + Math.max(size.w, size.h))
+  const { side, pts, cost } = bestSide(a, size, places.length, (n) => places[n], [...inWall(l), ...there.map(full)].filter((x) => meets(x.box, about) && x.b.of !== a))
+  return cost - side * 0.4 > HIDES ? undefined : { at: places[side], pts }
+}
 
 /**
  * What is drawn on a storey that its names keep clear of, for symbols of this size: the items and boards with the words
@@ -386,8 +399,10 @@ export function blotsOf(b: Building, l: Level, items: Point[], boards: Board[], 
     const well = wellOf(b, under!, st)
     if (well) out.push({ of: st, pts: well, r: 0, closed: true, cost: 5 })
   }
-  for (const o of l.openings)
-    if (o.kind === 'door') {
+  for (const o of l.openings) {
+    const over = marksOver(o, 0.13, sideOut(levelWalls(l), o))
+    if (over) out.push({ of: o, pts: over, r: 0, closed: true, cost: 1.5 })
+    else if (o.kind === 'door') {
       const [ux, uy] = [Math.cos(o.angle), Math.sin(o.angle)]
       const [nx, ny] = [-Math.sin(o.angle) * (o.swing ? -1 : 1), Math.cos(o.angle) * (o.swing ? -1 : 1)]
       for (const { end, long } of hungOn(o)) {
@@ -399,5 +414,6 @@ export function blotsOf(b: Building, l: Level, items: Point[], boards: Board[], 
         out.push({ of: o, pts: [at(0, 0), at(0, 1), at(0.71, 0.71), at(1, 0)], r: 0, closed: true, cost: 1.5 })
       }
     }
+  }
   return out
 }

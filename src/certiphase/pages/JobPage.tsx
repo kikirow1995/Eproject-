@@ -25,7 +25,7 @@ import { BookIn, putJob } from './BookIn'
 import { Feed, Figure } from './BossHome'
 import { AssignClient, EditJob } from './JobForm'
 import { CertForm } from './CertForm'
-import { AddMaterial, AddNote, AddPapers, BillRow, inFull, PhotosFor, seesCost } from './JobSheets'
+import { AddMaterial, AddNote, AddPapers, BillRow, inFull, PhotosFor, useSees } from './JobSheets'
 import { ArchiveSheet, AttachCerts, bringBack, bringCert, InArchive, JobFile, useIssued } from './ArchiveSheet'
 import { FromEProject, Invoices, type Priced, Pricing, reprice, Statement, UNPRICED, WhereItStands } from './Charges'
 import { InEProject } from './Linked'
@@ -43,11 +43,14 @@ const useFiled = (job: ID | undefined): { photos: Filed[]; papers: Filed[] } => 
     return { photos: on.filter(isSnap), papers: on.filter(isPaper) }
   }, [files, job])
 }
-/** Clocked in to it from here, with the way back to whatever they were on before. How a job stands is only the creator's to put back. */
+/**
+ * Clocked in to it from here, with the way back to whatever they were on before. The job goes back to how it stood with that. In an account that has not
+ * been brought up to date it stays as it is, and only the creator can put it back.
+ */
 function clockIn(job: Job, boss: boolean): void {
   if (leftOver()) return
   const undo = clockOn(job.id)
-  say('Clocked in', { name: 'Undo', act: () => (undo(), boss && set('jobs', job.id, asItStood(job))) })
+  say('Clocked in', { name: 'Undo', act: () => (undo(), boss && !useCp.getState().latest && set('jobs', job.id, asItStood(job))) })
 }
 /** What is on a job in the archive can only be changed by the creator. */
 const useLocked = (job: Job) => !useMe().boss && isPutAway(job)
@@ -402,6 +405,7 @@ function Photos({ job, photos, papers }: { job: Job; photos: Filed[]; papers: Fi
 /** What was used on it, and the suppliers' invoices it came on. */
 function Materials({ job }: { job: Job }) {
   const me = useMe()
+  const sees = useSees()
   const list = useRows('materials').filter((m) => m.job_id === job.id).sort((a, b) => (a.created_at < b.created_at ? -1 : 1))
   const bills = useRows('bills').filter((b) => b.job_id === job.id).sort(byNewest)
   const order = ['needed', 'ordered', 'got', 'used', 'spare'] as const
@@ -425,7 +429,7 @@ function Materials({ job }: { job: Job }) {
                       </span>
                       <span className="cp-num" style={{ textAlign: 'right' }}>
                         <b className="cp-b">{howMany(m)}</b>
-                        {m.pence !== null && seesCost(me, m.by_id) && <span className="cp-2 cp-sm" style={{ display: 'block' }}>{pounds(costOf(m))}</span>}
+                        {m.pence !== null && sees(m.by_id) && <span className="cp-2 cp-sm" style={{ display: 'block' }}>{pounds(costOf(m))}</span>}
                       </span>
                     </Item>
                   )

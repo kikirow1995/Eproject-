@@ -15,7 +15,7 @@ import { calendarFile } from '../platform/calendar'
 import { heldPdf } from './again'
 import { canSend, sendFile, writeEmail } from '../platform/send'
 import { confirmDialog } from '../ui/kit'
-import { closePdf, showPdf } from '../ui/pdf'
+import { closePdf, showPdfSoon } from '../ui/pdf'
 import { newCertificate, remedialValues, type Start } from './autofill'
 import { equipmentAt, toRegister } from './equipment'
 import { onThisJob } from './absent'
@@ -59,8 +59,9 @@ export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: B
 /** The certificate as it prints, to look through in the app, with Send and Save to hand. */
 export async function lookAtPdf(c: Certificate, from?: Project): Promise<void> {
   const p = from ?? useStore.getState().project
+  const show = showPdfSoon()
   const file = await makePdf(c, from)
-  if (file && p) showPdf({ ...file, ...covering(c, p), send: () => (closePdf(), sendCert({ cert: c, p, file })), sendLabel: canSend() ? 'Send' : 'Email it' })
+  if (file && p) show({ ...file, ...covering(c, p), send: () => (closePdf(), sendCert({ cert: c, p, file })), sendLabel: canSend() ? 'Send' : 'Email it' })
 }
 
 /** The few words that go with a certificate when it is sent. `who`: to whom, where that is not the client on it. */
@@ -157,7 +158,8 @@ function take(cert: Certificate) {
   // what nearly every one of them says goes in with it, so that taking it back is one step
   if (form && opensQuick()) putUsual(project ? onThisJob(form, project) : form, cert)
   mutate((d) => void d.certificates.unshift(cert))
-  setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(cert.number)?.n ?? 0) + 1)))
+  // one on an example is as made up as the rest of it, and the next real one has the number still
+  if (!project?.example) setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(cert.number)?.n ?? 0) + 1)))
   setUi({ certId: cert.id, certQuick: opensQuick() })
   // the quick way through says which it is at the top, with an Undo of its own
   if (!opensQuick()) said(`${form ? pickName(form) : 'Certificate'} started`)
@@ -180,7 +182,7 @@ export function putOnForm(cert: Certificate, pick: string): void {
   const kept = same || was.prefix === form.prefix
   if (kept) fresh.number = cert.number
   mutate((d) => changeForm(d, cert.id, fresh, was, form))
-  if (!kept) setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(fresh.number)?.n ?? 0) + 1)))
+  if (!kept && !p.example) setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(fresh.number)?.n ?? 0) + 1)))
   said(`Changed to ${pickName(form)}`)
 }
 

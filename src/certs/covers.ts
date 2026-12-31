@@ -2,7 +2,7 @@
 // certificate covers yet. No screen code in here: the list, the editor, the
 // new-certificate flow and the tests all ask the same questions.
 
-import { POINT_KIND } from '../model/catalog'
+import { ON_A_LOOP, POINT_KIND } from '../model/catalog'
 import { isWritten, obsWhere } from '../model/notes'
 import { circuitRef } from '../model/ops'
 import type { Board, Building, Certificate, Circuit, ID, Project } from '../model/types'
@@ -172,8 +172,6 @@ export function describeCircuits(p: Project, ids: readonly ID[] | undefined, lea
   return parts.length ? `${lead} ${parts.join('; ')}.` : ''
 }
 
-/** What hangs on the loop of a fire alarm panel. It is fed by the panel, so it is no point of the circuit that the panel is on; with no panel there, each is wired to the mains. */
-const ON_A_LOOP = new Set(['smoke', 'heat', 'co', 'call-point', 'sounder'])
 /**
  * Outlets, lights and equipment on each circuit: what a schedule means by "points served". Switches and joints are not points. `drawn`: everything that is
  * drawn on it, a panel's loop as well, which is what the mark below has always gone by.

@@ -9,7 +9,7 @@ import { type ID } from '../model/types'
 import { isAside, useStore } from '../model/store'
 import { keep, kept } from '../platform/kept'
 import { readPictures, type Crop, type Picture } from '../platform/pictures'
-import { ask, db } from './api'
+import { ask, db, whichAccount } from './api'
 import { useAccount } from './state'
 import { blobOf, FILES } from './sync'
 
@@ -115,12 +115,18 @@ export async function getReady(files: readonly Blob[]): Promise<Ready> {
 
 // ───────── Sending them, and waiting ─────────
 
+let going = 0
+/** Whether any are on their way at the moment. */
+export const sending = (): boolean => going > 0
 /** Send them off to be read. `tell` is told how far it has got, from 0 to 1. Gives back which one it is. */
 export async function sendBoard(job: ID, cert: ID, about: About, pics: readonly Blob[], tell: (done: number) => void): Promise<ID> {
-  const { data, error } = await db.rpc('begin_board_read', { job, cert, about, pics: pics.length })
-  if (error) throw error
-  const id = data as ID
+  const account = whichAccount()
+  going++
+  let id: ID | undefined
   try {
+    const { data, error } = await db.rpc('begin_board_read', { job, cert, about, pics: pics.length })
+    if (error) throw error
+    id = data as ID
     let done = 0
     // three at a time: one after another is slow, and all at once is hard on a poor signal
     const left = pics.map((p, n) => ({ p, n }))
@@ -136,14 +142,17 @@ export async function sendBoard(job: ID, cert: ID, about: About, pics: readonly 
       }),
     )
     const now = await ask<BoardRow>('board', { do: 'start', id })
+    if (account !== whichAccount()) throw new Error('That was for somebody else, who has gone.')
     const row: BoardRow = { id, job_id: job, cert_id: cert, about, status: now.status, found: now.found ?? null, why: now.why ?? null, cents: now.cents ?? 0, made_at: new Date().toISOString(), started_at: now.started_at ?? new Date().toISOString() }
     useBoards.setState((s) => ({ list: [row, ...(s.list ?? [])] }))
     follow()
     return id
   } catch (e) {
     // nothing is left of one that did not get as far as being read. One that was refused has why it was with it, which is what is being said now
-    void ask('board', { do: 'stop', id }).then(() => db.rpc('put_away_board_read', { read: id })).catch(() => {})
+    if (id && account === whichAccount()) void stopped(id).catch(() => {})
     throw e
+  } finally {
+    going--
   }
 }
 
@@ -151,16 +160,19 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let since = 0
 const reading = () => useBoards.getState().list?.filter((x) => x.status === 'reading') ?? []
 /** Ask after the ones being read, every few seconds and then less often, for as long as there are any. */
-function follow(): void {
+export function follow(): void {
   if (!reading().length) return
   since = Date.now()
   timer ??= setTimeout(() => void again(), 3000)
 }
 async function again(): Promise<void> {
+  const account = whichAccount()
   if (document.visibilityState === 'visible' && navigator.onLine !== false)
     for (const x of reading()) {
       // no answer is no news: it is asked again
       const now = await ask<BoardRow>('board', { do: 'look', id: x.id }).catch(() => undefined)
+      // somebody else is here now, with boards of their own to be asked after
+      if (account !== whichAccount()) break
       if (!now || now.status === 'reading') continue
       put({ id: x.id, status: now.status, found: now.found, why: now.why, cents: now.cents })
       if (now.status === 'stopped') gone(x.id)
@@ -179,9 +191,14 @@ export function openBoard(x: Pick<BoardRow, 'id' | 'job_id' | 'cert_id'>): void 
   run(openCert(x.job_id, x.cert_id))
 }
 
-export async function stopBoard(id: ID): Promise<void> {
+/** Stopped, and put away. Both are asked of the same account, whoever has come in between. */
+async function stopped(id: ID): Promise<void> {
+  const account = whichAccount()
   await ask('board', { do: 'stop', id })
-  await db.rpc('put_away_board_read', { read: id })
+  if (account === whichAccount()) await db.rpc('put_away_board_read', { read: id })
+}
+export async function stopBoard(id: ID): Promise<void> {
+  await stopped(id)
   gone(id)
 }
 /** Been through, or not wanted: it is not offered again. */

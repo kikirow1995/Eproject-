@@ -1,12 +1,14 @@
 // What the account knows of that wants seeing to, on lines of their own in Home's list of what there is to do, before the
 // ones that the jobs themselves give rise to.
 
-import { CalendarCheck, Camera, CloudOff, HandHelping, Inbox, Link as LinkIcon, ListVideo, MessageSquareWarning, NotebookText, ShieldCheck, ThumbsDown, TriangleAlert } from 'lucide-react'
+import { Armchair, CalendarCheck, Camera, CloudOff, GraduationCap, HandHelping, Inbox, Link as LinkIcon, ListVideo, MessageSquareWarning, NotebookText, ShieldCheck, ThumbsDown, TriangleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openPaper } from '../features/papers'
 import { run } from '../features/jobs'
 import { putLineAway, SeeLine, SomeLines, useToSee } from '../features/Today'
+import { toLibrary, toThing } from '../features/things/shown'
 import { dayWord } from '../model/dates'
+import { useMade } from '../model/made'
 import { money } from '../model/quote'
 import { localToday } from '../model/progress'
 import { certName } from '../model/today'
@@ -38,7 +40,8 @@ const dayBefore = (n: number) => new Date(Date.now() - n * 86400000).toISOString
 const EACH = 2
 
 export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
-  const { me, asks, told, offers, stuck, offline, shown, written } = useAccount()
+  const { me, asks, told, things, offers, stuck, offline, shown, written, lessons } = useAccount()
+  const { asked, own, stands } = useMade()
   const passed = useShown((s) => s.mine)
   const putBy = useStore((s) => s.settings.putBy)
   const index = useStore((s) => s.index)
@@ -121,6 +124,8 @@ export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
   for (const x of few) add(`shown:${x.id}:${x.sent_at}`, 1.8, { kind: 'shown', icon: x.kind === 'steps' ? <ListVideo size={17} /> : <NotebookText size={17} />, look: 'blue', name: x.title.split('\n')[0] || 'A note', say: [`${x.kind === 'steps' ? 'Explained' : 'Shared'} by ${fromWho(x)}`, x.job_name, x.place].filter(Boolean).join(' · '), onClick: () => look(x), acts: go(busy === x.id ? 'One moment…' : 'Show me', () => look(x), offline) })
   if (told1.length > few.length) add(`shown:${today}:${told1.length}`, 1.8, { kind: 'shown', icon: <NotebookText size={17} />, look: 'blue', name: `${told1.length - few.length} more notes shared with you`, onClick: toShared, acts: go('Read', toShared) })
   if (written) add(`written:${today}:${written}`, 3.5, { kind: 'written', icon: <NotebookText size={17} />, name: `${written} new ${written === 1 ? 'note' : 'notes'} from your engineers`, onClick: toShared, acts: go('Read', toShared) })
+  const toLearning = () => setUi({ screen: 'learning', lesson: undefined, slide: undefined })
+  if (lessons) add(`lessons:${today}:${lessons}`, 3.6, { kind: 'lessons', icon: <GraduationCap size={17} />, name: me?.role === 'creator' ? `${lessons} ${lessons === 1 ? 'lesson' : 'lessons'} to approve` : lessons === 1 ? 'Your lesson has been looked over' : `${lessons} of your lessons have been looked over`, onClick: toLearning, acts: go(me?.role === 'creator' ? 'Look' : 'See', toLearning) })
   // an answer of yes is a job to be booked in, and is on that job's own line
   for (const x of papers ?? []) {
     const m = x.kind === 'quote' && x.answer === 'no' && (x.answered_at ?? '') > dayBefore(30) ? index.find((y) => (y.from?.id ?? y.id) === x.job_id && y.papers?.some((z) => z.id === x.paper_id)) : undefined
@@ -139,6 +144,18 @@ export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
   }
   for (const x of noWayIn) add(`link:${x.email}`, 3, { kind: 'link', icon: <LinkIcon size={17} />, name: `${x.name || x.email} is waiting for a link`, say: 'A job has been shared with them, and they have no account to see it with', onClick: () => setAdding(x), acts: go('Make it', () => setAdding(x), offline) })
   if (stuck?.length && !offline) add(`stuck:${today}`, 3, { kind: 'stuck', icon: <CloudOff size={17} />, tone: 'warn', name: 'Not everything has reached your account', say: `${stuck.slice(0, 3).join(', ')}${stuck.length > 3 ? ` and ${stuck.length - 3} more` : ''}. It is safe on this device`, onClick: () => setUi({ screen: 'account' }), acts: go('Look', () => setUi({ screen: 'account' })) })
+  // what people have made for the library: for whoever runs the app to look at, and then what was said about theirs for whoever made it
+  if (things && me?.role === 'creator') {
+    const one = asked?.length === 1 ? asked[0] : undefined
+    const see = () => (one ? toThing(one.thing.id) : toLibrary('asked'))
+    add(`things:${today}:${things}`, 3.5, { kind: 'things', icon: <Armchair size={17} />, name: one ? one.thing.name : `${things} things made for the library`, say: one ? `${one.name || one.email || 'Somebody'} wants everybody to have it` : 'Whoever made them wants everybody to have them', onClick: see, acts: go('Look', see) })
+  } else if (things) {
+    const all = (own ?? []).filter((t) => stands.get(t.id)?.news)
+    const [one] = all
+    const x = one && stands.get(one.id)
+    const see = () => (all.length === 1 ? toThing(one.id) : toLibrary('mine'))
+    add(`things:${today}:${things}`, 3.5, { kind: 'things', icon: <Armchair size={17} />, tone: x && all.length === 1 && x.state !== 'no' ? 'ok' : undefined, name: all.length !== 1 || !x ? `${things} of yours in the library have an answer` : x.state === 'no' ? `Everybody is not having ${one.name}` : `Everybody has ${one.name} now`, say: (all.length === 1 && x?.answer) || 'You offered it to everybody', onClick: see, acts: go('See', see) })
+  }
   if (told) add(`told:${today}:${told}`, 4, { kind: 'told', icon: <MessageSquareWarning size={17} />, name: me?.role === 'creator' ? `${told} new ${told === 1 ? 'thing' : 'things'} said about ${about}` : about === 'the app' ? 'Your feedback has been answered' : `Your feedback on ${about} has been answered`, onClick: () => setUi({ screen: 'feedback' }), acts: go('Read', () => setUi({ screen: 'feedback' })) })
 
   const n = lines.length

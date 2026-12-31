@@ -3,6 +3,7 @@
 // coded observations can be searched and dropped in. Nothing here loads the
 // forms, so Settings can show and tidy the saved wording.
 
+import { useStore } from '../model/store'
 import type { Settings } from '../model/types'
 
 /** How many pieces of wording are kept for one box, and how long one may be. */
@@ -25,6 +26,8 @@ export const saved = (s: Pick<Settings, 'phrases'>, key: string): string[] => s.
 
 /** Put a piece of wording at the front of its list, once, dropping the oldest beyond the cap. Returns false when there was nothing worth keeping. */
 export function remember(s: Settings, key: string, text: string, minLen = MIN_LEN): boolean {
+  // what is typed on an example is as made up as the rest of it, and is not to be offered on a real one
+  if (useStore.getState().project?.example) return false
   const t = text.trim().replace(/\s+\n/g, '\n')
   if (t.length < minLen || t.length > MAX_LEN) return false
   const cur = s.phrases?.[key] ?? []
@@ -75,6 +78,7 @@ export interface LibraryObs {
 export const OBS_LIBRARY: LibraryObs[] = [
   { code: 'C1', text: 'Exposed live parts accessible to touch', reg: '416.2' },
   { code: 'C1', text: 'Accessory damaged so that live parts can be touched', reg: '416.2.1', item: '5.25' },
+  { code: 'C1', text: 'Opening in an enclosure, such as a blank that is missing, through which live parts can be touched', reg: '416.2.1', item: '4.3' },
   { code: 'C1', text: 'Incorrect polarity: line and neutral conductors transposed', reg: '643.6' },
   { code: 'C2', text: 'No effective means of earthing for the installation', reg: '411.3.1.1', item: '3.1' },
   { code: 'C2', text: 'Circuit protective conductor missing or not continuous', reg: '411.3.1.1', item: '5.8' },
@@ -86,7 +90,7 @@ export const OBS_LIBRARY: LibraryObs[] = [
   { code: 'C2', text: 'Ring final circuit conductors not continuous', reg: '433.1.204' },
   { code: 'C2', text: 'Insulation resistance below the minimum of 1 MΩ', reg: '643.3.2' },
   { code: 'C2', text: 'Evidence of overheating at a termination', reg: '526.1' },
-  { code: 'C2', text: 'Enclosure does not give the required degree of protection: an opening allows access to live parts', reg: '416.2.1', item: '4.3' },
+  { code: 'C2', text: 'Enclosure does not give the required degree of protection: there is an opening in it, though no live part can be reached', reg: '416.2.1', item: '4.3' },
   { code: 'C2', text: 'Single-pole switching or protective device in the neutral conductor only', reg: '132.14.1' },
   { code: 'C2', text: 'Neutral shared between circuits (borrowed neutral)', reg: '314.4' },
   { code: 'C2', text: 'Wiring penetration through fire-resisting construction not sealed', reg: '527.2', item: '5.17' },

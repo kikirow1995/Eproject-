@@ -6,20 +6,30 @@ import { routeOf } from '../elec/routes'
 import { atticLines, headTags } from '../geom/attic'
 import { doorOpen, hungOn } from '../geom/doors'
 import { bbox, buildingFootprint, centroid, fromSite, levelBelow, levelPoints, levelWalls, polyArea, sideAttic, stairCount, stairLayout, stairRise, toSite, throughWall } from '../geom/geom'
+import { glassRuns, overheadOf, wallsDrawn } from '../geom/glass'
+import { POST } from '../geom/oneroof'
 import { floorArea } from '../geom/regions'
 import { roofForm } from '../geom/roof'
 import { stepsIn, wellOf } from '../geom/stairs'
 import { inOneLine, isOnlyWhere } from '../model/address'
 import { BOARD_KIND_LABEL, FAN_SWEEP, POINT_GROUPS, POINT_KINDS, pointKind } from '../model/catalog'
 import { GROUND_KIND, isLine, slopes } from '../model/ground'
+import { doorMarks, marksOver, sideOut } from '../model/doormarks'
+import { loadShelf, usesOf } from '../model/library'
 import { asWired, cableMakeup, isCeilingFan, switchLetters, switchWays } from '../model/lighting'
 import { deviceName } from '../model/materials'
 import { circuitRef } from '../model/ops'
-import type { Board, Circuit, ID, Point, Project, Road, Room, Settings, Vec2 } from '../model/types'
+import { roundOf } from '../model/openstyles'
+import type { Asset, Board, Circuit, ID, Point, Project, Road, Room, Settings, Vec2 } from '../model/types'
+import { isLinked } from '../model/site'
+import { footprint } from '../model/stand'
 import { climbOf, gardenNames, risers, roomy } from '../plan/garden'
+import { anyLaid, tintsOf } from '../plan/tints'
 import { boardOff, boardWords, faceOut, letterAt, offWall, turnOf } from '../plan/marks'
-import { around, blotsOf, letterSides, placeName, roomNames, rowsOf, type Beside, type Blot, type Lettering, type NameAt } from '../plan/names'
+import { around, blotsOf, letterSides, onOrBy, placeName, roomNames, rowsOf, type Beside, type Blot, type Lettering, type NameAt } from '../plan/names'
+import { EDGES, outlines } from '../plan/outlines'
 import { BoardSymbol, PointSymbol } from '../plan/symbols'
+import { thingsOn, thinly, type Stood } from '../plan/Things'
 import { fitted, titleBlock } from './block'
 import { Board2D, chain, grow, ring, shift, turn } from './draw'
 import { INK, MUTED, appFont, loadImage, onPaper, penFor, rgbOf, type RGB } from './kit'
@@ -30,6 +40,10 @@ const SCALES = [20, 25, 50, 75, 100, 125, 150, 200, 250, 500, 750, 1000, 1250, 2
 const WALL: RGB = [70, 76, 86]
 const FAINT: RGB = [150, 158, 168]
 const EDGE = 8
+/** What comes out shorter than this on the paper, in mm, is the ground that it takes up: its own lines would run into one. */
+const SMALL = 3
+/** How far out a thing goes from the rest of the plan, but for what the margin round that takes. */
+const reach = (a: Asset): Vec2[] => footprint({ ...a, w: Math.max(0, a.w - 0.5), d: Math.max(0, a.d - 0.5) })
 /** The letters the names of the rooms can be in, and those beside the items, in points. */
 const NAME_SIZES = [9, 8, 7, 6]
 const REF_SIZE = 5.8
@@ -91,9 +105,13 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
   const draw = new Board2D(doc, FONT)
   const font = penFor(doc, FONT)
   const logo = await loadImage(s.company.logo)
+  // what the furniture looks like is fetched for whoever has some, and without it each is a box of its size
+  if (o.furniture && usesOf(p).size) await loadShelf().catch(() => undefined)
   const W = doc.internal.pageSize.getWidth()
   const H = doc.internal.pageSize.getHeight()
   const side = o.paper === 'a3' ? 72 : 60
+  if (anyLaid(p)) await loadShelf()
+  const tints = tintsOf(p)
   const letters = switchLetters(p)
   const ways = switchWays(p)
   const circuits = new Map(p.circuits.map((c) => [c.id, c]))
@@ -187,15 +205,32 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
     }, ' — see the circuit chart')
   }
 
+  /** A thing in a room, turned as it stands. The paper shows where it is white, so that nothing is seen through it. `k` is mm to the metre. */
+  const thing = ({ a, spec }: Stood, at: (q: Vec2) => Vec2, k: number) => {
+    const thin = thinly(a, spec)
+    const own = Math.max(a.w, a.d) * k > SMALL ? spec : undefined
+    const [across, down] = own ? [a.w / own.w, a.d / own.d] : [a.w / 2, a.d / 2]
+    const [c, s] = [Math.cos(a.angle), Math.sin(a.angle)]
+    const rings = own ? outlines(own, 'above').slice(0, thin === 'flat' ? EDGES : undefined) : [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+    for (const ring of rings)
+      draw.poly(
+        ring.map(([x, y]) => at({ x: a.x + x * across * c - y * down * s, y: a.y + x * across * s + y * down * c })),
+        { stroke: FAINT, width: 0.12, ...(thin ? {} : { fill: [255, 255, 255] }), ...(thin === 'over' ? { dash: [1, 0.8] } : {}) },
+      )
+  }
+
   list.forEach((sh, n) => {
     if (n) doc.addPage(o.paper, 'landscape')
     const { b, l } = sh
     const grounds = !!b.grounds
     const mine = { points: p.points.filter((x) => x.levelId === l.id), boards: p.boards.filter((x) => x.levelId === l.id) }
+    const things = o.furniture ? thingsOn(p, l.id) : []
+    // the rest of the register, each as a box with its name: a boiler or a fan unit is what a circuit is for. What is higher up is over what is under it
+    const kit = o.furniture ? p.assets.filter((a) => a.levelId === l.id && !a.lib && !isLinked(a)).sort((a, c) => a.h - c.h) : []
 
     // what goes on the sheet, in the building's own directions so that its walls are square to the paper
     const says = (quote?.says ?? []).filter((x) => x.levelId === l.id)
-    const extent: Vec2[] = [...levelPoints(l, b), ...mine.points, ...mine.boards, ...says, ...l.openings.filter((x) => x.kind === 'door').flatMap(doorOpen)]
+    const extent: Vec2[] = [...levelPoints(l, b), ...mine.points, ...mine.boards, ...[...things.map((x) => x.a), ...kit].flatMap(reach), ...says, ...l.openings.flatMap((x) => marksOver(x, 0.13, sideOut(levelWalls(l), x)) ?? (x.kind === 'door' ? doorOpen(x) : []))]
     if (grounds) {
       for (const r of p.roads ?? []) for (const q of r.pts) extent.push(fromSite(b, q))
       for (const g of p.ground ?? []) for (const q of g.pts) extent.push(fromSite(b, q))
@@ -291,6 +326,13 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
       ...blotsOf(b, l, mine.points, mine.boards, sym / k, { ...words, sides }),
       ...wires.map((x) => ({ of: x.of, pts: x.pts, r: 0.3 / k, cost: 1 })),
     ]
+    blots.push(...kit.map((a): Blot => ({ of: a, pts: footprint(a), r: 0, closed: true, cost: 10 })))
+    const kitNames = kit.flatMap((a) => {
+      const foot = bbox(footprint(a))
+      const is = onOrBy(l, a, [foot.maxX - foot.minX, foot.maxY - foot.minY], sizeOf(a.name, REF_SIZE), 0.6 / k, blots)
+      if (is) blots.push({ of: a, pts: is.pts, r: 0, closed: true, cost: 6 })
+      return is ? [{ a, at: { ...is.at, x: is.at.x * k, y: is.at.y * k } }] : []
+    })
     const NAMES = NAME_SIZES.map(lettering)
     /** A name where it was found a place, over whatever is there: in heavy letters, or in grey ones for what is only the setting. */
     const name = (is: NameAt | null, grey?: RGB) => {
@@ -306,7 +348,8 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
       const t = lettering(6.5)
       const line = (qs: Vec2[], width: number, stroke = MUTED) => draw.poly(all(qs), { stroke, width }, false)
       for (const g of land) {
-        const { color, thick = 0.1 } = GROUND_KIND[g.kind]
+        const { color: usual, thick = 0.1 } = GROUND_KIND[g.kind]
+        const color = tints(g.look) ?? usual
         if (isLine(g)) {
           doc.setLineCap(g.kind === 'hedge' ? 'round' : 'butt')
           line(g.pts, Math.max(g.kind === 'hedge' ? 1.4 : 0.5, thick * k), rgbOf(color, g.kind === 'hedge' ? 0.55 : 0.85))
@@ -323,8 +366,9 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
       }
       for (const r of p.roads ?? []) {
         doc.setLineCap('butt')
-        if (r.kind === 'parking') draw.poly(r.pts.map(site), { stroke: FAINT, width: 0.2, fill: FAINT, solid: 0.18 })
-        else draw.poly(r.pts.map(site), { stroke: [224, 227, 232], width: Math.max(0.6, r.width * k) }, false)
+        const laid = tints(r.look)
+        if (r.kind === 'parking') draw.poly(r.pts.map(site), { stroke: FAINT, width: 0.2, fill: laid ? rgbOf(laid) : FAINT, solid: laid ? 0.32 : 0.18 })
+        else draw.poly(r.pts.map(site), { stroke: laid ? rgbOf(laid, 0.32) : [224, 227, 232], width: Math.max(0.6, r.width * k) }, false)
         if (!r.pts.length) continue
         const on = (r.kind === 'parking' ? r.pts : straight(r)).map((q) => fromSite(b, q))
         const is = placeName(on, r.name, undefined, [t], blots)
@@ -369,10 +413,28 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
         } else draw.poly(all([half(q0, q3), half(q1, q2)]), { stroke: WALL, width: 0.15 }, false)
       }
     }
+    // what stands about in the rooms, under all that the drawing is for
+    if (things.length) {
+      doc.setLineCap('butt')
+      doc.setLineJoin('round')
+      for (const x of things) thing(x, at, k)
+    }
+    for (const a of kit) draw.poly(all(footprint(a)), { stroke: MUTED, width: 0.18, fill: [255, 255, 255] })
     doc.setLineCap('square')
     const walls = levelWalls(l)
-    for (const w of walls) draw.poly(all([w.a, w.b]), { stroke: WALL, width: Math.max(0.35, w.thickness * k) }, false)
+    // walls of glass, as a window is drawn but all the way along: under the others, that they stop against
+    for (const g of glassRuns(walls)) {
+      const wide = Math.max(0.9, g.t * k)
+      draw.poly(all(g.pts), { stroke: WALL, width: wide }, g.closed)
+      draw.poly(all(g.pts), { stroke: [255, 255, 255], width: wide - 0.4 }, g.closed)
+      draw.poly(all(g.pts), { stroke: WALL, width: 0.15 }, g.closed)
+    }
+    doc.setLineCap('square')
+    for (const w of wallsDrawn(l)) if (!w.make) draw.poly(all([w.a, w.b]), { stroke: WALL, width: Math.max(0.35, w.thickness * k) }, false)
     doc.setLineCap('butt')
+    const up = overheadOf(b, l)
+    for (const pts of up?.lines ?? []) draw.poly(all(pts), { stroke: FAINT, width: 0.2, dash: [1.4, 1] })
+    for (const q of up?.posts ?? []) draw.poly(all([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({ x: q.x + (i * POST) / 2, y: q.y + (j * POST) / 2 }))), { fill: WALL })
     for (const op of l.openings) {
       const dir = { x: Math.cos(op.angle), y: Math.sin(op.angle) }
       const nor = { x: -dir.y, y: dir.x }
@@ -380,7 +442,21 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
       const h = op.width / 2
       const t = Math.max(0.14, throughWall(walls, op) / 2 + 0.01)
       draw.poly([q(-h, -t), q(h, -t), q(h, t), q(-h, t)], { fill: [255, 255, 255] })
-      if (op.kind === 'window') {
+      // a window is as deep as its frame, but for one that stands out from the face of the wall
+      const marks = doorMarks(op, op.kind === 'window' && !roundOf(op).length ? 0.07 : t, sideOut(walls, op))
+      if (marks)
+        for (const m of marks) {
+          const pen = { ...(m.as === 'leaf' ? { stroke: WALL, width: 0.35 } : m.as === 'edge' ? { stroke: WALL, width: 0.18 } : { stroke: FAINT, width: 0.18, ...(m.as === 'over' ? { dash: [1.2, 0.9] } : {}) }), ...(m.glass ? { fill: [255, 255, 255] as RGB } : {}) }
+          const pts = m.pts.map((x) => q(x.x, x.y))
+          if (!m.round) draw.poly(pts, pen, !!m.shut)
+          else {
+            // a quarter of the way round, as near as a curve comes to it
+            const [c, [a, b]] = [q(m.round.x, m.round.y), pts]
+            const towards = (x: Vec2, y: Vec2) => ({ x: x.x + (y.x - c.x) * 0.5523, y: x.y + (y.y - c.y) * 0.5523 })
+            draw.path([{ t: 'M', p: a }, { t: 'C', a: towards(a, b), b: towards(b, a), p: b }], pen)
+          }
+        }
+      else if (op.kind === 'window') {
         draw.poly([q(-h, -0.07), q(h, -0.07), q(h, 0.07), q(-h, 0.07)], { stroke: WALL, width: 0.2 })
         draw.poly([q(-h, 0), q(h, 0)], { stroke: WALL, width: 0.15 }, false)
       } else if (op.kind === 'door') {
@@ -430,6 +506,7 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
       draw.symbol(BoardSymbol({ color: '#16202c', pillar }), chain(shift(q.x, q.y), turn(pillar ? 0 : bd.angle - Math.PI / 2), grow(sym)), sym, INK)
       draw.beside(T(bd.name), q, boardWords(bd, sym), { size: 6.4, bold: true, halo: true })
     }
+    for (const { a, at: by } of kitNames) draw.beside(T(a.name), at(a), by, { size: REF_SIZE, bold: true, colour: MUTED, halo: true })
 
     says.forEach((x, i) => {
       const q = at(x)

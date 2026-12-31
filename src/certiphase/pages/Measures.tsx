@@ -5,7 +5,7 @@
 
 import { Camera, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Gauge, ListChecks, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
-import { add, change, del, listOf, set, settingsNow, useChoices, useCp, useMe, useRows } from '../data/store'
+import { add, change, del, listOf, set, settingsNow, useChoices, useCp, useLatest, useMe, useRows } from '../data/store'
 import { newId } from '../data/rules'
 import { isFor, isOwn, marksOf, METRICS, nextPeriod, type Period, periodOf, reached, SPANS } from '../model/bonus'
 import { type Due, dueNow, isDaily, keepMeasures, markOf, oftenOf, type OnDay, onDay, putRight, spanOf, type Stand, STANDING, stands, standOn, waitingFor } from '../model/checks'
@@ -394,6 +394,7 @@ const usePhotos = (id: ID | undefined) => useRows('files').filter((f) => !!id &&
 /** For whoever is doing it. The creator's own is ticked off as they say that it is done. */
 function Say({ b, s, p, own, done }: { b: Bonus; s: Stand; p: Period; own: boolean; done?: boolean }) {
   const me = useMe()
+  const latest = useLatest()
   // in a bonus that the whole team shares, somebody else may have done it
   const mine = s.answer?.staff_id === me.id ? s.answer : undefined
   const id = mine?.id ?? markOf('answer', b.id, s.check.id, me.id, p.from)
@@ -417,8 +418,8 @@ function Say({ b, s, p, own, done }: { b: Bonus; s: Stand; p: Period; own: boole
       if (mine) set('answers', id, { said: mine.said, note: mine.note })
       else del('answers', id)
     }
-    // only the creator can take away a first answer: anybody else says something different instead
-    say(own ? (said === 'done' ? 'Marked as completed' : 'Saved as not completed') : said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', own || mine ? { name: 'Undo', act: back } : undefined)
+    // in an account that has not been brought up to date only the creator can take away a first answer: anybody else says something different instead
+    say(own ? (said === 'done' ? 'Marked as completed' : 'Saved as not completed') : said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', own || mine || latest ? { name: 'Undo', act: back } : undefined)
   }
   const short = said === 'done' && s.check.photo && !photos.length
   return (
@@ -567,14 +568,15 @@ export function DailyMeasures() {
 }
 function DueRow({ x: { b, s } }: { x: Due }) {
   const me = useMe()
+  const latest = useLatest()
   const p = onDay(s.day)
   const see = (done?: boolean) => open(<MeasureSheet bonus={b.id} check={s.check.id} who={me.id} p={p} done={done} />)
   const done = () => {
     // with a photo to add, or something to put right, there is more to it than one press
     if (s.check.photo || s.answer || s.state === 'back') return see(true)
     if (me.boss) return turnTick(b, s, me.id, p)
-    add('answers', { id: markOf('answer', b.id, s.check.id, me.id, p.from), bonus_id: b.id, check_id: s.check.id, staff_id: me.id, from_on: p.from, said: 'done', note: '' })
-    say('Sent to your manager to check and sign off')
+    const id = add('answers', { id: markOf('answer', b.id, s.check.id, me.id, p.from), bonus_id: b.id, check_id: s.check.id, staff_id: me.id, from_on: p.from, said: 'done', note: '' })
+    say('Sent to your manager to check and sign off', latest ? { name: 'Undo', act: () => del('answers', id) } : undefined)
   }
   const open_ = s.state === 'open' || s.state === 'back'
   return (

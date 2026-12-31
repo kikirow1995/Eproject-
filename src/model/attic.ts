@@ -5,6 +5,7 @@
 import { current, type Draft, isDraft, produce } from 'immer'
 import { bbox, polyArea, dist, pointInPoly, sideAttic, sideAtticOver } from '../geom/geom'
 import { ATTIC_HEAD, ATTIC_LEAST, atticOf, atticUnder, atticsOf, headAt, headUnder, roofSpace, sideSpace, storeys, type RoofSpace } from '../geom/attic'
+import { mayOpen, openHead } from '../geom/glass'
 import { roofForm, roofLevel } from '../geom/roof'
 import { fitRoofWindow, newRoofWindow } from '../geom/roofwindows'
 import { ceilingJoists } from '../geom/voids'
@@ -27,7 +28,7 @@ function atticName(b: Building, over: ID | undefined, poly: Vec2[], n: number): 
   if (!over) return n ? `Attic ${n + 1}` : 'Attic'
   const bb = bbox(poly)
   const mid = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }
-  const parts = roofForm(b)?.parts.filter((x) => x.levelId === over && x.lower) ?? []
+  const parts = roofForm(b)?.parts.filter((x) => x.levelId === over && x.lower && !x.room) ?? []
   const part = parts.find((x) => mid.x >= x.rect.x0 && mid.x <= x.rect.x1 && mid.y >= x.rect.y0 && mid.y <= x.rect.y1) ?? parts.find((x) => pointInPoly(x.at, poly))
   return `${part?.name ?? 'Side'} attic`
 }
@@ -109,7 +110,7 @@ export function findRoofWindow(p: Project, id: ID): { b: Building; l: Level; w: 
 export function placeInSlope(b: Building, l: Level, w: RoofWindow): Vec2 | null {
   const form = roofForm(b)
   if (!form || !l.attic) return null
-  const q = fitRoofWindow(form.faces, l, atticUnder(form, l), w, (at) => l.rooms.some((r) => pointInPoly(at, r.poly)))
+  const q = fitRoofWindow(form.over, l, atticUnder(form, l), w, (at) => l.rooms.some((r) => pointInPoly(at, r.poly)))
   return q && { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 }
 }
 
@@ -181,6 +182,22 @@ function settle(p: Project, b: Building, was: Building | undefined) {
     if (side) fit(p, b, was, side, room ?? sideSpace(asKept(b), asKept(under), ATTIC_LEAST), !room)
     else if (room && !b.noAtticOver?.includes(under.id)) lay(b, room, under, under.id)
   }
+  hang(p, b, was)
+}
+
+/** What hangs in a room that is open up to its roof, as a conservatory is, goes up and down with that; and to the ceiling and back where the room is made one or the other. */
+function hang(p: Project, b: Building, was: Building | undefined) {
+  if (!was || !(mayOpen(b) || mayOpen(was))) return
+  const now = asKept(b)
+  for (const pt of p.points) {
+    const old = pt.buildingId === b.id && pointKind(pt.kind).mount === 'ceiling' ? lastPoints?.get(pt.id) : undefined
+    const [l, before] = [now.levels.find((x) => x.id === pt.levelId), was.levels.find((x) => x.id === old?.levelId)]
+    // one that has been given a height of its own keeps it
+    if (!old || pt.h !== old.h || !l || l.attic || !before || Math.abs(old.h - headAt(was, before, old)) > 0.03) continue
+    if (openHead(now, l, pt) === undefined && openHead(was, before, old) === undefined) continue
+    const head = Math.round(headAt(now, l, pt) * 1000) / 1000
+    if (pt.h !== head) pt.h = head
+  }
 }
 
 /** Put one attic back in step with the space there is for it, or take it out where there is none and nothing in it. */
@@ -236,8 +253,8 @@ export function settleAttics(next: Project, prev?: Project): Project {
   const due = next.buildings.filter((b) => {
     if (b.grounds) return false
     const old = prev?.buildings.find((x) => x.id === b.id)
-    if (old !== b) return !!b.roof || atticsOf(b).length > 0
-    return atticsOf(b).some((l) => moved?.has(l.id))
+    if (old !== b) return !!b.roof || atticsOf(b).length > 0 || mayOpen(b)
+    return atticsOf(b).some((l) => moved?.has(l.id)) || (!!moved && mayOpen(b) && b.levels.some((l) => moved.has(l.id)))
   })
   if (!due.length) return next
   lastPoints = prev ? new Map(prev.points.map((x) => [x.id, x])) : undefined

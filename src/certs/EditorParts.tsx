@@ -162,6 +162,8 @@ const TESTERS = ['instContinuity', 'instInsulation', 'instLoop', 'instRcd', 'ins
 /** Under the box for the tester: the others there are, keeping one that has just been typed, and the one press for a tester that does everything. */
 export function WhichTester({ value, onPick, all, pat }: { value: string; onPick: (v: string) => void; all?: () => void; pat?: boolean }) {
   const s = useStore((x) => x.settings)
+  // the one on an example is made up, and is not to be kept for real ones
+  const sample = useStore((x) => !!x.project?.example)
   const known = testersKnown(s)
   const v = value.trim()
   const others = testersToPick(s, v, pat).slice(0, 4)
@@ -175,7 +177,7 @@ export function WhichTester({ value, onPick, all, pat }: { value: string; onPick
           carries(x, pat)
         }}
       />
-      {v && (all || (!known.includes(v) && !pat)) && (
+      {v && (all || (!sample && !known.includes(v) && !pat)) && (
         <div className="cx-chips cx-edit">
           {all && (
             <button type="button" className="btn sm" onClick={all}>
@@ -183,7 +185,7 @@ export function WhichTester({ value, onPick, all, pat }: { value: string; onPick
             </button>
           )}
           {/* one for appliances is kept once the certificate goes out */}
-          {!known.includes(v) && !pat && (
+          {!sample && !known.includes(v) && !pat && (
             <button
               type="button"
               className="btn sm ghost"

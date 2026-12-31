@@ -35,10 +35,15 @@ try {
   const put = async (as) => {
     const it = { ...as, name: as.name + own }
     const was = were.get(it.name)
-    return (was ? await claude.beta.agents.update(was.id, { ...it, version: was.version }) : await claude.beta.agents.create(it)).id
+    return was ? claude.beta.agents.update(was.id, { ...it, version: was.version }) : claude.beta.agents.create(it)
   }
-  const known = { ANTHROPIC_API_KEY: key, BOARD_AGENT: await put(AGENT) }
-  for (const [who, as] of Object.entries(AGENTS)) known[KEYS[who]] = await put(as)
+  const known = { ANTHROPIC_API_KEY: key, BOARD_AGENT: (await put(AGENT)).id }
+  for (const [who, as] of Object.entries(AGENTS)) {
+    const got = await put(as)
+    known[KEYS[who]] = got.id
+    // a chat that was begun with an older one is given the tools of this one: see `newTools` in _shared/chat.ts
+    known[`${KEYS[who]}_V`] = got.version
+  }
   known.BOARD_PLACE = ((await there(claude.beta.environments.list())).get(NAME + own) ?? (await claude.beta.environments.create({ ...ENVIRONMENT, name: NAME + own }))).id
   writeFileSync(to, Object.entries(known).map(([k, v]) => `${k}=${v}\n`).join(''), { mode: 0o600 })
   console.log(`The board reader and the assistants are ${were.has(NAME + own) ? 'up to date' : 'made'}.`)

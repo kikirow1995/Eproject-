@@ -4,21 +4,25 @@
 
 import * as THREE from 'three'
 import { cablePath, findLevel, tailPath, worldPos } from '../elec/routes'
-import { levelAbove, levelBelow, pointInPoly, sideAttic, toSite, v } from '../geom/geom'
+import { fromSite, levelAbove, levelBelow, pointInPoly, roomsAt, sideAttic, toSite, v } from '../geom/geom'
 import { enclosedRooms, roomMiddle } from '../geom/regions'
 import { pointKind } from '../model/catalog'
 import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, worked } from '../model/lighting'
 import { MARK_H, NOTE_KIND, noteAt } from '../model/notes'
-import { isLinked } from '../model/site'
+import { libOf, shelfNow } from '../model/library'
+import { showsAsset, withFurniture } from '../model/site'
 import type { Board, Building, Cable, Circuit, ID, NodeRef, Placed, Point, Project, Vec2, Vec3, Wish } from '../model/types'
 import { OTHER, WISH_COLOR, wishesOf } from '../model/wishes'
 import { build, shapeOf, type Built, type Storey } from './building'
+import { wornBy } from './coverings'
+import { ajar, Moving } from './doors'
 import { Fitted, NO_CIRCUIT, facing, type Ways } from './fitted'
+import { Furnished, type Piece } from './furnish'
 import type { Grip, Ray } from './grip'
 import type { LampSource } from './lamps'
 import { Names, RANK, type Name } from './names'
 import type { Paint } from './paint'
-import { partOn, roofWindowOn, type Part } from './parts'
+import { doorwayOn, partOn, roofGlassOn, roofWindowOn, type Part } from './parts'
 import { Runs, type Run } from './runs'
 import { clipPath } from './solid'
 import type { ViewOpts } from './viewer'
@@ -29,6 +33,8 @@ import { fencesOf, solidsOf, wallsOf, type Barrier } from './walk'
 interface Stands {
   of: Building
   shape: string
+  /** The finishes on it, as they were when it was put up. */
+  worn: string
   built: Built
   walls: Barrier[]
   /** The middle of it on the site. */
@@ -39,9 +45,24 @@ interface Stands {
 
 /** How far off a building the small things in it are still drawn, metres: walking about, and looked at from above. */
 const FAR = { walk: 28, '3d': 60 }
+/** And the furniture of a storey other than the one that is walked about on, or looked down into: it is only seen up the stairs, or through a window. */
+const BEYOND = { walk: 12, '3d': 32 }
+/** How many corners all of that is drawn with at most, the nearest first: a building of five storeys may have a million of them in it. */
+const PLENTY = 200_000
+/** How near the foot of the stairs somebody has to be to see anything of what stands at the other end of them, metres. */
+const STAIRS = 9
 
 /** What is known about each of these things but makes no difference to how they are drawn. */
-const UNDRAWN = new Set(['name', 'label', 'test', 'notes', 'measured', 'pat', 'make', 'model', 'serial', 'installed', 'lastService', 'nextDue', 'condition', 'joins', 'text', 'where', 'created', 'zdb', 'ipf', 'mainRating', 'mainBs', 'mainType', 'mainIdn', 'mainRcdType', 'mainDelay', 'mainPoles', 'mainFuse', 'spdType', 'spd', 'spdOk', 'phaseSeq', 'polarity', 'said', 'fedBy', 'ocpd', 'tag'])
+const UNDRAWN = new Set(['name', 'label', 'test', 'notes', 'measured', 'pat', 'make', 'model', 'serial', 'installed', 'lastService', 'nextDue', 'condition', 'missed', 'joins', 'text', 'where', 'created', 'zdb', 'ipf', 'mainRating', 'mainBs', 'mainType', 'mainIdn', 'mainRcdType', 'mainDelay', 'mainPoles', 'mainFuse', 'spdType', 'spd', 'spdOk', 'phaseSeq', 'polarity', 'said', 'fedBy', 'ocpd', 'tag'])
+/** Something out of the library as a number, for as long as it is the same: its looks are had later than its name, and may be changed. */
+const numbers = new WeakMap<object, number>()
+let last = 0
+function numberOf(it: object | undefined): number {
+  if (!it) return 0
+  let n = numbers.get(it)
+  if (!n) numbers.set(it, (n = ++last))
+  return n
+}
 const tokens = new WeakMap<object, string>()
 /** An item as far as it shows. */
 function drawn(it: object): string {
@@ -63,7 +84,7 @@ export function canWait(p: Project, at: ID): ID[] {
 }
 
 /** What stands for a building that is still to be put up: nothing at all to look at or to tap. */
-const notYet = (): Built => ({ group: new THREE.Group(), storeys: [], solid: [], stairs: [], mid: v(0, 0), reach: 0, top: 0, dispose: () => undefined })
+const notYet = (): Built => ({ group: new THREE.Group(), storeys: [], solid: [], stairs: [], doors: [], mid: v(0, 0), reach: 0, top: 0, dispose: () => undefined })
 
 /** Whether every one of these is the very same thing as it was the last time. */
 class Seen {
@@ -111,6 +132,8 @@ export class Scenery {
   /** Every storey by its id, and what has been put in on it. */
   private storeys = new Map<ID, Storey>()
   private fits = new Map<ID, { sig: string; fitted: Fitted; shown: boolean }>()
+  /** What stands about on each storey, which is nothing to do with what is wired there. */
+  private stood = new Map<ID, { of: Furnished; shown: boolean }>()
   private runs = new Map<ID, Runs>()
 
   /** What hides whatever is behind it, all of it and by its kinds. */
@@ -125,6 +148,9 @@ export class Scenery {
   /** How often the buildings, and what is in them, have been put up anew. */
   shape = 0
   fitting = 0
+  /** How often a door has been opened or shut, and all of them as they are just now. */
+  private worked = 0
+  private doors = new Moving()
   private wiring = 0
   /** The way each cable goes as it was last drawn: a little to one side, and only as high as the cut. */
   private aside = new WeakMap<Vec3[], { off: number; cut: number; run: (Vec3 | undefined)[] }>()
@@ -153,7 +179,7 @@ export class Scenery {
     this.mark()
     // which names there is room for goes by all of them: they are written once everything they are on is there
     if (!this.unfinished) this.write(ground)
-    if (!this.seen.round.same(p.points, p.boards, p.assets, p.ground, o.hidden, o.solo, o.layers.points, o.layers.assets, this.shape, ground))
+    if (!this.seen.round.same(p.points, p.boards, p.assets, p.lib, shelfNow(), p.ground, o.hidden, o.solo, o.layers.points, o.layers.assets, o.layers.furniture, this.shape, this.worked, ground))
       this.barriers = [...this.walls, ...fencesOf(p), ...solidsOf(p, o.layers, (_level, circuit) => !this.hides(circuit))]
     return reshaped
   }
@@ -167,7 +193,7 @@ export class Scenery {
     const s = this.stands.get(this.later.shift() ?? '')
     if (!s) return
     this.clear(s.built)
-    this.put(s, build(s.of, this.paint))
+    this.put(s, build(s.of, this.paint, this.p))
     this.gather()
     this.update(this.p, this.o, this.lie)
   }
@@ -182,17 +208,23 @@ export class Scenery {
     const { p } = this
     // the one that is picked is the next
     if (this.later.includes(this.o.buildingId)) this.later = [this.o.buildingId, ...this.later.filter((id) => id !== this.o.buildingId)]
-    if (this.seen.buildings.same(p.buildings)) return false
+    if (this.seen.buildings.same(p.buildings, p.lib, shelfNow())) return false
     if (!this.stands.size) this.later = canWait(p, this.o.buildingId)
-    let changed = false
+    let [changed, worked] = [false, false]
     const gone = new Set(this.stands.keys())
     for (const b of p.buildings) {
       gone.delete(b.id)
       const had = this.stands.get(b.id)
-      if (had?.of === b) continue
-      const shape = shapeOf(b)
+      const worn = wornBy(b, p)
+      if (had?.of === b && had.worn === worn) continue
+      const shape = shapeOf(b) + worn
       const moved = !had || had.of.origin.x !== b.origin.x || had.of.origin.y !== b.origin.y || had.of.rotation !== b.rotation
       if (had && had.shape === shape && !moved) {
+        // with a door opened or shut there is another way to walk, and nothing to put up again
+        if (ajar(had.of) !== ajar(b)) {
+          had.walls = b.levels.flatMap((l) => wallsOf(b, l))
+          worked = true
+        }
         had.of = b
         continue
       }
@@ -200,9 +232,9 @@ export class Scenery {
       let built = had?.built
       if (!built || had!.shape !== shape) {
         if (built) this.clear(built)
-        built = this.later.includes(b.id) ? notYet() : build(b, this.paint)
+        built = this.later.includes(b.id) ? notYet() : build(b, this.paint, p)
       }
-      const s = { of: b, shape, built, walls: b.levels.flatMap((l) => wallsOf(b, l)), mid: v(0, 0), near: [] }
+      const s = { of: b, shape, worn, built, walls: b.levels.flatMap((l) => wallsOf(b, l)), mid: v(0, 0), near: [] }
       this.stands.set(b.id, s)
       this.put(s, built)
     }
@@ -211,7 +243,11 @@ export class Scenery {
       this.clear(this.stands.get(id)!.built)
       this.stands.delete(id)
     }
-    if (!changed) return false
+    if (worked) this.worked++
+    if (!changed) {
+      if (worked) this.gather()
+      return false
+    }
     if (gone.size) this.later = this.later.filter((id) => !gone.has(id))
     this.shape++
     this.gather()
@@ -240,6 +276,7 @@ export class Scenery {
     this.floors = all.flatMap((s) => s.built.storeys.flatMap((l) => l.floors))
     this.ceilings = all.flatMap((s) => s.built.storeys.flatMap((l) => l.ceiling.filter((m) => m.userData.t === 'ceiling')))
     this.walls = all.flatMap((s) => s.walls)
+    this.doors.set(all.flatMap((s) => s.built.doors), all.map((s) => s.of))
     this.unbuilt = new Set(this.later.flatMap((id) => this.stands.get(id)!.of.levels.map((l) => l.id)))
   }
 
@@ -281,6 +318,7 @@ export class Scenery {
     const into = o.mode === '3d' && !o.layers.allLevels && l.id === o.levelId
     for (const m of l.close) m.visible = near
     for (const m of l.shade) m.visible = near && !xray && !structure
+    for (const m of l.over) m.visible = o.layers.roof || (o.mode === '3d' && !o.layers.allLevels)
     // With the structure on show a ceiling is looked down on from the floor above and seen through from the room below.
     for (const m of l.ceiling) m.visible = m.userData.t === 'ceiling' ? (structure ? !into && !xray : over) : over && near
     const under = structure || (o.mode === 'walk' && !over)
@@ -291,12 +329,26 @@ export class Scenery {
 
   private storeyShown = (levelId: ID): boolean => !this.unbuilt.has(levelId) && (this.storeys.get(levelId)?.group.visible ?? true)
 
-  /** Leave out the small things that are too far from the camera to be made out, and those two storeys or more from whoever is walking. */
-  nearBy(eye: { x: number; z: number }, on?: { buildingId: ID; levelId: ID }) {
-    const { mode } = this.o
+  /** There is furniture to be put up yet that is only seen in passing: a piece of it comes with each picture. */
+  waiting = false
+
+  /**
+   * Leave out the small things that are too far from the camera to be made out, and those two storeys or more from whoever is walking.
+   * What stands about is put up here as well, once it is to be seen. Says whether any of it was.
+   */
+  nearBy(eye: Vec3, on?: { buildingId: ID; levelId: ID }): boolean {
+    const { mode, layers, buildingId, levelId } = this.o
+    const passing: { of: Furnished; piece: Piece; off: number }[] = []
+    const built = () => [...this.stood.values()].reduce((n, r) => n + r.of.built, 0)
+    const before = built()
     for (const s of this.stands.values()) {
       const far = Math.hypot(eye.x - s.mid.x, eye.z - s.mid.y) - s.built.reach
       const mine = on?.buildingId === s.of.id ? s.built.storeys.findIndex((l) => l.id === on.levelId) : -1
+      // indoors, the storeys over and under are only to be seen up and down the stairs
+      const here = mine < 0 ? undefined : s.of.levels.find((l) => l.id === on!.levelId)
+      const at = here && fromSite(s.of, v(eye.x, eye.z))
+      const shut = !!at && roomsAt(here, at).some((r) => !r.open)
+      const byStairs = (l: Storey) => !!s.of.levels.find((x) => x.id === (l.elevation > here!.elevation ? here! : l).id)?.stairs?.some((st) => Math.hypot(st.x - at!.x, st.y - at!.y) < STAIRS)
       s.built.storeys.forEach((l, i) => {
         // once they are drawn they stay for a few metres more: on the edge of it they would come and go
         const near = far < FAR[mode] + (s.near[i] ? 4 : 0) && (mine < 0 || Math.abs(mine - i) < 2)
@@ -307,10 +359,32 @@ export class Scenery {
         // what stands out on the grounds is seen from as far off as there is anything to see
         const f = this.fits.get(l.id)
         if (f) f.fitted.group.visible = f.shown && (near || mode === '3d' || !!s.of.grounds)
+        const r = this.stood.get(l.id)
+        if (!r) return
+        r.of.group.visible = r.shown && (near || mode === '3d' || !!s.of.grounds)
+        const looked = !!s.of.grounds || (mode === 'walk' ? mine === i : layers.xray || (!layers.allLevels && s.of.id === buildingId && l.id === levelId))
+        const reach = s.of.grounds ? Infinity : (looked ? FAR : BEYOND)[mode] + (mode === '3d' && looked ? s.built.reach * 2 : 0)
+        const inSight = r.of.group.visible && (looked || !shut || byStairs(l))
+        for (const piece of r.of.pieces.values()) {
+          const { center: c, radius } = piece.round
+          const off = Math.hypot(eye.x - c.x, eye.y - c.y, eye.z - c.z) - radius
+          const seen = inSight && off < reach + (piece.group.visible ? 2 : 0)
+          if (seen && !looked) passing.push({ of: r.of, piece, off })
+          else r.of.show(piece, seen)
+        }
       })
       const w = this.runs.get(s.of.id)
       if (w) w.group.visible = mode === '3d' || far < FAR.walk + 12
     }
+    let room = PLENTY
+    let more = 0
+    for (const { of, piece } of passing.sort((a, b) => a.off - b.off)) {
+      const seen = room > 0 && (!piece.stale || piece.group.visible || !more++)
+      if (room > 0) room -= piece.corners
+      of.show(piece, seen)
+    }
+    this.waiting = more > 1
+    return built() > before
   }
 
   /** Height above which the orbit view is cut away for a building. */
@@ -334,8 +408,8 @@ export class Scenery {
 
   private fit(ground: number) {
     const { p, o } = this
-    const { points, assets, plain } = o.layers
-    if (this.seen.items.same(p.points, p.boards, p.assets, p.wishes, p.wishes && p.notebook, p.circuits, o.hidden, o.solo, points, assets, !!plain, this.shape, this.showing, this.later.length, ground)) return
+    const { points, assets, furniture, plain } = o.layers
+    if (this.seen.items.same(p.points, p.boards, p.assets, p.wishes, p.wishes && p.notebook, p.circuits, p.lib, shelfNow(), o.hidden, o.solo, points, assets, furniture, !!plain, this.shape, this.showing, this.later.length, ground)) return
     const colours = new Map(p.circuits.map((c) => [c.id, c.color]))
     const colourOf = (id?: ID) => (id && colours.get(id)) || NO_CIRCUIT
     const ways: Ways = new Map()
@@ -344,16 +418,16 @@ export class Scenery {
       if (!on.has(c.way)) on.set(c.way, c.color)
       ways.set(c.boardId, on)
     }
-    const on = new Map<ID, { points: Project['points']; boards: Project['boards']; assets: Project['assets']; wishes: Wish[] }>()
+    const on = new Map<ID, { points: Project['points']; boards: Project['boards']; assets: Project['assets']; things: Project['assets']; wishes: Wish[] }>()
     const of = (levelId: ID) => {
       let x = on.get(levelId)
-      if (!x) on.set(levelId, (x = { points: [], boards: [], assets: [], wishes: [] }))
+      if (!x) on.set(levelId, (x = { points: [], boards: [], assets: [], things: [], wishes: [] }))
       return x
     }
     if (points) for (const x of p.points) if (!this.hides(x.circuitId)) of(x.levelId).points.push(x)
     for (const x of p.boards) of(x.levelId).boards.push(x)
     // the record of a column or a board is drawn as that column or board
-    if (assets) for (const x of p.assets) if (!isLinked(x)) of(x.levelId).assets.push(x)
+    for (const x of p.assets) if (showsAsset(x, o.layers)) of(x.levelId)[x.lib ? 'things' : 'assets'].push(x)
     for (const x of wishesOf(p)) of(x.levelId).wishes.push(x)
     const gone = new Set(this.fits.keys())
     for (const s of this.stands.values())
@@ -364,8 +438,15 @@ export class Scenery {
         // a storey that is not on show is seen to when it is
         const shown = l.group.visible && !!level
         if (had) had.fitted.group.visible = had.shown = shown
+        let room = this.stood.get(l.id)
+        if (room) room.of.group.visible = room.shown = shown
         if (!shown) continue
         const mine = of(l.id)
+        if (!room && mine.things.length) {
+          this.stood.set(l.id, (room = { of: new Furnished(this.paint), shown: true }))
+          this.items.add(room.of.group)
+        }
+        if (room?.of.lay({ p, b: s.of, l: level, things: mine.things })) this.fitting++
         const sig = [
           plain ? 'plain' : '',
           s.shape,
@@ -373,7 +454,7 @@ export class Scenery {
           s.of.origin.y,
           s.of.rotation,
           s.of.grounds ? ground : '',
-          ...mine.points.map((x) => drawn(x) + (plain ? '' : colourOf(x.circuitId))),
+          ...mine.points.map((x) => drawn(x) + (plain ? '' : colourOf(x.circuitId)) + (x.lib ? `~${numberOf(libOf(p, x.lib))}` : '')),
           ...mine.boards.map((x) => drawn(x) + JSON.stringify([...(ways.get(x.id) ?? [])])),
           // what an appliance is may be known only by what it is called
           ...mine.assets.map((x) => drawn(x) + assetLooks(x)),
@@ -386,7 +467,18 @@ export class Scenery {
         this.items.add(fitted.group)
         this.fits.set(l.id, { sig, fitted, shown: true })
       }
-    for (const id of gone) this.unfit(id)
+    for (const id of gone) {
+      this.unfit(id)
+      this.clearOut(id)
+    }
+  }
+  /** Take away what stands about on a storey that is gone. */
+  private clearOut(levelId: ID) {
+    const room = this.stood.get(levelId)
+    if (!room) return
+    this.items.remove(room.of.group)
+    room.of.dispose()
+    this.stood.delete(levelId)
   }
   private unfit(levelId: ID) {
     const f = this.fits.get(levelId)
@@ -399,6 +491,7 @@ export class Scenery {
   /** Everything that can be tapped and is on show. */
   *grips(): Generator<Grip> {
     for (const { fitted } of this.fits.values()) if (fitted.group.visible) yield* fitted.grips
+    for (const { of } of this.stood.values()) if (of.group.visible) yield* of.held()
     yield* this.marks
   }
   private marks: Grip[] = []
@@ -406,6 +499,10 @@ export class Scenery {
   private ringOf(key: string) {
     for (const { fitted, shown } of this.fits.values()) {
       const at = shown ? fitted.rings.get(key) : undefined
+      if (at) return at
+    }
+    for (const { of, shown } of this.stood.values()) {
+      const at = shown ? of.rings.get(key) : undefined
       if (at) return at
     }
     return undefined
@@ -519,9 +616,18 @@ export class Scenery {
     for (const { of, built } of this.stands.values()) {
       if (of.grounds) continue
       const on = new Set(built.storeys.filter((l) => l.group.visible).map((l) => l.id))
-      for (const x of [partOn(of, r, (id) => on.has(id)), built.roof?.visible ? roofWindowOn(of, r) : undefined]) if (x && (!best || x.far < best.far)) best = x
+      for (const x of [partOn(of, r, (id) => on.has(id)), built.roof?.visible ? roofWindowOn(of, r) : undefined, roofGlassOn(of, r, (id, own) => (own ? on.has(id) : !!built.roof?.visible))]) if (x && (!best || x.far < best.far)) best = x
     }
     return best
+  }
+
+  /** The doorway that a line goes through, whatever there is to be seen beyond it. */
+  doorwayAt(r: Ray): Part | undefined {
+    const all = [...this.stands.values()].flatMap(({ of, built }) => {
+      const on = new Set(built.storeys.filter((l) => l.group.visible).map((l) => l.id))
+      return of.grounds ? [] : (doorwayOn(of, r, (id) => on.has(id)) ?? [])
+    })
+    return all.sort((x, y) => x.far - y.far)[0]
   }
 
   // ───────────────────────── What is picked ─────────────────────────
@@ -560,9 +666,10 @@ export class Scenery {
       for (const g of [...groupsOfSwitch(p, sel.id), ...(own ? [own] : [])]) for (const id of [...worked(g), ...g.switches]) if (id !== sel.id) linked.add(id)
       for (const id of linked) ring(`point:${id}`, 0xffc83d, 0.2)
     }
-    if (sel.t === 'asset' && o.mode === 'walk' && o.layers.labels && !o.layers.plain && this.ringOf(`asset:${sel.id}`)) {
-      const a = p.assets.find((x) => x.id === sel.id)
-      if (a) this.extra.set('picked', this.nameOf(a, a.name, a.ht + 0.16, RANK.tape, 0.13))
+    const a = sel.t === 'asset' && o.layers.labels && !o.layers.plain && this.ringOf(`asset:${sel.id}`) ? p.assets.find((x) => x.id === sel.id) : undefined
+    // there may be a hundred chairs, and none of them is named but the one that is picked: its number is what tells it from the rest
+    if (a && (o.mode === 'walk' || withFurniture(a))) {
+      this.extra.set('picked', this.nameOf(a, withFurniture(a) ? `${a.tag} ${a.name}`.trim() : a.name, a.ht + 0.16, RANK.tape, 0.13))
       this.spell()
     }
     if (!this.wires.visible) return
@@ -601,7 +708,7 @@ export class Scenery {
         }
       for (const b of p.boards) if (named(b)) say(b.kind === 'feeder-pillar' ? this.nameOf(b, b.name, 1.45 - b.h, RANK.board, over ? 0.2 : 0.13) : this.nameOf(b, b.name, boardThing(b, []).size![1] / 2 + 0.13, RANK.board, 0.13))
       // walking round, an asset is named only while it is the one picked
-      if (assets && over) for (const a of p.assets) if (!isLinked(a) && named(a)) say(this.nameOf(a, a.name, a.ht + 0.16, RANK.asset, 0.13))
+      if (assets && over) for (const a of p.assets) if (!withFurniture(a) && showsAsset(a, o.layers) && named(a)) say(this.nameOf(a, a.name, a.ht + 0.16, RANK.asset, 0.13))
       // on foot the walls say which room it is; only an area with none has its name on show
       for (const b of p.buildings)
         for (const l of b.levels) {
@@ -697,15 +804,16 @@ export class Scenery {
     return lit
   }
 
-  /** Turn the fans that are running. Says whether there are any. */
+  /** Turn the fans that are running, and move on the doors that have been opened or shut. Says whether there are any. */
   turn(dt: number): boolean {
     for (const h of this.turning) h.rotation.y -= dt * 9
-    return this.turning.length > 0
+    return this.doors.step(dt) || this.turning.length > 0
   }
 
   dispose() {
     for (const s of this.stands.values()) s.built.dispose()
     for (const f of this.fits.values()) f.fitted.dispose()
+    for (const r of this.stood.values()) r.of.dispose()
     for (const r of this.runs.values()) r.dispose()
     this.names.dispose()
     this.ring?.dispose()

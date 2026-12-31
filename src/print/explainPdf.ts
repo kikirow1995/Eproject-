@@ -10,7 +10,7 @@ import { useStore } from '../model/store'
 import type { Explain, Project, Settings } from '../model/types'
 import { getPicture } from '../platform/pictures'
 import { fmtDate } from '../ui/kit'
-import { showPdf } from '../ui/pdf'
+import { showPdfSoon } from '../ui/pdf'
 import { printAs } from './doorChart'
 import { GREEN, INK, LINE, MUTED, appFont, badgeColours, letterhead, loadImage, penFor } from './kit'
 
@@ -111,10 +111,11 @@ export async function showExplainPdf(id: string): Promise<void> {
   const { project: p, settings, toast } = useStore.getState()
   const e = p?.explains?.find((x) => x.id === id)
   if (!p || !e) return
+  const show = showPdfSoon()
   try {
     const doc = await buildExplainPdf(p, e, printAs(p, settings))
     const title = explainName(e)
-    showPdf({ blob: doc.output('blob'), name: `${safeName(title).slice(0, 60)}.pdf`, title })
+    show({ blob: doc.output('blob'), name: `${safeName(title).slice(0, 60)}.pdf`, title })
   } catch (err) {
     console.warn('The PDF could not be made:', err)
     toast('The PDF could not be made. Please try again.')

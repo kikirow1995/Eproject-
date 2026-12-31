@@ -60,12 +60,15 @@ export const RoomNames = memo(function RoomNames(props: Props) {
       {level.rooms.map((r) => {
         const n = names.get(r.id)
         return (
-          n &&
-          rowsOf(n, size, size * 0.8).map((row, i) => (
-            <text key={r.id + i} x={n.x} y={row.y} textAnchor="middle" fontSize={row.size} className={row.sub ? 'plan-room-sub' : 'plan-room-label'}>
-              {row.text}
-            </text>
-          ))
+          n && (
+            <g key={r.id} className="plan-room-name">
+              {rowsOf(n, size, size * 0.8).map((row, i) => (
+                <text key={i} x={n.x} y={row.y} textAnchor="middle" fontSize={row.size} className={row.sub ? 'plan-room-sub' : 'plan-room-label'}>
+                  {row.text}
+                </text>
+              ))}
+            </g>
+          )
         )
       })}
     </g>

@@ -4,15 +4,18 @@
 
 import { findLevel } from '../elec/routes'
 import { bbox, buildingBounds, fromSite, levelPoints, toSite, v } from '../geom/geom'
+import { plainly, roofedRooms } from '../geom/oneroof'
 import { overlap, regionArea } from '../geom/regions'
 import { cutMirrored } from '../geom/stairs'
 import { familyOf, joinCircuit, wireAuto } from './auto'
+import { unread } from './assets'
 import { carriedBy, isWithin } from './carry'
 import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
+import { faceStretch, facedRound } from './refacing'
 import { openingAt } from './openings'
 import { addBoard, addBuilding, addLevel, connect, duplicateCircuit, findRoom, roundRing, syncSpaces, uid, uniqueRoomName } from './ops'
-import { ASSET_TYPE, isLinked, nextAssetCode, typeCode } from './site'
-import type { Building, Cable, Circuit, ID, Level, NodeRef, Project, Roof, Room, Vec2 } from './types'
+import { isLinked, numbersFor, typeCode } from './site'
+import type { Building, Cable, Circuit, ID, Level, NodeRef, Project, Roof, Room, Vec2, WallMake } from './types'
 
 /** What is done about the electrics: put on the circuits they came from, given circuits of their own, or left out. */
 export type CopyWiring = 'same' | 'new' | 'none'
@@ -27,6 +30,8 @@ interface Shift {
   at: (q: Vec2) => Vec2
   /** The way something looks. */
   look: (angle: number) => number
+  /** The way that the width of something runs. Its front is a quarter turn on from there, and comes out on the side that it should. */
+  along: (angle: number) => number
 }
 
 /** Each storey that things are copied from, and the one they go on. */
@@ -39,11 +44,14 @@ function shift(by: Vec2, axis?: number): Shift {
   return {
     at: (q) => v(mm((axis === undefined ? q.x : 2 * axis - q.x) + by.x), mm(q.y + by.y)),
     look: (a) => (axis === undefined ? a : Math.atan2(Math.sin(a), -Math.cos(a))),
+    along: (a) => (axis === undefined ? a : 0 - a),
   }
 }
 
 /** A roof over the copy. */
 const roofLike = (r: Roof, mirror: boolean): Roof => ({ ...r, ...(mirror && r.turn ? { turn: 4 - (r.turn % 4) } : {}) })
+/** A room or a wall with what it is made of, and the roof it has of its own. */
+const likeIt = <T extends { make?: WallMake; roof?: Roof }>(x: T, mirror: boolean): T => ({ ...x, ...(x.make && { make: { ...x.make } }), ...(x.roof && { roof: roofLike(x.roof, mirror) }) })
 
 /**
  * What the copy of something is called. A name with the place in it takes the name of the new place ("Kitchen hob",
@@ -83,10 +91,11 @@ function copyFabric(l: Level, n: Level, s: Shift, mirror: boolean) {
   if (l.floor) n.floor = l.floor
   if (l.joists) n.joists = l.joists
   if (l.ceilingJoists) n.ceilingJoists = l.ceilingJoists
-  n.walls = l.walls.map((w) => ({ ...w, id: uid(), a: s.at(w.a), b: s.at(w.b) }))
+  n.walls = l.walls.map((w) => ({ ...likeIt(w, mirror), id: uid(), a: s.at(w.a), b: s.at(w.b) }))
+  if (l.facings) n.facings = l.facings.map((f) => ({ ...f, a: s.at(f.a), b: s.at(f.b) }))
   n.rooms = l.rooms.map((r) => {
     const { notes: _notes, ...rest } = r
-    return { ...rest, id: uid(), poly: mirror ? r.poly.map(s.at).reverse() : r.poly.map(s.at) }
+    return { ...likeIt(rest, mirror), id: uid(), poly: mirror ? r.poly.map(s.at).reverse() : r.poly.map(s.at) }
   })
   copyOpenings(l, n, new Set(l.openings.map((x) => x.id)), s, mirror)
 }
@@ -95,13 +104,16 @@ function copyFabric(l: Level, n: Level, s: Shift, mirror: boolean) {
 function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: CopyWiring, place: string, places: Map<string, string>) {
   const here = (x: { levelId: ID }) => ({ buildingId: to.get(x.levelId)!.b.id, levelId: to.get(x.levelId)!.l.id })
   const on = <T extends { levelId: ID }>(list: T[], levelId: ID) => list.filter((x) => x.levelId === levelId)
+  const next = numbersFor(p)
   for (const a of p.assets.filter((x) => ids.has(x.id) && !isLinked(x))) {
     const q = s.at(v(a.x, a.y))
     const at = here(a)
-    const name = calledAfter(places, a.name, on(p.assets, at.levelId).map((x) => x.name))
-    const c = { ...a, ...at, id: uid(), name, x: q.x, y: q.y, angle: s.look(a.angle), serial: '', installed: '', lastService: '', nextDue: '', circuitId: undefined, pat: [] }
+    // six of the same chair are told apart by their numbers, and go on being called a chair
+    const name = a.lib ? a.name : calledAfter(places, a.name, on(p.assets, at.levelId).map((x) => x.name))
+    const c = { ...a, ...at, id: uid(), name, tag: next(at.buildingId, typeCode(a, p)), x: q.x, y: q.y, angle: s.along(a.angle), serial: '', installed: '', lastService: '', nextDue: '', circuitId: undefined, pat: [] }
+    delete c.missed
+    if (c.elec) c.elec = unread(c.elec)
     p.assets.push(c)
-    c.tag = nextAssetCode(p, at.buildingId, (a.kind && ASSET_TYPE[a.kind]?.code) || typeCode(a), c.id)
   }
   if (wiring === 'none') return
 
@@ -316,7 +328,7 @@ export function copyRoom(p: Project, id: ID, o: CopyOptions): ID | undefined {
   const again = (x: Room): Room => {
     const { id: _id, notes: _notes, unwalled: _unwalled, ...rest } = x
     const outline = x.poly.map(s.at)
-    return { ...rest, id: uid(), name: uniqueRoomName(l, x.name.replace(/ \d+$/, '')), poly: o.mirror ? outline.reverse() : outline }
+    return { ...likeIt(rest, !!o.mirror), id: uid(), name: uniqueRoomName(l, x.name.replace(/ \d+$/, '')), poly: o.mirror ? outline.reverse() : outline }
   }
   // it stands on walls of its own, so that it can be dragged to where it is wanted
   const room: Room = { ...again(r), poly, source: r.source === 'zone' ? 'zone' : undefined }
@@ -329,7 +341,8 @@ export function copyRoom(p: Project, id: ID, o: CopyOptions): ID | undefined {
     l.rooms.push(c)
     places.set(x.name, c.name)
   }
-  for (const w of l.walls.filter((x) => mine.walls.has(x.id))) l.walls.push({ ...w, id: uid(), a: s.at(w.a), b: s.at(w.b) })
+  for (const w of l.walls.filter((x) => mine.walls.has(x.id))) l.walls.push({ ...likeIt(w, !!o.mirror), id: uid(), a: s.at(w.a), b: s.at(w.b) })
+  for (const f of facedRound(l, r)) faceStretch(l, { a: s.at(f.a), b: s.at(f.b) }, f.clad)
   for (const i of mine.roofs) {
     const x = b.roofParts![i]
     b.roofParts!.push({ ...x, at: s.at(x.at), roof: roofLike(x.roof, !!o.mirror) })
@@ -340,20 +353,22 @@ export function copyRoom(p: Project, id: ID, o: CopyOptions): ID | undefined {
   return room.id
 }
 
-/** Another storey the same, on top of the others. Stairs are left out: they lead to the storey that is there already. */
+/** Another storey the same, on top of the others. Stairs are left out: they lead to the storey that is there already. So is what has a roof of its own, a conservatory or a porch, and all that is in it: nothing goes on top of those. */
 export function copyFloor(p: Project, buildingId: ID, levelId: ID, o: CopyOptions): ID | undefined {
   const f = findLevel(p, buildingId, levelId)
   if (!f || f.l.attic) return undefined
   const made = addLevel(p, buildingId)
   const to = made && findLevel(p, buildingId, made.id)
   if (!to) return undefined
-  const { l } = f
+  const low = roofedRooms(f.l).map((r) => ofRoom(p, f.b, f.l, r))
+  const [holes, things] = [new Set(low.flatMap((x) => [...x.openings])), new Set(low.flatMap((x) => [...x.things]))]
+  const l = low.length ? { ...plainly(f.l), openings: f.l.openings.filter((x) => !holes.has(x.id)) } : f.l
   const pts = [...l.rooms.flatMap((r) => r.poly), ...l.walls.flatMap((w) => [w.a, w.b])]
   const bb = pts.length ? bbox(pts) : undefined
   const s = shift(v(0, 0), o.mirror && bb ? (bb.minX + bb.maxX) / 2 : undefined)
   const n = to.l
   copyFabric(l, n, s, !!o.mirror)
-  copyThings(p, new Map([[levelId, to]]), new Set([...p.points, ...p.boards, ...p.assets].filter((x) => x.levelId === levelId).map((x) => x.id)), s, o.wiring, n.name, new Map([[l.name, n.name]]))
+  copyThings(p, new Map([[levelId, to]]), new Set([...p.points, ...p.boards, ...p.assets].filter((x) => x.levelId === levelId && !things.has(x.id)).map((x) => x.id)), s, o.wiring, n.name, new Map([[l.name, n.name]]))
   syncSpaces(n)
   return n.id
 }

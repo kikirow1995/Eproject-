@@ -7,10 +7,15 @@ import { gatherPictures } from '../platform/pictures'
 import { sendFile } from '../platform/send'
 import { storage } from '../platform/storage'
 import { safeName } from './actions'
+import { withJob } from './job'
+import { finishPictures } from './library'
+import { mineNow } from './made'
 import { pictureIds } from './photos'
 import { localToday } from './progress'
 import { isCompanyFile, settingsOn, takeCompany } from './company'
 import { makePack, readPack, sharedBy } from './share'
+import { useTry, whoAsked } from '../try/state'
+import { NOT_DOWNLOADED } from '../ui/lazy'
 import { migrate, useStore, type TakenIn } from './store'
 import { isTemplateFile, takeTemplates } from './templates'
 import type { ID, Project, Settings, ShareOpts } from './types'
@@ -47,16 +52,16 @@ const picturesOf = (p: Project): ID[] => {
 }
 
 /**
- * Write a file holding builds and their pictures. It is put together in pieces, a
- * build and a picture at a time: with a few hundred photos it is far more than a
- * phone can hold as one piece of text.
+ * Write a file holding builds and their pictures, and those of whatever finishes go with the
+ * settings. It is put together in pieces, a build and a picture at a time: with a few hundred
+ * photos it is far more than a phone can hold as one piece of text.
  */
-export async function packFile(head: object, projects: Project[], one = false): Promise<Blob> {
+export async function packFile(head: { app: 'eproject'; version: 1; settings?: Settings }, projects: Project[], one = false): Promise<Blob> {
   const parts: BlobPart[] = [JSON.stringify(head).slice(0, -1), one ? ',"project":' : ',"projects":[']
   projects.forEach((p, i) => parts.push(new Blob([i ? ',' : '', JSON.stringify(p)])))
   if (!one) parts.push(']')
   let n = 0
-  for (const id of new Set(projects.flatMap(picturesOf))) {
+  for (const id of new Set([...projects.flatMap(picturesOf), ...finishPictures(head.settings?.myThings)])) {
     const data = (await gatherPictures([id]))[id]
     if (data) parts.push(new Blob([n++ ? ',' : ',"pictures":{', JSON.stringify(id), ':', JSON.stringify(data)]))
   }
@@ -68,7 +73,9 @@ export async function packFile(head: object, projects: Project[], one = false): 
 /** Every build on this device in one file, with how many are in it and how many could not be read. */
 export async function backupFile(): Promise<{ blob: Blob; builds: number; missed: number }> {
   await useStore.getState().save()
-  const { settings } = useStore.getState()
+  // what they have made for the library is in their account, where they have one. In the file it is where it would be without
+  const things = mineNow()
+  const settings: Settings = { ...useStore.getState().settings, ...(things.length ? { myThings: [...things] } : {}) }
   // another company's job is only being looked at: it is in their account, and is theirs to keep
   const index = useStore.getState().index.filter((m) => !m.from)
   const got = await Promise.all(index.map((m) => buildOf(m.id)))
@@ -83,7 +90,10 @@ export async function backupFile(): Promise<{ blob: Blob; builds: number; missed
  */
 export async function backupAll(): Promise<void> {
   const { toast, setSettings } = useStore.getState()
+  const still = whoAsked()
   const { blob, builds, missed } = await backupFile()
+  // somebody made up asked for it, and is gone: it would be saved as if it were the creator's own, and theirs put down as backed up
+  if (!still()) return
   if (!builds) return toast('There are no jobs on this device to back up yet.')
   const how = await sendFile(blob, `EProject-backup-${localToday()}.eproject.json`, 'EProject backup')
   // put away without choosing anywhere: nothing was saved
@@ -94,11 +104,14 @@ export async function backupAll(): Promise<void> {
 
 /** Save some of the builds in one file: the same as a whole backup, without what is set for the app itself. */
 export async function backupSome(ids: ID[]): Promise<void> {
+  const still = whoAsked()
   await useStore.getState().save()
   const got = (await Promise.all(ids.map(buildOf))).filter((p) => !!p)
   if (!got.length) return useStore.getState().toast('Those could not be read.')
   const head: Omit<Backup, 'projects'> = { app: 'eproject', kind: 'backup', version: 1, made: new Date().toISOString() }
-  const how = await sendFile(await packFile(head, got), `EProject-${count(got.length, 'job').replace(' ', '-')}-${localToday()}.eproject.json`, 'EProject backup')
+  const file = await packFile(head, got)
+  if (!still()) return
+  const how = await sendFile(file, `EProject-${count(got.length, 'job').replace(' ', '-')}-${localToday()}.eproject.json`, 'EProject backup')
   if (how !== 'cancelled') useStore.getState().toast(`${count(got.length, 'job')} saved in one file`)
 }
 
@@ -107,13 +120,16 @@ export async function backupSome(ids: ID[]): Promise<void> {
 const FILED: Record<Side, string> = { build: 'Build', certs: 'Certificates', paper: 'Quote' }
 
 export async function exportProject(id: ID): Promise<void> {
+  const still = whoAsked()
   const p = await buildOf(id)
   if (!p) return useStore.getState().toast('That job could not be loaded.')
-  await sendFile(await packFile({ app: 'eproject', version: 1 }, [p], true), `${FILED[sideOf({ only: p.only, counts: { certificates: p.certificates.length } })]}-${safeName(p.name)}.eproject.json`, p.name)
+  const file = await packFile({ app: 'eproject', version: 1 }, [p], true)
+  if (still()) await sendFile(file, `${FILED[sideOf({ only: p.only, counts: { certificates: p.certificates.length } })]}-${safeName(p.name)}.eproject.json`, p.name)
 }
 
 /** The client's copy of the open build, and of any others picked to go with it, in one file. */
 export async function clientFile(ids: ID[], o: ShareOpts): Promise<{ blob: Blob; builds: number; missed: number }> {
+  await withJob()
   await useStore.getState().save()
   const got = await Promise.all(ids.map((id) => buildOf(id).then((p) => p && migrate(p)).catch(() => undefined)))
   const list = got.filter((p) => !!p)
@@ -137,6 +153,8 @@ export async function takeIn(text: string): Promise<string> {
   } catch {
     return /^\s*\{\s*"app"\s*:\s*"eproject"/.test(text) ? 'That file is damaged: part of it is missing. Try downloading it, or sending it, again.' : 'That file is not an EProject backup or a client’s copy.'
   }
+  // nothing that was made up becomes theirs
+  if ((raw as { madeUp?: boolean } | null)?.madeUp && !useTry.getState().on) return 'That file was saved while the app was being tried out. What is in it is made up, so nothing has been brought in.'
   if (isCompanyFile(raw)) {
     const said = `${raw.company.name || 'The company'} is now on your pages, certificates and printouts. Change it in Settings.`
     // said with a way back to the details that were there
@@ -184,6 +202,6 @@ export async function importFile(file: Blob): Promise<void> {
     toast(await takeIn(await file.text()), 7000)
   } catch (e) {
     console.error(e)
-    toast('That file could not be read. Nothing on this device has been changed.', 7000)
+    toast(e instanceof Error && e.message === NOT_DOWNLOADED ? e.message : 'That file could not be read. Nothing on this device has been changed.', 7000)
   }
 }

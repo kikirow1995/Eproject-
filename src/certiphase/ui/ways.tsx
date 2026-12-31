@@ -108,8 +108,8 @@ export const titleOf = (page: Page, boss: boolean): string => SHORT[page] ?? way
 
 /** Out of the section and back to the rest of the app. */
 export const toEProject = () => void leaveFor(() => theHost().back?.())
-/** To a job there, with this page to come back to. */
-export const openThere = (id: string) => void leaveFor(() => theHost().eproject?.open(id), true).catch(oops)
+/** To a job there, with this page to come back to. 'faults': to what looks out of place on it. */
+export const openThere = (id: string, at?: 'faults') => void leaveFor(() => theHost().eproject?.open(id, at), true).catch(oops)
 
 /** To what has been said about EProject, which is kept there. */
 export const toItsFeedback = () => void leaveFor(() => theHost().feedback?.(), true)

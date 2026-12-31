@@ -129,6 +129,28 @@ const pics = await talk(boss, say('two things'))
 await talk(boss, did(pics.chat, pics.calls, { pics: [PHOTO], wrong: true, text: 'It could not be done.' }))
 is('a picture and a refusal get there too', (await at(pics.chat)).told.map((t) => [t.pictures, t.wrong, t.words]), [[1, true, 'It could not be done.'], [1, true, 'It could not be done.']])
 
+// ── it makes something for the library ──
+const chair = await talk(boss, say('Make me a chair'))
+is('it sees what there is, and asks how it is done, before it makes anything', chair.calls.map((c) => [c.name, c.input.do]), [['make', 'list'], ['make', 'rules']])
+const first = await talk(boss, did(chair.chat, chair.calls))
+is('it writes one down, all of it', first.calls.map((c) => [c.name, c.input.do, c.input.spec.parts.length > 5]), [['make', 'new', true]])
+const better = await talk(boss, did(chair.chat, first.calls, { made: 'a-chair-1', pics: [PHOTO] }))
+const ended = await talk(boss, did(chair.chat, better.calls, { made: '<img src=x>' }))
+is('it sees what it made, puts it right, and says so', [(await at(chair.chat)).told.map((t) => t.pictures), better.calls.map((c) => c.input.do), ended.last.why], [[0, 0, 1, 0], ['change'], 'done'])
+is('which one it was is kept with the line about it, for the chat to show, and nothing but which one', sql(`select string_agg(coalesce(more->>'made', '-'), ' ' order by id) from ai_said where chat_id='${chair.chat}' and who='did'`), '- - a-chair-1 -')
+
+// ── a chat from before it could do something that it can do now ──
+const tools = async (chat) => (await at(chat)).agent.tools.map((t) => t.name)
+const all = await tools(one.chat)
+await fromClaude(`older/${session(one.chat)}`)
+is('one like that has only what it was begun with', [all.includes('make'), await tools(one.chat)], [true, all.slice(0, 1)])
+is('gone on with, it has what there is now, and is the same chat', [(await talk(boss, say('And now?', { chat: one.chat, model: 'claude-sonnet-5-6', effort: 'high' }))).last.why, await tools(one.chat), (await at(one.chat)).said.length > 1], ['done', all, true])
+await talk(boss, say('And again?', { chat: one.chat, model: 'claude-sonnet-5-6', effort: 'high' }))
+is('that is done the once', (await at(one.chat)).given, 1)
+const fresh = await talk(boss, say('hello'))
+await talk(boss, say('hello again', { chat: fresh.chat }))
+is('and one that was begun with all of it is left as it is', (await at(fresh.chat)).given, 0)
+
 // ── stopping, and leaving ──
 const long = talk(boss, say('go on for ever'))
 await wait(900)

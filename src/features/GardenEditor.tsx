@@ -7,6 +7,7 @@ import { GROUND_KIND, GROUND_KINDS, groundSize, heightWords, isLine, slopes, ste
 import { useProject, useStore } from '../model/store'
 import type { Ground, GroundKind, ID } from '../model/types'
 import { Num, Select, Text, Toggle } from '../ui/kit'
+import { FinishRow } from './FinishRow'
 import { NotesOn } from './NoteBits'
 
 const act = () => useStore.getState()
@@ -49,6 +50,8 @@ export function GardenEditor({ id }: { id: ID }) {
             const now = !!GROUND_KIND[v].line
             if (!now && x.pts.length < 3) return act().toast('A surface needs at least three corners.')
             const usual = x.level === GROUND_KIND[x.kind].level
+            // what one is laid or built in is not what another is
+            if (v !== x.kind) delete x.look
             x.kind = v
             // a fence turned into a patio, or the other way about, takes the usual height for what it now is
             if (was !== now || usual) x.level = GROUND_KIND[v].level
@@ -135,6 +138,7 @@ export function GardenEditor({ id }: { id: ID }) {
           </>
         )}
       </dl>
+      {g.kind !== 'pond' && g.kind !== 'hedge' && <FinishRow on={{ t: 'ground', id }} label="Finish" />}
 
       <NotesOn on={{ t: 'ground', id }} />
       <div className="tiny faint">

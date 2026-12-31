@@ -2,10 +2,11 @@
 // straight in, and certificates — PDFs, photos, or saved from this app — are shown to be checked first.
 
 import { create } from 'zustand'
-import { importFile } from '../model/backup'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { holdsPdf, isPdf } from '../platform/isPdf'
+import { useTry } from '../try/state'
+import { fetched } from '../ui/lazy'
 import type { CertParcel } from './bring'
 
 export interface Asked {
@@ -53,10 +54,14 @@ export async function importFiles(list: Iterable<File>, job?: ID): Promise<void>
     else if (isText(f)) {
       // a certificate says so at the very start: there is no need to read all of a big backup to find out
       const head = await f.slice(0, 120).text().catch(() => '')
-      if (!/"kind"\s*:\s*"certificate"/.test(head)) await importFile(f)
+      if (!/"kind"\s*:\s*"certificate"/.test(head)) await (await fetched(() => import('../model/backup'))).importFile(f)
       else
         try {
           const raw: unknown = JSON.parse(await f.text())
+          if ((raw as { madeUp?: boolean } | null)?.madeUp && !useTry.getState().on) {
+            wrong = `${f.name} was saved while the app was being tried out. What is in it is made up, so it has not been brought in.`
+            continue
+          }
           const { isCertParcel } = await import('./bring')
           if (!isCertParcel(raw)) throw new Error('not a certificate')
           own.push({ raw, name: f.name })

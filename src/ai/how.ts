@@ -13,6 +13,7 @@ const SAME: Record<string, string> = {
   estimate: 'quote', quotation: 'quote', bill: 'invoice', client: 'customer', homeowner: 'customer', mail: 'email', plug: 'socket', consumer: 'board', fusebox: 'board', fuseboard: 'board', breaker: 'circuit', fuse: 'circuit',
   cert: 'certificate', certs: 'certificate', eicr: 'certificate', eic: 'certificate', report: 'certificate', picture: 'photo', image: 'photo', erase: 'delete', remove: 'delete', storey: 'floor', upstairs: 'floor',
   diary: 'day', calendar: 'day', appointment: 'day', staff: 'engineer', employee: 'engineer', invite: 'link', membership: 'pay', subscription: 'pay', charge: 'price', hours: 'log', tripping: 'off', voltage: 'volt', scale: 'size', patio: 'garden', decking: 'garden',
+  couch: 'sofa', settee: 'sofa', armchair: 'chair', stool: 'chair', wardrobe: 'furniture', cupboard: 'furniture', cabinet: 'furniture', shelf: 'furniture', shelves: 'furniture', shelving: 'furniture', racking: 'furniture', carpet: 'furniture', rug: 'furniture', curtain: 'furniture', freezer: 'fridge', tv: 'television', telly: 'television',
 }
 
 /** A word without its endings, so that "quotes", "quoting" and "quote" are the same one. */
@@ -24,7 +25,10 @@ const wordsOf = (s: string): string[] => (s.toLowerCase().replace(/[’']s\b/g, 
 const roots = (s: string) => new Set(wordsOf(s).map(root))
 /** Each word asked for, and what the demos may call it. */
 const asked = (s: string): string[][] => {
-  const all = wordsOf(s).map((w) => [...new Set([root(w), ...(SAME[w] ? [root(SAME[w])] : [])])])
+  const all = wordsOf(s).map((w) => {
+    const same = SAME[w] ?? SAME[w.replace(/s$/, '')]
+    return [...new Set([root(w), ...(same ? [root(same)] : [])])]
+  })
   return all.filter((a, i) => all.findIndex((b) => b[0] === a[0]) === i)
 }
 

@@ -3,7 +3,7 @@
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
 
-import { Box, BrickWall, CirclePlay, Clapperboard, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+import { Armchair, Box, BrickWall, CirclePlay, Clapperboard, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isLuminaire } from '../model/catalog'
 import { ensureGrounds, outsideCalled } from '../model/site'
@@ -13,9 +13,15 @@ import { openTourMenu } from '../tour/state'
 import { placeIcon } from '../ui/Kind'
 import { useIsPhone } from '../ui/kit'
 import { sayRoom } from '../ui/room'
+import { takesLike } from '../model/doorway'
+import { isGarageDoor } from '../model/openstyles'
+import { ConservatoryIcon } from './Conservatory'
+import { GarageIcon } from './Openings'
+import { PartIcon } from './Parts'
 import { startExplaining } from './explaining'
 import { pickKind } from './ItemTray'
 import { RoofIcon } from './Roof'
+import { menuUp, moreLike, openThings } from './things'
 
 const StairsIcon = ({ size = 19 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -55,8 +61,11 @@ export const TOOLS: ToolDef[] = [
   { id: 'wall', label: 'Wall', icon: <BrickWall size={19} />, hint: 'Tap corner to corner to draw walls — closed areas become spaces', group: 'build', key: 'w' },
   { id: 'room', label: 'Room', icon: <Square size={19} />, hint: 'Drag out a room — rooms snap to each other and share walls', group: 'build', key: 'r' },
   { id: 'poly', label: 'Shape', icon: <Pentagon size={19} />, hint: 'Tap each corner of the room, then Finish', group: 'build', key: 'p' },
+  { id: 'conservatory', label: 'Conservatory', icon: <ConservatoryIcon />, hint: 'Tap the outside wall that it goes against', group: 'build', key: 'g' },
   { id: 'door', label: 'Door', icon: <DoorOpen size={19} />, hint: 'Tap a wall to fit a door', group: 'build', key: 'd' },
+  { id: 'garage', label: 'Garage door', icon: <GarageIcon />, hint: 'Choose one below, then tap the wall that it goes in', group: 'build', key: 'u' },
   { id: 'window', label: 'Window', icon: <RectangleHorizontal size={19} />, hint: 'Tap a wall to fit a window', group: 'build', key: 'n' },
+  { id: 'part', label: 'Ready-made', icon: <PartIcon />, hint: 'Choose one below, then tap where it goes', group: 'build', key: 'y' },
   { id: 'rooflight', label: 'Skylight', icon: <RooflightIcon />, hint: 'Tap the slope to let a window into the roof', group: 'build' },
   { id: 'dormer', label: 'Dormer', icon: <DormerIcon />, hint: 'Tap the slope where the front of the dormer is to stand', group: 'build' },
   { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb', group: 'build', key: 's' },
@@ -78,9 +87,9 @@ export const TOOLS: ToolDef[] = [
 /** Tools that work on a wall looked at square-on. */
 export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset', 'obs', 'note', 'explain', 'wish']
 /** Tools that something in hand goes in with. It stays in hand from the plan to 3D, to be put in from either; what is drawn with is put down. */
-export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'door', 'window', 'asset', 'obs', 'note', 'explain', 'wish', 'measure']
+export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'conservatory', 'part', 'door', 'garage', 'window', 'asset', 'obs', 'note', 'explain', 'wish', 'measure']
 /** Tools for the fabric of a building: no use out on the grounds. */
-export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'area', 'label', 'trace']
+export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'conservatory', 'door', 'garage', 'window', 'rooflight', 'dormer', 'stairs', 'area', 'label', 'trace']
 /** Tools for the slopes of a roof: only for an attic, which has no storey above it for stairs to go to. */
 const SLOPES: Tool[] = ['rooflight', 'dormer']
 /** Tools for the ground out of doors: no use inside a building. */
@@ -97,7 +106,9 @@ const GROUPS: { id: ToolGroup; label: string; icon: ReactNode }[] = [
 export function takeUp(tool: Tool) {
   const { ui, setUi } = useStore.getState()
   if (tool === 'explain') return startExplaining()
-  setUi({ tool, chainFrom: undefined, placeH: undefined, ...(tool === 'site' && ui.mode === 'walk' && { mode: '3d' as const }) })
+  // what came out of the menu of furniture goes back into that, and a ready-made piece onto its shelf, and the next door is like no other in particular. The menu is put away for anything that is not furniture
+  const back = { placeLib: undefined, placeTints: undefined, placePart: undefined, openingLike: undefined, ...(ui.panel === 'things' && tool !== 'select' && { panel: 'none' as const }) }
+  setUi({ tool, chainFrom: undefined, placeH: undefined, ...back, ...(tool === 'site' && ui.mode === 'walk' && { mode: '3d' as const }) })
   // what was said about the last thing done goes: its Undo is not to be under a finger that has begun on the next
   if (tool !== 'select') useStore.setState({ said: undefined })
 }
@@ -114,12 +125,17 @@ export function another(sel: Selection): boolean {
     setUi({ placeH: { kind: pt.kind, h: pt.h } })
     return true
   }
+  const kit = sel.t === 'asset' ? by(p.assets) : undefined
+  if (kit?.lib) {
+    moreLike(kit.id)
+    return true
+  }
   const o = sel.t === 'opening' ? p.buildings.flatMap((b) => b.levels).map((l) => by(l.openings)).find((x) => x) : undefined
-  const tool = sel.t === 'board' || sel.t === 'asset' ? sel.t : o && o.kind !== 'gap' ? o.kind : undefined
+  const tool = sel.t === 'board' || sel.t === 'asset' ? sel.t : o && o.kind !== 'gap' ? (isGarageDoor(o) ? 'garage' : o.kind) : undefined
   // nothing of the building itself goes onto a wall seen square-on
   if (!tool || (ui.mode === '2d' && ui.face === 'wall' && !WALL_TOOLS.includes(tool))) return false
   takeUp(tool)
-  setUi({ selection: null, panel: 'none', ...(sel.t === 'asset' ? { placeAsset: by(p.assets)?.kind ?? 'other' } : {}) })
+  setUi({ selection: null, panel: 'none', ...(sel.t === 'asset' ? { placeAsset: kit?.kind ?? 'other' } : {}), ...(o && takesLike(o)) })
   return true
 }
 
@@ -194,13 +210,15 @@ function Column({ items, fits, seps }: { items: Btn[]; fits: number; seps?: bool
 
 /** A name too long for the button at the usual size is drawn a little closer, rather than cut short. */
 const CLOSER = { fontSize: '0.92em', letterSpacing: '-0.035em' }
+/** And the longest of them closer still. */
+const CLOSEST = { fontSize: '0.86em', letterSpacing: '-0.045em' }
 
 function ToolBtn({ b, tab }: { b: Btn; tab?: boolean }) {
-  const long = b.label.length > 10
+  const long = b.label.length > 9
   return (
     <button className={`tool ${tab ? 'tab' : ''} ${b.on ? 'on' : ''}`} style={long ? { paddingInline: 0 } : undefined} onClick={b.act} title={b.title ?? b.label} aria-pressed={b.on} disabled={b.disabled} data-tour={b.tour}>
       {b.icon}
-      <span style={long ? CLOSER : undefined}>{b.label}</span>
+      <span style={long ? (b.label.length > 11 ? CLOSEST : CLOSER) : undefined}>{b.label}</span>
     </button>
   )
 }
@@ -220,6 +238,8 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   /** Under tabs, where there is not the room for every tool at once. */
   const grouped = phone || short
   const shut = !!ui.dockShut
+  /** The menu of furniture and equipment is up. */
+  const menu = menuUp(ui)
 
   useEffect(() => {
     if (!onGrounds) lastIndoors = { buildingId: ui.buildingId, levelId: ui.levelId }
@@ -245,9 +265,11 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   }, [bar])
 
   const attic = !!p.buildings.find((b) => b.id === ui.buildingId)?.levels.find((l) => l.id === ui.levelId)?.attic
-  const usable = (t: ToolDef) => (onWall ? WALL_TOOLS.includes(t.id) : onGrounds ? !STRUCTURE.includes(t.id) : !OUTDOORS.includes(t.id) && (attic ? t.id !== 'stairs' : !SLOPES.includes(t.id)))
+  const usable = (t: ToolDef) => (onWall ? WALL_TOOLS.includes(t.id) : onGrounds ? !STRUCTURE.includes(t.id) : !OUTDOORS.includes(t.id) && (attic ? t.id !== 'stairs' && t.id !== 'conservatory' && t.id !== 'part' && t.id !== 'garage' : !SLOPES.includes(t.id)))
   const tools = TOOLS.filter(usable)
-  const active = TOOLS.find((t) => t.id === ui.tool) ?? TOOLS[0]
+  /** What is lit: a door off the shelf of ready-made pieces goes in with the tool for doors, and it is the shelf that it came from. */
+  const inUse: Tool = ui.placePart ? 'part' : ui.tool
+  const active = TOOLS.find((t) => t.id === inUse) ?? TOOLS[0]
   const gardenName = isSite ? 'Grounds' : outsideCalled(p)
   /** Out of doors the lights have a button of their own, and it is that one that is lit with a light in hand. */
   const lights = onGrounds && ui.tool === 'point' && isLuminaire(ui.placeKind)
@@ -255,13 +277,19 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   const houseName = isSite ? 'Buildings' : home ? 'House' : 'Building'
   const HouseIcon = placeIcon(isSite ? undefined : p.premises)
 
+  /** The shelf of ready-made pieces, with the row of tools put away: there are pictures to choose by, and on a phone not the room for both. */
+  const shelfUp = () => {
+    takeUp('part')
+    setUi({ dockGroup: 'none' })
+  }
   const btn = (t: ToolDef): Btn => {
     const pillar = onGrounds && t.id === 'board'
     // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
-    const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : () => takeUp(t.id)
+    const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : t.id === 'part' && grouped ? shelfUp : () => takeUp(t.id)
     const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'Explain a job step by step: point at each thing and say what needs doing' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
-    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point'), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
+    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: inUse === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point') && !(menu && (t.id === 'asset' || t.id === 'select')), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
   }
+  const thingsBtn: Btn = { key: 'things', label: 'Furniture', icon: <Armchair size={19} />, on: menu, title: 'Furniture and equipment: tables, beds, kitchen units, racking, computers  ( F )', tour: 'tool-things', sep: true, act: () => openThings() }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }
   const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: lights, title: home ? 'Garden lights' : 'Outside lights', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
   const outBtn: Btn = { key: 'out', label: gardenName, icon: <Trees size={19} />, title: `Go ${gardenName === 'Outside' ? 'outside' : `out to the ${gardenName.toLowerCase()}`}: lawns, patios, decking, fences and outdoor lights`, tour: 'tab-garden', sep: true, act: () => goOutdoors() }
@@ -289,8 +317,9 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
 
   const fits = Math.max(3, (room - 30) / 46)
 
-  // while a job is being explained the drawing has the page, and what there is to press is all in the one bar (see ExplainBits.tsx)
-  if (ui.tool === 'explain') return <div ref={ref} hidden className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'}`} />
+  // while a job is being explained the drawing has the page, and what there is to press is all in the one bar (see ExplainBits.tsx). On a phone
+  // the menu of furniture is where the tools were, with what is needed of them in it
+  if (ui.tool === 'explain' || (menu && grouped)) return <div ref={ref} hidden className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'}`} />
   if (shut)
     return (
       <div ref={ref} className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'} dk-shut`}>
@@ -320,6 +349,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     for (const t of tools) {
       const b = btn(t)
       if (last && last !== t.group) b.sep = true
+      if (t.group === 'more' && last !== 'more') flat.push(thingsBtn)
       last = t.group
       flat.push(b)
       if (t.id === (attic ? 'dormer' : 'stairs') && !onWall) flat.push(roofBtn)
@@ -340,8 +370,9 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   const open: ToolGroup | undefined = asked === 'none' ? undefined : here.some((g) => g.id === asked) ? (asked as ToolGroup) : active.group !== 'select' && here.some((g) => g.id === active.group) ? active.group : undefined
   const tabs: Btn[] = [
     { key: 'select', label: 'Select', icon: <MousePointer2 size={19} />, on: ui.tool === 'select' && ui.panel !== 'roof', tour: 'tool-select', act: () => setUi({ tool: 'select', chainFrom: undefined, dockGroup: 'none' }) },
-    ...here.map(
-      (g): Btn => ({
+    ...here.flatMap((g): Btn[] => [
+      ...(g.id === 'more' ? [{ ...thingsBtn, sep: false }] : []),
+      {
         key: g.id,
         label: g.id === 'garden' ? gardenName : g.label,
         icon: g.icon,
@@ -352,8 +383,8 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
           // it is nearly always an item that is wanted: the tray of them comes up with the tools
           if (g.id === 'elec' && open !== 'elec' && active.group !== 'elec') takeUp('point')
         },
-      }),
-    ),
+      },
+    ]),
     ...(onWall ? [] : [onGrounds ? { ...inBtn, sep: false } : { ...outBtn, sep: false }]),
     undoBtn,
     foldBtn,

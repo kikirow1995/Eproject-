@@ -51,6 +51,7 @@ const SCREENS: Partial<Record<UI['screen'], string>> = {
   papers: 'Quotes and invoices',
   people: 'People',
   requests: 'Requests',
+  learning: 'Learning',
   account: 'Account',
 }
 const VIEWS: Record<UI['mode'], string> = { '2d': 'Plan', '3d': '3D', walk: 'Walk' }
@@ -82,6 +83,7 @@ export const PLACES: { name: string; theirs?: boolean }[] = [
   { name: 'Quotes and invoices', theirs: true },
   { name: 'Drawings to print', theirs: true },
   { name: 'Sending a job to somebody' },
+  { name: 'Learning' },
   { name: 'Tools' },
   { name: 'Settings' },
   { name: 'Signing in or paying', theirs: true },

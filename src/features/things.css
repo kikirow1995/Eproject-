@@ -1,0 +1,377 @@
+/* The menu of furniture and equipment, and the card of one of them. Where the menu lies is in styles.css, beside the tools: that is wanted
+   while the rest of it is still on its way. */
+.things > .head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 6px 6px 6px 12px;
+  border-bottom: 1px solid var(--line);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.things > .head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.things.beside.shut > .head {
+  border-bottom: 0;
+}
+
+/* what is in hand */
+.things-hand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  flex: 0 0 auto;
+  padding: 6px 6px 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.things.shut > .things-hand {
+  border-bottom: 0;
+}
+.things-what {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 116px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+button.things-what {
+  cursor: pointer;
+}
+.things-what > .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.things-what b {
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.thing-no {
+  font-size: 12.5px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+.things-do {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.things-do .icon-btn,
+.things-find .icon-btn {
+  width: 40px;
+  height: 42px;
+}
+
+/* a picture of a thing: on something light enough for what is black, and dark enough for what is white */
+.thing-pic {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  background: var(--thing-bg);
+}
+.thing-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 96px;
+  padding: 5px 3px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--thing-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+.thing-tile .thing-pic {
+  background: none;
+}
+.thing-tile > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+.thing-tile:hover {
+  border-color: var(--line-2);
+}
+.thing-tile.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* finding one */
+.things-find {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 6px 4px 6px 8px;
+}
+.things-find .search-box {
+  position: relative;
+  flex: 1 1 96px;
+  min-width: 0;
+  margin: 0;
+}
+.things-find .search-box > svg {
+  position: absolute;
+  left: 10px;
+  pointer-events: none;
+}
+.things-find .search-box input {
+  width: 100%;
+  height: 40px;
+  padding: 0 8px 0 32px;
+}
+.things-find .search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+.things-find .search-box .icon-btn {
+  position: absolute;
+  right: 2px;
+  width: 34px;
+  height: 36px;
+}
+.things-groups {
+  display: flex;
+  flex: 1 1 96px;
+  min-width: 0;
+}
+.things-groups > svg {
+  display: none;
+}
+.things-groups select {
+  width: 100%;
+  height: 40px;
+  text-overflow: ellipsis;
+}
+/* no width for the name of the group as well as for what is typed: it stands over the pictures anyway */
+.things.side .things-groups {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 42px;
+  border-radius: 10px;
+}
+.things.side .things-groups > svg {
+  display: block;
+}
+.things.side .things-groups select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+}
+.things.side .things-groups:focus-within {
+  outline: 2px solid var(--accent);
+}
+.things-list {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0 8px calc(8px + var(--foot-safe, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.things-list > div:last-child {
+  position: relative;
+}
+.things-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 6px;
+}
+.things-group {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.things-group > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.things-group > .btn {
+  margin: -4px 0 0 auto;
+  padding: 0 11px;
+  font-size: 13px;
+}
+@media (pointer: coarse) {
+  .things-group > .btn {
+    height: 40px;
+  }
+}
+.things-say {
+  padding: 14px 4px;
+}
+.things-wired {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+.things-wired .chip {
+  height: 36px;
+  max-width: 100%;
+  padding: 0 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 18px;
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* its colours */
+.things-tones {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 8px 10px calc(10px + var(--foot-safe, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tones {
+  display: grid;
+  gap: 3px;
+}
+.tones + .tones {
+  margin-top: 9px;
+}
+.tones > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.tone {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text) 26%, transparent);
+  border-radius: 50%;
+  color: var(--text);
+  cursor: pointer;
+}
+.tone:is([aria-pressed='true'], [data-on]) {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 1.5px;
+}
+.tone.any input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.tone.any[data-on] svg {
+  display: none;
+}
+@media (pointer: coarse) {
+  .tone {
+    width: 38px;
+    height: 38px;
+  }
+  .tones > div {
+    gap: 8px;
+  }
+}
+/* those that it has now, one over the next */
+.tone-stack {
+  display: flex;
+}
+.tone-stack i {
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid var(--panel);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 26%, transparent);
+}
+.tone-stack i + i {
+  margin-left: -10px;
+}
+
+/* the card of one */
+.thing-card {
+  --thing-bg: #26303d;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+:root[data-theme='light'] .thing-card {
+  --thing-bg: #eef1f5;
+}
+.thing-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.thing-top > .grow {
+  min-width: 0;
+}
+/* read across a room by whoever is looking for it */
+.thing-top .field input {
+  height: 44px;
+  font-size: 21px;
+  letter-spacing: 0.01em;
+}
+.thing-do {
+  gap: 6px;
+}
+.thing-do .btn {
+  flex: 1 1 auto;
+  gap: 5px;
+  min-width: 0;
+  padding-inline: 5px;
+}
+.thing-do .btn svg {
+  flex: 0 0 auto;
+}
+.thing-all,
+.thing-was {
+  margin-top: 8px;
+}
+.thing-was {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-top: 0;
+}
+@media (pointer: coarse) {
+  .thing-card .btn.sm {
+    height: 40px;
+  }
+}

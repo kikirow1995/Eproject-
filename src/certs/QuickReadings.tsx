@@ -250,7 +250,7 @@ export function ReadMeanwhile({ step }: { step: Step }) {
 
 /** Everything a circuit is made of, to be pressed. What follows from it, as the most its Zs may be, follows by itself. */
 function CircuitSheet({ at, onAt, onAgain, onClose }: { at: Spot; onAt: (at: Spot) => void; onAgain: () => void; onClose: () => void }) {
-  const { list, putRow, putBoard, s, tt } = useBoards()
+  const { list, putRow, putBoard, s, tt, open } = useBoards()
   const b = list[at.b]
   const r = b.circuits[at.r]
   const put = (to: Row, key?: string) => putRow(at, (x) => remade(x, to, tt), key && `b${at.b}:r${at.r}:${key}`)
@@ -327,7 +327,7 @@ function CircuitSheet({ at, onAt, onAgain, onClose }: { at: Spot; onAt: (at: Spo
             <CableBox live={r.live ?? ''} cpc={r.cpc ?? ''} mark={`b${at.b}:r${at.r}:live`} onChange={(live, cpc) => put({ live, cpc }, 'live')} />
             {box('rcdType', 'RCD type', undefined, { presses: ['A', 'AC', 'F', 'B', 'N/A'].map((v) => ({ says: v === 'N/A' ? 'No RCD' : v, v })) })}
             {!notHere(r.rcdType) && box('rcdIdn', 'RCD trips at', 'mA')}
-            <More say="Everything else about it">
+            <More say="Everything else about it" start={REST.some((k) => open === `b${at.b}:r${at.r}:${k}`)}>
               <div className="qk-reads">
                 {box('wiring', 'Type of wiring', undefined, { say: wiringSays(r.wiring ?? '') })}
                 {box('method', 'Reference method')}
@@ -347,6 +347,8 @@ function CircuitSheet({ at, onAt, onAgain, onClose }: { at: Spot; onAt: (at: Spo
   )
 }
 
+/** What is under “Everything else about it”, which is open where somebody has been brought to one of these. */
+const REST = ['wiring', 'method', 'points', 'ka', 'maxT', 'maxZs', 'rcdBs', 'rcdRating', 'remarks']
 const NAMES = [...USUAL.map((x) => x.name), 'Spare'].map((v): Press => ({ says: v, v }))
 const PAIRS = CABLES.map(([live, cpc]): Press => ({ says: `${live}/${cpc}`, v: `${live}/${cpc}`, title: `${live} mm² with a ${cpc} mm² earth` }))
 /** The two sizes of a cable in one box, as they are said: 2.5/1.5. What is typed stays as it is typed until the box is left. */

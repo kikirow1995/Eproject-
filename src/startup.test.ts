@@ -50,8 +50,17 @@ describe('the first page', () => {
     expect([...packages].filter(([p]) => /^(three|jspdf|pdfjs|dejavu)/.test(p)).map(([p, by]) => `${p} < ${way(by)}`)).toEqual([])
   })
 
+  it('does not wait for what works on a job, which comes once there is one (model/job.ts)', () => {
+    const work =
+      /^(elec\/.+|geom\/(?!still\.)\w+|certs\/(both|changes|covers|cuts|follow|front|gives|life|lines|schedules|schema)|model\/(withjob|actions|again|assets|attic|auto|backup|catalog|explain|facings|ground|lighting|materials|notes|openings|ops|papers|photos|place|quote|share|shown|site|wishes)|features\/papers)\.ts$/
+    expect(code.filter((f) => work.test(named(f))).map(way)).toEqual([])
+    // it is waited for by job.ts, in a test before anything else there runs: brought in again by any of it, each would wait for the other for good
+    const { files: all } = comesWith(['model/withjob.ts'])
+    expect([...all.keys()].map(named).filter((f) => /^model\/(job|store)\.ts$/.test(f))).toEqual([])
+  })
+
   it('has no more in front of it than it had', () => {
     // as written, with its comments: about a quarter of it is what is sent
-    expect(Math.round(code.reduce((n, f) => n + statSync(f).size, 0) / 1024)).toBeLessThan(1600)
+    expect(Math.round(code.reduce((n, f) => n + statSync(f).size, 0) / 1024)).toBeLessThan(620)
   })
 })

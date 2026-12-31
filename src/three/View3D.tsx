@@ -1,19 +1,27 @@
-import { ArrowDown, ArrowUp, BrickWall, Camera, Clapperboard, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, Trees, X } from 'lucide-react'
+import { Armchair, ArrowDown, ArrowUp, BrickWall, Camera, Clapperboard, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, SwatchBook, Trees, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { bbox, goingUp, levelPoints } from '../geom/geom'
 import { useRole } from '../account/state'
 import { chooseLayers, readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { ID, Project, Selection } from '../model/types'
 import { DiagramHud } from '../features/Diagram'
+import { dress } from '../features/dress'
 import { OperateHud } from '../features/Operate'
 import { beCamera, startExplaining } from '../features/explaining'
 import { groupsOfSwitch } from '../model/lighting'
+import { asItStands, tapDoor, useDoors } from '../model/doorway'
+import { type FinishOn, keyOf } from '../model/finishing'
+import { usesOf } from '../model/library'
 import { isPressed, operateAt, setOperate, workingOf } from '../model/operate'
 import { RoofIcon } from '../features/Roof'
+import { useShelf, useShelfFor } from '../features/useShelf'
+import { withFurniture } from '../model/site'
+import { menuUp, useMenu } from '../features/things'
 import { whatIsOver, whenSettled } from '../plan/clear'
 import { useDrawing } from '../plan/Tracing'
 import { SIDEWAYS, useIsPhone, useScreen } from '../ui/kit'
 import { openWall } from './BackToWalk'
+import { watchOver } from './beside'
 import { Editing } from './Editing'
 import { MiniMap } from './MiniMap'
 import { PictureSheet } from './PictureSheet'
@@ -21,7 +29,8 @@ import { ShowRound } from './ShowRound'
 import { ON_FLOOR, ON_ROOF, goTo } from './hands'
 import { openView } from './keep'
 import { showRound } from './round'
-import type { Measured, Viewer, WallSpot } from './viewer'
+import { surfaceTapped } from './tapped'
+import type { Found, Measured, Viewer, WallSpot } from './viewer'
 import { groundLevel, remember, type Stood } from './walk'
 import { useWalking } from './walking'
 import { homeOf, picked, placeOf, roomAt, sayWhat, targetName } from './where'
@@ -54,6 +63,8 @@ export function View3D() {
   const [spot, setSpot] = useState<Stood>()
   /** What was tapped on foot: a wall that can be looked behind, and whatever can be changed about it, or about the floor or the ground there. */
   const [near, setNear] = useState<{ wall?: WallSpot; sel?: NonNullable<Selection> }>()
+  /** The surface that was tapped, where on it, and what came to be selected with it. */
+  const [surface, setSurface] = useState<{ on: FinishOn; at?: Found['at']; sel?: Selection }>()
   const [more, setMore] = useState(false)
   const [picture, setPicture] = useState<{ blob: Blob; where: string }>()
   const [measured, setMeasured] = useState<Measured | null>(null)
@@ -87,10 +98,26 @@ export function View3D() {
   useEffect(() => {
     try {
       const { viewer: vw, close } = openView(p.id, host.current!, {
+        onTap: ({ x, y }, met) => {
+          const st = useStore.getState()
+          // with the finishes open it is the wall behind a switch that is meant, and the one that a window is in
+          const choosing = st.ui.panel === 'finishes'
+          const f = choosing ? vw.find(x, y, { bare: true, solid: true }) : met
+          const on = st.project && !readOnly(st) && !st.ui.operate && st.ui.tool === 'select' ? surfaceTapped(st.project, f, choosing) : undefined
+          setSurface(on && { on, at: f.at })
+          if (on && choosing) dress(on)
+          return choosing
+        },
         onPick: (sel) => {
           const st = useStore.getState()
           if (st.ui.operate) return operateAt(sel && 'id' in sel ? { t: sel.t, id: sel.id } : null)
+          // on foot a door that is tapped opens or shuts. To change it is offered beside that
+          if (sel?.t === 'opening' && st.ui.mode === 'walk' && tapDoor(sel.id)) {
+            pick(vw, null)
+            return setNear({ sel })
+          }
           pick(vw, sel)
+          setSurface((s) => s && { ...s, sel: useStore.getState().ui.selection })
           const pt = sel?.t === 'point' ? st.project?.points.find((x) => x.id === sel.id) : undefined
           if (pt?.circuitId && st.ui.diagram) st.setUi({ activeCircuitId: pt.circuitId })
         },
@@ -135,12 +162,16 @@ export function View3D() {
     return { from: on.origin, turned: on.rotation, high: storey.elevation, mid: { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }, under: under && src ? { u: under, src } : undefined }
   }, [on, storey, under, src])
 
+  // it is drawn again when what the furniture looks like has come: until then each is a plain box of its size
+  const shelf = useShelfFor(p)
   // what a customer would like has a mark of its own to find it by from above: on foot there is the way to it as well
   const aim = !walk && ui.target?.t === 'wish' ? undefined : ui.target
   const goAsked = !!ui.target && ui.teleportNonce > 0 && !(lastGo?.nonce === ui.teleportNonce && lastGo.target === ui.target && lastGo.project === p.id)
   const shotAsked = !!ui.shot && ui.shot.nonce !== lastShot
+  const doors = useDoors()
+  const seen = useMemo(() => asItStands(p, doors), [p, doors])
   useEffect(() => {
-    viewer.current?.update(p, {
+    viewer.current?.update(seen, {
       mode: walk ? 'walk' : '3d',
       layers,
       whole: ui.layers.allLevels || forced === 'roof',
@@ -158,9 +189,10 @@ export function View3D() {
       measuring,
       floor,
       hold: goAsked || shotAsked,
+      pins: ui.looking?.at,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tries, p, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site'])
+  }, [tries, seen, shelf, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site', ui.looking?.at])
 
   // somewhere asked for from outside — a search, an item's own panel: gone to once
   useEffect(() => {
@@ -206,8 +238,36 @@ export function View3D() {
   // the tools have changed, and so has what of the view they leave: a building that nobody has looked at any closer yet is kept in the middle of that
   const [phone, sideways] = [useIsPhone(), useScreen(SIDEWAYS)]
   useEffect(() => (walk ? undefined : whenSettled(() => viewer.current?.keepClear())), [walk, ui.tool, ui.dockGroup, ui.dockShut, ui.panel, phone, sideways])
+  // the menu of finishes has a side of it to itself: the view goes to the middle of what that leaves, with what is being given another in sight
+  const dressing = ui.panel === 'finishes'
+  const wanted = useRef<Found['at']>(undefined)
+  wanted.current = dressing && surface && ui.finishing && keyOf(surface.on) === keyOf(ui.finishing) ? surface.at : undefined
+  useEffect(
+    () =>
+      watchOver(host.current, '.finishes', () => {
+        const [vw, at] = [viewer.current, wanted.current]
+        vw?.leanFor()
+        if (!walk) vw?.keepClear()
+        if (at) vw?.bringClear(at)
+      }),
+    [walk, dressing],
+  )
+  // the menu of furniture has a whole side of it: what is looked at goes to the middle of what that leaves, and back again
+  const menu = menuUp(ui)
+  const folded = useMenu((s) => s.folded)
+  useEffect(() => {
+    const el = host.current?.closest('.workspace')?.querySelector(':scope > .things')
+    const tell = () => viewer.current?.leanFor()
+    const ro = el && new ResizeObserver(tell)
+    if (el) ro!.observe(el)
+    const stop = whenSettled(tell)
+    return () => {
+      stop()
+      ro?.disconnect()
+    }
+  }, [menu, folded, phone, sideways, walk])
   // and what has been tapped is not to lie under its own details: the view is slid over as far as it takes, and back again afterwards
-  const chosen = ui.selection ? `${ui.selection.t}:${ui.selection.id}` : ''
+  const chosen = ui.panel === 'finishes' && ui.finishing ? keyOf(ui.finishing) : ui.selection ? `${ui.selection.t}:${ui.selection.id}` : ''
   useEffect(() => {
     if (walk) return
     if (!chosen) return viewer.current?.slideBack()
@@ -312,6 +372,11 @@ export function View3D() {
   const joyEnd = () => push(0, 0)
 
   const tw = aim ? placeOf(p, aim)?.pos : undefined
+  const finishes = surface && !ro && (walk || surface.sel === ui.selection) && (
+    <button className="btn float" onClick={() => dress(surface.on)}>
+      <SwatchBook size={16} /> Finishes
+    </button>
+  )
 
   if (failed)
     return (
@@ -335,8 +400,8 @@ export function View3D() {
   return (
     <div className={`canvas-fill view3d ${walk ? 'walk' : ''}`}>
       <div ref={host} style={{ position: 'absolute', inset: 0 }} />
-      {walk && free && <div className="crosshair" />}
-      {walk && free && !ui.layers.plain && <LookAt p={p} />}
+      {walk && free && !dressing && !menu && <div className="crosshair" />}
+      {walk && free && !dressing && !menu && !ui.layers.plain && <LookAt p={p} />}
       {open && <Editing key={open.n} vw={open.vw} walk={walk} />}
 
       {/* marker that follows the target on screen */}
@@ -349,7 +414,8 @@ export function View3D() {
         </span>
       </div>
 
-      {here && !ui.target && (
+      {/* on the way round what has been pointed out, the bar for that says what this is */}
+      {here && !ui.target && !ui.looking && (
         <div className="float hud-top come" role="status">
           <MapPinCheck size={16} color="var(--ok)" />
           <div className="grow ellipsis">
@@ -361,7 +427,7 @@ export function View3D() {
         </div>
       )}
       {measuring && <Tape m={measured} onAgain={() => viewer.current?.clearTape()} onDone={() => measure(false)} />}
-      {aim && !measuring && (
+      {aim && !measuring && !ui.looking && (
         <div className="float hud-top">
           <Navigation size={16} color="var(--accent)" />
           <div className="grow ellipsis">
@@ -391,11 +457,11 @@ export function View3D() {
           >
             <div className="knob" ref={knob} />
           </div>
-          {curLevel && <MiniMap p={p} b={building} l={curLevel} target={tw} low={!!ui.target || !!here || measuring} onGo={(x, z) => viewer.current?.moveTo(x, z)} />}
+          {curLevel && <MiniMap p={p} b={building} l={curLevel} target={tw} low={(!ui.looking && (!!ui.target || !!here)) || measuring} onGo={(x, z) => viewer.current?.moveTo(x, z)} />}
         </>
       )}
 
-      {near && walk && free && !ui.selection && !ui.operate && !round && (near.wall || near.sel) && (
+      {near && walk && free && !ui.selection && !ui.operate && !round && !dressing && (near.wall || near.sel || surface) && (
         <div className="near-chips">
           {near.wall && (
             <button className="btn float" onClick={() => behind(near.wall)}>
@@ -410,16 +476,20 @@ export function View3D() {
                 setNear(undefined)
               }}
             >
-              <Pencil size={16} /> {ro ? 'About' : 'Change'} {near.sel.t === 'wall' ? 'this wall' : targetName(p, near.sel as Target)}
+              <Pencil size={16} /> {ro ? 'About' : 'Change'} {near.sel.t === 'wall' ? 'this wall' : near.sel.t === 'opening' ? 'this door' : targetName(p, near.sel as Target)}
             </button>
           )}
+          {finishes}
         </div>
       )}
-      {spot && !walk && free && !ui.operate && (!ui.selection || ui.selection.t === 'room' || ui.selection.t === 'wall') && (
+      {!walk && free && !ui.operate && !dressing && ((spot && (!ui.selection || ui.selection.t === 'room' || ui.selection.t === 'wall')) || finishes) && (
         <div className="near-chips">
-          <button className="btn primary float" onClick={() => walkIn(spot)}>
-            <Footprints size={16} /> Walk here
-          </button>
+          {spot && (!ui.selection || ui.selection.t === 'room' || ui.selection.t === 'wall') && (
+            <button className="btn primary float" onClick={() => walkIn(spot)}>
+              <Footprints size={16} /> Walk here
+            </button>
+          )}
+          {finishes}
         </div>
       )}
       {round && <ShowRound onGo={walkTo} onClose={() => showRound(false)} />}
@@ -467,6 +537,7 @@ export function View3D() {
               {/* it is among the tools, where there are any */}
               {p.shared && !p.shared.look && role !== 'customer' && <MoreRow icon={<Clapperboard size={17} />} label="Explain a job step by step" onClick={() => (setMore(false), startExplaining())} />}
               <MoreRow icon={<PaintRoller size={17} />} label="As it will look" on={ui.layers.plain} onClick={() => (setMore(false), setLayers({ plain: !ui.layers.plain }))} />
+              {p.assets.some(withFurniture) && <MoreRow icon={<Armchair size={17} />} label="Furniture" on={ui.layers.furniture} onClick={() => (setMore(false), chooseLayers({ furniture: !ui.layers.furniture }))} />}
               {walk && <MoreRow icon={<BrickWall size={17} />} label="What’s behind this wall" onClick={() => behind()} />}
               {ro && <MoreRow icon={<Ruler size={17} />} label="Tape measure" on={measuring} onClick={() => measure(!measuring)} />}
               {walk ? (

@@ -2,7 +2,7 @@
 
 import { AppWindow, Copy, KeyRound, MessageSquare, Phone, Send, Share2, UserPlus, UserRoundX } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { accounts, set, sync, theHost, useCp, useMe, useRows } from '../data/store'
+import { accounts, set, sync, theHost, useChoices, useCp, useMe, useRows } from '../data/store'
 import type { Account, Invited, Known } from '../data/backend'
 import { callTo, textTo, whatsappTo } from '../model/jobs'
 import { weekFor } from '../model/hours'
@@ -167,6 +167,7 @@ export function AddPerson() {
   const [made, setMade] = useState<Invited>()
   const [there, setThere] = useState<Known>()
   const staff = useRows('staff')
+  const { costs_seen } = useChoices()
   const host = theHost()
   const { got } = useAsked(accounts, [])
   // engineers who are in the creator's own company in EProject already, and have not been given this
@@ -264,7 +265,7 @@ export function AddPerson() {
       <Toggle on={both} set={setBoth} hint={both ? 'They will be able to open all of your company’s projects in EProject, as well as Certiphase.' : 'They will only be able to open Certiphase. You can change this at any time under App access.'}>
         Also give access to EProject
       </Toggle>
-      <Note as="info">Employees can only see their own jobs, calendar, timesheets, leave and bonuses. They cannot see prices or other employees’ records.</Note>
+      <Note as="info">Employees can only see their own jobs, calendar, timesheets, leave and bonuses. They cannot see {costs_seen ? 'what you charge' : 'prices'} or other employees’ records.</Note>
       <Wrong words={wrong} />
     </Sheet>
   )

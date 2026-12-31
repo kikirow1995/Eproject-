@@ -3,9 +3,10 @@
 // goes by the ids of the boxes and columns, so that any form that has them is looked at, and one copied from another app too.
 // None of it is taken for a fact: whoever was there knows, and can say that it is right as it is.
 
-import { dateOdd, oddBoard, oddReadings, slack, supplyOdd, usualMost, type Line, type Lined, type Odd } from '../elec/odd'
+import { dateOdd, oddBoard, oddReadings, slack, supplyOdd, supplyOnJob, usualMost, type Line, type Lined, type Odd } from '../elec/odd'
 import { rcdOf } from '../elec/calc'
 import { IR_MIN_MOHM, plainIr, R20, RCD_MAX_MS, THOUSANDS } from '../elec/bs7671'
+import { saidOf } from '../model/supply'
 import type { Basis, Certificate, Circuit, Project } from '../model/types'
 import { mayBeAbsent, saidNone } from './absent'
 import type { CheckRow } from './check'
@@ -383,10 +384,18 @@ export function looks(form: FormDef, cert: Certificate, p: Project, today: strin
   }
 
   // ── the supply, and a main switch that is an RCD ──
-  const supply = supplyOdd({ earthing: word('earthing'), ze: atOrigin, ipf: num('ipf'), u0: num('u0'), ra: num('electrodeRa'), earthCsa: num('earthCsa'), bondCsa: num('bondCsa'), fuse: num('supplyRating'), demand: num('maxDemand') })
-  for (const o of supply) box(o.code, o.level, o.field, o.text, { mark: o.mark, ...(o.reg ? { reg: o.reg } : {}) })
+  // how thick the tails are is on no form, and the job may have been told
+  const tails = !p.only && saidOf(p.supply, 'tailsCsa') ? p.supply.tailsCsa : undefined
+  const supply = supplyOdd({ earthing: word('earthing'), ze: atOrigin, ipf: num('ipf'), u0: num('u0'), ra: num('electrodeRa'), tails, earthCsa: num('earthCsa'), bondCsa: num('bondCsa'), fuse: num('supplyRating'), demand: num('maxDemand') })
+  // the job has the same to say of the very same figure: it is asked about once, there or here
+  const theirs = p.only ? [] : supplyOnJob(p.supply)
+  const onJob = (code: string, field: string): Partial<Look> => {
+    const x = theirs.find((q) => q.code === code && (q.mark.n?.[0] ?? 0) === num(field))
+    return x ? { key: x.key, job: true, mark: x.mark } : {}
+  }
+  for (const o of supply) box(o.code, o.level, o.field, o.text, { mark: o.mark, ...(o.reg ? { reg: o.reg } : {}), ...onJob(o.code, o.field) })
   const ra = num('electrodeRa')
-  if (tt && ra !== undefined && ra > 200 && !supply.some((o) => o.code === 'ze-high')) box('ra-high', 'warn', 'electrodeRa', `The electrode reads ${n(ra)} Ω. Over 200 Ω it may not stay steady as the ground dries.`, { mark: { n: [ra] }, reg: '411.5.3' })
+  if (tt && ra !== undefined && ra > 200 && !supply.some((o) => o.code === 'ze-high')) box('ra-high', 'warn', 'electrodeRa', `The electrode reads ${n(ra)} Ω. Over 200 Ω it may not stay steady as the ground dries.`, { mark: { n: [ra] }, reg: '411.5.3', ...onJob('ra-high', 'electrodeRa') })
   if (/^1/.test(word('liveConductors')) && (num('u') ?? 0) >= 380) box('volts', 'warn', 'u', `The supply is down as single-phase, at ${n(num('u')!)} V. That is the voltage between two phases.`, { mark: { n: [num('u')!] } })
   if (/^3/.test(word('liveConductors')) && num('u') !== undefined && num('u')! < 260 && num('u')! > 100) box('volts', 'warn', 'u', `The supply is down as three-phase, at ${n(num('u')!)} V. Between two phases it is 400 V.`, { mark: { n: [num('u')!] } })
   if (word('earthing') && word('meansEarthing')) {

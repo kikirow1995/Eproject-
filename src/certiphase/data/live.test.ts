@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Away, Refused } from './backend'
+import { Away, NotOnTeam, Refused } from './backend'
 import { live, whatWrong } from './live'
 
 describe('a change on its way to the account', () => {
@@ -34,6 +34,18 @@ describe('a change on its way to the account', () => {
     expect(asked).toHaveLength(4)
   })
 
+  it('is taken to have gone when it is there already, since only the answer was lost', async () => {
+    // word for word what the account says, which gives no details of a table with rules on who may read it
+    const says = (key: string) => {
+      const answer = (async () => new Response(JSON.stringify({ code: '23505', details: null, hint: null, message: `duplicate key value violates unique constraint "${key}"` }), { status: 409, headers: { 'Content-Type': 'application/json' } })) as typeof fetch
+      return live(createClient('https://made-up.example', 'key', { global: { fetch: answer }, auth: { persistSession: false, autoRefreshToken: false } }), () => Promise.reject(new Error('Not asked for')))
+    }
+    const add = { id: 'o', do: 'add', t: 'times', key: 't', row: { staff_id: 'sam' } } as unknown as Parameters<ReturnType<typeof says>['send']>[0]
+    await expect(says('cp_times_pkey').send(add)).resolves.toBeUndefined()
+    // clocked in on another phone as well is another matter
+    await expect(says('cp_times_one_running').send(add)).rejects.toBeInstanceOf(Refused)
+  })
+
   it('is only taken back when the account would not have it', () => {
     expect(whatWrong({ message: 'AbortError: This operation was aborted', code: '' }, 0)).toBeInstanceOf(Away)
     // the page that a café puts in front of everything until somebody has agreed to it
@@ -42,6 +54,23 @@ describe('a change on its way to the account', () => {
     expect(whatWrong({ message: 'JWT expired', code: 'PGRST303' }, 401)).toBeInstanceOf(Away)
     expect(whatWrong({ message: 'This job has been archived.', code: 'P0001' }, 400)).toEqual(new Refused('This job has been archived.'))
     expect(whatWrong({ message: 'invalid input syntax for type date', code: '22007' }, 400)).toBeInstanceOf(Refused)
+  })
+})
+
+describe('somebody who is not on the team any more', () => {
+  /** An account that says this to everything. */
+  const says = (message: string) => {
+    const answer = (async () => new Response(JSON.stringify({ code: '42501', message, details: null, hint: null }), { status: 403, headers: { 'Content-Type': 'application/json' } })) as typeof fetch
+    return live(createClient('https://made-up.example', 'key', { global: { fetch: answer }, auth: { persistSession: false, autoRefreshToken: false } }), () => Promise.reject(new Error('Not asked for')))
+  }
+  it('is told so by the account in its own words, and only then is everything taken off their device', async () => {
+    expect(await says('You do not have access to Certiphase.').pull().catch((e: unknown) => e)).toBeInstanceOf(NotOnTeam)
+    // something in the account that is shut to everybody, while it is being brought up to date for one
+    for (const words of ['permission denied for table cp_rates', 'permission denied for function cp_pull']) {
+      const wrong = await says(words).pull().catch((e: unknown) => e)
+      expect(wrong).toBeInstanceOf(Error)
+      expect(wrong).not.toBeInstanceOf(NotOnTeam)
+    }
   })
 })
 

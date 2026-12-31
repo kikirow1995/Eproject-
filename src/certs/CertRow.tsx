@@ -4,7 +4,7 @@
 import { AlertTriangle, CalendarClock, FileDown } from 'lucide-react'
 import { inOneLine } from '../model/address'
 import { dayShort } from '../model/dates'
-import { today } from '../model/ops'
+import { today } from '../model/basics'
 import { whoWhere } from '../model/party'
 import type { CertLine, ProjectMeta } from '../model/types'
 import '../ui/arrange.css'

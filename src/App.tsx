@@ -1,12 +1,10 @@
-import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, Armchair, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, FlaskConical, Folders, GraduationCap, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobSheets } from './features/JobSheets'
-import { openCount } from './model/notes'
-import { overall } from './model/progress'
+import { emptyPages, openCount, overall } from './model/job'
 import { besidePage, closeAi, openAi, putAway, unfinished, useAi, useAsk } from './ai/state'
-import { emptyPages } from './model/share'
-import { readOnly, useStore, type Tab, type UI } from './model/store'
+import { lookedAt, readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary, PopUp } from './ui/ErrorBoundary'
 import { Hosts } from './ui/Hosts'
 import { dialogOpen, fmtDate, Modal } from './ui/kit'
@@ -20,15 +18,17 @@ import { tellUs, useTelling } from './features/feedback'
 import { worksHere } from './features/jobs'
 // always to hand: it is wanted most when something will not load
 import FeedbackSheet from './features/FeedbackSheet'
-import { doneSending, useSending } from './features/papers'
+import { doneSending, useSending } from './features/sending'
+import { askNoMore, useFine, useSeen, watchFaults } from './features/faultList'
 import { doneSharing, useShareNote } from './features/shareNote'
 import { dropShot, useShot } from './features/shot'
 import { doneSendingCert, useSendingCert } from './certs/sending'
 import { Logo, useCompany } from './ui/Company'
 import { useSide, setSide } from './account/side'
-import { doneAsking, doneSaying, onTeam, useAccount, type Role } from './account/state'
+import { doneAsking, doneSaying, learns, onTeam, useAccount, type Role } from './account/state'
 import { Sides, toCertiphase } from './account/Sides'
 import { Waiting } from './account/TeamBits'
+import { useTry } from './try/state'
 
 // what is fetched ahead goes by who is here. At the sign-in page that could be anybody, and what any of them would come in to is on its way
 const who = () => useAccount.getState().me?.role
@@ -53,6 +53,7 @@ const MoreTab = soon(() => import('./features/MoreTab').then((m) => m.MoreTab))
 const JobsScreen = soon(() => import('./features/Jobs').then((m) => m.JobsScreen), undefined, worksHere)
 const PapersScreen = soon(() => import('./features/Papers').then((m) => m.PapersScreen), undefined, worksHere)
 const LibraryScreen = soon(() => import('./certs/Library').then((m) => m.LibraryScreen), undefined, worksHere)
+const ThingsScreen = soon(() => import('./features/things/Library').then((m) => m.ThingsScreen), undefined, worksHere)
 const AssetsTab = soon(() => import('./features/AssetsTab').then((m) => m.AssetsTab))
 const ProgressTab = soon(() => import('./features/ProgressTab').then((m) => m.ProgressTab))
 const ToolsScreen = soon(() => import('./features/Tools').then((m) => m.ToolsScreen), undefined, worksHere)
@@ -61,15 +62,20 @@ const Lab = soon(() => import('./features/Lab').then((m) => m.default))
 // only in the app at all where people sign in
 const nothing = (): null => null
 const Find = soon(() => import('./features/Find').then((m) => m.Find), nothing)
+/** Over one of the app's own examples. Nobody's first page is one, so it is not in front of it. */
+const ExampleBar = soon(() => import('./features/ExampleBar').then((m) => m.default), nothing)
 const RequestsScreen = __ACCOUNTS__ ? soon(() => import('./account/Requests').then((m) => m.default)) : nothing
 const PeopleScreen = __ACCOUNTS__ ? soon(() => import('./account/People').then((m) => m.default), undefined, isCreator) : nothing
 const AccountScreen = __ACCOUNTS__ ? soon(() => import('./account/Account').then((m) => m.AccountScreen)) : nothing
 const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').then((m) => m.default), undefined, mayBeCustomer) : nothing
 const FeedbackScreen = __ACCOUNTS__ ? soon(() => import('./account/Feedback').then((m) => m.default)) : nothing
 const SharedScreen = __ACCOUNTS__ ? soon(() => import('./account/SharedScreen').then((m) => m.default), undefined, worksHere) : nothing
+const LearningScreen = __ACCOUNTS__ ? soon(() => import('./learn/Learning').then((m) => m.default), undefined, () => learns(useAccount.getState().me)) : nothing
 const FilmsScreen = __ACCOUNTS__ ? soon(() => import('./account/Films').then((m) => m.default), undefined, isCreator) : nothing
+const TryScreen = __ACCOUNTS__ ? soon(() => import('./try/TryScreen').then((m) => m.default), undefined, isCreator) : nothing
 const ShareNote = lazy(() => twice(() => import('./features/ShareNote')))
 const StepSheet = lazy(() => twice(() => import('./features/StepSheet')))
+const WhySheet = lazy(() => twice(() => import('./features/WhySheet')))
 const Explained = lazy(() => twice(() => import('./features/Explained')))
 const AskHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/AskFor'))) : nothing
 const WordsHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/SendLink'))) : nothing
@@ -98,7 +104,7 @@ const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. 
 ]
 
 /** Pressed while that page is showing, its button goes to the start of it. */
-const TOP: Partial<Record<UI['screen'], Partial<UI>>> = { tools: { calc: undefined }, jobs: { jobsAt: undefined }, library: { libKind: undefined, libView: 'certs', templateId: undefined } }
+const TOP: Partial<Record<UI['screen'], Partial<UI>>> = { tools: { calc: undefined }, jobs: { jobsAt: undefined }, library: { libKind: undefined, libView: 'certs', templateId: undefined }, learning: { lesson: undefined, slide: undefined }, things: { thingId: undefined } }
 
 /** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
 const SCREENS: { id: UI['screen']; label: ReactNode; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
@@ -106,10 +112,13 @@ const SCREENS: { id: UI['screen']; label: ReactNode; icon: ReactNode; who?: Role
   { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
   { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
   { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'], phone: true },
+  { id: 'things', label: 'Library', icon: <Armchair size={20} />, not: ['customer'] },
   { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
   { id: 'shared', label: <span><span className="desk-only">Shared</span><span className="phone-only">Shared notes</span></span>, icon: <Share2 size={20} />, who: ['creator', 'engineer'] },
+  { id: 'learning', label: 'Learning', icon: <GraduationCap size={20} />, who: ['creator', 'engineer'] },
   { id: 'tools', label: 'Tools', icon: <Wrench size={20} />, not: ['customer'] },
-  { id: 'films', label: 'Films', icon: <Film size={20} />, who: ['creator'] },
+  { id: 'films', label: <span>Films<span className="phone-only"> and builds</span></span>, icon: <Film size={20} />, who: ['creator'] },
+  { id: 'try', label: 'Try it out', icon: <FlaskConical size={20} />, who: ['creator'] },
   { id: 'feedback', label: 'Feedback', icon: <MessageSquareWarning size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'account', label: 'Account', icon: <UserRound size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} />, not: ['customer'] },
@@ -121,7 +130,8 @@ function BackBar({ inProject, theirs }: { inProject: boolean; /** The bar of ano
   const screen = useStore((s) => s.ui.screen)
   const job = useStore((s) => s.project?.name)
   const { setUi } = useStore.getState()
-  if (theirs && !from?.project) return null
+  // over an example that a lesson opened, the example’s own bar has the way back to it
+  if (theirs && (!from?.project || from.ui.screen === 'learning')) return null
   if (from)
     return (
       <div className="back-bar">
@@ -162,9 +172,12 @@ function Inside() {
   const tab = useStore((s) => s.ui.tab)
   const hasProject = useStore((s) => !!s.project)
   const done = useStore((s) => (s.project?.progress?.stages.length ? Math.round(overall(s.project.progress)) : undefined))
-  const todo = useStore((s) => (s.project ? openCount(s.project) : 0))
   const only = useStore((s) => s.project?.only)
   const ro = useStore(readOnly)
+  // the same as at the top of the Notes page: what is to be done, and what the app has pointed out that nobody has answered
+  const toDo = useStore((s) => (s.project ? openCount(s.project) : 0))
+  const seen = useSeen((s) => s.n)
+  const todo = toDo + (ro ? 0 : seen)
   const shared = useStore((s) => s.project?.shared)
   const viewAs = useStore((s) => !!s.own)
   const bare = useStore((s) => (s.project && (s.project.shared || s.own) ? emptyPages(s.project).join() : ''))
@@ -172,16 +185,24 @@ function Inside() {
   const lab = useStore((s) => !!s.ui.labId)
   const finding = useStore((s) => !!s.ui.explorer)
   const locked = useStore((s) => s.locked)
-  const from = useStore((s) => s.project?.from?.name)
+  const from = useStore((s) => (s.project?.example ? undefined : s.project?.from?.name))
+  // one of the app's own examples, only looked at, has a strip of its own in the place of the bars here
+  const sample = useStore(lookedAt)
+  const example = useStore((s) => !!(s.own ?? s.project)?.example)
   const role = useAccount((s) => s.me?.role)
   const signedIn = useAccount((s) => !!s.me && !s.me.madeUp && s.me.role !== 'employee')
   const asks = useAccount((s) => s.asks)
   const told = useAccount((s) => s.told)
+  const things = useAccount((s) => s.things)
   const shown = useAccount((s) => (s.shown ?? 0) + (s.written ?? 0))
   const team = useAccount((s) => onTeam(s.me))
   const offers = useAccount((s) => s.offers?.length)
+  const learning = useAccount((s) => learns(s.me))
+  const lessons = useAccount((s) => s.lessons)
   const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
   const customer = role === 'customer'
+  // somebody made up has neither the page they are chosen from nor the demos, which have a made-up world of their own
+  const trying = useTry((s) => !!s.on)
   const [menu, setMenu] = useState(false)
   const sending = useSending((s) => !!s.at)
   const sendingCert = useSendingCert((s) => !!s.at)
@@ -189,6 +210,7 @@ function Inside() {
   const telling = useTelling((s) => s.up)
   const passing = useShareNote((s) => !!s.what)
   const stepping = useShot((s) => !!s.shot)
+  const fine = useFine((s) => !!s.on)
   const explained = useStore((s) => s.ui.explainId)
   const words = useAccount((s) => !!s.words)
   const asking = useAccount((s) => !!s.asking)
@@ -222,6 +244,8 @@ function Inside() {
         void fetchTheRest()
       })
   }, [])
+
+  useEffect(watchFaults, [])
 
   // whether they can have the AI is asked once they are in, and something it was in the middle of is gone on with
   useEffect(() => {
@@ -278,7 +302,7 @@ function Inside() {
 
   const inProject = screen === 'project' && hasProject
   const fallback = <div className="page muted">Loading…</div>
-  const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who))
+  const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who) && !(trying && t.id === 'try') && (learning || t.id !== 'learning'))
   // on a phone there is room for so many along the bottom
   const few = screens.length <= 5
   /** Another company's, opened by the creator. */
@@ -296,10 +320,12 @@ function Inside() {
   const demos = (
     <>
       <span className="spacer desk-only" />
-      <button className="nav-item desk-only" onClick={() => void openTourMenu()} title="Demos: watch how everything is done" data-tour="demo">
-        <CirclePlay size={20} />
-        Demos
-      </button>
+      {!trying && (
+        <button className="nav-item desk-only" onClick={() => void openTourMenu()} title="Demos: watch how everything is done" data-tour="demo">
+          <CirclePlay size={20} />
+          Demos
+        </button>
+      )}
     </>
   )
   return (
@@ -369,7 +395,9 @@ function Inside() {
                 {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
                 {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
+                {t.id === 'things' && !!things && <span className="badge">{things}</span>}
                 {t.id === 'shared' && shown > 0 && <span className="badge">{shown}</span>}
+                {t.id === 'learning' && !!lessons && <span className="badge">{lessons}</span>}
               </button>
             ))}
             {few ? (
@@ -381,7 +409,7 @@ function Inside() {
               <button className={`nav-item phone-only ${screens.some((t) => t.id === screen && !t.phone) ? 'on' : ''}`} onClick={() => setMenu(true)} aria-haspopup="dialog">
                 <Ellipsis size={20} />
                 More
-                {(told ?? 0) + shown > 0 && <span className="badge">{(told ?? 0) + shown}</span>}
+                {(told ?? 0) + (things ?? 0) + shown + (lessons ?? 0) > 0 && <span className="badge">{(told ?? 0) + (things ?? 0) + shown + (lessons ?? 0)}</span>}
               </button>
             )}
             {demos}
@@ -389,7 +417,7 @@ function Inside() {
         )}
       </nav>
       <main className="main">
-        <BackBar inProject={inProject} theirs={theirs} />
+        <BackBar inProject={inProject} theirs={theirs || (inProject && sample)} />
         {!inProject && <NewerLine />}
         {locked && !viewAs && !(inProject && !ro) && screen !== 'account' && (
           <div className="ro-bar" role="status">
@@ -411,7 +439,13 @@ function Inside() {
             </button>
           </div>
         )}
-        {ro && inProject && (shared || viewAs) && (
+        {/* one that cannot be fetched is said, and leaves the build under it as it was */}
+        {inProject && example && (
+          <PopUp onGone={nothing}>
+            <ExampleBar />
+          </PopUp>
+        )}
+        {ro && inProject && !sample && (shared || viewAs) && (
           <div className="ro-bar" role="status">
             {shared?.by.logo ? <Logo src={shared.by.logo} name={shared.by.name} /> : <Eye size={15} />}
             {!viewAs ? (
@@ -457,6 +491,8 @@ function Inside() {
               <PapersScreen />
             ) : screen === 'library' ? (
               <LibraryScreen />
+            ) : screen === 'things' && !customer ? (
+              <ThingsScreen />
             ) : screen === 'account' ? (
               <AccountScreen />
             ) : screen === 'people' && role === 'creator' ? (
@@ -465,8 +501,12 @@ function Inside() {
               <RequestsScreen />
             ) : screen === 'shared' && role && !customer ? (
               <SharedScreen />
+            ) : screen === 'learning' && learning ? (
+              <LearningScreen />
             ) : screen === 'films' && role === 'creator' ? (
               <FilmsScreen />
+            ) : screen === 'try' && role === 'creator' && !trying ? (
+              <TryScreen />
             ) : screen === 'feedback' && role ? (
               <FeedbackScreen />
             ) : customer ? (
@@ -496,12 +536,16 @@ function Inside() {
                 <button key={t.id} className={`go-item ${screen === t.id ? 'on' : ''}`} onClick={() => (setMenu(false), setUi({ screen: t.id }))}>
                   {t.icon} {t.label}
                   {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
+                  {t.id === 'things' && !!things && <span className="badge">{things}</span>}
                   {t.id === 'shared' && shown > 0 && <span className="badge">{shown}</span>}
+                  {t.id === 'learning' && !!lessons && <span className="badge">{lessons}</span>}
                 </button>
               ))}
-            <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>
-              <CirclePlay size={20} /> Demos
-            </button>
+            {!trying && (
+              <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>
+                <CirclePlay size={20} /> Demos
+              </button>
+            )}
             {!role && (
               <button className="go-item" onClick={() => (setMenu(false), tellUs())}>
                 <MessageSquareWarning size={20} /> Something wrong with the app?
@@ -534,6 +578,11 @@ function Inside() {
       {stepping && inProject && (
         <PopUp onGone={dropShot}>
           <StepSheet />
+        </PopUp>
+      )}
+      {fine && inProject && (
+        <PopUp onGone={askNoMore}>
+          <WhySheet />
         </PopUp>
       )}
       {passing && inProject && (

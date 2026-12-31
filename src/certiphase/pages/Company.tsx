@@ -2,7 +2,6 @@
 
 import { EyeOff, FilePlus, FileText, Megaphone, Paperclip, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { sawIt } from '../data/acts'
 import { add, change, del, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { FILE_KIND } from '../model/choices'
 import { byNewest, matches, onlyChanged } from '../model/jobs'
@@ -12,6 +11,7 @@ import { Area, Btn, Card, Chip, cls, Empty, Face, Group, Head, Name, Pill, Searc
 import { dropLater, useDropped } from '../ui/dropped'
 import { close, open, say } from '../ui/nav'
 import { AddPhotos, isPicture, Look, Shot } from '../ui/photos'
+import { haveRead } from '../ui/reading'
 
 /** Who was asked to read something, and who has. */
 function useReaders(what: ID, staff: ID[] = []) {
@@ -81,7 +81,7 @@ export function Notice({ p }: { p: Post }) {
             <Btn small as="plain" icon="Edit" onClick={() => open(<PostForm was={p} />)}><Pencil size={16} /></Btn>
           </>
         ) : p.must_read ? (
-          read ? <Pill look="good">Read</Pill> : <Btn small as="lead" onClick={() => (sawIt(p.id), say('Marked as read'))}>Mark as read</Btn>
+          read ? <Pill look="good">Read</Pill> : <Btn small as="lead" onClick={() => haveRead(p.id)}>Mark as read</Btn>
         ) : null}
       </footer>
     </article>
@@ -157,7 +157,7 @@ function Paper({ f }: { f: Filed }) {
         <span className="cp-2 cp-sm">{FILE_KIND[f.kind]}, {ago(f.created_at)}</span>
       </button>
       {me.boss && !f.hidden && f.must_read && <Readers what={f.id} />}
-      {!me.boss && f.must_read && (read ? <Pill look="good">Read</Pill> : <Btn small as="lead" onClick={() => (sawIt(f.id), say('Marked as read'))}>Mark as read</Btn>)}
+      {!me.boss && f.must_read && (read ? <Pill look="good">Read</Pill> : <Btn small as="lead" onClick={() => haveRead(f.id)}>Mark as read</Btn>)}
       </div>
       {me.boss && <Btn small as="plain" icon="Edit" onClick={() => open(<PaperForm f={f} />)}><Pencil size={16} /></Btn>}
     </div>

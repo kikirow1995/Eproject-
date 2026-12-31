@@ -4,16 +4,19 @@
 
 import { setDevice } from '../elec/bs7671'
 import { dist, pointInPoly, toSite, v } from '../geom/geom'
+import { offGlass } from '../geom/glass'
 import { placeAuto, familyOf, joinCircuit, loosePoints } from '../model/auto'
 import { CIRCUIT_TEMPLATES, kindName, pointKind } from '../model/catalog'
 import { faceAngle, fromFace } from '../model/faces'
+import { landing, type Body, type How } from '../model/landing'
 import { count, said } from '../model/included'
 import { clearOfOpenings } from '../model/openings'
+import { isGarageDoor } from '../model/openstyles'
 import { addBoard, addCircuit, addPoint, connect, feedBoard, inWords, plural, setCable } from '../model/ops'
 import { headOver } from '../model/place'
 import { ASSET_TYPE, addAssetOfType, drawnThere, groundsPlace, putOnRegister } from '../model/site'
 import { addUsual, clearSpot, hasUsual, heightOf, jobOf, pointsByRoom, stillToGo, usualFor, usualHeight, usualPlaces } from '../model/usual'
-import type { Asset, Board, Building, Circuit, Level, OcpdType, Placed, Point, Project, Room, Settings } from '../model/types'
+import type { Asset, Board, Building, Circuit, Level, OcpdType, Placed, Point, Project, Room, Settings, Vec2 } from '../model/types'
 import type { Plan, PlanBuilding, PlanCircuit, PlanFloor, PlanItem, PlanSpot } from './plan'
 import { nameKey, onWall, outsideOf, roomNamed, sideOfRoom } from './where'
 
@@ -103,23 +106,50 @@ export function placeOf(p: Project, b: Building, l: Level, x: PlanSpot, kind: st
     const lengths = outsideOf(l, r)
     const pick = x.wall || x.at ? onWall(r, x) : undefined
     const free = pick && (x.wall ? sideOfRoom(pick.f) === x.wall : true) && lengths.some((s) => s.f.a === pick.f.a || (dist(s.f.a, pick.f.a) < 0.01 && dist(s.f.b, pick.f.b) < 0.01)) ? pick : undefined
-    // beside the door that goes outside, where there is one
-    const door = l.openings.find((o) => o.kind !== 'window' && lengths.some((s) => dist(fromFace(s.f, Math.max(s.s0, Math.min(s.s1, (o.x - s.f.a.x) * s.f.d.x + (o.y - s.f.a.y) * s.f.d.y))), o) < 0.15))
+    // beside the door that goes outside, where there is one: the one for people before one for a car
+    const doors = l.openings.filter((o) => o.kind !== 'window' && lengths.some((s) => dist(fromFace(s.f, Math.max(s.s0, Math.min(s.s1, (o.x - s.f.a.x) * s.f.d.x + (o.y - s.f.a.y) * s.f.d.y))), o) < 0.15))
+    const door = doors.find((o) => !isGarageDoor(o)) ?? doors[0]
     const long = lengths.length ? lengths.reduce((a, c) => (c.s1 - c.s0 > a.s1 - a.s0 ? c : a)) : undefined
     const to = free ?? (door ? onWall(r, { at: v(door.x, door.y) }) : undefined) ?? (long && { f: long.f, s: (long.s0 + long.s1) / 2 })
     if (!to) return `${r.name} has no outside wall`
-    const high = x.h ?? h ?? k.h
-    const q = clearOfOpenings(l, fromFace(to.f, to.s), high, kind)
-    return { ...on, x: cm(q.x), y: cm(q.y), h: high, angle: Math.atan2(-to.f.n.y, -to.f.n.x) }
+    const at = offGlass(l, { ...on, ...fromFace(to.f, to.s), h: x.h ?? h ?? k.h, angle: Math.atan2(-to.f.n.y, -to.f.n.x) })
+    const q = clearOfOpenings(l, at, at.h, kind)
+    return { ...at, x: cm(q.x), y: cm(q.y) }
   }
   const to = onWall(r, x)
   if (!to) return 'usual'
   const where = { ...on, x: fromFace(to.f, to.s).x, y: fromFace(to.f, to.s).y, angle: faceAngle(to.f) }
-  const high = x.h ?? h ?? usualHeight(p, where, kind)
-  const q = clearOfOpenings(l, v(where.x, where.y), high, kind)
-  return { ...where, x: cm(q.x), y: cm(q.y), h: high }
+  const at = offGlass(l, { ...where, h: x.h ?? h ?? usualHeight(p, where, kind) })
+  const q = clearOfOpenings(l, at, at.h, kind)
+  return { ...at, x: cm(q.x), y: cm(q.y) }
 }
 const cm = (n: number) => Math.round(n * 1000) / 1000
+
+/**
+ * Where a piece of equipment or a thing goes: with its back to the wall that is said, or to the one that it is beside, and out on the floor
+ * where it is said to be if it is by none. Only a room said, it is by a wall of that with nothing on it. It is stood there as it is by a
+ * tap, so that it is never half in the wall. In place of that, the words for why it cannot.
+ */
+export function standPlace(p: Project, b: Building, l: Level, x: PlanSpot, body: Body, how: How = {}): Placed | string {
+  const on = { buildingId: b.id, levelId: l.id }
+  const r = x.room && nameKey(x.room) !== 'outside' && nameKey(x.room) !== 'garden' ? roomNamed(l, x.room) : undefined
+  const inside = !!x.at && (r ? [r] : x.room ? [] : l.rooms).some((q) => pointInPoly(x.at!, q.poly))
+  const h = x.h ?? body.h ?? 0
+  const stood = (me: Body, spot: Placed & { surface?: 'wall'; out?: Vec2 }): Placed | string => {
+    const to = landing(p, me, spot, how)
+    return to ? { buildingId: spot.buildingId, levelId: spot.levelId, x: to.x, y: to.y, h: to.h, angle: to.angle } : 'it goes on a wall, and there is none there'
+  }
+  if (inside && !x.wall && !x.outside) return stood({ ...body, h: x.h ?? body.h }, { ...on, x: x.at!.x, y: x.at!.y, h, angle: 0 })
+  // by the wall that something fixed to it would be on; and what is said to be outside of every room is outside
+  let at = placeOf(p, b, l, x.at && !inside && !r ? { ...x, outside: true } : x, 'boiler', h)
+  if (at === 'usual' && r) {
+    const q = clearSpot(p, b, l, r, Math.max(h, 0.4))
+    at = q ? { ...on, ...q, h } : 'there was no clear place for it'
+  }
+  if (typeof at === 'string') return at
+  return stood({ ...body, h: x.h ?? body.h }, at.levelId === l.id && !b.grounds ? { ...at, surface: 'wall', out: v(Math.cos(at.angle), Math.sin(at.angle)) } : at)
+}
+
 /** For something overhead that was said to be by a wall: half a metre in from it. */
 const wallPlace = (r: Room, x: PlanSpot) => {
   const to = onWall(r, x)
@@ -261,25 +291,6 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
       const { places } = usualPlaces(p, b, l, r, lines, pointsByRoom(p, l).get(r.id))
       addUsual(p, b.id, l.id, places, wired)
     }
-    for (const x of floor.assets) {
-      const t = ASSET_TYPE[x.type]
-      const r = x.room ? roomNamed(l, x.room) : undefined
-      let at = placeOf(p, b, l, x, 'boiler', x.h ?? 0)
-      if (at === 'usual' && r) {
-        const q = clearSpot(p, b, l, r, 0.4)
-        at = q ? { buildingId: b.id, levelId: l.id, ...q, h: 0 } : 'there was no clear place for it'
-      }
-      if (typeof at === 'string') {
-        out.look.push(`${x.name ?? t.label} was not put on the register: ${at}.`)
-        continue
-      }
-      const about: Partial<Asset> = { ...(x.name ? { name: x.name } : {}), ...(x.make ? { make: x.make } : {}), ...(x.model ? { model: x.model } : {}), ...(x.serial ? { serial: x.serial } : {}), ...(x.notes ? { notes: x.notes } : {}) }
-      // what is drawn there already is that very thing, and gets the record
-      const it = drawnThere(p, x.type, at)
-      const a = it && putOnRegister(p, it)
-      if (a) Object.assign(a, about)
-      else addAssetOfType(p, at, x.type, about)
-    }
   }
   if (lost.size) out.look.push(`There is no circuit called ${inWords([...lost].map((n) => `"${n}"`))}: what was to go on it was wired to the circuit it would usually be on.`)
 
@@ -294,6 +305,29 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
   const loose = loosePoints(p).filter((x) => familyOf(x.kind)).length
   if (loose) out.made.push(`${plural(loose, 'item')} left unwired${wired ? '' : ', as asked'}`)
 }
+
+/** The equipment that goes on the register, whether or not the wiring is to be drawn as well. What comes out of the library is put in after it: see things.ts. */
+export function equip(p: Project, sites: Site[], out: Words) {
+  const way = { top: Math.PI, right: -Math.PI / 2, bottom: 0, left: Math.PI / 2 }
+  for (const { b, l, floor } of sites)
+    for (const x of floor.assets.flatMap((x) => (x.said ? [] : Array.from({ length: x.n }, (_, i) => nextTo(x, i * (ASSET_TYPE[x.type].w + 0.1)))))) {
+      const t = ASSET_TYPE[x.type]
+      const at = standPlace(p, b, l, x, { name: x.name ?? t.label, w: t.w, d: t.d, ht: t.ht, stands: 'floor', code: '' }, x.towards ? { turn: way[x.towards] } : {})
+      if (typeof at === 'string') {
+        out.look.push(`${x.name ?? t.label} was not put on the register: ${at}.`)
+        continue
+      }
+      const about: Partial<Asset> = { ...(x.name ? { name: x.name } : {}), ...(x.make ? { make: x.make } : {}), ...(x.model ? { model: x.model } : {}), ...(x.serial ? { serial: x.serial } : {}), ...(x.notes ? { notes: x.notes } : {}) }
+      // what is drawn there already is that very thing, and gets the record
+      const it = drawnThere(p, x.type, at)
+      const a = it && putOnRegister(p, it)
+      if (a) Object.assign(a, about)
+      else addAssetOfType(p, at, x.type, { ...about, front: true })
+    }
+}
+
+/** The same, so much further along for the next of several. */
+const nextTo = <T extends PlanSpot>(x: T, by: number): T => (!by ? x : x.at ? { ...x, at: v(x.at.x + by, x.at.y) } : x.along !== undefined ? { ...x, along: x.along + by } : x)
 
 const bestRoom = (l: Level): Room | undefined => {
   const rooms = l.rooms.filter((r) => !r.open && r.source !== 'zone')

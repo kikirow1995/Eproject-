@@ -1,15 +1,14 @@
 // Keeping the jobs on this device and the ones in the account the same. The device always comes
 // first: work is saved here as it is done, with or without a signal, and sent on when there is one.
 
-import { DEMO_ID } from '../model/demoid'
-import { pictureIds } from '../model/photos'
-import { placeOfNote } from '../model/shown'
-import { writer } from '../model/notes'
-import { nowIso, uid } from '../model/ops'
+import { DEMO_ID, isExample } from '../model/demoid'
+import { nowIso, uid } from '../model/basics'
+import { pictureIds, placeOfNote, withJob } from '../model/job'
 import { bothChanged, threeWays, tookIn, words } from '../model/settle'
 import { isAside, nextVersion, takeFromAccount, useStore } from '../model/store'
 import type { ID, Project, ProjectMeta, Settings } from '../model/types'
 import { kept } from '../platform/kept'
+import { writer } from '../platform/me'
 import { LENT, lookElsewhere } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { check, db } from './api'
@@ -22,7 +21,12 @@ const BASE = 'sync:'
 const SENT = 'sync-pictures'
 
 /** Whose job it is, and what it goes by in the account. */
-export const addressOf = (m: Pick<ProjectMeta, 'id' | 'from'>, firm: ID) => (m.from ? { firm: m.from.firm, id: m.from.id } : { firm, id: m.id })
+const homeOf = (m: Pick<ProjectMeta, 'id' | 'from'>, firm: ID) => (m.from ? { firm: m.from.firm, id: m.from.id } : { firm, id: m.id })
+/** The same, to send something of it to somebody. Nothing goes to anybody from one of the app's own examples: it is all made up, and it is not in the account. */
+export const addressOf = (m: Pick<ProjectMeta, 'id' | 'from' | 'example'>, firm: ID) => {
+  if (m.example) throw new Error('This is an example, so nothing on it goes to anybody. To send something, start a job of your own.')
+  return homeOf(m, firm)
+}
 const forAccount = (p: Project, id: ID): Project => {
   const { from: _from, ...rest } = p
   // the creator has a list of everybody's notes, made without opening the jobs: each says where it is
@@ -112,13 +116,13 @@ async function onItsWay(id: ID, updated: string): Promise<void> {
 
 /** Put a job in the account as it stands here, over the version that was there when it was last looked at: `rev`, or none for a new one. False: that is not the version there now. */
 async function send(m: ProjectMeta, firm: ID, rev: number | undefined): Promise<boolean> {
-  const kv = await storage()
+  const [kv] = await Promise.all([storage(), withJob()])
   const open = useStore.getState()
   const cur = open.own ?? open.project
   const p = cur?.id === m.id ? cur : await kv.get<Project>(`project:${m.id}`)
   if (p) await onItsWay(m.id, p.updated)
   if (!p) return true
-  const at = addressOf(m, firm)
+  const at = homeOf(m, firm)
   const row = { meta: clean(useStore.getState().index.find((x) => x.id === m.id) ?? {}), data: forAccount(p, at.id), updated: p.updated, deleted_at: null }
   const { data, error } =
     rev === undefined
@@ -131,7 +135,12 @@ async function send(m: ProjectMeta, firm: ID, rev: number | undefined): Promise<
   return true
 }
 
-const mine = () => useStore.getState().index.filter((m) => !m.sharedBy && m.id !== DEMO_ID)
+/**
+ * The jobs here that belong in the account. An example that somebody has kept a copy of is made up, and stays on this device. If
+ * one is up there all the same, `there` says so: it goes on being kept in step, as leaving it out would read as its having been
+ * deleted here.
+ */
+const mine = (there: (id: ID) => boolean) => useStore.getState().index.filter((m) => !m.sharedBy && m.id !== DEMO_ID && (!m.example || there(m.id)))
 
 /**
  * Only the jobs that have been changed here since they were last sent. That is nearly always all there is to do when somebody
@@ -142,7 +151,7 @@ async function sendChanged(firm: ID): Promise<boolean> {
   const kv = await storage()
   await useStore.getState().save()
   const bases = await kv.all<Base>(BASE)
-  const list = mine()
+  const list = mine((id) => bases.has(BASE + id))
   if (bases.size !== list.length || !list.every((m) => bases.has(BASE + m.id))) return false
   for (const m of list) {
     const base = bases.get(BASE + m.id)!
@@ -157,7 +166,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   await useStore.getState().save()
   const lines = await everything<Line>((a, b) => db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', firm).order('id').range(a, b))
   const there = new Map(lines.map((x) => [x.id, x]))
-  const list = mine
+  const list = () => mine((id) => there.has(id))
   for (const m of list()) {
     if (!m.from) continue
     const { data, error } = await db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', m.from.firm).eq('id', m.from.id).maybeSingle()
@@ -176,7 +185,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
     const base = await lastSame(id, there.get(id))
     const line = there.get(id)
     const other: There | undefined = line && { rev: line.rev, updated: line.updated, deleted: !!line.deleted_at }
-    const at = m ? addressOf(m, firm) : { firm, id }
+    const at = m ? homeOf(m, firm) : { firm, id }
     const note = (rev: number, updated: string) => kv.set(BASE + id, { rev, updated } satisfies Base)
     let step = decide(m, base, other)
     // all that has happened to it there is that a customer's answer was put on it, which is put on this one as well
@@ -268,8 +277,8 @@ async function syncPictures(firm: ID): Promise<string[]> {
   const stuck = new Set<string>()
   const waiting = useStore
     .getState()
-    .index.filter((m) => !m.sharedBy && m.id !== DEMO_ID)
-    .flatMap((m) => (m.pictures ?? []).map((id) => ({ id, path: `jobs/${addressOf(m, firm).firm}/${id}`, name: m.name })))
+    .index.filter((m) => !m.sharedBy && !isExample(m))
+    .flatMap((m) => (m.pictures ?? []).map((id) => ({ id, path: `jobs/${homeOf(m, firm).firm}/${id}`, name: m.name })))
     .filter((x) => !sent.has(x.path))
     .sort((a, b) => Number(hard.has(a.path)) - Number(hard.has(b.path)))
   for (const { id, path, name } of waiting) {
@@ -338,14 +347,14 @@ async function pictureFrom(id: string): Promise<string | undefined> {
   if (!me) return undefined
   const s = useStore.getState()
   // one just added is on the open build, and not in the list yet
-  const on = s.index.filter((x) => x.pictures?.includes(id) || (x.id === openId() && s.project && pictureIds(s.project).includes(id)))
+  const on = s.index.filter((x) => !x.example && (x.pictures?.includes(id) || (x.id === openId() && s.project && pictureIds(s.project).includes(id))))
   const look = s.project?.shared?.look
   const from = (await (await storage()).get<Record<ID, ID>>(LENT))?.[id]
   // one that a customer took is with what they asked for, until the job that it has gone on is sent up with it
   const told = s.project?.explains?.find((e) => (e.ask ?? e.sent) && e.steps.some((x) => x.pic === id))
   const request = asked.get(id) ?? told?.ask ?? told?.sent
   // the same photo may be on several: a copy of a job, and the one that it was made from
-  for (const path of new Set([...(look ? [`shown/${look}/${id}`] : []), ...(request && (me.role === 'customer' || asked.has(id)) ? [`requests/${request}/${id}.jpg`] : []), ...on.map((m) => (me.role === 'customer' ? `copies/${m.id}/${id}` : `jobs/${addressOf(m, me.firm?.id ?? '').firm}/${id}`)), ...(from ? [`jobs/${from}/${id}`] : []), ...(request ? [`requests/${request}/${id}.jpg`] : [])])) {
+  for (const path of new Set([...(look ? [`shown/${look}/${id}`] : []), ...(request && (me.role === 'customer' || asked.has(id)) ? [`requests/${request}/${id}.jpg`] : []), ...on.map((m) => (me.role === 'customer' ? `copies/${m.id}/${id}` : `jobs/${homeOf(m, me.firm?.id ?? '').firm}/${id}`)), ...(from ? [`jobs/${from}/${id}`] : []), ...(request ? [`requests/${request}/${id}.jpg`] : [])])) {
     const { data } = await db.storage.from(FILES).download(path)
     if (data) return asText(data)
   }
@@ -547,6 +556,8 @@ export async function countShown(): Promise<void> {
 const lookForPapers = async () => (await import('./papers')).lookForPapers()
 const lookForFeedback = async () => (await import('./feedback')).lookForFeedback()
 const lookForBoards = async () => (await import('./boardPhoto')).lookForBoards()
+const lookForLibrary = async () => (await import('./library')).lookForLibrary()
+const lookForLessons = async () => (await import('./lessons')).lookForLessons()
 
 let running: Promise<void> | undefined
 let again = false
@@ -609,6 +620,7 @@ export function syncNow(sent = false): Promise<void> {
             await part('photos', () => syncPictures(firm))
             await part('your jobs', clearGuests)
           }
+          await part('your library', lookForLibrary)
         }
         await part('requests', countAsks)
         await part('jobs sent to you', lookForOffers)
@@ -617,6 +629,8 @@ export function syncNow(sent = false): Promise<void> {
         await part('feedback', lookForFeedback)
         // whether boards can be read is something of its own: not being able to ask about it is no fault with saving
         if (me.role === 'creator' || me.role === 'engineer') await lookForBoards().catch(() => {})
+        // and so it is with what there is to learn from
+        if (me.role === 'creator' || me.role === 'engineer') await lookForLessons().catch(() => {})
         // nothing here waits for it: how that part is getting on is no reason to hold up saving
         void countNews().catch(() => {})
         // sooner or later it has to stop and say how it got on: there is another go in a minute
@@ -650,6 +664,8 @@ export function startSync(): void {
   if (started) return
   started = true
   lookElsewhere(pictureFrom)
+  // what they have made is to be had with no signal as well, and a round stops short of it where there is none
+  if (useAccount.getState().me?.role !== 'customer') void import('./library').then((m) => m.libraryHere()).catch((e) => console.warn('The library could not be read on this device:', e))
   let soon: ReturnType<typeof setTimeout> | undefined
   let all = false
   const go = (): void => {
@@ -699,11 +715,11 @@ export function startSync(): void {
   void syncNow()
 }
 
-/** The jobs here that the account has not got as they stand. */
+/** The jobs here that the account has not got as they stand. An example is not meant to be there. */
 export async function unsentIds(): Promise<ID[]> {
   if (isAside()) return []
   const bases = await (await storage()).all<Base>(BASE)
-  return mine().flatMap((m) => (bases.get(BASE + m.id)?.updated === m.updated ? [] : [m.id]))
+  return mine((id) => bases.has(BASE + id)).flatMap((m) => (bases.get(BASE + m.id)?.updated === m.updated ? [] : [m.id]))
 }
 
 /** Another firm's job, opened by the creator: it is saved back to that firm. */

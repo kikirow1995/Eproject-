@@ -5,7 +5,7 @@ import type { Host } from '../host'
 import { onlyChanged } from '../model/jobs'
 import type { Leave, Status, Time, Visit } from '../model/types'
 import { at, dayOf, timeOf } from '../model/when'
-import { agreeAll, balanceOf, book, changeVisit, clashes, clockOff, clockOn, decideLeave, deleteJob, move, movedTo, onNow, removeVisit, sendWeek, setStatus, soonest, takeOut, unbook, wayOf } from './acts'
+import { agreeAll, balanceOf, book, changeVisit, clashes, clockOff, clockOn, decideLeave, deleteJob, move, movedTo, onNow, removeVisit, sawIt, sendWeek, setStatus, soonest, takeOut, unbook, wayOf } from './acts'
 import type { Backend, Pulled } from './backend'
 import { add, change, set, start, stop, useCp } from './store'
 
@@ -23,10 +23,11 @@ const rows = {
 }
 const is = <T>(t: 'times' | 'leave', id: string) => useCp.getState().all[t][id] as unknown as T
 
-beforeEach(async () => {
-  const pulled = { at: '2026-12-28T00:00:00Z', rows, counts: {} } as unknown as Pulled
+const opened = async (theirs: object = rows) => {
+  const pulled = { at: '2026-12-28T00:00:00Z', rows: theirs, counts: {} } as unknown as Pulled
   await start({ me: { id: 'boss', name: 'Alex Morgan', email: 'alex@example.com', boss: true }, backend: { pull: async () => pulled, tidy: async () => {}, send: async () => {} } as unknown as Backend } as unknown as Host)
-})
+}
+beforeEach(() => opened())
 afterEach(() => stop())
 
 describe('deleting a job', () => {
@@ -64,6 +65,18 @@ describe('deleting what something else goes by', () => {
     undo.forEach((act) => act())
     expect([all().clients.c.name, all().certs.x.kind]).toEqual(['Riverside Dental', 'EICR'])
     expect([all().links.theirs.client_id, all().links.line.cert_id]).toEqual(['c', 'x'])
+  })
+  it('gives a client back what only the creator can see about them', () => {
+    add('clients', { id: 'c', name: 'Riverside Dental' })
+    add('client_notes', { id: 'c', notes: 'Pays late' })
+    const back = takeOut('clients', all().clients.c)
+    expect([all().clients.c, all().client_notes.c]).toEqual([undefined, undefined])
+    back()
+    expect([all().clients.c.name, all().client_notes.c.notes]).toEqual(['Riverside Dental', 'Pays late'])
+    // and nothing is put in for one that has none
+    add('clients', { id: 'd', name: 'Mrs Patel' })
+    takeOut('clients', all().clients.d)()
+    expect(Object.keys(all().client_notes)).toEqual(['c'])
   })
   it('gives a file back to whatever it is the scan or the PDF of', () => {
     add('files', { id: 'f', job_id: 'j', kind: 'certificate', path: 'jobs/j/f.pdf' })
@@ -193,6 +206,18 @@ describe('a job that somebody has been to, and what is still to come of it', () 
     expect([stands(), booked().map((v) => v.id)]).toEqual([['unfinished', 1], ['night']])
     back()
     expect([stands(), booked().map((v) => v.id)]).toEqual([['booked', 1], ['night', second.id]])
+  })
+  it('still needs another visit where that was never counted, as for one that was put in from a file', async () => {
+    const log = [{ id: 'l', created_at: at('2027-01-19', '11:00'), updated_at: '', job_id: 'j', by_id: 'boss', what: 'status', detail: 'booked', was: 'unfinished', returns: 0 }]
+    // with the one before it still in the calendar, and with nothing else in it
+    for (const before of [rows.visits, []]) {
+      await stop()
+      await opened({ ...rows, log, visits: [...before, visit('next', at('2027-01-21', '08:00'), at('2027-01-21', '16:30'))] })
+      const back = removeVisit(useCp.getState().all.visits.next)
+      expect(stands()).toEqual(['unfinished', 0])
+      back()
+      expect(stands()).toEqual(['booked', 0])
+    }
   })
   it('has never been gone back to when nobody had to', () => {
     set('jobs', 'j', { status: 'booked', returns: 0 })
@@ -414,6 +439,20 @@ describe('saying yes or no to leave', () => {
   it('says what they are booked for in the meantime, and nothing about the night before that runs into it', () => {
     expect(wayOf(is<Leave>('leave', 'asked')).visits.map((v) => v.id)).toEqual(['night', 'talk'])
     expect(wayOf({ ...is<Leave>('leave', 'asked'), from_on: '2027-01-19' }).visits.map((v) => v.id)).toEqual(['talk'])
+  })
+})
+
+describe('what somebody was asked to read', () => {
+  it('is read once, and not read after all with Undo', () => {
+    const read = () => Object.values(useCp.getState().all.seen).map((s) => [s.what, s.staff_id])
+    const back = sawIt('paper')
+    // pressed again before the page has changed
+    const none = sawIt('paper')
+    expect(read()).toEqual([['paper', 'boss']])
+    none()
+    expect(read()).toEqual([['paper', 'boss']])
+    back()
+    expect(read()).toEqual([])
   })
 })
 
