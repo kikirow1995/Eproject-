@@ -2,7 +2,7 @@
 // else is a page of its own on the menu.
 
 import { Archive, ChevronRight, CirclePlay, FileText, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
 import { CertRow } from '../certs/CertRow'
@@ -45,8 +45,14 @@ export function Home() {
   // the first time the app is opened, offer the demo: watch it, pick a part, or skip it
   // (signed in on another device, they have been offered it before: that is known once it has been in touch with the account)
   const known = useAccount((s) => !!s.synced) || !accountsOn
+  const pressed = useRef(false)
   useEffect(() => {
-    if (known && !useStore.getState().settings.welcomed) void offerDemos()
+    const on = () => void (pressed.current = true)
+    for (const k of ['pointerdown', 'keydown']) window.addEventListener(k, on, true)
+    return () => ['pointerdown', 'keydown'].forEach((k) => window.removeEventListener(k, on, true))
+  }, [])
+  useEffect(() => {
+    if (known && !useStore.getState().settings.welcomed) void offerDemos(() => pressed.current)
   }, [known])
 
   const mine = index.filter((m) => isListed(m, f))
@@ -219,7 +225,7 @@ function First({ onStart, onFiles }: { onStart: (s: Start) => void; onFiles: () 
       <Examples>
         Have jobs or certificates already?{' '}
         <button className="link" onClick={onFiles} data-tour="home-import">
-          Bring in your files
+          Bring in files
         </button>
         .{' '}
       </Examples>

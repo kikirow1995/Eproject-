@@ -36,7 +36,7 @@ export const POINT_KINDS: PointKind[] = [
   { id: 'socket-floor', label: 'Floor socket', short: 'FS', group: 'Power', mount: 'floor', h: 0, watts: 500, also: 'floor box plug office' },
   { id: 'socket-out', label: 'Outdoor socket (weatherproof)', short: 'OS', group: 'Power', mount: 'wall', h: 0.5, watts: 1000, also: 'outside socket ip66 plug garden double' },
   { id: 'fcu', label: 'Fused connection unit (switched)', short: 'FCU', group: 'Power', mount: 'wall', h: 1.2, watts: 500, also: 'fused spur switched spur 13a 3a sfcu macerator shower pump alarm blinds' },
-  { id: 'fcu-unsw', label: 'Fused connection unit (unswitched)', short: 'UFS', group: 'Power', mount: 'wall', h: 0.45, watts: 500, also: 'fused spur unswitched spur 13a 3a ufcu' },
+  { id: 'fcu-unsw', label: 'Fused connection unit (unswitched)', short: 'UFS', group: 'Power', mount: 'wall', h: 0.45, watts: 500, also: 'fused spur unswitched spur 13a 3a fcu ufcu' },
   { id: 'dp-switch', label: '20 A double-pole switch', short: 'DP', group: 'Power', mount: 'wall', h: 1.2, watts: 3000, also: '20a switch water heater immersion appliance dp' },
   { id: 'grid-switch', label: 'Grid switch for kitchen appliances', name: 'Grid switch', short: 'GS', group: 'Power', mount: 'wall', h: 1.2, watts: 0, like: 'cooker-switch', also: 'appliance switch washing machine dishwasher fridge freezer hood waste disposal worktop plate 20a' },
   { id: 'cooker-switch', label: 'Cooker control unit', short: 'CCU', group: 'Power', mount: 'wall', h: 1.2, watts: 0, also: 'cooker point 45a 50a oven hob range' },

@@ -47,6 +47,18 @@ describe('sharing one note', () => {
     expect(p.siteAddress).toBe('9 Hidden Road')
   })
 
+  it('takes neither the supply number nor what is on the register of equipment', () => {
+    const p = job()
+    Object.assign(p.supply, { mpan: '99 0000 0000 001', dno: 'Westbury Power Networks' })
+    Object.assign(p.assets[0], { make: 'Boilfast', model: 'B2', serial: 'SN-0001', installed: '2020-02-03', lastService: '2026-04-05', nextDue: '2027-04-05' })
+    const n = addNote(p, { text: 'A pipe lies here' })
+    const d = lookCopy(p, { kind: 'note', id: n.id }, by)!
+    const said = JSON.stringify(d)
+    for (const word of ['99 0000', 'Westbury', 'Boilfast', 'SN-0001', '2020-02-03', '2026-04-05', '2027-04-05']) expect(said, word).not.toContain(word)
+    // it is there on the drawing all the same, under its own name and number
+    expect(d.assets.map((a) => [a.id, a.name, a.tag])).toEqual(p.assets.map((a) => [a.id, a.name, a.tag]))
+  })
+
   it('is a build that can be opened, and only looked at', () => {
     const p = job()
     const n = addNote(p, { text: 'This wall is plasterboard' })

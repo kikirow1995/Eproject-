@@ -4,7 +4,10 @@
 type Row = Record<string, unknown>
 const row = (x: unknown): Row => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Row) : {})
 const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
-const words = (x: unknown, most: number): string => (typeof x === 'string' ? x.trim().slice(0, most) : '')
+/** A letter that is none at all, as comes in with the words on a page of a PDF, and half of an emoji that was cut in two: the database takes neither. */
+const ODD = /[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g
+export const clean = (x: string): string => x.replaceAll('\0', '').replace(ODD, (m) => (m.length === 2 ? m : '\ufffd'))
+const words = (x: unknown, most: number): string => (typeof x === 'string' ? clean(x.trim().slice(0, most)) : '')
 
 /** A picture that goes with what is said. It is at Anthropic already, by its number there. */
 export interface Pic {
@@ -29,8 +32,9 @@ export interface Sent {
 }
 
 const KINDS: Record<Pic['kind'], string> = { photo: 'Photo', plan: 'Floor plan', sketch: 'A sketch they drew', page: 'Page', view: 'A view from the app' }
-/** The most pictures with one message. */
+/** The most pictures with one message, and the most letters. */
 export const MOST_FILES = 40
+export const MOST_WORDS = 20000
 /** How much of a line there is room for where it is kept, in letters, and some to spare. */
 const ROOM = 540000
 /** What goes with a line as it will fit there. All that Claude is told of each picture is kept; of the small ones that are only for showing it in the chat, as many as there is the room for. */
@@ -42,8 +46,10 @@ function fitting(files: Pic[]): Pic[] {
 export function tidySent(raw: unknown): Sent {
   const x = row(raw)
   const job = row(x.job)
+  // the app does not send so much. One that is older does, and then it is not to be taken for the whole of it
+  const over = typeof x.words === 'string' && x.words.trim().length > MOST_WORDS
   return {
-    words: words(x.words, 20000),
+    words: `${words(x.words, MOST_WORDS)}${over ? '\n(There was more than this. It was too long to send at once, so the rest of it was left out.)' : ''}`,
     app: words(x.app, 60000),
     files: fitting(
       list(x.files)
@@ -109,7 +115,7 @@ export const filesIn = (lines: readonly Line[], most = 20): Pic[] =>
 /** What a chat goes by until they call it something else. */
 export function titleOf(s: Pick<Sent, 'words' | 'files'>): string {
   const first = s.words.split('\n').map((x) => x.trim()).find(Boolean) ?? s.files.map((f) => f.label || f.name).filter(Boolean).join(', ')
-  return !first ? 'A new chat' : first.length > 70 ? `${first.slice(0, 67).replace(/\s+\S*$/, '')}…` : first
+  return !first ? 'A new chat' : first.length > 70 ? `${clean(first.slice(0, 67)).replace(/\s+\S*$/, '')}…` : first
 }
 
 export interface Result {

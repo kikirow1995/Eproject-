@@ -12,7 +12,7 @@ import { Held } from './ui/drag'
 import { Guard } from './ui/Guard'
 import { Btn, cls, Face, useDay, useNow } from './ui/kit'
 import { back, canGoBack, go, hush, open, Opened, say, shutOne, useNav } from './ui/nav'
-import { UpLine, UpTop } from './ui/Uploads'
+import { ToUpload, UpLine, UpTop } from './ui/Uploads'
 import { phoneWays, titleOf, toEProject, type Way, waysFor } from './ui/ways'
 import { Alerts } from './pages/Alerts'
 import { FeedbackStrip, GiveFeedback } from './pages/Feedback'
@@ -83,7 +83,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
   const groups = waysFor(me.boss)
   const host = theHost()
   const who = useRow('staff', me.id)
-  useEffect(() => onTrouble((w) => say(w, undefined, true)), [])
+  useEffect(() => onTrouble((w, kept) => say(w, kept && { name: 'View', act: () => open(<ToUpload />) }, true)), [])
   // Ctrl and K, or a / when nothing is being typed, to search
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

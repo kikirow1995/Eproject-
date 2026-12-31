@@ -7,6 +7,7 @@ import { WALL_FINISHES } from '../model/catalog'
 import { byItself, finishAt, finishesFor, isFor, isThere, keyOf, partsOf, placesOf, putBack, putFinish, reachesOf, usedFor, type Finish, type FinishOn, type Reach, type RoomPart } from '../model/finishing'
 import { thingsIn } from '../model/library'
 import { useMine } from '../model/made'
+import { alongWith } from '../model/newer'
 import { useProject, useStore, useUi } from '../model/store'
 import { surfaceFrom, type Surface } from '../model/surfaces'
 import { findThings } from '../model/thingsearch'
@@ -114,7 +115,9 @@ export function FinishPicker({ on }: { on: FinishOn }) {
     })
   const wear = (x: Finish | WallFinish | undefined) => {
     put.current = typeof x === 'object' ? x.id : undefined
+    const along = typeof x === 'object' ? alongWith(p, x) : undefined
     change((d, at) => putFinish(d, at, x, thingsIn(mine)))
+    if (along) useStore.getState().toastUndo(along)
   }
   const tile = (t: Finish, where = ''): Tile => ({ key: `${where}${t.id}`, label: t.name, s: surfaceFrom(t), on: wears(t.id), go: () => wear(t) })
 

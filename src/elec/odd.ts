@@ -308,7 +308,7 @@ export function supplyOdd(x: SupplySays): OddBox[] {
   const made = (c: number) => CABLE_TYPE.singles70.sizes.find((q) => q >= c - 1e-6) ?? c
   if (x.tails && theirs && x.earthCsa && x.earthCsa < made(table547(x.tails))) say('earth', 'warn', 'earthCsa', `The earthing conductor is ${n(x.earthCsa)} mm². With ${n(x.tails)} mm² tails Table 54.7 asks for ${n(made(table547(x.tails)))} mm², unless a smaller one has been worked out.`, { n: [x.earthCsa, x.tails] }, '543.1.1')
   if (x.bondCsa && e === 'TN-C-S (PME)' && x.bondCsa < table548(x.tails ?? 0)) say('bond', 'warn', 'bondCsa', `The main bonding is ${n(x.bondCsa)} mm². On a PME supply Table 54.8 asks for at least ${table548(x.tails ?? 0)} mm².`, { n: [x.bondCsa] }, '544.1.1')
-  if (x.demand && x.fuse && x.demand > x.fuse) say('demand', 'warn', 'maxDemand', `The maximum demand is down as ${n(x.demand)} A, and the supply fuse is ${n(x.fuse)} A.`, { n: [x.demand, x.fuse] })
+  if (x.demand && x.fuse && x.demand > x.fuse) say('demand', 'warn', 'maxDemand', `The maximum demand is down as ${n(x.demand)} A, and the main fuse is ${n(x.fuse)} A.`, { n: [x.demand, x.fuse] })
   return out
 }
 

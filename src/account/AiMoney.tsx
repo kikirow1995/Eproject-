@@ -99,7 +99,7 @@ export function AiPrices({ all }: { all: All }) {
       <div className="card col gap12">
         <div>
           <h3>The AI</h3>
-          <p className="small muted">Claude answers questions, builds properties from photos and plans, and fills in circuit details from a photo of the board. Anthropic charge you for whatever anybody uses, so you say who can have it and what they pay.</p>
+          <p className="small muted">Claude answers questions, builds properties from photos and plans, makes furniture and finishes for the library, writes lessons, and fills in circuit details from a photo of the board. Anthropic charge you for whatever anybody uses, so you say who can have it and what they pay.</p>
         </div>
         {can && !can.on && (
           <Fold title="It is not switched on yet" say="Three things to do, once">
@@ -354,7 +354,7 @@ export function AiMine() {
         </>
       )}
       <Toggle label="Have the AI in the app" checked={!off} onChange={(on) => useStore.getState().setSettings((s) => (on ? void delete s.noAi : void (s.noAi = true)))} />
-      <p className="small muted">{off ? 'The app is as it was without it. Everything in it can be done by hand.' : 'It never does anything until you ask it to, and everything can be done by hand without it.'}</p>
+      <p className="small muted">{off ? 'The app is as it was without it.' : 'It never does anything until you ask it to, and the app works without it.'}</p>
       {me.role === 'creator' && !off && (
         <button type="button" className="link" style={{ alignSelf: 'flex-start' }} onClick={() => openPeople('prices')}>
           Who else can use it, and what they pay

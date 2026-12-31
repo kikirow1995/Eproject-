@@ -10,6 +10,7 @@ import type { SetCert } from './CertDialogs'
 import type { CheckRow } from './check'
 import { READ_AS, tell, USUAL_IN, wiringSays, withRemark } from './circuitAsks'
 import { FieldInput, WhichTester, type Data, type SetFn } from './EditorParts'
+import { dayTested } from './listed'
 import { MINOR, minorLine } from './looks'
 import { pickCircuit, pickedCircuit } from './merge'
 import type { At } from './parts'
@@ -235,7 +236,7 @@ function OfReading({ f, col }: { f: FieldDef; col: string }) {
 
 /** One box of the certificate. `under`: what goes under it besides. `headed`: its name is over it already, as the heading of its part, and is not said again. */
 export function Box({ f, under, headed }: { f: FieldDef; under?: ReactNode; headed?: boolean }) {
-  const { form, data, set, steps, go } = useQuick()
+  const { form, data, set, steps, go, today } = useQuick()
   const v = data[f.id]
   const n = f.auto ? counted(f.id, data) : undefined
   if (n !== undefined)
@@ -274,7 +275,7 @@ export function Box({ f, under, headed }: { f: FieldDef; under?: ReactNode; head
         quick={
           <>
             <Offers f={f} more={r2 && <button type="button" className="cx-chip" onClick={() => go(r2.id, 'r2')}>R2 instead</button>} />
-            {f.id === 'instMft' && <WhichTester value={str(v)} pat={form.id === 'pat'} onPick={(x) => set((d) => pickTester(useStore.getState().settings, d, x, form.id === 'pat'))} all={TESTERS.some((id) => id !== f.id && str(data[id]).trim() && str(data[id]) !== str(v)) ? () => set((d) => void TESTERS.forEach((id) => (d[id] = d.instMft))) : undefined} />}
+            {f.id === 'instMft' && <WhichTester value={str(v)} pat={form.id === 'pat'} day={dayTested(data, today)} onPick={(x) => set((d) => pickTester(useStore.getState().settings, d, x, form.id === 'pat'))} all={TESTERS.some((id) => id !== f.id && str(data[id]).trim() && str(data[id]) !== str(v)) ? () => set((d) => void TESTERS.forEach((id) => (d[id] = d.instMft))) : undefined} />}
             {AS_READ.has(f.id) && <OfReading f={f} col={AS_READ.get(f.id)!} />}
             {f.id === 'wiringType' && !!wiringSays(str(v)) && <span className="small qk-tell">{wiringSays(str(v))}</span>}
             {under}

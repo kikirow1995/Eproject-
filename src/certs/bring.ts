@@ -12,6 +12,7 @@ import type { Certificate, CertFile, ID, Photo, Observation, Project, ProjectMet
 import { holdsPdf, isPdf, NeedsSignal, openPdf, Shut, type Pdf } from '../platform/pdf'
 import { gatherPictures, putPdf, putPictures, readPicture } from '../platform/pictures'
 import { sendFile } from '../platform/send'
+import { whoAsked } from '../try/state'
 import { twice } from '../ui/lazy'
 import { jobName } from './jobs'
 import { dropCert, issuer } from './life'
@@ -274,8 +275,9 @@ export async function parcelOf(c: Certificate, p: Project): Promise<CertParcel> 
   const pictures = await gatherPictures([...(c.photos ?? []).map((x) => x.id), ...photos.map((x) => x.id), ...(c.file ? [c.file.id, c.file.was ?? c.file.id] : []), ...(c.from ? [c.from.pdf.id] : [])])
   const { name, client, siteAddress, sitePostcode, occupier, premises } = p
   const cert = { ...c }
-  // how the electrician keeps track of it is not part of it
+  // how the electrician keeps track of it is not part of it: who has been told of it, and who has had it
   delete cert.notice
+  delete cert.sent
   // nor, once it is issued, is what somebody looked at and said was right, with their name and why: a file can end up with anybody. Whoever carries on with a draft needs it
   if (c.status === 'issued') {
     delete cert.checked
@@ -297,10 +299,13 @@ export async function parcelOf(c: Certificate, p: Project): Promise<CertParcel> 
 
 /** Save one certificate to a file, to keep, or for somebody else to bring into the app and carry on with. */
 export async function saveCertificate(c: Certificate, from?: Project): Promise<void> {
+  const still = whoAsked()
   const p = from ?? useStore.getState().project
   if (!p) return
   await useStore.getState().save()
-  await sendFile(new Blob([JSON.stringify(await parcelOf(c, p))], { type: 'application/json' }), `${safeName(called(c))}.certificate.eproject.json`, called(c))
+  const file = new Blob([JSON.stringify(await parcelOf(c, p))], { type: 'application/json' })
+  // somebody made up asked for it, and is gone: it would be saved as if it were the creator's own
+  if (still()) await sendFile(file, `${safeName(called(c))}.certificate.eproject.json`, called(c))
 }
 
 export function incomingOf(raw: CertParcel, name: string): Incoming {
@@ -382,6 +387,9 @@ export function unpack(d: Project, raw: CertParcel, id: ID): void {
   delete c.pulled
   delete c.settled
   delete c.notice
+  // nothing here was taken from it. What the job says is its own, even where that is the same: it is not changed along with this, nor taken off with it
+  delete c.apart
+  if (c.gave) c.gave = c.gave.filter((x) => x.startsWith('obs:'))
   if (c.covers && !c.covers.every((x) => d.circuits.some((y) => y.id === x))) delete c.covers
   d.certificates.unshift(c)
   for (const o of raw.observations ?? []) {

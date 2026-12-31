@@ -188,7 +188,7 @@ export async function takeIn(text: string): Promise<string> {
   }
   const { how, lost } = await importProject(got.projects[0], { pictures: got.pictures })
   const said = {
-    added: 'Job imported.',
+    added: 'Job brought in.',
     replaced: 'The job in that file was newer than the one here, so it has taken its place.',
     same: 'That job was already here, just as it is in the file.',
     beside: 'The job here has been worked on since that file was made. Both are kept: the one from the file has “(older version)” after its name.',

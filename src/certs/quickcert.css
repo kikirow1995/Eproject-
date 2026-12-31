@@ -1245,7 +1245,7 @@ button.cx-banner {
 
 /* what is said goes over the name of the step, which whoever has just pressed something in it knows: not over what is there to be pressed next */
 body:has(.app > .qk):not(:has(.scrim)) .toast {
-  top: calc(var(--tour-h, 0px) + var(--safe-t) + 54px);
+  top: calc(max(var(--tour-h, 0px), var(--try-h, 0px)) + var(--safe-t) + 54px);
   bottom: auto;
 }
 
@@ -1277,7 +1277,7 @@ body:has(.app > .qk):not(:has(.scrim)) .toast {
     min-height: 42px;
   }
   body:has(.app > .qk):not(:has(.scrim)) .toast {
-    top: calc(var(--tour-h, 0px) + var(--safe-t) + 44px);
+    top: calc(max(var(--tour-h, 0px), var(--try-h, 0px)) + var(--safe-t) + 44px);
   }
 }
 /* a phone on its side has the width for it: what it is called and where one is stand in one line, and that line goes to what is being done */
@@ -1337,7 +1337,7 @@ body:has(.app > .qk):not(:has(.scrim)) .toast {
     padding-left: 0;
   }
   body:has(.app > .qk):not(:has(.scrim)) .toast {
-    top: calc(var(--tour-h, 0px) + var(--safe-t) + 3px);
+    top: calc(max(var(--tour-h, 0px), var(--try-h, 0px)) + var(--safe-t) + 3px);
     left: calc(var(--safe-l) + 44px);
     right: calc(var(--safe-r) + 212px);
     max-width: none;
@@ -1369,5 +1369,5 @@ body:has(.app > .qk):not(:has(.scrim)) .toast {
   display: none;
 }
 .kb-low body:has(.app > .qk):not(:has(.scrim)) .toast {
-  top: calc(var(--tour-h, 0px) + var(--safe-t) + 3px);
+  top: calc(max(var(--tour-h, 0px), var(--try-h, 0px)) + var(--safe-t) + 3px);
 }

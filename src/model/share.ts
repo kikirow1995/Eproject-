@@ -6,6 +6,7 @@ import { isWritten } from './notes'
 import { defaultSupply, nowIso, uid } from './ops'
 import { paperId } from './papers'
 import { paperOf } from './quotefor'
+import { anySaid, saidOf, SUPPLY_BOXES } from './supply'
 import type { Photo, Project, Settings, SharedCopy, ShareOpts, Wish } from './types'
 import { wishesOf } from './wishes'
 
@@ -65,7 +66,7 @@ export function emptyPages(p: Project): string[] {
     !p.certificates.length && 'certs',
     !p.assets.length && 'assets',
     !p.progress?.stages.length && 'progress',
-    !p.notebook?.length && !p.observations.length && 'notes',
+    !p.notebook?.length && !p.observations.length && !p.explains?.length && 'notes',
   ].filter((x) => x !== false)
 }
 
@@ -176,16 +177,11 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   // one with nothing to say yet, in words or in a photo, is only begun
   d.observations = d.observations.filter((x) => isWritten(x) || (!!x.code && d.photos?.some((y) => y.on.t === 'obs' && y.on.id === x.id && !y.private)))
   d.certificates = o.certs === 'none' ? [] : o.certs === 'issued' ? d.certificates.filter((c) => c.status === 'issued' && !c.replacedBy) : d.certificates
-  // what was looked at and accepted before issue, where it was filled from, and who has been notified are the electrician's own record
+  // what was looked at and accepted before issue, where it was filled from, and who has been notified are the electrician's own record. So is how one that is not issued yet is being written: what was typed on it and put by again is on no page of it
   for (const c of d.certificates) {
     // what there was to look at when it was brought in is for the firm
     if (c.from) delete c.from.see
-    delete c.accepted
-    delete c.away
-    delete c.checked
-    delete c.pulled
-    delete c.notice
-    delete c.sent
+    for (const k of ['accepted', 'away', 'checked', 'pulled', 'notice', 'sent', 'gave', 'apart', 'usual', 'putBy'] as const) delete c[k]
   }
   if (!o.remarks) {
     eachRemark(d, (x, key) => {
@@ -207,11 +203,12 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
       a.pat = []
       delete a.missed
     }
-    // the design figures still need something to start from: what a supplier usually declares
-    d.supply.ze = d.supply.earthing === 'TN-S' ? 0.8 : defaultSupply().ze
-    d.supply.pfc = defaultSupply().pfc
-    if (d.supply.said) d.supply.said = d.supply.said.filter((k) => k !== 'ze' && k !== 'pfc')
-    delete d.supply.electrodeRa
+    // the design figures still need something to start from: what they start from on any job where nobody has read them, so that nothing is taken for a reading. How they were come by, and what was looked at there, are left out with them
+    const s = d.supply
+    const { ze, pfc } = defaultSupply()
+    const said = SUPPLY_BOXES.filter((k) => k !== 'ze' && k !== 'pfc' && saidOf(s, k))
+    Object.assign(s, { said, ze, pfc, polarityConfirmed: false, ...(anySaid(s) ? {} : { bondWater: false, bondGas: false }) })
+    for (const k of ['how', 'electrodeRa', 'earthChecked', 'bondChecked'] as const) delete s[k]
   }
   if (!o.progress) delete d.progress
   else if (d.progress && !o.dayLog) d.progress.days = []

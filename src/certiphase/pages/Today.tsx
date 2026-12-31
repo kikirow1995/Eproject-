@@ -6,7 +6,7 @@ import { balanceOf, clockOn, useOn, usual } from '../data/acts'
 import { listOf, useCp, useMe, useRow, useRows } from '../data/store'
 import { handedOf } from '../model/handed'
 import { dayHours, expected, weekFor } from '../model/hours'
-import { called, inOneLine, inTurn, isLive, placeOf } from '../model/jobs'
+import { called, goesAhead, inOneLine, inTurn, isLive, placeOf } from '../model/jobs'
 import { days as inDays, holidayLeft, needsFitNote } from '../model/leave'
 import { pounds } from '../model/money'
 import { TIME_KIND } from '../model/choices'
@@ -27,13 +27,14 @@ import { MyTasks, Needed } from './Tasks'
 export function Today() {
   const me = useMe()
   const visits = useRows('visits')
+  const jobs = useCp((s) => s.all.jobs)
   const now = useNow()
   const on = useOn()
   const day = today()
   const mine = useMemo(() => visits.filter((v) => v.staff.includes(me.id)).sort((a, b) => (a.starts < b.starts ? -1 : 1)), [visits, me.id])
   const onDay = (d: string) => mine.filter((v) => isOn(v, d))
   const todays = onDay(day)
-  const next = mine.find((v) => dayOf(v.starts) > day)
+  const next = mine.find((v) => dayOf(v.starts) > day && goesAhead(v, jobs))
   const nowISO = new Date(now).toISOString()
   return (
     <div className="cp-page">
@@ -71,7 +72,7 @@ export function Today() {
           {next && (
             <Card className="none" title={daysBetween(day, dayOf(next.starts)) === 1 ? 'Tomorrow' : `Next: ${near(dayOf(next.starts))}`} more={<span className="cp-3 cp-sm">{long(dayOf(next.starts))}</span>}>
               <div className="cp-list">
-                {onDay(dayOf(next.starts)).map((v) => (
+                {onDay(dayOf(next.starts)).filter((v) => goesAhead(v, jobs)).map((v) => (
                   <VisitRow key={v.id} v={v} day={dayOf(next.starts)} press={() => go(v.job_id ? 'job' : 'calendar', v.job_id ? { id: v.job_id } : { day: dayOf(v.starts) })} />
                 ))}
               </div>

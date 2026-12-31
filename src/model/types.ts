@@ -75,6 +75,8 @@ export interface Room {
   make?: WallMake
   /** A roof of its own, over this room and nothing else: the main one stops at the wall of the house, as it does at a conservatory, a porch or a carport. */
   roof?: Roof
+  /** How it was before it was made of glass, for if its walls are made solid again: the windows that went then, and the doors that were put in for it. */
+  had?: { windows: Opening[]; door?: Opening }
   /** The part from the library that it was put up as. Only for saying so: nothing is looked up there to draw it. */
   built?: ID
   notes?: string
@@ -1002,6 +1004,8 @@ export interface Certificate {
   apart?: string[]
   /** While it is being written: which boxes were given the answer they nearly always have (see usualIn.ts). `off`: those were taken out again, and none are to be put in. */
   usual?: { put: string[]; off?: true }
+  /** While it is being written: what was in the boxes whose question has been answered otherwise since, for if that comes back (see boxesFollow in certs/schema.ts). */
+  putBy?: Record<string, unknown>
 }
 
 /** The company block, logo and engineer printed on an issued certificate. */
@@ -1514,6 +1518,8 @@ export interface CertLine {
   status: 'draft' | 'complete' | 'issued'
   updated: string
   issued?: string
+  /** The day that the first of it went out, on an amendment that went out on another. */
+  first?: string
   /** When the next inspection falls due, unless a later certificate has done it. */
   due?: string
   result?: 'ok' | 'warn' | 'bad'
@@ -1535,7 +1541,8 @@ export interface CertLine {
   moved?: true
   /** Still to be notified to building control, or through a scheme, or sent to the network operator that it is a notice for. */
   notify?: true
-  sent?: { at: string; to?: string }
+  /** As it is on the certificate itself: whom it went to last, and before that. */
+  sent?: Certificate['sent']
 }
 
 export interface ProjectMeta {

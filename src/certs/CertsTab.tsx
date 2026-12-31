@@ -1,5 +1,6 @@
 import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, LayoutTemplate, PenLine, Plus, Send, Table2, Trash2, Upload } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { useTested } from '../account/tested'
 import { downloadText, safeName } from '../model/actions'
 import { hasWords, underHeadings, whenOf } from '../model/arrange'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
@@ -28,7 +29,7 @@ import { UndoRedo } from '../ui/Undo'
 
 type Show = 'all' | 'look' | 'old' | 'in' | Certificate['status']
 type By = 'none' | 'building' | 'when' | 'type' | 'status'
-type Row = RegisterRow & { look: string[]; /** How much of it is filled in, of a hundred. */ pct: number }
+type Row = RegisterRow & { look: string[]; /** How much of it is filled in, of a hundred. */ pct: number; /** It has been tested since, and the report of that is still to come. */ since?: boolean }
 const STATUS = ['Draft', 'Complete', 'Issued', 'Imported', 'Superseded']
 
 const stop = (e: MouseEvent, fn: () => void) => {
@@ -37,7 +38,7 @@ const stop = (e: MouseEvent, fn: () => void) => {
 }
 
 /** One of them. It is drawn again only when it has changed itself: a job can have a great many, and a letter in the search box, or a window over the page, changes none of them. */
-const Card = memo(function Card({ r: { c, form, no, covers, outcome, due, state, look, pct }, viewer, onSend, onFrom }: { r: Row; viewer: boolean; onSend: (id: ID) => void; onFrom: (c: Certificate) => void }) {
+const Card = memo(function Card({ r: { c, form, no, covers, outcome, due, state, look, pct, since }, viewer, onSend, onFrom }: { r: Row; viewer: boolean; onSend: (id: ID) => void; onFrom: (c: Certificate) => void }) {
   const { setUi } = useStore.getState()
   return (
     <div className={`card click col gap4 cx-card ${c.replacedBy ? 'cx-old-issue' : ''}`} role="button" tabIndex={0} onClick={() => setUi({ certId: c.id })} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setUi({ certId: c.id })}>
@@ -66,7 +67,10 @@ const Card = memo(function Card({ r: { c, form, no, covers, outcome, due, state,
       )}
       {due && c.status === 'issued' && (
         <div className="row small" style={{ gap: 6, color: state === 'overdue' ? 'var(--bad)' : state === 'soon' ? 'var(--warn)' : 'var(--muted)' }}>
-          <CalendarClock size={14} /> Next {state === 'overdue' ? 'was due' : 'due'} {fmtDate(due)}
+          <CalendarClock size={14} style={{ flex: '0 0 auto' }} />
+          <span>
+            {since && 'Tested since. '}Next {state === 'overdue' ? 'was due' : 'due'} {fmtDate(due)}{since && '. The new report has not been shared with you yet'}
+          </span>
         </div>
       )}
       {look
@@ -141,16 +145,23 @@ export function CertsTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [certStart])
 
+  const tested = useTested()
+  // with one of them open there is no list to be seen, and what it says is not worked out at every key that is typed in that one
+  const open = p.certificates.some((c) => c.id === ui.certId)
   const all = useMemo(() => {
+    if (open) return []
     const dup = duplicateNumbers(p.certificates)
     return p.certificates.flatMap((c): Row[] => {
       const row = registerRow(p, c)
-      return row ? [{ ...row, look: attention(p, c, undefined, dup), pct: c.status === 'issued' ? 100 : Math.round(certProgress(row.form, c) * 100) }] : []
+      if (!row) return []
+      // a customer is not told that a test is late which their first page says has been done
+      const next = viewer && row.due ? tested[c.id] : undefined
+      return [{ ...row, ...(next && { due: next, state: 'ok' as const, since: true }), look: next ? [] : attention(p, c, undefined, dup), pct: c.status === 'issued' ? 100 : Math.round(certProgress(row.form, c) * 100) }]
     })
-  }, [p])
-  const added = useMemo(() => (viewer ? undefined : addedSince(p)), [p, viewer])
+  }, [open, p, viewer, tested])
+  const added = useMemo(() => (viewer || open ? undefined : addedSince(p)), [open, p, viewer])
 
-  if (ui.certId && p.certificates.some((c) => c.id === ui.certId)) return <CertEditor id={ui.certId} />
+  if (ui.certId && open) return <CertEditor id={ui.certId} />
 
   const is: Record<Show, (r: (typeof all)[number]) => boolean> = {
     all: () => true,

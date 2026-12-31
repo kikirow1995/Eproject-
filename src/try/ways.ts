@@ -28,12 +28,16 @@ interface Here {
 }
 export const useHere = create<Here>(() => ({ came: {} }))
 
+/** What they are made with is fetched as it is wanted: without a signal there is nothing wrong with the app, nor with what was pressed. */
+const NOT_FETCHED = 'It could not be fetched just now. Check the connection and try again.'
+const why = (e: unknown): string => (/^(?:failed to fetch|fetch failed|load failed|networkerror|error loading dynamic|importing a module)/i.test(String((e as { message?: string } | null)?.message)) ? NOT_FETCHED : whatWentWrong(e))
+
 /** The world, and the strip with it: nobody is in the one without the other over it. */
 const world = (): Promise<typeof import('./world')> =>
   Promise.all([twice(() => import('./world')), twice(() => import('./Bar'))]).then(
     ([w]) => w,
     () => {
-      throw new Error('It could not be fetched just now. Check the connection and try again.')
+      throw new Error(NOT_FETCHED)
     },
   )
 
@@ -63,7 +67,7 @@ async function go(busy: string | undefined, fn: (w: typeof import('./world')) =>
     useHere.setState({ been: true })
   } catch (e) {
     console.error(e)
-    useHere.setState({ wrong: whatWentWrong(e) })
+    useHere.setState({ wrong: why(e) })
   } finally {
     going = false
     if (telling && !useTry.getState().on) {
@@ -112,7 +116,12 @@ export const checkThem = () =>
         if (useHere.getState().enough) throw ENOUGH
       })
     } catch (e) {
-      if (e !== ENOUGH) throw e
+      if (e === ENOUGH) return
+      // what stopped it is no fault of the one that it was at: how far it got is said with it
+      const did = Object.keys(useHere.getState().came).length
+      const far = did ? `It stopped after ${did} of the ${BY_ITSELF.length}.` : `None of the ${BY_ITSELF.length} was tried.`
+      const said = why(e)
+      throw new Error(`${far} ${said === NOT_FETCHED ? 'The made-up builds could not be fetched just now. Check the connection and try again.' : said}`)
     } finally {
       useHere.setState({ checking: false })
     }

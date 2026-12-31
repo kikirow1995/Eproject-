@@ -3,7 +3,7 @@
 
 import { Building2, Plus, ReceiptText } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { dueState } from '../certs/due'
+import { dueState, runsFrom } from '../certs/due'
 import { nextWord } from '../certs/names'
 import { inOneLine } from '../model/address'
 import { clientNamed } from '../model/party'
@@ -11,7 +11,7 @@ import { owing, paperRows, STATE_WORD, type PaperKind } from '../model/papers'
 import { fmtDate, JOB_STATUS, localToday } from '../model/progress'
 import { money } from '../model/quote'
 import { useStore } from '../model/store'
-import { certName } from '../model/today'
+import { certName, doneSince } from '../model/today'
 import type { CertLine, ProjectMeta } from '../model/types'
 import { Some } from '../ui/Arrange'
 import { Modal } from '../ui/kit'
@@ -39,9 +39,10 @@ function ClientPage({ name }: { name: string }) {
   if (making) return <NewPaper kind={making} client={c.name} onClose={shutClient} />
   const papers = paperRows(c.jobs, today)
   const sums = owing(papers)
-  // the next one due comes first, then the newest
+  // the next one due comes first, then the newest. What another of their jobs has done since is due no more
+  const done = doneSince(c.jobs)
   const certs = c.jobs
-    .flatMap((m) => (m.certs ?? []).filter((x) => !x.old).map((x) => ({ m, x })))
+    .flatMap((m) => (m.certs ?? []).filter((x) => !x.old).map((x) => ({ m, x: done.has(x.id) ? { ...x, due: undefined } : x })))
     .sort((a, b) => (a.x.due ?? '9').localeCompare(b.x.due ?? '9') || (b.x.issued ?? b.x.updated).localeCompare(a.x.issued ?? a.x.updated))
   const go = (work: Promise<unknown>) => {
     shutClient()
@@ -107,7 +108,7 @@ function ClientPage({ name }: { name: string }) {
 const jobSays = (m: ProjectMeta) => [inOneLine(m.siteAddress, m.postcode) || 'No address yet', m.booked ? `booked in for ${fmtDate(m.booked.day)}` : fmtDate(m.updated.slice(0, 10))].join(' · ')
 
 function Due({ x, today }: { x: CertLine; today: string }) {
-  const s = dueState(x.due, today)
+  const s = dueState(x.due, today, runsFrom(x))
   if (s === 'none') return x.status === 'issued' ? null : <span className="chip">Draft</span>
   return <span className={`chip ${s === 'overdue' ? 'bad' : s === 'soon' ? 'warn' : ''}`}>Next {nextWord(x.formId)} {s === 'overdue' ? 'was due ' : ''}{fmtDate(x.due!)}</span>
 }

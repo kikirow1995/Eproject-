@@ -10,7 +10,7 @@ import { placeAuto } from './auto'
 import { buildDemo } from './demo'
 import { addBoard, addLevel, addRoom, addStair, addWall, newProject, removeLevel } from './ops'
 import { headOver, placedIn3D } from './place'
-import type { Project, Roof } from './types'
+import type { Level, Project, Roof } from './types'
 
 /** A change made the way the app makes one: then the attics are put right. */
 const change = (p: Project, fn: (d: Project) => void) => settleAttics(produce(p, fn), p)
@@ -151,6 +151,24 @@ describe('an attic', () => {
     // the last real storey cannot be taken out from under it
     const q = change(bungalow(), (d) => removeLevel(d, d.buildings[0].id, d.buildings[0].levels[0].id))
     expect(storeys(q.buildings[0])).toHaveLength(1)
+  })
+
+  it('stays where somebody has chosen its finishes, taken a photo of it or been asked for something up there', () => {
+    const flat = (d: Project) => void (d.buildings[0].roof = defaultRoof('flat'))
+    const some: [string, (d: Project, l: Level) => void][] = [
+      ['floor', (_, l) => void (l.rooms[0].floor = 'oak-boards')],
+      ['walls', (_, l) => void (l.rooms[0].walls = 'own-paint')],
+      ['ceiling', (_, l) => void (l.rooms[0].ceiling = 'own-paint')],
+      ['what it is', (_, l) => void (l.rooms[0].type = 'bedroom')],
+      ['a photo', (d, l) => void (d.photos = [{ id: 'pic1', on: { t: 'room', id: l.rooms[0].id }, created: '', w: 1, h: 1 }])],
+      ['something asked for', (d, l) => void (d.wishes = [{ id: 'w1', kind: 'socket', buildingId: d.buildings[0].id, levelId: l.id, x: 3, y: 3, h: 0.45, angle: 0, ask: 'r1' }])],
+    ]
+    for (const [what, put] of some) {
+      const p = change(bungalow(), (d) => put(d, atticOf(d.buildings[0])!))
+      const was = atticOf(p.buildings[0])!
+      expect(atticOf(change(p, flat).buildings[0]), what).toEqual(was)
+    }
+    expect(atticOf(change(bungalow(), flat).buildings[0])).toBeUndefined()
   })
 
   it('moves up when another storey goes on', () => {

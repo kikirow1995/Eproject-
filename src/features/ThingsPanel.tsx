@@ -26,7 +26,7 @@ import { takeUp } from './Dock'
 import { Furnish } from './Furnish'
 import { pickKind } from './ItemTray'
 import { Colours, ThingPicture } from './ThingBits'
-import { closeThings, useMenu } from './things'
+import { closeThings, placeFor, useMenu } from './things'
 import { useShelf } from './useShelf'
 import './things.css'
 
@@ -150,11 +150,11 @@ export default function ThingsPanel() {
   )
 
   return (
-    <div ref={panel} className={`float things ${phone ? 'foot' : side ? 'side' : 'beside'} ${shut ? 'shut' : ''}`} role="region" aria-label="Furniture and equipment">
+    <div ref={panel} className={`float things ${phone ? 'foot' : side ? 'side' : 'beside'} ${shut ? 'shut' : ''}`} role="region" aria-label="Furniture and appliances">
       {!small && (
         <div className="head things-head" {...f.head}>
           {f.grip}
-          <h3 className="grow ellipsis">Furniture and equipment</h3>
+          <h3 className="grow ellipsis">Furniture and appliances</h3>
           {f.tools}
           {close}
         </div>
@@ -281,13 +281,18 @@ function Menu({ sections, typed, found, ready, on, tints, onTake, all, close }: 
 
   // where it had been pushed to when it was last put away, or folded
   const put = useRef(false)
+  const last = useRef(found)
   useLayoutEffect(() => {
     if (put.current || !size.h || !lines.length) return
     put.current = true
     box.current!.scrollTop = useMenu.getState().top
   }, [size.h, lines.length])
-  useEffect(() => {
-    if (put.current) box.current!.scrollTop = 0
+  // before it is drawn: a shorter list has pushed itself up by then, and where it was is gone
+  useLayoutEffect(() => {
+    if (last.current === found) return
+    last.current = found
+    const to = placeFor(found)
+    if (put.current) box.current!.scrollTop = to
   }, [found])
   const wired = useMemo(() => wiredCalled(found), [found])
   const seen = lines.filter((l) => l.y + l.h > top - TALL && l.y < top + size.h + TALL)
@@ -301,7 +306,7 @@ function Menu({ sections, typed, found, ready, on, tints, onTake, all, close }: 
       <div className="things-find">
         <label className="search-box">
           <Search size={16} />
-          <input className="input" type="search" value={typed} placeholder="Find" aria-label="Find furniture or equipment" enterKeyHint="search" onChange={(e) => useMenu.setState({ typed: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+          <input className="input" type="search" value={typed} placeholder="Find" aria-label="Find furniture or appliances" enterKeyHint="search" onChange={(e) => useMenu.setState({ typed: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
           {typed && (
             <button className="icon-btn sm" onClick={() => useMenu.setState({ typed: '' })} aria-label="Clear">
               <X size={15} />

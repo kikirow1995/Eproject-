@@ -14,7 +14,7 @@ import { sayAll } from './both'
 import type { SetCert } from './CertDialogs'
 import type { CheckRow } from './check'
 import './checkrows.css'
-import { askNoMore, fineWords, itIsFine, keepAnswer, leaveNameOut, likeIt, lookAgain, pressFix, reasonsFor, sinceThen, unparted, useAsking, whoWhen, type Asking } from './looked'
+import { askNoMore, fineWords, itIsFine, keepAnswer, leaveNameOut, likeIt, lookAgain, pressFix, reasonsFor, sinceThen, unparted, useAsking, wantsWhy, whoWhen, type Asking } from './looked'
 import type { At } from './parts'
 import { useOnePress } from './pressed'
 import { said } from './said'
@@ -95,7 +95,7 @@ export function CheckRows({ list, cert, setCert, last, onGo }: RowsProps & { lis
           <FixIt r={r} cert={cert} setCert={setCert} />
           {r.say && <SayIt say={r.say} />}
           {r.can && (
-            <button type="button" className="btn sm" onClick={() => itIsFine(cert.id, [r], { like: r.level === 'error' ? likeIt(list, r) : [] })}>
+            <button type="button" className="btn sm" onClick={() => itIsFine(cert.id, [r], { like: wantsWhy(r) ? likeIt(list, r) : [] })}>
               {fineWords(r)}
             </button>
           )}
@@ -107,7 +107,7 @@ export function CheckRows({ list, cert, setCert, last, onGo }: RowsProps & { lis
 
 /** What one press does for several of them: the quick fixes, and saying that the rest are fine. What is over its limit is answered for one by one, with a reason. */
 export function CheckAll({ list, cert, quick, onQuick }: { list: readonly CheckRow[]; cert: Certificate; /** What the quick fixes would do. */ quick: readonly string[]; onQuick: () => void }) {
-  const ones = list.filter((r) => r.level === 'warn' && r.can)
+  const ones = list.filter((r) => r.can && !wantsWhy(r))
   const n = ones.length
   if (quick.length < 2 && n < 2) return null
   return (

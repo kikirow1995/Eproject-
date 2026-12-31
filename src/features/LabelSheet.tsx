@@ -83,7 +83,7 @@ export function LabelSheet(props: { roomId: ID }) {
           }}
         />
         <div>
-          <div className="section-title">Or pick one</div>
+          <div className="section-title">Or choose one</div>
           <div className="label-picks">
             {picks.map(([say, type]) => (
               <button key={say} className={`label-pick ${r.named && (area ? r.name === say : r.type === type) ? 'on' : ''}`} onClick={() => apply(say, type)}>
@@ -94,7 +94,7 @@ export function LabelSheet(props: { roomId: ID }) {
           </div>
         </div>
         <div className="tiny faint">
-          {b.name} · {l.name}. A name already in use on this level gets a number added, so {area ? 'a second lot of desks is Desks 2' : 'two bedrooms become Bedroom and Bedroom 2'}.
+          {b.name} · {l.name}. A name already in use on this storey gets a number added, so {area ? 'a second lot of desks is Desks 2' : 'two bedrooms become Bedroom and Bedroom 2'}.
         </div>
       </div>
     </Modal>

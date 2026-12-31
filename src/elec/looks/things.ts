@@ -3,7 +3,8 @@
 // app's own.
 
 import { headAt } from '../../geom/attic'
-import { bbox, dist, dot, pointInPoly, roomAt, v, type WallSeg } from '../../geom/geom'
+import { CORNER, roomBehind } from '../../geom/doors'
+import { bbox, dist, dot, pointInPoly, roomAt, throughWall, v, type WallSeg } from '../../geom/geom'
 import { isLuminaire } from '../../model/catalog'
 import { shelfNow } from '../../model/library'
 import { isGarageDoor, STYLE } from '../../model/openstyles'
@@ -225,8 +226,12 @@ const FOR_A_DOORWAY = /\b(gates?|ramp|dock leveller|cones?|barrier|turnstiles?)\
 
 const TURNED = ['', 'This door hardly opens', 'This door hardly opens', 'This door opens about a third of the way', 'This door opens about half way', 'This door opens about two thirds of the way']
 
+/** A tree is as wide as its trunk where people go by, and its branches are over their heads. */
+const atTheFoot = (t: Things, x: Thing): Thing => (x.code === 'TRE' && x.a.ht > 2 ? asThing(t.p, { ...x.a, w: Math.min(x.a.w, 0.5), d: Math.min(x.a.d, 0.5) }) : x)
+
 /** One line for a door: what stands in it, or else what it comes up against as it opens. */
-function inDoorways(t: Things, s: Storey, things: readonly Thing[]): Look[] {
+function inDoorways(t: Things, s: Storey, all: readonly Thing[]): Look[] {
+  const things = all.map((x) => atTheFoot(t, x))
   return s.l.openings.flatMap((o) => {
     if (o.kind === 'window') return []
     // a car stands behind the way in that was made for it
@@ -623,6 +628,17 @@ function garageDoors(t: Things, s: Storey, things: readonly Thing[], yards: read
       )
     // ── the way that it lies once it is up: along under the ceiling, as far in as it is high
     if (o.style !== 'upover' && o.style !== 'sectional') return out
+    // one in sections has the corner to go round as well, and all of it is behind the wall
+    const [there, needs] = o.style === 'sectional' ? [roomBehind(s.walls, o, throughWall(s.walls, o), indoors), o.height + CORNER] : [Infinity, 0]
+    if (there < needs - 0.05)
+      out.push(
+        look('gs', o.id, {
+          level: 'warn',
+          ...ofOpening(t, s, o),
+          text: `There is only about ${metres(there)} behind this door to the next wall, and its tracks need about ${metres(needs)}. It would not open all the way: a roller door needs next to no room behind it.`,
+          measured: true,
+        }),
+      )
     const tall = inTheWay(0.25, o.height, indoors, things.filter((x) => !by.includes(x) && top(x) > head - 0.05 && x.a.h < head + 0.3), (q) => q)
     if (tall.length)
       out.push(

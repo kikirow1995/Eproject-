@@ -4,8 +4,8 @@
 import { original, isDraft } from 'immer'
 import { closestOnSeg, fromSite, pointInPoly, v } from '../geom/geom'
 import { kindName, pointKind } from './catalog'
-import { lettersOf } from './library'
-import { addAsset, newBuilding, uid } from './ops'
+import { lettersOf, libOf } from './library'
+import { addAsset, buildingCode, newBuilding, uid } from './ops'
 import type { Asset, AssetCategory, Board, Building, ID, Placed, Point, Project, Road, Vec2 } from './types'
 
 // ───────────────────────── Site grounds ─────────────────────────
@@ -60,14 +60,7 @@ function uniqueCode(p: Project, want: string, except?: ID): string {
   for (let n = 2; ; n++) if (!taken.has(`${want}${n}`)) return `${want}${n}`
 }
 
-/** The code a building's assets are numbered under: its own if it has been given one, else B01, B02… in order. */
-export function buildingCode(p: Project, b: Building | undefined): string {
-  if (!b) return 'GEN'
-  if (b.code) return b.code
-  if (b.grounds) return 'EXT'
-  const n = realBuildings(p).indexOf(b) + 1
-  return `B${String(Math.max(1, n)).padStart(2, '0')}`
-}
+export { buildingCode }
 
 /** Set a building's code, tidied to capitals and figures and kept different from every other building's. */
 export function setBuildingCode(p: Project, buildingId: ID, code: string) {
@@ -365,7 +358,9 @@ export function notOnRegister(p: Project): { kind: string; ids: ID[] }[] {
 export function retypeRecord(p: Project, pt: Point, was: string) {
   const a = p.assets.find((x) => x.pointId === pt.id)
   const [from, to] = [recordType(p, was), recordType(p, pt.kind)]
-  if (!a || a.kind !== from || from === to) return
+  // an oven out of the library that was wired in has gone, whatever is there now
+  const own = !!a?.lib && !pt.lib
+  if (!a || (!own && (a.kind !== from || from === to))) return
   const tag = isAutoCode(a.tag) ? a.tag : undefined
   if (!to && !a.make && !a.model && !a.serial && !a.installed && !a.lastService && !a.nextDue && !a.notes && !a.pat.length) {
     // now a thing that nobody keeps a record of, and there is nothing in the one it had
@@ -374,7 +369,8 @@ export function retypeRecord(p: Project, pt: Point, was: string) {
     return
   }
   const t = ASSET_TYPE[to ?? 'other']
-  if ([from && ASSET_TYPE[from]?.label, pointKind(was).label, kindName(was)].includes(a.name)) a.name = t.id === 'other' ? kindName(pt.kind) : t.label
+  if ([from && ASSET_TYPE[from]?.label, pointKind(was).label, kindName(was), libOf(p, a.lib)?.name].includes(a.name)) a.name = t.id === 'other' ? kindName(pt.kind) : t.label
+  if (own) for (const k of ['lib', 'plain', 'tints', 'elec'] as const) delete a[k]
   a.kind = t.id
   a.category = t.category
   if (!tag) return
@@ -453,13 +449,19 @@ export function syncPointAssets(p: Project) {
   }
 }
 
-/** Those with no code of their own: none at all, one of the old sort, or one that another before it in the list has too, as older copies of the app allowed. */
+/**
+ * Those with no code of their own: none at all, one of the old sort, or one that another before it in the list has too, as older copies of the
+ * app allowed. Each building once had numbers of its own for everything, so there can be a first appliance in each of two of them: with the
+ * building in front those are two codes, and they are on labels.
+ */
 export function uncoded(p: Pick<Project, 'assets'>): Asset[] {
   const had = new Set<string>()
   return p.assets.filter((a) => {
     if (!isAutoCode(a.tag)) return false
-    const own = !!codeParts(a.tag) && !had.has(comesTo(a.tag))
-    had.add(comesTo(a.tag))
+    const c = codeParts(a.tag)
+    const code = c && inFull(c.building, c.letters, c.n)
+    const own = !!code && !had.has(code)
+    if (code) had.add(code)
     return !own
   })
 }

@@ -8,9 +8,14 @@ import { checkCertificate } from './check'
 import { FORM, FORMS, formOf, inCut, layoutOf, onNewest, pickId, pickName, pickOf, pickOn, PICKS } from './forms'
 import { judged, verdictOf } from './front'
 import { amendCert, copyCert, issueCert } from './life'
+import { planPull } from './merge'
 import { FORM_NAME, isSheet, LAID } from './names'
-import { askedFor, askKey, certProgress, chkKey, FIRM_PARTS, holds, isItemKey, manyOf, mayBeUnsigned, partsOn, remKey, rolesOn, saidRows, sayKey, sectionProgress, sigKey, tblKey, type FormDef, type SectionDef } from './schema'
+import { askedFor, askKey, boxesFollow, certProgress, chkKey, FIRM_PARTS, holds, isItemKey, manyOf, mayBeUnsigned, partsOn, remKey, rolesOn, saidRows, sayKey, sectionProgress, sigKey, tblKey, type FormDef, type SectionDef } from './schema'
+import { certLines } from './lines'
+import { outcomeOf } from './register'
 import { SECOND } from './second'
+import { sentTo } from './sending'
+import { resultWord } from './standing'
 import { columnWidths, halves, tableSize } from './tablePdf'
 
 const S = defaultSettings()
@@ -42,6 +47,53 @@ describe('what waits for what another box says', () => {
     expect(rolesOn(sign, { more: 'Yes' }).map((r) => r.id)).toEqual(['a', 'b'])
     const f = [{ id: 'why', label: 'Why', type: 'text' as const, when: 'more=Yes' }]
     expect([askedFor(f, {}).length, askedFor(f, { more: 'Yes' }).length, askedFor(f, { why: 'said' }).length]).toEqual([0, 1, 1])
+  })
+
+  /** One box after another is changed, as it is on the screen. */
+  const typed = (form: Pick<FormDef, 'sections'>, c: Certificate, ...all: Record<string, unknown>[]) =>
+    all.map((x) => {
+      const was = { ...c.data }
+      Object.assign(c.data, x)
+      boxesFollow(form, was, c)
+      return { ...c.data }
+    })
+
+  it('goes with its question once that is answered otherwise, and comes back with it as it was', () => {
+    const c = cert('eicr')
+    const form = FORM.eicr
+    const [other, home, empty, again] = typed(form, c, { premises: 'Other', premisesOther: 'A converted mill' }, { premises: 'Domestic' }, { premises: '' }, { premises: 'Other' })
+    expect([other.premisesOther, home.premisesOther, empty.premisesOther, again.premisesOther]).toEqual(['A converted mill', undefined, undefined, 'A converted mill'])
+    expect(c.putBy).toBeUndefined()
+    // what is written in it by then is not written over
+    typed(form, c, { premises: 'Domestic' }, { premises: 'Other', premisesOther: 'A barn' })
+    expect([c.data.premisesOther, c.putBy]).toEqual(['A barn', undefined])
+    // and what was there with another answer all along is left to whoever wrote it
+    const old = cert('eicr', { premises: 'Domestic', premisesOther: 'A converted mill' })
+    typed(form, old, { extent: 'All of it' }, { premises: 'Commercial' })
+    expect(old.data.premisesOther).toBe('A converted mill')
+  })
+
+  it('goes with one that goes by another in its turn', () => {
+    const c = cert('fire-service', { visitType: 'Annual', visitCovers: 'Periodic inspection and test', nextInterval: '6 months', nextVisit: '2027-06-01', overall: 'SATISFACTORY' })
+    const all = { ...c.data }
+    const [out, back] = typed(FORM['fire-service'], c, { visitType: 'Special / call-out' }, { visitType: 'Annual' })
+    expect(out).toEqual({ visitType: 'Special / call-out' })
+    expect(back).toEqual(all)
+  })
+
+  it('is not brought back by what the job says while it is not asked for, and does not go out with it', () => {
+    const p = buildDemo()
+    delete p.example
+    p.supply = { ...p.supply, earthing: 'TT', electrodeType: 'Earth rod', electrodeRa: 45 }
+    const c = newCertificate('eicr', p, S)
+    p.certificates.unshift(c)
+    const form = formOf(c)!
+    expect([c.data.meansEarthing, c.data.electrodeRa]).toEqual(['Installation earth electrode', '45'])
+    typed(form, c, { meansEarthing: "Distributor's facility" })
+    expect([c.data.electrodeRa, c.putBy?.electrodeRa]).toEqual([undefined, '45'])
+    expect(planPull(form, c, p, S).fills.filter((x) => x.at.kind === 'field' && x.at.id.startsWith('electrode'))).toEqual([])
+    issueCert(p, c.id, S, form)
+    expect([c.status, c.putBy, 'electrodeRa' in c.data]).toEqual(['issued', undefined, false])
   })
 })
 
@@ -177,6 +229,43 @@ describe('which layout one is on', () => {
     expect(verdictOf(out('fire-service', { overall: 'SATISFACTORY' }))).toEqual({ label: 'SATISFACTORY', cls: 'ok' })
     expect(verdictOf(out('el-periodic', { overall: 'UNSATISFACTORY' }))?.cls).toBe('bad')
     expect(verdictOf(out('el-periodic', {}))).toBeUndefined()
+  })
+
+  it('has one word for one result, on the certificate, on its job and in the lists of all of them', () => {
+    const p = buildDemo()
+    const items = (...of: string[]) => ({ [tblKey('items')]: of.map((result, i) => ({ desc: `Lead ${i}`, result })) })
+    const said = (id: string, data: Record<string, unknown>, more: Partial<Certificate> = {}) => {
+      const c = cert(id, data, { status: 'issued', issued: '2026-12-01', laid: 3, ...more })
+      const [line] = certLines({ ...p, certificates: [c] })
+      expect(resultWord(line), id).toEqual(outcomeOf(formOf(c)!, c))
+      return [verdictOf(c)?.label, resultWord(line)?.label, resultWord(line)?.cls]
+    }
+    for (const [id, data, is, cls] of [
+      ['pat', items('Pass', 'Fail', 'Fail'), '2 FAILED', 'bad'],
+      ['pat', items('Pass'), 'ALL PASSED', 'ok'],
+      ['danger', { dangerCode: 'C1 — Danger present' }, 'C1 DANGER PRESENT', 'bad'],
+      ['danger', { dangerCode: 'C2 — Potentially dangerous' }, 'C2 POTENTIALLY DANGEROUS', 'bad'],
+      ['fire-service', { systemOperational: 'Yes' }, 'FULLY OPERATIONAL', 'ok'],
+      ['fire-service', { systemOperational: 'No', overall: 'SATISFACTORY' }, 'NOT FULLY OPERATIONAL', 'bad'],
+      ['fire-service', { systemOperational: 'Yes', overall: 'SATISFACTORY' }, 'SATISFACTORY', 'ok'],
+      ['el-periodic', { overall: 'UNSATISFACTORY' }, 'UNSATISFACTORY', 'bad'],
+      ['eicr', { overall: 'SATISFACTORY' }, 'SATISFACTORY', 'ok'],
+    ] as const) expect(said(id, data), `${id} ${JSON.stringify(data)}`).toEqual([is, is, cls])
+  })
+
+  it('is listed with everybody that it has been sent to, and not only the last of them', () => {
+    const p = buildDemo()
+    const sent = { at: '2026-12-02', to: 'Pat Lowe', before: [{ at: '2026-12-01', to: 'The network' }] }
+    const [line] = certLines({ ...p, certificates: [cert('eicr', {}, { status: 'issued', issued: '2026-12-01', sent })] })
+    expect(line.sent).toEqual(sent)
+    expect(sentTo(line)).toBe('to Pat Lowe, 02 Dec 2026; to The network, 01 Dec 2026')
+    expect(certLines({ ...p, certificates: [cert('eicr', {}, { sent: { at: '2026-12-02' } })] })[0].sent).toEqual({ at: '2026-12-02' })
+  })
+
+  it('takes a result in somebody else’s words for what it says', () => {
+    const cls = (overall: string) => verdictOf(cert('el-periodic', { overall }))?.cls
+    for (const x of ['UNSATISFACTORY', 'Not satisfactory', 'NOT ACCEPTABLE', 'Unsafe', 'Failed', 'No']) expect([x, cls(x)]).toEqual([x, 'bad'])
+    for (const x of ['SATISFACTORY', 'Satisfactory', 'Pass', 'Yes', 'Not applicable', 'None']) expect([x, cls(x)]).toEqual([x, 'ok'])
   })
 
   it('puts a draft on the newest with everything that has a place there, and says how much has none', () => {

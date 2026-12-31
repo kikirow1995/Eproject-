@@ -547,13 +547,15 @@ interface Small {
   carries: number
   asked: number
   long: number
+  /** Some of that was drawn there, and not only laid there by the app. */
+  drawn: boolean
 }
 
 /**
  * Whether what is worked out as clipped to a wall, or let into the plaster of one, would be too small by another method. The drawing
  * does not show what is round a cable, and one that carries enough either way is nothing to look at.
  */
-function smallBy(t: Things, c: Circuit, method: RefMethod): Omit<Small, 'long'> | undefined {
+function smallBy(t: Things, c: Circuit, method: RefMethod): Pick<Small, 'c' | 'carries' | 'asked'> | undefined {
   if (c.method !== 'C' || c.insulationMm > 0) return undefined
   let asked = c.kind === 'ring' ? 20 : c.ocpd.rating
   const by = (m: RefMethod) => (tabulatedIt(c.cable, m, c.csa, c.phase === '3P' ? 3 : 1) ?? NaN) * factorCa(CABLE_TYPE[c.cable].temp, c.ambient) * factorCg(m, c.grouped) * (c.ocpd.type === 'BS3036' && c.kind !== 'ring' ? CF_BS3036 : 1)
@@ -568,7 +570,7 @@ function smallBy(t: Things, c: Circuit, method: RefMethod): Omit<Small, 'long'> 
 function byBuilding(t: Things, runs: Run[]): Look[] {
   const out: Look[] = []
   const sums = new Map<ID, { walls: Map<ID, Small>; top: Map<ID, Small>; garage: Run[] }>()
-  const small = new Map<Circuit, Partial<Record<RefMethod, Omit<Small, 'long'>>>>()
+  const small = new Map<Circuit, Partial<Record<RefMethod, ReturnType<typeof smallBy>>>>()
   for (const x of runs) {
     const { c } = x
     if (c && !small.has(c)) small.set(c, { A: smallBy(t, c, 'A'), '101': smallBy(t, c, '101') })
@@ -576,7 +578,11 @@ function byBuilding(t: Things, runs: Run[]): Look[] {
     for (const { b, way } of x.in) {
       let s = sums.get(b.id)
       if (!s) sums.set(b.id, (s = { walls: new Map(), top: new Map(), garage: [] }))
-      const count = (to: Map<ID, Small>, of: Omit<Small, 'long'> | undefined, long: number) => of && long > 0.05 && to.set(of.c.id, { ...of, long: (to.get(of.c.id)?.long ?? 0) + long })
+      const count = (to: Map<ID, Small>, of: ReturnType<typeof smallBy>, long: number) => {
+        if (!of || long <= 0.05) return
+        const had = to.get(of.c.id)
+        to.set(of.c.id, { ...of, long: (had?.long ?? 0) + long, drawn: !!had?.drawn || !!x.k.manual })
+      }
       if (is?.A) count(s.walls, is.A, way.pieces.reduce((m, q) => (q.wall?.shared === 1 && !q.outer && !q.clipped && !q.by.every((r) => OF_BARE_WALLS.has(r.type)) ? m + q.long : m), 0))
       if (is?.['101'] && t.home(b)) count(s.top, is['101'], topOf(b, way))
       if (x.ends.length === 2 && x.ends.every((e) => e.buildingId === b.id) && b.levels.some((l) => l.rooms.some((r) => r.type === 'garage'))) {
@@ -596,7 +602,9 @@ function byBuilding(t: Things, runs: Run[]): Look[] {
       const one = list.length === 1 ? list[0] : undefined
       const whose = one ? 'its cable' : `the cable of ${some(list.map((x) => circuitName(t.p, x.c)), 2)}`
       const enough = one ? `${Math.floor(one.carries * 10) / 10} A, less than ${one.asked === one.c.ocpd.rating ? `its ${one.asked} A ${/^BS(88|3036|136)/.test(one.c.ocpd.type) ? 'fuse' : 'breaker'}` : `the ${one.asked} A a ring needs`}` : 'too little'
-      out.push(look(kind, id, { ...(one ? ofCircuit(t, one.c) : base), level: 'warn', text: `About ${Math.max(1, whole(long))} m of ${whose} is ${place}. ${then} it carries ${enough}. ${instead}`, reg: '523.9', measured: true, mark: { of: list.map((x) => x.c.id) } }))
+      // up there is where the app lays it by itself: how it is to lie is something to know then, and nothing that anybody has done wrong
+      const level = kind === 'kl' && !list.some((x) => x.drawn) ? 'info' : 'warn'
+      out.push(look(kind, id, { ...(one ? ofCircuit(t, one.c) : base), level, text: `About ${Math.max(1, whole(long))} m of ${whose} is ${place}. ${then} it carries ${enough}. ${instead}`, reg: '523.9', measured: true, mark: { of: list.map((x) => x.c.id) } }))
     }
     say('ki', s.walls, 1, 'in outside walls', 'With insulation round it (method A)', 'See what is in them.')
     if (!t.home(b)) continue

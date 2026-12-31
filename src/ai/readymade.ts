@@ -3,7 +3,7 @@
 
 import { bbox, dist, dot, fromSite, roomAt, toSite, v } from '../geom/geom'
 import { clearRoof } from '../geom/oneroof'
-import { addConservatory, builtOver, conservatoryOf, coverRoof, endsOf, makeGlass, makeSolid, reshape, restyle, roofOf, setDoors, USUAL } from '../model/conservatory'
+import { addConservatory, builtOver, conservatoryOf, coverRoof, endsOf, makeSolid, reshape, restyle, roofOf, setDoors, turnToGlass, USUAL } from '../model/conservatory'
 import { fromFace, toFace } from '../model/faces'
 import { isGarageDoor } from '../model/openstyles'
 import { inWords, uniqueRoomName } from '../model/ops'
@@ -134,7 +134,7 @@ export function glassTo(p: Project, b: Building, l: Level, r: Room, to: GlassSai
   let no: string | undefined
   const over = builtOver(b, l, r)
   if (!r.make) {
-    makeGlass(b, l, r, { ...USUAL, ...to })
+    turnToGlass(p, b, l, r, { ...USUAL, ...to })
     if (!over && to.style && to.style !== 'victorian') r.roof = roofOf(to.style, to.roof ?? USUAL.roof)
   } else {
     if (to.dwarf) r.make.dwarf = to.dwarf

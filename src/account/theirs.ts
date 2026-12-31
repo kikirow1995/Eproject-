@@ -7,6 +7,7 @@ import type { Client as Row, ID as RowId } from '../certiphase/model/types'
 import type { Linked } from '../certiphase/host'
 import { BOXES, clientsOf, nameKey, type Client } from '../model/party'
 import { isAside, useStore } from '../model/store'
+import { type Listed, useListed } from '../model/testerlist'
 import type { ID, ProjectMeta } from '../model/types'
 import { accountsOn } from './config'
 import { inEProject, onTeam, useAccount } from './state'
@@ -43,6 +44,8 @@ export function setTheirJobs(jobs: TheirJob[]): void {
   const had = useTheirs.getState()
   if (whose && (had.whose !== whose || JSON.stringify(had.jobs) !== JSON.stringify(jobs))) useTheirs.setState({ whose, jobs })
 }
+/** The testers on the list of equipment there, for a certificate here to name. */
+export const setTheirTesters = (list: Listed[]): void => void useListed.setState({ list: both() ? list : [] })
 /** The jobs there that this one is, for whoever is signed in. */
 const NONE: TheirJob[] = []
 export function jobsOf(project: ID): TheirJob[] {

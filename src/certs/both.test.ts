@@ -7,6 +7,7 @@ import { boardSaid, saidOf, say, SUPPLY_BOXES } from '../model/supply'
 import type { Certificate, Project, Settings } from '../model/types'
 import { autofill, fieldIds, newCertificate } from './autofill'
 import { alike, differs, draftsFollow, figure, followCert, FOUND_THERE, leaveApart, putOnJob, sayAll, SHARED, sharedOn, takeFromJob, unsaidFor } from './both'
+import { checkCertificate } from './check'
 import { movedOn, readingsMark } from './covers'
 import { FORM, FORMS } from './forms'
 import { circuitWords, jobSays, jobSums } from './gives'
@@ -196,6 +197,13 @@ describe('typed on a certificate', () => {
     for (const b of [first, sub]) p = change(p, (d) => void delete d.boards.find((x) => x.id === b.id)!.zdb)
     expect(at2(first.id, sub.id)).toEqual([ze, undefined, undefined])
     expect(at2(sub.id)).toEqual([ze, undefined, 0.61])
+    // so it is asked for only where there is one board that it can be of: on two, each has its own on its schedule
+    const asked = (...ids: string[]) => {
+      const c = newCertificate('meiwc-many', p, settings(), { scope: ids.map(at) })
+      delete c.data.ze
+      return [checkCertificate(FORM['meiwc-many'], c, p).some((r) => r.text === 'Zdb is empty.'), boards(c.data).length]
+    }
+    expect([asked(first.id, sub.id), asked(sub.id)]).toEqual([[false, 2], [true, 1]])
   })
 
   it('takes the first three ticks off a job from long ago, which nobody ever put on', () => {
@@ -230,6 +238,29 @@ describe('changed on the job', () => {
     // taken off again
     p = change(p, (d) => void (d.client.phone = ''))
     expect(cert(p, same.id).data.clientPhone).toBeUndefined()
+  })
+
+  it('is said where one is for another client at another address, as one that went along with a copy of their job may be', () => {
+    const p = job()
+    delete p.only
+    p.client = { name: 'Bob New', address: '2 New Street', postcode: 'BB2 2BB', phone: '', email: 'bob@example.com' }
+    p.siteAddress = '2 New Street'
+    p.sitePostcode = 'BB2 2BB'
+    const c = cert(p, start(p, 'pat').id)
+    const said = () => checkCertificate(FORM.pat, c, p).find((r) => r.code === 'whose')
+    expect(said()).toBeUndefined()
+    Object.assign(c.data, { clientName: 'Alice Old', clientPhone: '01632 960 111', clientEmail: 'alice@example.com', clientAddress: '1 Old Road', siteAddress: '1 Old Road\nAA1 1AA' })
+    expect(said()).toMatchObject({ level: 'warn', field: 'clientName', text: 'It is for Alice Old at 1 Old Road, AA1 1AA, and this job is for Bob New at 2 New Street, BB2 2BB.', fix: { label: 'Use the job’s', alone: true } })
+    // a landlord is another client, and one flat of a block another address: each of them by itself is as it should be
+    for (const k of ['clientName', 'siteAddress'] as const) expect(checkCertificate(FORM.pat, { ...c, data: { ...c.data, [k]: k === 'clientName' ? 'bob new' : '2 new street, BB2 2BB' } }, p).some((r) => r.code === 'whose'), k).toBe(false)
+    // left like that on purpose, on an amendment of what went out, or on a job that is only there for its certificates
+    expect(checkCertificate(FORM.pat, { ...c, apart: ['clientName'] }, p).some((r) => r.code === 'whose')).toBe(false)
+    expect(checkCertificate(FORM.pat, { ...c, rev: 1 }, p).some((r) => r.code === 'whose')).toBe(false)
+    expect(checkCertificate(FORM.pat, c, { ...p, only: 'certs' }).some((r) => r.code === 'whose')).toBe(false)
+    // one press, and nothing of the first client is left on it
+    Object.assign(c.data, said()!.fix!.values)
+    expect(c.data).toMatchObject({ clientName: 'Bob New', clientPhone: '', clientEmail: 'bob@example.com', clientAddress: '2 New Street\nBB2 2BB', siteAddress: '2 New Street\nBB2 2BB' })
+    expect(said()).toBeUndefined()
   })
 
   it('does not say that the job has moved on, unless something else has changed as well', () => {

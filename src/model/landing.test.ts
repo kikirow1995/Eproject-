@@ -389,7 +389,8 @@ describe('into what has a place for it', () => {
   })
 
   it('fills a bay of racking from the bottom, two to each pair of beams, and on the highest as well', () => {
-    const { p } = room(8, 6)
+    const { p, l } = room(8, 6)
+    l.height = 6
     const bay = put(p, 'racking-2700-first', { x: 4, y: 0.5 })
     const loads = [0, 1, 2, 3, 4, 5].map((i) => put(p, 'pallet-boxes', { x: 3.4 + (i % 2) * 1.2, y: 0.5 }))
     expect(loads.map((a) => Math.round(a.h * 10) / 10)).toEqual([0, 0, 1.6, 1.6, 3.1, 3.1])
@@ -399,7 +400,8 @@ describe('into what has a place for it', () => {
   })
 
   it('is not left hanging between two bars, nor lying on one', () => {
-    const { p } = room(8, 6)
+    const { p, l } = room(8, 6)
+    l.height = 6
     // on the floor by a chair whose arms it was tapped between, and not between those
     const chair = put(p, 'meeting-chair', { x: 2, y: 2 })
     expect(put(p, 'conference-phone', { x: 2, y: 2.05, on: chair.id, up: 0.6, surface: 'wall' }).h).toBe(0)
@@ -473,6 +475,20 @@ describe('under a ceiling', () => {
     // in a loft with a metre to stand in, on the floor beside it
     l.height = 1.1
     expect(put(p, 'table-lamp', { x: 2.5, y: 0.5 }).h).toBe(0)
+  })
+
+  it('goes on racking only as high as the ceiling lets it, though the racking goes up through that', () => {
+    const { p, l } = room(8, 6)
+    const bay = put(p, 'racking-2700-first', { x: 4, y: 0.5 })
+    expect(bay.ht).toBeGreaterThan(l.height)
+    for (const id of ['pallet-boxes', 'storage-box', 'table-lamp'])
+      for (const up of [undefined, 0.2, 1.7, bay.ht - 0.1, bay.ht]) {
+        const a = put(p, id, { x: 4, y: 0.5, on: bay.id, up })
+        expect(a.h + a.ht, `${id} at ${up}`).toBeLessThan(l.height + 0.03)
+        p.assets = [bay]
+      }
+    // what there is the height for is on the beams that were tapped
+    expect(put(p, 'pallet', { x: 4, y: 0.5, on: bay.id, up: 1.7 }).h).toBeCloseTo(1.6, 1)
   })
 })
 

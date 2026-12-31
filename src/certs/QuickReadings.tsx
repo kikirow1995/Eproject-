@@ -620,7 +620,7 @@ function BoardReads({ i }: { i: number }) {
     <>
       {asked.includes('suppliedFrom') && (
         <ReadBox
-          label="Fed from"
+          label="Supplied from"
           wide
           number={false}
           mark={`b${i}:suppliedFrom`}

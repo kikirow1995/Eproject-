@@ -4,15 +4,18 @@
 
 import { learns, useAccount } from '../account/state'
 import { placeName } from '../features/feedback'
-import { openCount } from '../model/notes'
+import { obsWhere, openCount, subjectOf } from '../model/notes'
 import { kindName, ROOM_TYPE } from '../model/catalog'
-import { onRegister } from '../model/library'
+import { onRegister, shelfNow } from '../model/library'
+import { madeBy } from '../model/made'
 import { circuitRef } from '../model/ops'
 import { roomNameAt } from '../geom/geom'
-import { readOnly, useStore } from '../model/store'
+import { readOnly, useStore, type UI } from '../model/store'
 import type { Project, Selection } from '../model/types'
+import { wishName } from '../model/wishes'
 import { describeJob } from './describe'
 import { lookOf } from './doors'
+import { refOf } from './latest'
 import { refsOf } from './refs'
 
 const WHO = {
@@ -58,9 +61,53 @@ export function pickedOut(p: Project, sel: Selection): string | undefined {
     case 'wall':
       for (const { l } of floors) for (const w of l.walls) if (w.id === sel.id) return `${ref('wall', w.id)} a wall, ${l.name}`
       return 'a wall'
-    default:
-      return `a ${sel.t}`
+    case 'building':
+    case 'roof': {
+      const b = p.buildings.find((q) => q.id === sel.id)
+      return b && `${ref('building', b.id)} ${sel.t === 'roof' ? `the roof of ${b.name}` : `the building ${b.name}`}`
+    }
+    case 'ground':
+    case 'road': {
+      const s = subjectOf(p, { t: sel.t, id: sel.id })
+      return s && `${ref(sel.t, sel.id)} ${s.name}${s.name.toLowerCase().includes(s.where.toLowerCase()) ? '' : ` (${s.where.toLowerCase()})`}, out of doors`
+    }
+    case 'cable': {
+      const [k, s] = [p.cables.find((q) => q.id === sel.id), subjectOf(p, { t: 'cable', id: sel.id })]
+      return k && s && `a cable of ${ref('circuit', k.circuitId)} ${s.where}, ${s.name.replace(/^Cable: /, 'from ')}. It has no reference of its own`
+    }
+    case 'tail': {
+      const from = p.tails?.find((x) => x.id === sel.id)?.from
+      return from && `a cable from ${ref(from.t === 'b' ? 'board' : 'item', from.id)} that has not been taken to anything yet`
+    }
+    case 'roofwin': {
+      const s = subjectOf(p, { t: 'roofwin', id: sel.id })
+      return s && `a ${s.name.toLowerCase()}${s.where ? `, ${s.where.replaceAll(' · ', ', ')}` : ''}. It has no reference: they change it in its panel`
+    }
+    case 'note': {
+      const n = p.notebook?.find((q) => q.id === sel.id)
+      return n && `${ref('note', n.id)} the note ${quoted(n.text)}`
+    }
+    case 'obs': {
+      const o = p.observations.find((q) => q.id === sel.id)
+      return o && `${ref('observation', o.id)} the observation ${[o.code, quoted(o.text), obsWhere(p, o)].filter(Boolean).join(', ')}`
+    }
+    case 'wish': {
+      const w = p.wishes?.find((q) => q.id === sel.id)
+      return w && `what is proposed there, and is not on the drawing: ${wishName(w)}`
+    }
   }
+}
+const quoted = (s: string) => `“${s.trim().slice(0, 80) || 'with nothing in it yet'}${s.trim().length > 80 ? '…' : ''}”`
+
+/** Which thing of the library, or which lesson, is up on the page of that. */
+function openOn(ui: UI): string {
+  if (ui.screen === 'things' && ui.thingId === '+') return ', where they are making something of their own'
+  if (ui.screen === 'things' && ui.thingId) {
+    const own = madeBy(ui.thingId)
+    const t = own ?? shelfNow().get(ui.thingId)
+    return t ? `, with ${own ? `${refOf(own)} ` : ''}${t.name} up, which is what they most likely mean by "this"` : ''
+  }
+  return ui.screen === 'learning' && ui.lesson ? `, with the lesson whose id is ${ui.lesson} up${ui.slide === undefined ? '' : `, at slide ${ui.slide + 1}`}, which is what they most likely mean by "this"` : ''
 }
 
 /** All of it, as it is at this moment. */
@@ -79,7 +126,7 @@ export function appSays(now = new Date()): string {
   const model = !!p && ui.screen === 'project' && ui.tab === 'model'
   const b = model ? p.buildings.find((x) => x.id === ui.buildingId) : undefined
   const l = b?.levels.find((x) => x.id === ui.levelId)
-  out.push(`On their screen, beside this chat: ${place ?? 'a menu'}${l ? `, ${l.name} of ${b!.name}` : ''}.`)
+  out.push(`On their screen, beside this chat: ${place ?? 'a menu'}${l ? `, ${l.name} of ${b!.name}` : ''}${openOn(ui)}.`)
   const sel = model ? pickedOut(p, ui.selection) : undefined
   if (sel) out.push(`Picked out on the drawing, and what they most likely mean by "this": ${sel}.`)
   if (!p) {

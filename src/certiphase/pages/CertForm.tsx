@@ -13,6 +13,7 @@ import { onlyChanged, toPick, whoIs } from '../model/jobs'
 import { heldAs, originalOf, ownTwin } from '../model/own'
 import type { Cert, Filed, ID } from '../model/types'
 import { addMonths, today } from '../model/when'
+import { dropLater } from '../ui/dropped'
 import { Btn, Chip, Choose, Named, Note, Seg, Sheet, sure, Text, useAsked } from '../ui/kit'
 import { close, leaveFor, oops, open, say, useShut } from '../ui/nav'
 import { FileBtn, Look, readPdf, Shots } from '../ui/photos'
@@ -26,6 +27,8 @@ const whoseOwn = (boss: boolean) => (boss ? 'one of your own certificates' : 'on
 const inTime = <T,>(p: Promise<T> | undefined): Promise<T | undefined> => Promise.race([Promise.resolve(p).catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, LONG))])
 
 const takeOff = (c: Cert) => {
+  // which of the ones in EProject it is goes with it, and nobody but the creator can put that back
+  if (!useCp.getState().me.boss) return close(), dropLater('certs', [c.id], 'Certificate deleted')
   const back = takeOut('certs', c)
   close()
   say('Certificate deleted', { name: 'Undo', act: back })

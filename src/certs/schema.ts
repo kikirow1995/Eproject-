@@ -56,6 +56,28 @@ export function holds(when: string | undefined, data: Record<string, unknown>): 
 }
 /** The boxes that are there to be filled in, going by what the others say. */
 export const askedFor = (fields: readonly FieldDef[], data: Record<string, unknown>): FieldDef[] => fields.filter((f) => f.when === undefined || !blank(data[f.id]) || holds(f.when, data))
+/**
+ * A box goes with its question. Once that is answered otherwise, what the box says is put by: it is neither on the screen nor on
+ * paper, and is there again if the question comes back. `was`: how the certificate stood before what has just been changed.
+ */
+export function boxesFollow(form: Pick<FormDef, 'sections'>, was: Record<string, unknown>, c: { data: Record<string, unknown>; putBy?: Record<string, unknown> }): void {
+  const waiting = form.sections.flatMap((s) => (s.kind === 'fields' ? s.fields.filter((f) => f.when) : []))
+  const at = (f: FieldDef, data: Record<string, unknown>) => holds(f.when, data)
+  // one of them can be what the next one waits for, whichever of the two is first on the form
+  const seen = new Set<string>()
+  for (let next: FieldDef | undefined; (next = waiting.find((f) => !seen.has(f.id) && at(f, was) !== at(f, c.data))); ) {
+    const { id } = next
+    seen.add(id)
+    if (at(next, c.data)) {
+      if (blank(c.data[id]) && c.putBy?.[id] !== undefined) c.data[id] = c.putBy[id]
+      delete c.putBy?.[id]
+    } else if (!blank(c.data[id])) {
+      ;(c.putBy ??= {})[id] = c.data[id]
+      delete c.data[id]
+    }
+  }
+  if (c.putBy && !Object.keys(c.putBy).length) delete c.putBy
+}
 
 export interface CheckItem {
   no: string
@@ -331,11 +353,20 @@ export const WHO_PARTS = ['name', 'position', 'company', ...FIRM_PARTS.map(([par
 /** A spare way has nothing on it to test. */
 export const isSpare = (r: Row): boolean => /^spare\b/i.test((r.desc ?? '').trim()) && blank(r.zs) && blank(r.r1r2)
 
+/** What there is to say of an appliance that has been tested. */
+const TESTED = ['visual', 'polarity', 'earth', 'ir', 'leak', 'rcdMs', 'works']
+/** A line that has something on it. */
+const isSaid = (r: Row): boolean => Object.entries(r).some(([k, v]) => k !== 'rid' && !blank(v))
+/** The line of an appliance that nothing says yet how it came out. */
+export const noResult = (r: Row): boolean => blank(r.result) && isSaid(r)
+/** The same of one that has nothing under any of the tests either: nobody has got to it. */
+export const untested = (r: Row): boolean => noResult(r) && TESTED.every((k) => blank(r[k]))
+
 /**
  * What a certificate counts for itself. Undefined where there is nothing on it to count, and the
- * figure is then for the person to give.
+ * figure is then for the person to give. `issued`: one that has gone out, whose figures stay as they were counted that day.
  */
-export function counted(id: string, data: Record<string, unknown>): string | undefined {
+export function counted(id: string, data: Record<string, unknown>, issued = false): string | undefined {
   // the inspection schedule is one of the parts of the form
   if (id === 'schedInspections') return '1'
   if (id === 'schedTests') return boards(data).length ? String(boards(data).length) : undefined
@@ -343,9 +374,9 @@ export function counted(id: string, data: Record<string, unknown>): string | und
     const list = rows(data, 'items')
     if (!list.length) return undefined
     const [passed, failed, left] = ['Pass', 'Fail', 'Not tested'].map((is) => list.filter((r) => r.result === is))
+    // what nobody has got to is in none of the others, and those that are not on the list at all were not tested either
+    if (id === 'patLeft') return String(left.length + (issued ? 0 : list.filter(untested).length) + rows(data, 'untested').filter(isSaid).length)
     // which of them failed, where each is and what was done about it, one below another
-    // those that are not on the list at all were not tested either
-    if (id === 'patLeft') return String(left.length + rows(data, 'untested').filter((r) => Object.entries(r).some(([k, v]) => k !== 'rid' && !blank(v))).length)
     if (id === 'patWhich') return failed.length ? failed.map((r) => [[r.tag, r.desc].filter((v) => !blank(v)).join(' '), r.location, r.action].filter((v) => !blank(v)).join(', ')).join('\n') : passed.length ? 'None' : ''
     return String((id === 'patPassed' ? passed : id === 'patFailed' ? failed : [...passed, ...failed]).length)
   }
@@ -355,7 +386,7 @@ export function counted(id: string, data: Record<string, unknown>): string | und
 /** What a box says, as shown and as printed. One already issued says what it said that day. */
 export function boxValue(f: Pick<FieldDef, 'id' | 'auto'>, data: Record<string, unknown>, issued: boolean): unknown {
   if (!f.auto) return data[f.id]
-  return issued && !blank(data[f.id]) ? data[f.id] : (counted(f.id, data) ?? data[f.id])
+  return issued && !blank(data[f.id]) ? data[f.id] : (counted(f.id, data, issued) ?? data[f.id])
 }
 
 /** Codes from the most serious down. */

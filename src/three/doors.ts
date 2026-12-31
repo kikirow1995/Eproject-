@@ -9,7 +9,7 @@
 // face, and `k.in(thick)` the one inside.
 
 import * as THREE from 'three'
-import { hungOn } from '../geom/doors'
+import { hungOn, roomBehind } from '../geom/doors'
 import { GLASS_WALL, throughWall, v, type WallSeg } from '../geom/geom'
 import { colour } from '../model/fields'
 import { barsIn, FOLDED, howOpen, isGarageDoor, JAMB, lightsOf, roundOf, slides, STYLE, styleOf } from '../model/openstyles'
@@ -546,7 +546,7 @@ function upOver(k: Bench, open?: number) {
 }
 
 /** The way that the sections of a door go: up the back of the wall, round a corner, and in under the ceiling. From how far along it, to how deep in and how high up that is. */
-function rails({ thick, y1, high }: Bench) {
+function rails({ thick, y1, high, o, face, hole }: Bench) {
   const deep = thick + 0.05
   const up = Math.max(0.6, Math.min(high - 0.09, y1 + 0.24))
   // no wider a corner than there is the height for over the door: it hangs straight when it is shut
@@ -558,15 +558,17 @@ function rails({ thick, y1, high }: Bench) {
     if (t < Math.PI / 2) return [deep + r - r * Math.cos(t), a + r * Math.sin(t)]
     return [deep + r + (s - a - (r * Math.PI) / 2), up]
   }
+  // they stop at the wall across from it, and in a room shorter than that the door is not to be got all the way up
+  const back = Math.max(deep + r + 0.05, Math.min(deep + r + y1, thick + roomBehind(hole.walls, o, thick, face > 0 ? -1 : 1) - 0.02))
+  const long = a + (r * Math.PI) / 2 + back - deep - r
   // how far it has to go for the foot of it to be out of the way
   const clear = y1 - 0.02 <= a ? y1 - 0.02 : a + r * Math.asin(Math.min(1, (y1 - 0.02 - a) / r))
-  return { deep, up, r, a, at, clear }
+  return { deep, up, r, a, at, back, clear: Math.max(0, Math.min(clear, long - y1 - 0.02)) }
 }
 
 function sectionalFrame(k: Bench) {
   const { at, hw, y1, high, thick, put } = k
-  const { deep, up, r, a, at: along } = rails(k)
-  const back = deep + r + y1
+  const { deep, up, r, a, back, at: along } = rails(k)
   for (const x of [-1, 1]) {
     const [x0, x1] = [x * (hw + 0.035), x * (hw + 0.075)]
     // a board against the wall, and the track on it
@@ -577,7 +579,7 @@ function sectionalFrame(k: Bench) {
       put(k.tilted(p, q), k.face * x0, -0.008, -0.05, k.face * x1, Math.hypot(q[0] - p[0], q[1] - p[1]) + 0.008, 0.03, ZINC)
     }
     put(at, x0, up - 0.05, k.in(deep + r), x1, up + 0.03, k.in(back), ZINC)
-    if (high - up > 0.05) for (const d of [deep + r + 0.3, back - 0.08]) put(at, x * (hw + 0.05), up + 0.03, k.in(d), x * (hw + 0.062), high - 0.008, k.in(d + 0.03), ZINC)
+    if (high - up > 0.05) for (const d of [Math.min(deep + r + 0.3, back - 0.08), back - 0.08]) put(at, x * (hw + 0.05), up + 0.03, k.in(d), x * (hw + 0.062), high - 0.008, k.in(d + 0.03), ZINC)
   }
   put(at, -hw - 0.1, y1, k.in(thick), hw + 0.1, Math.min(high - 0.01, y1 + 0.1), k.in(thick + 0.018), WHITE)
   // the springs on their shaft over it, where there is the height for them

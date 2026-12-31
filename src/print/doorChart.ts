@@ -20,6 +20,6 @@ export async function showDoorChart(o: Partial<ChartOpts> = {}) {
     const doc = await buildChartPdf(p, printAs(p, settings), { ...defaultChartOpts(), ...o })
     show({ blob: doc.output('blob'), name: `${safeName(p.name)}-circuit-chart.pdf`, title: `Circuit chart — ${p.name}` })
   } catch {
-    toast('The PDF could not be made. Please try again.')
+    toast('The PDF could not be made. Try again.')
   }
 }

@@ -8,7 +8,7 @@ import type { Certificate, Project } from '../model/types'
 import { pickId } from './forms'
 import { duplicateNumbers, isDuplicate } from './numbering'
 import { REMEDIAL_DONE } from './names'
-import { listed, numberedTwice, registerRow, statusChip, statusLabel, toNotify } from './register'
+import { attention, listed, numberedTwice, registerRow, statusChip, statusLabel, toNotify } from './register'
 
 const DAY = '2026-06-01'
 const cert = (id: string, formId: string, number: string, more: Partial<Certificate> = {}): Certificate => ({ id, formId, number, status: 'issued', issued: '2026-01-10', created: '2026-01-10T09:00:00Z', updated: '2026-01-10T09:00:00Z', data: {}, ...more })
@@ -73,6 +73,20 @@ describe('the library, by the lines kept with the list of jobs', () => {
       ['new', '2031-01-10', undefined],
       ['next door', '2031-02-10', '9 Orchard Road, Westbury\nBA13 2BB'],
     ])
+  })
+
+  it('says that the next one is due soon from the day it would have, had the certificate not been amended', () => {
+    const data = { nextVisit: '2027-02-10' }
+    const first = cert('first', 'el-periodic', 'EL-0004', { issued: '2026-02-10', firstIssued: '2026-02-10', data })
+    const amended = [{ ...first, replacedBy: 'again' }, cert('again', 'el-periodic', 'EL-0004', { rev: 1, replaces: 'first', issued: '2026-12-20', firstIssued: '2026-02-10', data })]
+    const says = (certificates: Certificate[], on: string) => {
+      const p = job('Six', certificates)
+      const c = certificates.at(-1)!
+      return [registerRow(p, c, on)!.state, listed(metaOf(p), metaOf(p).certs, on).at(-1)!.state, attention(p, c, on).length]
+    }
+    for (const day of ['2026-12-31', '2027-01-20']) expect([says([first], day), says(amended, day)], day).toEqual([['soon', 'soon', 1], ['soon', 'soon', 1]])
+    // on one that has not been amended there is nothing more to keep
+    expect(metaOf(job('Six', amended)).certs!.map((c) => c.first)).toEqual([undefined, '2026-02-10'])
   })
 
   it('finds the same numbers used twice', () => {

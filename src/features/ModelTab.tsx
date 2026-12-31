@@ -33,12 +33,15 @@ import { BackToWalk } from '../three/BackToWalk'
 import { PlanView } from '../plan/PlanView'
 import { DRAGGED } from '../plan/tools'
 import { DrawingPicker, pickDrawing } from '../plan/Tracing'
-import { dialogOpen, Drawer, Modal, NumInput, PHONE, Seg, SIDEWAYS, Toggle } from '../ui/kit'
+import { dialogOpen, Drawer, Modal, NumInput, overPage, PHONE, Seg, SIDEWAYS, Toggle } from '../ui/kit'
+import { nextOnDrawing } from '../platform/back'
 import { useKept } from '../platform/kept'
+import { allFine } from '../ui/Heed'
 import { sayRoom } from '../ui/room'
 import { SizeInput } from '../ui/size'
 import { anotherBuilding, CopyCard, type FloorCopy } from './CopyBits'
 import { DiagramHud } from './Diagram'
+import { useSeen } from './faultList'
 import { ExplainBar, ThroughBar } from './ExplainBits'
 import { leaveRound } from './goRound'
 import { OperateHud } from './Operate'
@@ -98,7 +101,7 @@ const HINT_3D: Partial<Record<Tool, string>> = {
   room: 'Drag a room out on the floor',
   area: 'Drag a box on the floor, or tap each corner, and name it',
   poly: 'Tap the floor at each corner of the room, then Finish',
-  stairs: 'Pick a shape, then tap where the bottom step is — or drag from it the way you climb',
+  stairs: 'Choose a shape, then tap where the bottom step is — or drag from it the way you climb',
   measure: '',
 }
 /** With a tool that is drawn with, the view is turned another way than usual. */
@@ -153,15 +156,8 @@ export function ModelTab() {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd' && !readOnly(st) && another(st.ui.selection)) return e.preventDefault()
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {
-        // what is in hand is put down first, and then the menu that it came out of is put away
-        if (st.ui.tool === 'asset' && st.ui.placeLib && menuUp(st.ui)) putting()?.putDown(true)
-        else if (menuUp(st.ui)) closeThings()
-        else if (st.ui.panel !== 'none') st.setUi({ panel: 'none' })
-        else if (st.ui.operate) st.setUi(st.ui.opAt ? { opAt: undefined } : { operate: false })
-        else if (st.ui.pickWall) st.setUi({ pickWall: false })
-        else if (st.ui.pickGroup) st.setUi({ pickGroup: undefined })
-        else if (st.ui.tool !== 'select') st.setUi({ tool: 'select', chainFrom: undefined })
-        else if (st.ui.selection) st.select(null)
+        const next = overPage() ?? nextOnDrawing()
+        if (next) next()
         else if (st.ui.looking) leaveRound()
         else if (st.ui.target) st.setUi({ target: undefined, highlightCables: [] })
         return
@@ -356,7 +352,7 @@ export function ModelTab() {
         <button className="icon-btn desk-only" onClick={() => setUi({ explorer: true })} aria-label="Find" title="Find anything and go to it  ( / )" data-tour="find">
           <Search size={19} />
         </button>
-        <button className="btn ghost level-btn" onClick={() => setUi({ panel: 'levels' })} title="Buildings and levels" aria-label={`Buildings and levels — ${building.name}, ${level.name}`}>
+        <button className="btn ghost level-btn" onClick={() => setUi({ panel: 'levels' })} title="Buildings and storeys" aria-label={`Buildings and storeys — ${building.name}, ${level.name}`}>
           <Building2 size={16} className="desk-only" style={{ flex: '0 0 auto' }} />
           <span className="ellipsis">
             {onGrounds ? (
@@ -456,7 +452,7 @@ export function ModelTab() {
         )}
 
         {is2d && building.levels.length > 1 && ui.tool !== 'site' && !onWall && (
-          <div className="float levelpills" role="group" aria-label="Level">
+          <div className="float levelpills" role="group" aria-label="Storey">
             {[...building.levels]
               .sort((a, c) => goingUp(c, a))
               .map((l) => (
@@ -754,11 +750,13 @@ export function ModelTab() {
 
 // ───────── Circuit filter ─────────
 
-function CircuitsPanel() {
+/** Which circuits are drawn. A customer has no mark beside one: that something about it is not met is not for them to be told. */
+export function CircuitsPanel() {
   const p = useProject()
   const ui = useUi()
   const { setUi } = useStore.getState()
   const res = calcAll(p)
+  const lots = useSeen((s) => s.lots)
   const close = () => setUi({ panel: 'none' })
   const allHidden = p.circuits.length > 0 && p.circuits.every((c) => ui.hidden[c.id])
   return (
@@ -805,7 +803,7 @@ function CircuitsPanel() {
                       {ratedAs(c.ocpd)} · {c.csa} mm² · {r ? `${r.totalLength.toFixed(0)} m` : ''}
                     </div>
                   </div>
-                  {r && r.status !== 'pass' && <span className={`dot`} style={{ background: r.status === 'fail' ? 'var(--bad)' : r.status === 'open' ? 'var(--faint)' : 'var(--warn)' }} title={r.status === 'fail' ? 'Fails a check' : r.status === 'open' ? 'Not wired back to the board yet' : 'Has a warning'} />}
+                  {r && r.status !== 'pass' && !p.shared && !allFine(p, r, lots) && <span className={`dot`} style={{ background: r.status === 'fail' ? 'var(--bad)' : r.status === 'open' ? 'var(--faint)' : 'var(--warn)' }} title={r.status === 'fail' ? 'Fails a check' : r.status === 'open' ? 'Not wired back to the board yet' : 'Has a warning'} />}
                   <button
                     className={`btn sm ${ui.solo === c.id ? 'on' : ''}`}
                     onClick={(e) => {
@@ -849,7 +847,7 @@ const LAYERS: { id: keyof Layers; label: string; sub?: string }[] = [
   { id: 'furniture', label: 'Furniture and appliances', sub: 'Off, none of it is drawn or tapped, and nothing is in the way when you walk' },
   { id: 'obs', label: 'Observations and notes' },
   { id: 'dims', label: 'Dimensions', sub: 'Plan view' },
-  { id: 'allLevels', label: 'Whole building', sub: '3D view — every storey and the roof, rather than a cut-away of the current level' },
+  { id: 'allLevels', label: 'Whole building', sub: '3D view — every storey and the roof, rather than a cut-away of the one being worked on' },
   { id: 'roof', label: 'Roofs', sub: '3D — on when walking, and with Whole building' },
   { id: 'outside', label: 'Sky and grass', sub: '3D — off for a plain backdrop and a metre grid' },
   { id: 'ceilings', label: 'Ceilings', sub: '3D walk-through — off to look up into the joists' },
@@ -961,13 +959,13 @@ function LevelsPanel() {
     })
     if (!nid) return setCopying(undefined)
     show(buildingId, nid)
-    toastUndo(wiring === 'walls' ? 'Level added on top with the same walls. Use Label to name its spaces' : 'Level added on top, the same as this one')
+    toastUndo(wiring === 'walls' ? 'Storey added on top with the same walls. Use Label to name its spaces' : 'Storey added on top, the same as this one')
   }
 
   // a copy that cannot be changed: just the places to go
   if (ro)
     return (
-      <Modal title="Buildings and levels" onClose={close}>
+      <Modal title="Buildings and storeys" onClose={close}>
         <div className="col gap8">
           {p.buildings.map((b) => {
             const tags = levelTags(b)
@@ -1006,7 +1004,7 @@ function LevelsPanel() {
       </Modal>
     )
   return (
-    <Modal title="Buildings and levels" onClose={close}>
+    <Modal title="Buildings and storeys" onClose={close}>
       <div className="col gap16">
         {p.buildings.map((b) => {
           const levels = [...b.levels].sort((a, c) => goingUp(c, a))
@@ -1042,14 +1040,14 @@ function LevelsPanel() {
                   )
                 return (
                   <div key={l.id} className={`tree-row level-row ${on ? 'on' : ''}`} style={{ paddingLeft: 6, gap: 6, flexWrap: 'wrap', height: 'auto', minHeight: 40, paddingTop: 4, paddingBottom: 4 }} onClick={() => show(b.id, l.id)}>
-                    <button className={`level-tag ${on ? 'on' : ''}`} title={on ? 'Showing this level' : 'Show this level'} aria-label={`Show ${l.name}`} aria-pressed={on}>
+                    <button className={`level-tag ${on ? 'on' : ''}`} title={on ? 'Showing this storey' : 'Show this storey'} aria-label={`Show ${l.name}`} aria-pressed={on}>
                       {tag}
                     </button>
                     <input
                       className="input"
                       style={{ height: 32, minWidth: 0, flex: '1 1 120px' }}
                       value={l.name}
-                      aria-label="Level name"
+                      aria-label="Storey name"
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => setL((x) => void (x.name = e.target.value), `ln${l.id}`)}
                     />
@@ -1109,7 +1107,7 @@ function LevelsPanel() {
                     </div>
                     {!l.attic && <button
                       className="icon-btn sm"
-                      title="Add a level above with the same rooms"
+                      title="Add a storey above with the same rooms"
                       aria-expanded={copying === l.id}
                       onClick={(e) => {
                         e.stopPropagation()
@@ -1121,7 +1119,7 @@ function LevelsPanel() {
                     {(l.attic || storeys(b).length > 1) && (
                       <button
                         className="icon-btn sm"
-                        title="Delete level"
+                        title="Delete storey"
                         onClick={(e) => {
                           e.stopPropagation()
                           void deleteLevel(b.id, l.id)
@@ -1149,7 +1147,7 @@ function LevelsPanel() {
                   if (nid) show(b.id, nid)
                 }}
               >
-                <Plus size={15} /> Add level
+                <Plus size={15} /> Add storey
               </button>
               <button
                 className="btn sm ghost"

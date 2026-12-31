@@ -493,6 +493,12 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
   const find = (k: string): string => {
     let r = k
     while (comp.get(r) && comp.get(r) !== r) r = comp.get(r)!
+    // a big hall has hundreds of lights one after another, and the whole way is not gone along again for each of them
+    for (let q = k; q !== r; ) {
+      const next = comp.get(q)!
+      comp.set(q, r)
+      q = next
+    }
     return r
   }
   const BOARD = '#board'

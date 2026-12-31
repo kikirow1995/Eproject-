@@ -5,6 +5,7 @@ import { ArrowRight, Building2, HardHat, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { type App, APPS, askAbout, called, saidOf, type Somebody, whoIs } from '../certiphase/model/access'
 import type { ID } from '../model/types'
+import { useTry } from '../try/state'
 import { Chips, Some } from '../ui/Arrange'
 import { confirmDialog, Toggle } from '../ui/kit'
 import { tryTo } from './Account'
@@ -36,6 +37,10 @@ const WHICH: { id: string; label: string; under?: string; has: (p: Has) => boole
 export function AccessList({ q, onChange }: { q: string; onChange: () => unknown }) {
   const [list, setList] = useState(() => (last?.of === whichAccount() ? last.list : undefined))
   const made = useAccount((s) => !!s.me?.madeUp)
+  const trying = useTry((s) => !!s.on)
+  /** Who of those made up is seen there. It is fetched only where somebody is trying the app out. */
+  const [seen, setSeen] = useState<string>()
+  useEffect(() => void (trying && import('../try/people').then((m) => setSeen(m.PEOPLE.filter((x) => x.team).map((x) => x.name).join(' and as ')))), [trying])
   const [wrong, setWrong] = useState<string>()
   const [which, setWhich] = useState('all')
   const load = useCallback(async () => {
@@ -68,6 +73,8 @@ export function AccessList({ q, onChange }: { q: string; onChange: () => unknown
   return (
     <>
       <p className="small muted">Each person has a switch for each app. Turning one on never turns the other on, and only you can change them.</p>
+      {/* somebody made up who is given it here still has no such page: it would look as if the switch did nothing */}
+      {trying && seen && <p className="small muted">While the app is being tried out, Certiphase is seen as {seen} only.</p>}
       {wrong && <div className="issue warn">{wrong}</div>}
       {!list && !wrong && <div className="muted">Loading…</div>}
       {!!list?.length && <Chips label="Which of them to show" value={which} onChange={setWhich} all={WHICH.map((w) => ({ id: w.id, label: w.label, n: matching.filter(w.has).length }))} />}

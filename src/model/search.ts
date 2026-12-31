@@ -1,4 +1,4 @@
-// Find anything on a job: every building, storey, room, board, circuit, item, cable, asset, garden piece, road, note,
+// Find anything on a job: every building, storey, room, door, window, board, circuit, item, cable, asset, garden piece, road, note,
 // observation, certificate, quote, photo, day in the log and diagram goes into one list that can be searched in plain
 // words and gone to.
 
@@ -6,7 +6,7 @@ import type { LucideIcon } from 'lucide-react'
 import { ONE_OF, sideOf } from '../certs/kinds'
 import { certTitle, formTitle, nameAndNo, OTHER } from '../certs/names'
 import { andAttics, storeys } from '../geom/attic'
-import { roomForItem, roomNameAt } from '../geom/geom'
+import { roomAt, roomForItem, roomNameAt, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { inOneLine } from './address'
 import { catOf, iconOf, typeName } from './assets'
@@ -15,7 +15,8 @@ import { GROUND_KIND } from './ground'
 import { otherNames } from './itemsearch'
 import { libOf, shelfNow } from './library'
 import { coreLetters, switchWays, type Way } from './lighting'
-import { NOTE_KIND, allNotes, boxOnCert, placeWords } from './notes'
+import { NOTE_KIND, allNotes, boxOnCert, openingCalled, placeWords } from './notes'
+import { isGarageDoor, openingName } from './openstyles'
 import { circuitRef } from './ops'
 import { paperRows, STATE_WORD } from './papers'
 import { photoSubject } from './photos'
@@ -26,7 +27,7 @@ import type { Target } from './store'
 import { certName } from './today'
 import type { CertLine, Circuit, ID, NodeRef, Party, Project, ProjectMeta } from './types'
 
-export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'quote' | 'invoice' | 'day' | 'photo' | 'job' | 'page'
+export type FoundType = 'building' | 'level' | 'room' | 'opening' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'quote' | 'invoice' | 'day' | 'photo' | 'job' | 'page'
 export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'furniture' | 'outside' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
 
 export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
@@ -81,7 +82,7 @@ export interface Found {
   run?: () => void
 }
 
-const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, stair: 8, page: 9, cert: 9, diagram: 9, quote: 9, invoice: 9, note: 10, issue: 10, day: 11, photo: 11, cable: 12, job: 13 }
+const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, opening: 8, stair: 8, page: 9, cert: 9, diagram: 9, quote: 9, invoice: 9, note: 10, issue: 10, day: 11, photo: 11, cable: 12, job: 13 }
 
 const lower = (...parts: (string | number | undefined | false)[]) =>
   parts
@@ -164,6 +165,9 @@ export function buildIndex(p: Project): Found[] {
   /** The code of the record of something that is drawn. */
   const codeOf = new Map(p.assets.flatMap((a) => (a.pointId || a.boardId ? [[a.pointId ?? a.boardId, a.tag] as const] : [])))
   const site = p.kind === 'site'
+  /** What things out of the library are called there. A finish goes by its name alone: what else it answers to would find every floor for "floor". */
+  const calledThere = (...ids: (ID | undefined)[]) => lower(...new Set(ids.map((id) => libOf(p, id)?.name)))
+  const knownAs = (id: ID | undefined) => ((t) => t && lower(t.name, t.words, t.group))(libOf(p, id))
 
   // which room every item is in, and what each room holds
   const roomOf = new Map<ID, { name?: string; id?: ID }>()
@@ -203,7 +207,7 @@ export function buildIndex(p: Project): Found[] {
       where: '',
       code,
       target: { t: 'building', id: b.id },
-      words: lower(b.notes, b.grounds ? 'garden grounds outside outdoors site' : 'building house'),
+      words: lower(b.notes, b.grounds ? 'garden grounds outside outdoors site' : 'building house', calledThere(b.clad, b.roof?.cover, ...(b.roofParts ?? []).map((x) => x.roof.cover), ...b.levels.flatMap((l) => [...l.walls, ...(l.facings ?? [])].map((w) => w.clad)))),
     })
     if (b.grounds) continue
     for (const l of b.levels) {
@@ -218,11 +222,27 @@ export function buildIndex(p: Project): Found[] {
           group: r.type === 'outdoor' ? 'outside' : 'places',
           id: r.id,
           title: r.name,
-          sub: [ROOM_TYPE[r.type]?.label, `${floorArea(l, r).toFixed(1)} m²`, inside].filter(Boolean).join(' · '),
+          sub: [ROOM_TYPE[r.type]?.label, libOf(p, r.built)?.name, `${floorArea(l, r).toFixed(1)} m²`, inside].filter(Boolean).join(' · '),
           where: placeWords(p, b, l),
           target: { t: 'room', id: r.id },
           color: ROOM_TYPE[r.type]?.color,
-          words: lower(r.notes, 'room space'),
+          words: lower(r.notes, 'room space', r.make?.glass && 'glass conservatory', knownAs(r.built), calledThere(r.floor, r.walls, r.ceiling, r.roof?.cover)),
+        })
+      }
+      for (const o of l.openings) {
+        const beyond = (k: number) => !roomAt(l, v(o.x - Math.sin(o.angle) * k, o.y + Math.cos(o.angle) * k))
+        const [title, sort] = [openingCalled(l, o), openingName(o)]
+        push({
+          type: 'opening',
+          group: 'places',
+          id: o.id,
+          title,
+          // that a door is a door is in what it is called
+          sub: [libOf(p, o.lib)?.name, !title.toLowerCase().includes(sort.toLowerCase()) && sort].filter(Boolean).join(' · '),
+          where: placeWords(p, b, l),
+          target: { t: 'opening', id: o.id },
+          kind: o.kind,
+          words: lower(o.kind === 'window' ? 'window glazing' : 'door doorway', o.kind === 'door' && !isGarageDoor(o) && beyond(0.4) !== beyond(-0.4) && 'front back outside', knownAs(o.lib)),
         })
       }
       for (const st of l.stairs ?? []) push({ type: 'stair', group: 'places', id: st.id, title: st.name, sub: 'Stairs', where: placeWords(p, b, l), target: { t: 'stair', id: st.id }, words: 'staircase stairwell steps' })
@@ -272,7 +292,8 @@ export function buildIndex(p: Project): Found[] {
       group: p.buildings.find((b) => b.id === pt.buildingId)?.grounds ? 'outside' : 'items',
       id: pt.id,
       title: pt.label || kindName(pt.kind),
-      sub: [pt.label ? k.label : '', c ? `${circuitRef(p, c)}. ${c.name}` : 'not wired'].filter(Boolean).join(' · '),
+      // that something is still to be wired is not for a customer to be told
+      sub: [pt.label ? k.label : '', c ? `${circuitRef(p, c)}. ${c.name}` : p.shared ? '' : 'not wired'].filter(Boolean).join(' · '),
       where: wherePt.get(pt.id) ?? '',
       target: { t: 'point', id: pt.id },
       circuitId: pt.circuitId,
@@ -280,7 +301,7 @@ export function buildIndex(p: Project): Found[] {
       way: ways.get(pt.id),
       color: c?.color,
       code: codeOf.get(pt.id),
-      words: lower(pt.notes, k.label, k.short, k.group, otherNames(k), kindName(pt.kind), pt.test.note),
+      words: lower(pt.notes, k.label, k.short, k.group, otherNames(k), kindName(pt.kind), pt.test.note, knownAs(pt.lib)),
     })
   }
 
@@ -323,9 +344,9 @@ export function buildIndex(p: Project): Found[] {
   }
 
   for (const g of p.ground ?? [])
-    push({ type: 'ground', group: 'outside', id: g.id, title: g.name, sub: GROUND_KIND[g.kind]?.label ?? 'Garden', where: 'Out of doors', target: { t: 'ground', id: g.id }, words: lower(g.notes, 'garden outside ground') })
+    push({ type: 'ground', group: 'outside', id: g.id, title: g.name, sub: GROUND_KIND[g.kind]?.label ?? 'Garden', where: 'Out of doors', target: { t: 'ground', id: g.id }, words: lower(g.notes, 'garden outside ground', calledThere(g.look)) })
   for (const r of p.roads ?? [])
-    push({ type: 'road', group: 'outside', id: r.id, title: r.name, sub: ROAD_KIND[r.kind].label, where: 'Out of doors', code: r.code, target: { t: 'road', id: r.id }, words: lower(r.notes, 'outside site road path yard parking') })
+    push({ type: 'road', group: 'outside', id: r.id, title: r.name, sub: ROAD_KIND[r.kind].label, where: 'Out of doors', code: r.code, target: { t: 'road', id: r.id }, words: lower(r.notes, 'outside site road path yard parking', calledThere(r.look)) })
 
   for (const n of allNotes(p)) {
     // it is found as part of its certificate too, but going to it by its words is quicker
@@ -435,7 +456,8 @@ const ALIAS: Record<string, string> = {
 function forms(w: string): { w: string; other?: boolean }[] {
   const out = [w]
   if (w.length > 3 && w.endsWith('ies')) out.push(`${w.slice(0, -3)}y`)
-  if (w.length > 3 && w.endsWith('es')) out.push(w.slice(0, -2))
+  // boxes and switches, and shelves for shelving, but not tiles: "til" is in the middle of every utility room
+  if (w.length > 3 && /(?:[sxzo]|ch|sh|lv)es$/.test(w)) out.push(w.slice(0, -2))
   if (w.length > 2 && w.endsWith('s') && !w.endsWith('ss')) out.push(w.slice(0, -1))
   const others = [...new Set(out.map((x) => ALIAS[x]).filter((x) => x && !out.includes(x)))]
   return [...out.map((x) => ({ w: x })), ...others.map((x) => ({ w: x, other: true }))]
@@ -527,7 +549,7 @@ function scoreWords(f: Found, code: string | undefined, words: Asked['words']): 
 }
 
 /** What is looked for less often gives way to what is looked for more: a socket before the cable that feeds it. */
-const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, page: 0.95, job: 0.9, note: 0.9, issue: 0.9, day: 0.85, photo: 0.85, level: 0.95 }
+const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, opening: 0.9, page: 0.95, job: 0.9, note: 0.9, issue: 0.9, day: 0.85, photo: 0.85, level: 0.95 }
 
 export interface FindOpts {
   group?: FindGroup

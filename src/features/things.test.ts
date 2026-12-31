@@ -8,7 +8,7 @@ import { leafOf, partsFor, takePart } from '../model/putup'
 import { nextOpening } from '../model/setin'
 import { useStore } from '../model/store'
 import { another, takeUp } from './Dock'
-import { closeThings, menuUp, moreLike, openThings, useMenu } from './things'
+import { closeThings, menuUp, moreLike, openThings, placeFor, useMenu } from './things'
 
 const S = () => useStore.getState()
 const base = S().ui
@@ -41,6 +41,24 @@ describe('the menu of furniture', () => {
     expect(menuUp(S().ui)).toBe(false)
     openThings()
     expect(useMenu.getState().room).toBeUndefined()
+  })
+
+  it('is back where it had been pushed to once what was looked for is cleared, and not at its first group', () => {
+    openThings()
+    useMenu.setState({ top: 2400 })
+    // what is found is seen from the top, and is pushed along a bit
+    expect(placeFor('ket')).toBe(0)
+    useMenu.setState({ top: 0 })
+    expect(placeFor('kettle')).toBe(0)
+    useMenu.setState({ top: 180 })
+    expect(placeFor('')).toBe(2400)
+    // the next time it is where it is by then, and for another room it begins again
+    useMenu.setState({ top: 900 })
+    placeFor('chair')
+    expect(placeFor('')).toBe(900)
+    placeFor('chair')
+    openThings()
+    expect(placeFor('')).toBe(0)
   })
 
   it('leaves off working the switches and looking at the wiring diagram', () => {

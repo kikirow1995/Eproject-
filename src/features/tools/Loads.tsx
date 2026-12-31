@@ -169,7 +169,7 @@ export function Demand() {
               {x.sort === 'cooking' && where === 'home' && <Toggle label={`Socket on its switch, ${COOKER_SOCKET} A`} checked={!!x.socket} onChange={(socket) => change(i, { socket: socket || undefined })} />}
             </div>
           ))}
-          <Num label="Supply fuse" unit="A" dp={0} min={0} value={rest.fuse} placeholder="to see what is left" onChange={(fuse) => typeIn({ fuse })} />
+          <Num label="Main fuse" unit="A" dp={0} min={0} value={rest.fuse} placeholder="to see what is left" onChange={(fuse) => typeIn({ fuse })} />
         </>
       }
       answer={

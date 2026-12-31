@@ -13,7 +13,7 @@ async function sendLink(k: Kit, email: string, said: { name?: string; company?: 
   } catch (e) {
     const { http, code } = e as { http?: number; code?: unknown }
     if (code === 'email_address_not_authorized') throw new Fail(NO_EMAILS, 503)
-    if (http === 429) throw new Fail('Too many emails have been sent in the last hour. Please try again later.', 429)
+    if (http === 429) throw new Fail('Too many emails have been sent in the last hour. Try again later.', 429)
     throw e
   }
 }
@@ -86,7 +86,7 @@ async function ask(k: Kit, by: Person, email: string, as: { role: 'engineer' | '
 async function notTooMany(k: Kit, by: Person) {
   const since = new Date(Date.now() - 86400000).toISOString()
   const n = (await k.db<unknown[]>(`invites?invited_by=eq.${by.id}&created_at=gte.${encodeURIComponent(since)}&select=id`)).length
-  if (n >= 40) throw new Fail('That is a lot of invitations for one day. Please carry on tomorrow.', 429)
+  if (n >= 40) throw new Fail('That is a lot of invitations for one day. Carry on tomorrow.', 429)
 }
 
 /**
@@ -266,7 +266,9 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
       }
       const theirs = there?.role === 'engineer' ? await firmBy(k, there.firm_id) : undefined
       if (there && !there.agreed_at && (there.role === 'customer' || theirs?.owner_id === there.id)) {
-        // a sign-up of the other kind that nobody ever finished: there is nothing in it
+        // a sign-up of the other kind that nobody ever finished: there is nothing in it, unless AI credit has been put in for them already
+        const credit = await k.db<{ pence: number }[]>(`ai_credit?${theirs ? `firm_id=eq.${theirs.id}` : `customer_id=eq.${there.id}`}&select=pence`)
+        if (credit.reduce((n, x) => n + Number(x.pence), 0) > 0) throw new Fail(`They were already asked, as ${theirs ? 'an engineer' : 'a customer'}, and have AI credit. Change it on their own page, under Change details, and they keep it.`)
         await k.auth(`admin/users/${there.id}`, { method: 'DELETE' })
         if (theirs) await k.db(`firms?id=eq.${theirs.id}`, { method: 'DELETE' })
       } else if (there?.role === 'employee') throw new Fail('This person is a Certiphase employee. To let them use EProject as well, turn it on for them under Access.')

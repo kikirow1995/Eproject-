@@ -3,10 +3,11 @@
 // them first, rather than leaving the app altogether.
 
 import { closeThings, menuUp } from '../features/things'
+import { putting } from '../model/atHand'
 import { useStore, type UI } from '../model/store'
 import type { ID } from '../model/types'
 import { useTry } from '../try/state'
-import { dialogOpen } from '../ui/kit'
+import { dialogOpen, overPage } from '../ui/kit'
 
 export interface Place {
   project?: ID
@@ -52,6 +53,38 @@ export async function goToPlace(to: Place): Promise<void> {
   useStore.getState().setUi({ ...to.ui, from: undefined })
 }
 
+/** What was in the hand, picked or drawn out on the drawing as somebody came to it: that is what they came for, and goes with the page. */
+type Came = Partial<Pick<UI, 'tool' | 'selection' | 'diagram' | 'operate'>>
+
+/**
+ * What is open over the drawing, in the hand or picked on it goes before the page does, one thing at a time: what puts away the next of it, or
+ * nothing where there is only the drawing. Escape goes by this as well as the Back of a phone, which leaves what somebody came for as it is.
+ */
+export function nextOnDrawing(came?: Came): (() => void) | undefined {
+  const { ui, setUi, select } = useStore.getState()
+  const hand = ui.tool === 'asset' && ui.placeLib && menuUp(ui) ? putting() : undefined
+  // what is in hand is put down first, and then the menu that it came out of is put away
+  if (hand) return () => hand.putDown(true)
+  if (menuUp(ui)) return closeThings
+  if (ui.panel !== 'none') return () => setUi({ panel: 'none' })
+  if (ui.operate && ui.opAt) return () => setUi({ opAt: undefined })
+  if (ui.operate && !came?.operate) return () => setUi({ operate: false })
+  if (ui.pickWall) return () => setUi({ pickWall: false })
+  if (ui.pickGroup) return () => setUi({ pickGroup: undefined })
+  if (ui.tool !== 'select' && ui.tool !== came?.tool) return () => setUi({ tool: 'select', chainFrom: undefined })
+  // on the way round what has been pointed out, each of them is picked in its turn: Back is out of that
+  if (ui.selection && !(came && (ui.looking || ui.selection === came.selection))) return () => select(null)
+  if (ui.diagram && !came?.diagram) return () => setUi({ diagram: false, highlightCables: [] })
+  return undefined
+}
+
+/** What goes before the page does: the topmost of what is open over it, and then what there is on the drawing. A dialog hears Escape itself. */
+function nextToGo(came: Came): (() => void) | undefined {
+  if (dialogOpen()) return () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  const { screen, tab } = useStore.getState().ui
+  return overPage() ?? (screen === 'project' && tab === 'model' ? nextOnDrawing(came) : undefined)
+}
+
 let started = false
 
 export function startBack(): void {
@@ -59,9 +92,11 @@ export function startBack(): void {
   if (started || window.top !== window.self || !window.history?.pushState) return
   started = true
   /** `as`: whoever made up it was a page of, while the app is being tried out. */
-  const places: (Place & { as?: string })[] = []
+  const places: (Place & { as?: string; came?: Came })[] = []
   let at = 0
   let moving = false
+  /** Until when the browser may still be on its way back to a page that it was stopped from leaving. */
+  let stays = 0
   let waiting: ReturnType<typeof setTimeout> | undefined
   const mark = (n: number) => ({ place: n })
 
@@ -71,6 +106,7 @@ export function startBack(): void {
     const { on: as, busy } = useTry.getState()
     // while somebody made up is being got ready there is no page
     if (!s.ready || moving || busy) return
+    if (performance.now() < stays) return void (waiting = setTimeout(look, 40))
     const here = { ...placeOf(s), as }
     if (!places.length) {
       // the app opens on the job it was left on: Back from there is the front page, not out of the app
@@ -92,7 +128,7 @@ export function startBack(): void {
     // the demo turns the pages itself
     if (document.documentElement.classList.contains('touring')) return void (places[at] = here)
     places.length = at + 1
-    places.push(here)
+    places.push({ ...here, came: { tool: s.ui.tool, selection: s.ui.selection, diagram: s.ui.diagram, operate: s.ui.operate } })
     at++
     window.history.pushState(mark(at), '')
   }
@@ -106,15 +142,22 @@ export function startBack(): void {
 
   window.addEventListener('popstate', (e) => {
     const n = (e.state as { place?: number } | null)?.place
+    stays = 0
     if (n === undefined || n === at) return
-    const st = useStore.getState()
     // something is open over the page: that is what goes, and the page stays
-    if (n < at && (dialogOpen() || (st.ui.screen === 'project' && (st.ui.panel !== 'none' || (st.ui.tab === 'model' && menuUp(st.ui)))))) {
-      window.history.go(at - n)
-      if (dialogOpen()) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-      else if (menuUp(st.ui)) closeThings()
-      else st.setUi({ panel: 'none' })
-      return
+    const goes = n < at ? nextToGo(places[at].came ?? {}) : undefined
+    if (goes) {
+      const { as } = places[at]
+      goes()
+      const here = { ...placeOf(useStore.getState()), as }
+      if (!samePlace(here, places[at])) {
+        // that was all there was of it, and another page has come up. Where it is the one before, this was going back to it, and otherwise it has taken its place: never a new one after it, which Back would come round to again and again
+        if (at && places[at - 1].as === as && samePlace(here, places[at - 1])) at--
+        else places[at] = here
+      }
+      if (n === at) return
+      stays = performance.now() + 1000
+      return window.history.go(at - n)
     }
     // nobody goes back into the pages of somebody else, nor is one turned while they are being got ready: it stays where it is
     const { on, busy } = useTry.getState()

@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Data, SetFn } from '../certs/EditorParts'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
-import { couldRead, lookForBoards, useBoards, whatCan } from './boardPhoto'
+import { couldRead, lookForBoards, readsFor, useBoards, whatCan } from './boardPhoto'
 import FromPhoto from './FromPhoto'
 import { useAccount } from './state'
 import './photo.css'
@@ -14,12 +14,13 @@ export default function PhotoButton({ cert, form, data, set, first, draw, onDone
   const me = useAccount((s) => s.me)
   const { can, list, open } = useBoards()
   const job = useStore((s) => s.project?.id)
+  const replaces = useStore((s) => s.project?.certificates.find((c) => c.id === cert)?.replaces)
   const [sheet, setSheet] = useState<'new' | ID>()
   useEffect(() => {
     void whatCan().catch(() => {})
     void lookForBoards().catch(() => {})
   }, [])
-  const mine = (list ?? []).filter((x) => x.cert_id === cert && x.job_id === job)
+  const mine = readsFor(list ?? [], job, { id: cert, replaces })
   // sent here to go through one of them
   useEffect(() => {
     if (!open || !mine.some((x) => x.id === open)) return

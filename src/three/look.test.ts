@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { headAt } from '../geom/attic'
 import { closestOnSeg, fromSite, levelWalls, pointInPoly, toSite, v } from '../geom/geom'
+import { defaultRoof } from '../geom/roof'
+import { settleAttics } from '../model/attic'
 import { asStyle } from '../model/openstyles'
 import { addOpening, addRoom, newProject } from '../model/ops'
 import type { Asset, Opening, Project, Vec2 } from '../model/types'
 import { frontDoor, justInside, lookFrom, roomByWall, roomView, standBefore } from './look'
-import { BODY, EYE, wallsOf, type Barrier, type Spot } from './walk'
+import { Viewer } from './viewer'
+import { BODY, EYE, standingAt, wallsOf, type Barrier, type Spot } from './walk'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 const barriers = (p: Project): Barrier[] => p.buildings.flatMap((b) => b.levels.flatMap((l) => wallsOf(b, l)))
@@ -25,6 +29,14 @@ function house(turn = 0) {
   addOpening(p, b.id, l.id, opening({ x: 6, y: 3, angle: Math.PI / 2 }))
   const front = addOpening(p, b.id, l.id, opening({ x: 5, y: 0 }))!
   return { p, b, l, kitchen, hall, living, front }
+}
+/** The attic over that, under a roof with its ridge along the middle. */
+function attic(turn: number) {
+  const { p } = house(turn)
+  p.buildings[0].roof = { ...defaultRoof('gable'), pitch: 45 }
+  const done = settleAttics(p)
+  const b = done.buildings[0]
+  return { p: done, b, l: b.levels.find((x) => x.attic)! }
 }
 const across = (s: Spot) => {
   const L = Math.hypot(s.look.x - s.at.x, s.look.z - s.at.y)
@@ -203,6 +215,32 @@ describe('seeing a room', () => {
       expect((mid.x - s.at.x) * d.x + (mid.y - s.at.y) * d.y).toBeGreaterThan(1)
       expect(s.levelId).toBe(l.id)
     })
+  for (const turn of [0, 40])
+    it(`looks along the ridge of an attic from one end of it, in a building turned ${turn}°`, () => {
+      const { p, b, l } = attic(turn)
+      const s = roomView(p, b, l, l.rooms[0], barriers(p))!
+      const [at, to] = [fromSite(b, s.at), fromSite(b, v(s.look.x, s.look.z))]
+      expect(headAt(b, l, at)).toBeGreaterThan(2)
+      // 11 metres long and 5 wide, with the ridge along the middle of it
+      expect(Math.min(at.x, 11 - at.x)).toBeLessThan(2)
+      expect([at.y, to.y]).toEqual([expect.closeTo(2.5, 1), expect.closeTo(2.5, 1)])
+    })
+
+  it('is set down on another storey straight up from here only where there is the height to stand', () => {
+    const { p, b, l } = attic(40)
+    const went: string[] = []
+    const as = (at: Vec2) => {
+      const { x, y } = toSite(b, at)
+      const standing = (x: number, z: number) => standingAt(p, x, z, b.id)
+      const me = { p, opts: { mode: 'walk' }, pos: { x, z: y }, standing, dropAim() {}, applyWalkCamera() {}, put: () => went.push('straight'), start: () => went.push('start') }
+      for (const to of [l, b.levels[0]]) Viewer.prototype.setLevel.call(me as unknown as Viewer, b.id, to.id)
+      return went.splice(0)
+    }
+    expect(as(v(3, 2.5))).toEqual(['straight', 'straight'])
+    // under the slope upstairs, and in the middle of the floor downstairs
+    expect(as(v(3, 0.9))).toEqual(['start', 'straight'])
+  })
+
   it('gives nothing for a cupboard there is no standing in', () => {
     const { p, b, l } = house()
     const small = addRoom(p, b.id, l.id, box(11, 0, 11.4, 0.5), 'cupboard')!

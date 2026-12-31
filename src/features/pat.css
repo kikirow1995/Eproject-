@@ -249,6 +249,18 @@
   text-align: center;
   font-size: 13px;
 }
+/* how far round it is goes under a long name, and is never cut off by it */
+.pat-far {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 6px;
+  line-height: 1.25;
+}
+.pat-far > * {
+  min-width: 0;
+  white-space: nowrap;
+}
 .pat-was {
   display: flex;
   align-items: center;

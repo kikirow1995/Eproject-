@@ -368,7 +368,7 @@ export function ElevationView() {
       case 'point': {
         if (ht === 'point' || ht === 'board') return select({ t: ht, id: hid })
         const kd = pointKind(ui.placeKind)
-        if (kd.mount !== 'wall') return toast(`${kindName(ui.placeKind)} goes on the ${kd.mount === 'ceiling' ? 'ceiling' : 'floor'}. Look at the ${kd.mount === 'ceiling' ? 'ceiling' : 'plan'} to put one in, or pick something that goes on a wall.`, 4600)
+        if (kd.mount !== 'wall') return toast(`${kindName(ui.placeKind)} goes on the ${kd.mount === 'ceiling' ? 'ceiling' : 'floor'}. Look at the ${kd.mount === 'ceiling' ? 'ceiling' : 'plan'} to put one in, or choose something that goes on a wall.`, 4600)
         if (w.s < -0.05 || w.s > L + 0.05 || w.z < -0.05 || w.z > headOn(w.s) + 0.05) return toast('Tap on the wall itself.')
         if (inOpening) return noWall()
         if (allGlass) return noFixing()

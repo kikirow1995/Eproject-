@@ -184,7 +184,7 @@ function sizeOf(t: LibThing): string {
   if (spec.t === 'texture') return `for ${spec.use.join(', ')}`
   if (spec.of === 'door' || spec.of === 'window') return `${spec.of}, ${spec.style}, ${spec.width} by ${spec.height}`
   if (spec.of === 'conservatory') return `${spec.style}, ${spec.width} by ${spec.depth}`
-  return 'rooms' in spec ? `piece of building, ${spec.rooms.length === 1 ? 'one room' : `${spec.rooms.length} rooms`}` : 'wall of glass'
+  return 'rooms' in spec ? `building part, ${spec.rooms.length === 1 ? 'one room' : `${spec.rooms.length} rooms`}` : 'wall of glass'
 }
 /** How what they have sent to be looked at stands. */
 const STANDS: Partial<Record<NonNullable<LibThing['state']>, string>> = { offered: ', sent to be looked at', no: ', sent and not taken', taken: ', and everybody has one like it', shared: ', and everybody has it' }
@@ -353,7 +353,7 @@ export async function make(x: Bag, keeper: Keeper, draw: Draw): Promise<Told> {
       const stopped = held(t)
       if (stopped) return no(`It was left where it is: ${stopped}`)
       keeper.drop(t.id)
-      return { text: `${t.name} is out of their library. Jobs that have it keep their own copy. A button in the chat puts it back.`, did: `Took ${t.name} out of the library`, made: t.id }
+      return { text: `${t.name} is out of their library. Jobs that have it keep their own copy. A button in the chat puts it back, for as long as the app is open and no longer: say so.`, did: `Took ${t.name} out of the library`, made: t.id }
     }
     default:
       return no('do is one of rules, list, new, change, look, offer, delete.')

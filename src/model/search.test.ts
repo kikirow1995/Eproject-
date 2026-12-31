@@ -3,7 +3,7 @@ import { rectPoly, v } from '../geom/geom'
 import { buildDemo } from './demo'
 import { assetFrom, loadShelf, shelfNow, type LibThing, type ModelSpec } from './library'
 import { addNote } from './notes'
-import { addAsset, addRoom, newProject } from './ops'
+import { addAsset, addOpening, addPoint, addRoom, newProject } from './ops'
 import { addPhoto } from './photos'
 import { logDay } from './progress'
 import { FIND_GROUPS, buildIndex, find, lineFound, tally, terms } from './search'
@@ -78,6 +78,10 @@ describe('finding things', () => {
 
   it('finds a word by its plural', () => {
     expect(find(index, 'dimmers').some((f) => f.type === 'point')).toBe(true)
+    // shelves are shelving
+    const q = newProject('Shop')
+    addAsset(q, { buildingId: q.buildings[0].id, levelId: q.buildings[0].levels[0].id, x: 1, y: 1, h: 0, angle: 0 }, 'Shelving, boltless', 'other')
+    expect(find(buildIndex(q), 'shelves').map((f) => f.title)).toEqual(['Shelving, boltless'])
   })
 
   it('finds an asset by its code', () => {
@@ -96,6 +100,14 @@ describe('finding things', () => {
     expect(Object.values(tally(index, '')).reduce((a, b) => a + b, 0)).toBe(index.length)
     // with nothing typed and no group, there is nothing to list
     expect(find(index, '')).toEqual([])
+  })
+
+  it('says of an item that it is not wired, and says no such thing to a customer', () => {
+    const q = buildDemo()
+    delete q.points.find((x) => x.kind === 'socket2')!.circuitId
+    const says = (x: typeof q) => buildIndex(x).filter((f) => f.sub.includes('not wired')).length
+    expect(says(q)).toBe(1)
+    expect(says({ ...q, shared: { at: '2026-01-01', by: { name: 'Carter Electrical', phone: '', email: '', website: '', logo: '' } } })).toBe(0)
   })
 
   it('has somewhere to go for every room, item, board and circuit', () => {
@@ -149,6 +161,44 @@ describe('the days and the photos of a job', () => {
     expect(find(list, 'fire hood').map((f) => f.type)).toEqual(['job'])
     expect(find(list, 'burnt neutral').map((f) => [f.type, f.id])).toEqual([['photo', 'pic']])
     expect(tally(list, 'burnt').photos).toBe(1)
+  })
+})
+
+describe('what a place is built with, and what is on it', () => {
+  it('is found by what it is, by the rooms it is between, and by what it is called in the library', async () => {
+    await loadShelf()
+    const q = newProject('House')
+    const b = q.buildings[0]
+    const l = b.levels[0]
+    l.rooms = []
+    const hall = addRoom(q, b.id, l.id, rectPoly(v(0, 0), v(2, 4)), 'hall')!
+    const kitchen = addRoom(q, b.id, l.id, rectPoly(v(2, 0), v(6, 4)), 'kitchen')!
+    const glass = addRoom(q, b.id, l.id, rectPoly(v(6, 0), v(9, 4)), 'conservatory')!
+    addRoom(q, b.id, l.id, rectPoly(v(0, 4), v(2, 6)), 'utility')
+    const of = (is: (t: LibThing) => boolean) => [...shelfNow().values()].find(is)!
+    const [door, wall, tiles, oven] = ['Red front door', 'Mixed red brick', 'Cream metro tiles', 'Oven'].map((name) => of((t) => t.name === name))
+    const built = of((t) => t.spec.t === 'part' && t.spec.of === 'conservatory')
+    const S = Math.PI / 2
+    const at = { width: 0.9, height: 2, sill: 0 }
+    addOpening(q, b.id, l.id, { kind: 'door', x: 1, y: 0, angle: 0, ...at })!.lib = door.id
+    addOpening(q, b.id, l.id, { kind: 'door', x: 2, y: 2, angle: S, ...at })
+    addOpening(q, b.id, l.id, { kind: 'window', x: 4, y: 0, angle: 0, ...at, sill: 0.9 })
+    b.clad = wall.id
+    kitchen.floor = tiles.id
+    glass.built = built.id
+    addPoint(q, 'cooker', { buildingId: b.id, levelId: l.id, x: 3, y: 1, h: 0.4, angle: 0 }, undefined, undefined, { lib: oven.id })
+    const found = (words: string) => find(buildIndex(q), words).map((f) => [f.type, f.title])
+    expect(found('kitchen window')[0]).toEqual(['opening', 'Kitchen window'])
+    expect(found('hall kitchen door')[0]).toEqual(['opening', 'Door between Hall and Kitchen'])
+    // by the name that it has in the library, or as anybody would call the way in
+    for (const words of [door.name, 'front door']) expect(found(words)[0], words).toEqual(['opening', `${hall.name} door`])
+    expect(found(wall.name)).toEqual([['building', b.name]])
+    // and not the utility room, for having those letters in it
+    for (const words of [tiles.name, 'tiles']) expect(found(words), words).toEqual([['room', kitchen.name]])
+    expect(found(built.name)[0]).toEqual(['room', glass.name])
+    expect(found('single oven').map(([t]) => t)).toEqual(['point'])
+    // each leads to where it is
+    expect(find(buildIndex(q), 'kitchen window')[0].target).toEqual({ t: 'opening', id: l.openings[2].id })
   })
 })
 

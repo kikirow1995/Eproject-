@@ -2,6 +2,7 @@
 // the screen. Each is brought down to a size that can be read and no bigger, as every bit of it is paid for, and is kept on the
 // device with what is said about it until it has gone: closing the app in the middle of it loses nothing.
 
+import { clean } from '../../supabase/functions/_shared/chatSay'
 import { pictureOf } from '../features/explaining'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
@@ -96,7 +97,7 @@ export function pageWords(bits: readonly { s: string; x: number; y: number }[], 
   let left = 5800
   const out: string[] = []
   for (const b of bits) {
-    const s = b.s.trim()
+    const s = clean(b.s).trim()
     if (!s) continue
     const line = `${s} (${Math.round((b.x / w) * 100)}% across, ${Math.round((b.y / h) * 100)}% down)`
     if ((left -= line.length + 1) < 0) break

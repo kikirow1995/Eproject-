@@ -13,7 +13,7 @@ import { addRoad } from '../site'
 import type { Building, ID, Leg, Placed, Project } from '../types'
 import { CHARGER, EMERGENCY } from './answers'
 import { carter } from './carter'
-import { asOnShelf, AT_HOME, bySpells, comesIn, daysSince, explained, finder, furnish, garageDoor, issued, knownLoads, logged, noted, ON_THE_LOOP, photographed, picsOf, plated, plugsTested, priced, pricesOf, registered, settled, tested, thatDay, untested, workday, workdays, type Spell } from './finish'
+import { asOnShelf, AT_HOME, backToPanel, bySpells, comesIn, daysSince, explained, finder, furnish, garageDoor, issued, knownLoads, logged, noted, ON_THE_LOOP, photographed, picsOf, plated, plugsTested, priced, pricesOf, registered, settled, tested, thatDay, untested, workday, workdays, type Spell } from './finish'
 import { BOTTOM, FITTED, LEFT, LIVED_IN, MILL, RIGHT } from './furniture'
 import { HANDS } from './hands'
 import { powerOff } from './house'
@@ -206,6 +206,7 @@ function theYard(): Project {
   addPoint(p, 'fire-panel', at(unitA, 9, 0.9, 1.5, LEFT), alarm.id, undefined, { label: 'Fire alarm panel' })
   alarm.color = '#f43f5e'
   for (const [kind, x, y, h, angle] of [['smoke', 12, 2.8, 3.2, 0], ['smoke', 10, 5, 3.2, 0], ['call-point', 10.2, 8, 1.4, BOTTOM], ['sounder', 9, 4.8, 2.6, RIGHT], ['heat', 6.8, 4, 3.2, 0], ['call-point', 6.7, 8, 1.4, BOTTOM], ['heat', 2.2, 4, 3.2, 0]] as const) addPoint(p, kind, at(unitA, x, y, h, angle), alarm.id)
+  backToPanel(p, alarm.id)
   // what the rest on the register is plugged in to
   for (const [name, from] of [['Compressor', 'Sockets'], ['Pillar drill', 'Sockets'], ['Extract fan unit', 'Sockets 2'], ['Gate and barrier controller', 'Sockets 3']]) p.assets.find((a) => a.name === name)!.circuitId = circuit(from).id
   for (const [name, like] of [['Compressor', 'compressor-large'], ['Pillar drill', 'pillar-drill']]) asOnShelf(p.assets.find((a) => a.name === name)!, like)

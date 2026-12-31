@@ -85,7 +85,7 @@ describe('going round them', () => {
   it('has the view go to where the ring is on a cable, and not to one end of it', () => {
     const { faults } = has
     goRound([[faults[2]]])
-    const ring = spotOf(S().project!, S().ui.looking!.at![0])!
+    const ring = spotOf(S().project!, S().ui.looking!.at?.[0])!
     expect(S().ui.focus?.p).toEqual({ x: ring.x, y: ring.y })
     // somewhere along it: the board that it starts from is at 4, 0
     expect(S().ui.focus?.p).not.toEqual({ x: 4, y: 0 })
@@ -127,6 +127,23 @@ describe('going round them', () => {
     expect(S().ui).toBe(now)
   })
 
+  it('shows the storey in 3D that a circuit starts on, where its mark is, and not that of the first thing on it', () => {
+    const { g, up } = has
+    const board = S().project!.boards[0]
+    let lights = ''
+    S().mutate((d) => {
+      const c = addCircuit(d, board.id, 'lighting', { name: 'Lights' })
+      d.points.at(-1)!.circuitId = lights = c.id
+    })
+    const about: Fault = { key: 'zs:2', kind: 'zs', level: 'warn', group: 'test', title: 'Lights', text: '', where: '', target: { t: 'circuit', id: lights }, circuitId: lights }
+    goRound([[about]], '3d')
+    expect(S().ui).toMatchObject({ mode: '3d', levelId: g.id, solo: lights, target: { t: 'circuit', id: lights, at: { levelId: g.id, x: board.x, y: board.y } } })
+    leaveRound({ tab: 'notes' })
+    // on the plan it is where there is some of it to be seen
+    goRound([[about]], '2d')
+    expect(S().ui).toMatchObject({ mode: '2d', levelId: up.id, solo: lights })
+  })
+
   it('passes over what is nowhere on the drawing, as a date on a certificate is not', () => {
     const { faults } = has
     const date: Fault = { key: 'q:c1:date', kind: 'q:date', level: 'warn', group: 'cert', title: 'EICR 12', text: '', where: '', cert: { id: 'c1', at: 'date' } }
@@ -136,6 +153,22 @@ describe('going round them', () => {
     goRound([[date]])
     expect(S().ui.looking).toBeUndefined()
     expect(S().ui.tab).toBe('notes')
+  })
+
+  it('goes back to the list as it was left, with the way back that it had for whoever came to it from elsewhere', () => {
+    const { faults } = has
+    const from = { label: 'Certiphase', ui: { screen: 'jobs' as const } }
+    S().setUi({ from })
+    goRound([[faults[0]], [faults[1]]])
+    expect(S().ui.from?.label).toBe('Notes')
+    goStop(S().ui.looking!.stops, 1, [faults[1]])
+    leaveRound({ tab: 'notes', noteShow: 'fault' })
+    expect(S().ui).toMatchObject({ tab: 'notes', from })
+    // and the next time, when they came to it from nowhere in particular, there is none
+    S().setUi({ from: undefined })
+    goRound([[faults[0]]])
+    leaveRound({ tab: 'notes' })
+    expect(S().ui.from).toBeUndefined()
   })
 
   it('does not begin where there is nothing to go to', () => {

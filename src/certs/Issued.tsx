@@ -61,7 +61,7 @@ export function Notice({ cert }: { cert: Certificate }) {
               <input value={n.ref ?? ''} onChange={(e) => set({ ref: e.target.value }, 'ref')} />
             </div>
           </Boxes>
-          <span className="tiny muted">{n.sent ? '' : 'Until it has a date it stays under “To notify” in the certificate library. '}If you are in a scheme, notify through it: check there what counts and how long you have. It is usually 30 days from finishing the work.</span>
+          <span className="tiny muted">{n.sent ? '' : 'Until it has a date it stays under “To notify” in Certificates. '}If you are in a scheme, notify through it: check there what counts and how long you have. It is usually 30 days from finishing the work.</span>
         </>
       )}
     </div>

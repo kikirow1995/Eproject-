@@ -9,13 +9,45 @@ const layers: symbol[] = []
 /** Whether a dialog is open: shortcuts meant for what is behind it are left alone. */
 export const dialogOpen = () => layers.length > 0
 
-/** Counts a panel that is not a Modal as a dialog for as long as it is on screen, so that a key pressed in it does nothing to what is behind it. */
-export function useLayer() {
+/**
+ * Counts a panel that is not a Modal as a dialog for as long as it is on screen, so that a key pressed in it does nothing to what is behind it.
+ * `escape`: what Escape does, wherever on the page the typing is, and with it the Back of a phone, for one that does not hear the key itself.
+ */
+export function useLayer(escape?: (e: KeyboardEvent) => void) {
+  const [now] = useState(() => ({ escape }))
+  now.escape = escape
   useEffect(() => {
     const me = Symbol()
     layers.push(me)
-    return () => void layers.splice(layers.indexOf(me), 1)
-  }, [])
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !now.escape || layers[layers.length - 1] !== me) return
+      // only this one, and not what it was opened from as well
+      e.stopImmediatePropagation()
+      now.escape(e)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      layers.splice(layers.indexOf(me), 1)
+    }
+  }, [now])
+}
+
+/** What lies over the page and is no dialog, the last to come up last: the keys go on doing what they do on the page. */
+const over: (() => void)[] = []
+/** What the Back of a phone does to that, before it goes back a page. */
+export const overPage = (): (() => void) | undefined => over[over.length - 1]
+/** The Back of a phone does this for as long as there is one, rather than turn the page behind it. */
+export function useOver(back: (() => void) | undefined) {
+  const [now] = useState(() => ({ back }))
+  now.back = back
+  const up = !!back
+  useEffect(() => {
+    if (!up) return
+    const me = () => now.back?.()
+    over.push(me)
+    return () => void over.splice(over.indexOf(me), 1)
+  }, [now, up])
 }
 
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'

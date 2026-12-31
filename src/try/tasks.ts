@@ -6,8 +6,10 @@ import { openPeople } from '../account/people'
 import { openAi } from '../ai/state'
 import { AI_TASKS } from '../ai/tries'
 import { openAt, openSettings } from '../features/jobs'
+import { isPlain } from '../model/library'
 import { today } from '../model/ops'
 import { papersOf, quoteStep } from '../model/papers'
+import { toTest } from '../model/patround'
 import { type UI, useStore } from '../model/store'
 import type { Certificate, ID, Project } from '../model/types'
 import type { Row, Table, Tables } from '../tour/server'
@@ -117,7 +119,7 @@ const BOSS = as('boss', [
   },
   {
     id: 'free', part: 'People', name: 'Have a company pay, let it in free, and shut it out', go: card(MARSH, 'engineers'),
-    say: 'On Jo Marsh’s card press Pays, and say yes: she would be asked to pay from then on. Press Free, to put it back. Then press Remove: nobody there can open the app, until you press Let back in. Be Jo in between, to see what she would.',
+    say: 'On Jo Marsh’s card press Pays, and say yes: Jo would be asked to pay from then on. Press Free, to put it back. Then press Remove: nobody there can open the app, until you press Let back in. Be Jo in between, to see what that looks like.',
     worked: (now) =>
       all(
         [did(now, 'boss', 'people/free', (x) => x.firm === MARSH && !x.free), 'The company has not been asked to pay.'],
@@ -138,7 +140,7 @@ const BOSS = as('boss', [
   },
   {
     id: 'credit', part: 'People', name: 'Put in AI credit for a company', go: () => openPeople('prices'),
-    say: 'Under Their credit press Put some in, choose Marsh & Co, and an amount. Jo Marsh has none, so she cannot ask the AI anything until then.',
+    say: 'Under Their credit press Put some in, choose Marsh & Co, and an amount. Jo Marsh has none, and cannot ask the AI anything until then.',
     worked: (now, was) => all([added(now, was, 'ai_credit').some((x) => x.firm_id === MARSH && x.pence > 0), 'No credit has been put in for Marsh & Co.']),
   },
   {
@@ -169,7 +171,7 @@ const BOSS = as('boss', [
   },
   {
     id: 'days', part: 'Requests', name: 'Offer somebody a choice of days', go: REQUESTS,
-    say: 'Dee Walsh’s kitchen lights flicker. Press Set a day, then Offer a choice, and give her two or three. Then be Dee.',
+    say: 'Dee Walsh’s kitchen lights flicker. Press Set a day, then Offer a choice, and give two or three. Then be Dee.',
     worked: (now, was) => all([did(now, 'boss', 'move_request', (x) => x.request === request(now, was, 'customer', 'fault')?.id && x.what.offers?.length), 'No days have been offered for the kitchen lights.']),
   },
   {
@@ -187,7 +189,7 @@ const BOSS = as('boss', [
   },
   {
     id: 'visit', part: 'Requests', name: 'Answer for somebody else’s work', after: 'customer/by-others', go: REQUESTS,
-    say: 'Dee asked for work by another firm to be put on her build, and has not paid the fee. It is at the bottom, under Finished with. Press Let them off, and it goes to the top. Then press Needs a visit there, and say what one costs.',
+    say: 'Dee asked for work by another firm to be put on the build, and has not paid the fee. It is at the bottom, under Finished with. Press Let them off, and it goes to the top. Then press Needs a visit there, and say what one costs.',
     worked: (now, was) => {
       const r = asked(now, was, 'customer', (x) => x.kind === 'add')
       return all([r?.fee_pence === 0 && r.status !== 'draft', 'She has not been let off the fee.'], [r?.status === 'visit' && r.visit_pence !== null, 'It has not been said that it needs a visit, and what that costs.'])
@@ -195,7 +197,7 @@ const BOSS = as('boss', [
   },
   {
     id: 'take', part: 'Jobs and notes', name: 'Add a job that another company sent you', go: HOME,
-    say: 'Jo Marsh has sent Flat 6, Mill Court. Press Add to my jobs. It is yours from then on, and Jo still has hers.',
+    say: 'Jo Marsh has sent Flat 6, Mill Court. Press Add to my jobs. It is yours from then on, and Jo keeps one as well.',
     worked: (now, was) => {
       const h = was.handed.find((x) => x.to_email === them(was, 'boss').email)!
       return all([by(now.handed, h.id)?.status === 'taken', 'It is still waiting for an answer.'], [jobs(now, CARTER).some((j) => j.id === h.id), 'It was answered, but it is not among your jobs.'])
@@ -203,7 +205,7 @@ const BOSS = as('boss', [
   },
   {
     id: 'share', part: 'Jobs and notes', name: 'Share a job with a customer', go: at(JOBS.cafe, { tab: 'more', moreView: 'share' }),
-    say: 'Pick Ali Khan, choose what goes with it, and share it. Then be Ali.',
+    say: 'Choose Ali Khan, say what goes with it, and share it. Then be Ali.',
     worked: (now, was) => all([added(now, was, 'copies').some((x) => x.job_id === JOBS.cafe && x.customer_email === them(now, 'package').email), 'The café is not in Ali’s account.']),
   },
   {
@@ -213,8 +215,18 @@ const BOSS = as('boss', [
     worked: (now, was) => all([did(now, 'boss', 'see_shown', (x) => x.item === was.shown.find((y) => y.to_email === them(was, 'boss').email)?.id), 'The note from Jo has not been opened.'], [did(now, 'boss', 'every_note'), 'Everybody’s notes have not been looked at.']),
   },
   {
+    id: 'own', part: 'Library and lessons', name: 'Say yes or no to something for everybody', after: 'staff/own', go: to({ screen: 'things', thingId: undefined }),
+    say: 'Lee Novak has made something, and would like everybody to have it. Press To look at, at the top of the Library, and open it. Press Yes, everybody, or No, with a few words to go with it. What you say yes to is in everybody’s Library, with nobody’s name on it.',
+    worked: (now, was) => all([now.library.some((x) => x.firm_id === REED && ['taken', 'no'].includes(x.state) && by(was.library, x.id)?.state !== x.state), 'He has not been answered.']),
+  },
+  {
+    id: 'lesson', part: 'Library and lessons', name: 'Say yes or no to a lesson', go: to({ screen: 'learning', lesson: undefined, slide: undefined }),
+    say: 'One of those that come with the app waits for you. Open it and go through it, as whoever learns from it would. Then press Yes or no: nobody else sees it before you have said yes. One that you have said yes to can be taken away from them again.',
+    worked: (now, was) => all([added(now, was, 'lessons').some((x) => x.ready), 'It is still waiting for you.']),
+  },
+  {
     id: 'feedback', part: 'Feedback and films', name: 'Answer what somebody wrote, and say where it has got to', go: FEEDBACK,
-    say: 'Jo Marsh would like bigger names on the plan. Press Answer and write to her. The cross beside what you said takes it back, for it to be said again. Then choose how far it has got, and be Jo.',
+    say: 'Jo Marsh would like bigger names on the plan. Press Answer and write back. The cross beside what you said takes it back, for it to be said again. Then choose how far it has got, and be Jo.',
     worked: (now, was) => {
       const f = was.feedback.find((x) => x.user_id === WHO.free)!
       return all([said(now, was, 'free', 'creator'), 'Jo has not been answered.'], [by(now.feedback, f.id)?.status !== f.status, 'It still says that nobody has looked at it.'])
@@ -247,12 +259,12 @@ const OWNER = as('owner', [
   },
   {
     id: 'share', part: 'Jobs', name: 'Share a job with somebody who has not joined', go: at(JOBS.weir, { tab: 'more', moreView: 'share' }),
-    say: 'Pick Kim Weir, whose house it is. An email would go to ask Kim to join, and another if you press Ask again. None does here.',
+    say: 'Choose Kim Weir, whose house it is. An email would go to ask Kim to join, and another if you press Ask again. None does here.',
     worked: (now, was) => all([added(now, was, 'copies').some((x) => x.firm_id === REED), 'The job is not in anybody’s account.'], [added(now, was, 'invites').some((x) => x.invited_by === WHO.owner && x.role === 'customer'), 'It was shared, but nobody has been asked to join.']),
   },
   {
     id: 'hand', part: 'Jobs', name: 'Send a job to another company', go: at(JOBS.weir, { tab: 'more', moreView: 'share' }),
-    say: 'Press Somebody who is not here, choose An engineer, and put in jo@marsh.example. It waits until she adds it to her jobs. Then be Jo.',
+    say: 'Press Somebody who is not here, choose An engineer, and put in jo@marsh.example. It waits for Jo to press Add to my jobs. Then be Jo.',
     worked: (now, was) => all([added(now, was, 'handed').some((x) => x.from_firm === REED && x.to_email === them(now, 'free').email && x.ready), 'Nothing is waiting for Jo Marsh from you.']),
   },
   {
@@ -284,7 +296,7 @@ const OWNER = as('owner', [
   },
   {
     id: 'off', part: 'Team', name: 'Take an engineer off, and let them back in', go: ACCOUNT,
-    say: 'Beside Lee Novak press Take off, then Let back in. While he is off he is turned away at the door, and it costs you less.',
+    say: 'Beside Lee Novak press Take off, then Let back in. In between, Lee is turned away at the door, and it costs you less.',
     worked: (now) => all([did(now, 'owner', 'billing/engineer', (x) => x.id === WHO.staff && !x.on), 'Lee has not been taken off.'], [them(now, 'staff').status === 'active', 'Lee is still to be let back in.']),
   },
   {
@@ -332,12 +344,49 @@ const STAFF = as('staff', [
   {
     id: 'assets', part: 'The company’s jobs', name: 'Put something on the register', go: at(JOBS.park, { tab: 'assets' }),
     say: 'On Mill Lane Business Park press the plus at the top, choose what it is, and press the plan where it is. Or open one that is there and press Add test: the day it is due again moves on.',
-    worked: (now, was) => all([changed(now, was, REED, 'staff').some(({ p, had }) => JSON.stringify(p.assets) !== JSON.stringify(had?.assets ?? [])), 'The register is as it was.']),
+    worked: (now, was) => all([changed(now, was, REED, 'staff').some(({ p, had }) => p.id === JOBS.park && JSON.stringify(p.assets) !== JSON.stringify(had?.assets ?? [])), 'The register is as it was.']),
   },
   {
     id: 'progress', part: 'The company’s jobs', name: 'Write up a day', go: at(JOBS.weir, { tab: 'progress' }),
     say: 'Open Keep track of how far on it is, and press what kind of job it is. Then press End of day, and say who was there, for how long, and how far it has got.',
     worked: (now, was) => all([changed(now, was, REED, 'staff').some(({ p, had }) => (p.progress?.days.length ?? 0) > (had?.progress?.days.length ?? 0)), 'No day has been written up.']),
+  },
+  {
+    id: 'furnish', part: 'Furniture and buildings', name: 'Furnish a house', go: at(JOBS.weir, { tab: 'model', mode: '3d' }),
+    say: 'Press Furniture under the drawing, then Furnish it all: every room has what is usual in one like it. Press a bed or a table to move it, turn it or give it another colour. Anything else in the list goes in with a press on the drawing.',
+    worked: (now, was) => {
+      const n = (p?: Project) => p?.assets.filter(isPlain).length ?? 0
+      return all([changed(now, was, REED, 'staff').some(({ p, had }) => n(p) > n(had)), 'There is no more furniture on it than there was.'])
+    },
+  },
+  {
+    id: 'glass', part: 'Furniture and buildings', name: 'Put a conservatory on a house', go: at(JOBS.weir, { tab: 'model', mode: '2d' }),
+    say: 'Press Build, then Conservatory, and press the outside wall that it goes against. Press it to have it another size or shape, or with another roof. Beside it are Garage door, and Ready-made, which has porches, bays and more to put on in the same way.',
+    worked: (now, was) => {
+      const n = (p?: Project) => p?.buildings.flatMap((b) => b.levels.flatMap((l) => l.rooms)).filter((r) => r.make?.glass).length ?? 0
+      return all([changed(now, was, REED, 'staff').some(({ p, had }) => n(p) > n(had)), 'There is no conservatory on it yet.'])
+    },
+  },
+  {
+    id: 'own', part: 'Furniture and buildings', name: 'Make one of your own, and offer it to everybody', go: to({ screen: 'things', thingId: undefined }),
+    say: 'Open anything in the Library and press Make one like it. Give it another name, size or colour, and press Keep it. It is under Mine from then on, for Sam as well, and goes on a job like any other. Then press Offer it to everybody: Alex Carter looks at it first.',
+    worked: (now, was) => {
+      const own = added(now, was, 'library').filter((x) => x.firm_id === REED)
+      return all([own.length, 'There is nothing new in the company’s library.'], [own.some((x) => x.state !== 'mine'), 'It has not been offered to everybody.'])
+    },
+  },
+  {
+    id: 'pat', part: 'PAT testing', name: 'Test what plugs in, one after another', after: 'staff/furnish', go: at(JOBS.weir, { tab: 'assets', pat: 'round' }),
+    say: 'Press Start, and what plugs in comes up in turn, room by room. Say how it looks, put in what the tester reads, and press Pass or Fail: then the next one is there. Not tested asks why not. Certificate, at the end, has them all on the PAT register.',
+    worked: (now, was) => {
+      const tests = (p?: Project) => p?.assets.filter(toTest).reduce((n, a) => n + a.pat.length, 0) ?? 0
+      return all([changed(now, was, REED, 'staff').some(({ p, had }) => p.id === JOBS.weir && tests(p) > tests(had)), 'Nothing that plugs in has been tested.'])
+    },
+  },
+  {
+    id: 'quick', part: 'Certificates', name: 'Fill in a certificate one thing at a time', go: at(JOBS.weir, { tab: 'certs' }),
+    say: 'Press Start a certificate, choose Minor Works and the circuit that it is for, and press Start it, with One thing at a time chosen under it. It asks for one thing after another, and offers what is usual. The last step says what is missing, and is where you sign it and issue it.',
+    worked: (now, was) => all([certs(now, was, REED, (c) => c.formId === 'meiwc').length, 'There is no new certificate for minor works.'], [certs(now, was, REED, (c) => c.formId === 'meiwc' && c.status === 'issued').length, 'It has not been issued.']),
   },
   {
     id: 'note', part: 'Notes', name: 'Share a note with somebody in another company', go: at(JOBS.weir, { tab: 'notes' }),
@@ -371,12 +420,12 @@ const FREE = as('free', [
   },
   {
     id: 'hand-back', part: 'Jobs from others', name: 'Send a job to Alex, then take it back', go: at(JOBS.walk, { tab: 'more', moreView: 'share' }),
-    say: 'Pick Alex Carter, and send it. While it waits for an answer it can be taken back: press Take it back.',
+    say: 'Choose Alex Carter, and send it. While it waits for an answer it can be taken back: press Take it back.',
     worked: (now) => all([did(now, 'free', 'handed', (x) => x.do === 'add'), 'It has not been sent.'], [did(now, 'free', 'handed', (x) => x.do === 'take away'), 'It is still to be taken back.']),
   },
   {
     id: 'note', part: 'Notes', name: 'Share a note with Alex, then stop sharing it', go: at(JOBS.walk, { tab: 'notes' }),
-    say: 'Write one in the box at the top, and press the plus. Then press the sign for sharing on it, and pick Alex Carter. Alex is then under Who has it: press the cross there, and it is gone from Alex’s list.',
+    say: 'Write one in the box at the top, and press the plus. Then press the sign for sharing on it, and choose Alex Carter. Alex is then under Who has it: press the cross there, and it is gone from Alex’s list.',
     worked: (now) => all([did(now, 'free', 'shown', (x) => x.do === 'add'), 'No note has been shared.'], [did(now, 'free', 'shown', (x) => x.do === 'take away'), 'Alex still has it.']),
   },
   {
@@ -386,7 +435,7 @@ const FREE = as('free', [
   },
   {
     id: 'customer', part: 'Customers', name: 'Ask a customer to join', go: at(JOBS.walk, { tab: 'more', moreView: 'share' }),
-    say: 'Pick Jan Moss, whose house it is, and share it. An email would go, to ask Jan to join. None does here.',
+    say: 'Choose Jan Moss, whose house it is, and share it. An email would go, to ask Jan to join. None does here.',
     worked: (now, was) => all([added(now, was, 'invites').some((x) => x.invited_by === WHO.free && x.role === 'customer'), 'Nobody has been asked to join.']),
   },
   {
@@ -437,7 +486,7 @@ const UNPAID = as('unpaid', [
 const CUSTOMER = as('customer', [
   {
     id: 'day', part: 'Requests', name: 'Choose one of the days you are offered', after: 'boss/days', go: REQUESTS,
-    say: 'Under the kitchen lights press the day that suits you, then Yes, that suits me. Alex is told, and has it in his days.',
+    say: 'Under the kitchen lights press the day that suits you, then Yes, that suits me. Alex is told, and it is in the calendar there.',
     worked: (now, was) => all([did(now, 'customer', 'choose_day', (x) => x.request === request(now, was, 'customer', 'fault')?.id), 'No day has been chosen.']),
   },
   {
@@ -667,6 +716,14 @@ const TRADE = as('trade', [
     worked: (now, was) => all([job(now, CARTER, JOBS.half).observations.some((o) => o.text && !job(was, CARTER, JOBS.half).observations.some((x) => x.id === o.id)), 'Nothing new has been written down.']),
   },
   {
+    id: 'fine', part: '8 Orchard Road, half way through', name: 'Say that something is right as it is', go: at(JOBS.half, { tab: 'notes' }),
+    say: 'What does not look right on the job is in its Notes. Press one to see where it is, and then It is fine. For what is to be put right it asks why, and that is kept with your name and the day. It is under Checked from then on, and can be put back in the list.',
+    worked: (now, was) => {
+      const said = (t: Tables) => [job(t, CARTER, JOBS.half), ...job(t, CARTER, JOBS.half).certificates].reduce((n, x) => n + Object.keys(x.checked ?? {}).length, 0)
+      return all([said(now) > said(was), 'Nothing has been said to be fine.'])
+    },
+  },
+  {
     id: 'progress', part: '8 Orchard Road, half way through', name: 'Write up today', go: at(JOBS.half, { tab: 'progress' }),
     say: 'Press End of day. Say how long you were there, what you did and how far it has got. It works out when the job will be finished.',
     worked: (now, was) => {
@@ -718,7 +775,7 @@ const TRADE = as('trade', [
   },
   {
     id: 'job', part: 'Requests', name: 'Start a job for what somebody asked for', go: REQUESTS,
-    say: 'Dee Walsh’s kitchen lights are on no job yet. Press Start a job for it, then Create: her name and number are on it already. What she asked for goes with its notes, and the two are joined from then on.',
+    say: 'Dee Walsh’s kitchen lights are on no job yet. Press Start a job for it, then Create: Dee’s name and number are on it already. What Dee asked for goes with its notes, and the two are joined from then on.',
     worked: (now, was) => {
       const r = request(now, was, 'customer', 'fault')
       return all([r?.job_id && jobs(now, CARTER).some((j) => j.id === r.job_id), 'There is no job for the kitchen lights.'])
@@ -759,8 +816,13 @@ const TRADE = as('trade', [
     },
   },
   {
+    id: 'lesson', part: 'Learning', name: 'Go through a lesson, and answer what it asks', go: to({ screen: 'learning', lesson: undefined, slide: undefined }),
+    say: 'Press any of them. What each slide speaks of is there beside the words, on one of the app’s own builds, to turn and go round. Where there is a question, press what you think: it says whether that is right, and why. Press Done at the end, and it is ticked off.',
+    worked: (now, was) => all([now.lessons_done.some((x) => x.who === WHO.trade && !was.lessons_done.some((y) => y.who === x.who && y.lesson === x.lesson)), 'No lesson has been gone through to the end.']),
+  },
+  {
     id: 'steps', part: 'Sharing', name: 'Share a job that is explained step by step', go: at(JOBS.half, { tab: 'notes' }),
-    say: 'Open Two sockets to move, press Share, and pick Jo Marsh. She has the drawing with it, and nothing else of the job. To make one of your own, press Explain a job step by step. Then be Jo.',
+    say: 'Open Two sockets to move, press Share, and choose Jo Marsh. She has the drawing with it, and nothing else of the job. To make one of your own, press Explain a job step by step. Then be Jo.',
     // sent once more to somebody who has it, with something new in it, is sent as well
     worked: (now, was) => all([now.shown.some((x) => x.kind === 'steps' && x.from_firm === CARTER && x.ready && x.sent_at !== by(was.shown, x.id)?.sent_at), 'It has not been shared with anybody.']),
   },
@@ -791,7 +853,7 @@ const SITE = as('site', [
   },
   {
     id: 'due', part: 'Orchard Rise', name: 'See what is on the site, and when it is due', go: at(COPIES.site, { tab: 'assets' }),
-    say: 'Every post, pillar and board has a line, with its make and the day it is to be looked at. Press one, then Show on plan.',
+    say: 'Every post, pillar and board has a line, with its make and the day it is to be looked at. Press one, then Show it on the plan.',
   },
   {
     id: 'progress', part: 'Orchard Rise', name: 'See how far on the site is', go: at(COPIES.site, { tab: 'progress' }),

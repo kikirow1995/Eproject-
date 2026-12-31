@@ -4,15 +4,18 @@
 import { isSamePlace } from '../model/address'
 import type { CertLine, Project } from '../model/types'
 import { coverSummary, movedOn } from './covers'
+import { laidOn } from './due'
 import { stillDue } from './follow'
 import { certNo } from './numbering'
 import { placeOn, str } from './schema'
-import { resultOf, tellBy } from './verdict'
+import { resultWord } from './standing'
+import { judged, tellBy } from './verdict'
 
 export function certLines(p: Project): CertLine[] {
   return p.certificates.map((c) => {
     const due = c.status === 'issued' ? stillDue(p, c) : undefined
-    const result = resultOf(c)
+    const came = judged(c)
+    const result = came?.cls
     const covers = coverSummary(p, c)
     const client = str(c.data.clientName).trim()
     const address = placeOn(c.data)
@@ -25,10 +28,11 @@ export function certLines(p: Project): CertLine[] {
       status: c.status,
       updated: c.updated,
       ...(c.issued ? { issued: c.issued } : {}),
+      ...(c.issued && c.firstIssued && c.firstIssued !== c.issued ? { first: c.firstIssued } : {}),
       ...(due ? { due } : {}),
       ...(result ? { result } : {}),
-      // whether the fire alarm was left working is all that some of its services say, and the rest give the whole of it a result
-      ...(result && c.formId === 'fire-service' && str(c.data.overall).trim() && c.data.systemOperational !== 'No' ? { says: result === 'bad' ? 'UNSATISFACTORY' : 'SATISFACTORY' } : {}),
+      // in its own words wherever those are others than its kind has: how many failed, which danger it is. One that went out before they were kept is listed as it was
+      ...(came && (laidOn(c) === 3 || c.formId === 'fire-service') && came.label !== resultWord({ formId: c.formId, result })!.label ? { says: came.label } : {}),
       ...(covers ? { covers } : {}),
       // only where they are not simply the job's
       ...(client && client !== p.client.name.trim() ? { client } : {}),
@@ -38,8 +42,8 @@ export function certLines(p: Project): CertLine[] {
       ...(c.from ? { from: true as const } : {}),
       ...(c.status !== 'issued' && !c.replacedBy && movedOn(p, c) ? { moved: true as const } : {}),
       ...(tellBy(c) || (c.status === 'issued' && !c.replacedBy && c.notice?.needed && !c.notice.sent) ? { notify: true as const } : {}),
-      // only whom it went to last: the others are on the certificate
-      ...(c.sent ? { sent: { at: c.sent.at, ...(c.sent.to ? { to: c.sent.to } : {}) } } : {}),
+      // with whoever had it before the last of them: whether the network has been told is looked for down the list
+      ...(c.sent ? { sent: { at: c.sent.at, ...(c.sent.to ? { to: c.sent.to } : {}), ...(c.sent.before?.length ? { before: c.sent.before } : {}) } } : {}),
     }
   })
 }

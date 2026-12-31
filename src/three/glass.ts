@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { closestOnSeg, dist, dot, less, norm, sub, v, type Length, type WallSeg } from '../geom/geom'
 import { glassTop, lowWall, panesIn, runsIn } from '../geom/glass'
-import type { Region } from '../geom/regions'
+import { inRegions, type Region } from '../geom/regions'
 import type { RoofForm } from '../geom/roof'
 import { planeOf } from '../geom/roofwindows'
 import { colour } from '../model/fields'
@@ -28,8 +28,9 @@ const TALL = 1.25
 /** How deep the bars of a roof are under the glass, and how much of them is on top of it. */
 const BAR = 0.05
 const PROUD = 0.012
-/** What is dressed over the top of it, where it comes up against the house. */
+/** What is dressed over the top of it, where it comes up against the house, and how far up the wall that goes. */
 const LEAD = rgb(0x8b9095)
+const UP = 0.13
 
 /** What the frames are painted. A colour from another copy of the app that is none is left out. */
 export const frameTone = (make: WallMake | undefined): Rgb => rgb(colour(make?.colour) ?? '#faf8f4')
@@ -203,11 +204,16 @@ export function glassRoof(form: RoofForm, part: number, shown: Region[][], walls
       const [a, c] = [P(p, plane.at(p)), P(q, plane.at(q))]
       const wall = walls.find((x) => !x.make && closestOnSeg(mid, x.a, x.b).d < 0.03 && Math.abs(dot(norm(sub(x.b, x.a)), d)) > 0.999)
       if (wall) {
-        // up against the house: a bar along the face of the wall, and the lead over it
+        // up against the house: a bar along the face of the wall, and the lead over it, as far up as there is a wall. What goes up past the roof of a low house ends there as it does at its other end
         const by = (k: number) => (e: THREE.Vector3) => e.clone().add(new THREE.Vector3(-out.x * k, 0, -out.y * k))
         const face = wall.thickness / 2 + 0.014
-        beam(frame, by(face + 0.028)(a), by(face + 0.028)(c), 0.06, BAR + 0.01, 0.03, tone)
-        beam(frame, by(face + 0.004)(a), by(face + 0.004)(c), 0.008, 0, 0.13, LEAD)
+        const [low, high] = a.y < c.y ? [a, c] : [c, a]
+        const behind = form.parts.find((x, i) => i !== part && inRegions(v(mid.x + out.x * 0.3, mid.y + out.y * 0.3), [x.area]))
+        const most = (!behind ? form.base : behind.roof.kind === 'flat' ? behind.top : behind.base) - UP
+        const to = high.y <= most ? high : low.clone().lerp(high, Math.max(0, most - low.y) / (high.y - low.y || 1))
+        beam(frame, by(face + 0.028)(low), by(face + 0.028)(to), 0.06, BAR + 0.01, 0.03, tone)
+        beam(frame, by(face + 0.004)(low), by(face + 0.004)(to), 0.008, 0, UP, LEAD)
+        beam(frame, to, high, level ? 0.11 : 0.075, BAR + 0.01, 0.025, tone)
       } else if (foot) {
         const [k0, k1] = [onTo(e, p), onTo(e, q)]
         beam(frame, P(v(p.x - d.x * k0, p.y - d.y * k0), a.y), P(v(q.x + d.x * k1, q.y + d.y * k1), c.y), 0.1, 0.075, 0.025, tone, dot(out, v(-d.y, d.x)) * 0.03)

@@ -12,7 +12,7 @@ const SMALL = new Set(['a', 'an', 'the', 'and', 'or', 'with', 'for', 'of', 'in',
 const MEANS: Record<string, string> = {
   loo: 'toilet', lavatory: 'toilet', telly: 'tv', television: 'tv', settee: 'sofa', couch: 'sofa', hoover: 'vacuum cleaner', lawnmower: 'lawn mower', phone: 'telephone', pc: 'computer', painting: 'picture',
   'bath tub': 'bath', bathtub: 'bath', 'book shelf': 'bookcase', bookshelf: 'bookcase', 'american fridge': 'fridge freezer american', 'american fridge freezer': 'fridge freezer american', barbeque: 'barbecue', 'log burner': 'wood burning stove', 'clothes horse': 'clothes airer', 'bedside cabinet': 'bedside table', 'pedal bin': 'bin with a swing lid', 'kitchen bin': 'bin with a swing lid',
-  dustbin: 'wheelie bin', washer: 'washing machine', dryer: 'tumble dryer', router: 'broadband router',
+  dustbin: 'wheelie bin', washer: 'washing machine', dryer: 'tumble dryer', router: 'broadband router', xbox: 'games console', playstation: 'games console', nintendo: 'games console', 'football table': 'table football',
 }
 const SAID = new RegExp(`\\b(${Object.keys(MEANS).sort((a, b) => b.length - a.length).join('|')})(?:e?s)?\\b`, 'g')
 /** The same in the library's words. `but`: a word that is left as it is. */
@@ -29,16 +29,22 @@ function slip(a: string, b: string): boolean {
   return x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2))
 }
 
+/** Where something goes, which is said last of a finish and is not what is looked for: a brick wall is a sort of brick, and no wallpaper. */
+const WHERE = /^(?:wall|floor|roof|ceiling)s?$/
+
 /**
  * How far down something goes among those that could be meant just as well, which is never as far as the next likeliest: what it is comes
- * before what it has or is for, so that a corner sofa is a sofa, and a table lamp is no table. Of the rest the one that is called no more
- * than that is first, whatever sort of one it is, and then those with more to their name.
+ * before what it has or is for, so that a corner sofa is a sofa, and a table lamp is no table. So it is with what was typed: a leather
+ * sofa is a sofa, before it is any sort of leather. Of the rest the one that is called no more than that is first, whatever sort of one it is,
+ * and then those with more to their name.
  */
 function after(name: string, asked: string[]): number {
   const own = words(name)
   const is = words(name.split(/,|\s(?:and|for|in|of|on|with)\s/i)[0])
-  const said = (x?: string) => !!x && asked.some((w) => x.startsWith(w) || w.startsWith(x))
-  return (said(is.at(-1)) ? 0 : said(own[0]) ? 0.2 : 0.25) + (is.length && is.every(said) ? 0 : 0.1) + Math.min(own.length, 90) / 1000
+  const near = (x: string, w: string) => x.startsWith(w) || w.startsWith(x)
+  const said = (x?: string) => !!x && asked.some((w) => near(x, w))
+  const last = asked.filter((w) => !WHERE.test(w)).at(-1) ?? asked.at(-1)!
+  return (said(is.at(-1)) ? (near(is.at(-1)!, last) || is.at(-1)!.endsWith(last) ? 0 : 0.15) : said(own[0]) ? 0.2 : 0.25) + (is.length && is.every(said) ? 0 : 0.1) + Math.min(own.length, 90) / 1000
 }
 
 /** The things that some words could mean, the likeliest first, and as they come where one is as likely as another. No words: all of them. */
@@ -63,7 +69,8 @@ export function findThings<T extends Pick<LibThing, 'name' | 'words' | 'group'>>
   if (found.length) return found
   // nothing is called that: a word that is a letter out is taken for the one that it nearly is
   const said = [...new Set(called.flatMap((x) => words(`${x.own[0]} ${x.also} ${x.group}`)))]
-  const begins = (w: string, x: string) => [0, 1, -1].some((n) => x.length > w.length + n && slip(w, x.slice(0, w.length + n)))
+  // a short word that is a letter out, and then only the beginning of another, is as good as any: a pram is no frame
+  const begins = (w: string, x: string) => w.length > 4 && [0, 1, -1].some((n) => x.length > w.length + n && slip(w, x.slice(0, w.length + n)))
   const meant = (w: string) => (w.length < 4 || said.some((x) => x.includes(w)) ? w : (said.find((x) => slip(w, x)) ?? said.find((x) => begins(w, x)) ?? w))
   return by(asked.map(meant))
 }

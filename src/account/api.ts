@@ -32,7 +32,7 @@ export interface MadeUp {
 }
 /** The parts of the server that can be asked for something. */
 type Fn = 'billing' | 'people' | 'join' | 'board' | 'chat'
-const AT_OURS = 'Something went wrong at our end. Please try again in a minute.'
+const AT_OURS = 'Something went wrong at our end. Try again in a minute.'
 let madeUp: MadeUp | undefined
 /** The last one there was: something begun in it may still be going on after it has been left. */
 let latest: MadeUp | undefined

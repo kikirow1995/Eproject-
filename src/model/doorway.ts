@@ -2,7 +2,7 @@
 // working the switches, it is on the screen only: how a door stands there is no more a part of the drawing than how a switch does.
 // And what the tools for doors and windows have in hand.
 
-import { howOpen, isGarageDoor, sizesOf } from './openstyles'
+import { asStyle, howOpen, isGarageDoor, sizesOf } from './openstyles'
 import { findOpening } from './ops'
 import { readOnly, useStore, type UI } from './store'
 import type { Building, ID, Level, Opening, OpeningStyle, Project } from './types'
@@ -16,6 +16,16 @@ export function inHand(ui: Pick<UI, 'tool' | 'doorStyle' | 'garageStyle' | 'wind
   const size = style && ui.openingSize?.style === style ? sizesOf(style)[ui.openingSize.at] : undefined
   // one from the floor to the ceiling is as wide as the last, or as those usually are
   return { kind, style, ...(size && { made: { ...(!size.full && { width: size.w }), height: size.h, sill: size.sill, ...(size.panels && { panels: size.panels }) } }) }
+}
+
+/**
+ * What the list of sizes has to say of the next one of a style. `first`: what it is if none is chosen, which is as the last one of those on the
+ * job was made, or the usual size where there is none yet. `usual`: which of its sizes that is, to be chosen for one that is not to be like the last.
+ */
+export function sizesSaid(p: Pick<Project, 'buildings'>, kind: 'door' | 'window', style: OpeningStyle): { first: string; usual: number } {
+  const last = p.buildings.some((b) => b.levels.some((l) => l.openings.some((o) => o.kind === kind && o.style === style)))
+  const of = asStyle(style)
+  return last ? { first: 'The same as the last', usual: sizesOf(style).findIndex((s) => s.w === of.width && s.h === of.height && s.sill === of.sill) } : { first: 'Usual size', usual: -1 }
 }
 
 /** What there is to say of how a door or a window is made, besides what style it is. How it was left standing is no part of that, nor is which way it is hung in the wall that it is in. */

@@ -68,6 +68,7 @@ import { BIG_UP, BIG_WALL, Size, Turn } from '../ui/size'
 import { Heed, OpenHere } from '../ui/Heed'
 import { useFloating } from '../ui/floating'
 import { soon } from '../ui/lazy'
+import { UndoRedo } from '../ui/Undo'
 
 const act = () => useStore.getState()
 const FinishPicker = soon(() => import('./FinishPicker').then((m) => m.FinishPicker))
@@ -246,6 +247,8 @@ function RoomEditor({ id }: { id: ID }) {
         options={ROOM_TYPES.map((t) => ({ value: t.id, label: t.label }))}
       />
       <ConservatoryPanel id={id} />
+      {/* what a conservatory is finished in goes with its glass and its frames; in any other room what is to be put in it comes first */}
+      {r.make && <RoomFinishes id={id} />}
       {!plain && (size.width !== undefined || size.depth !== undefined) && (
         <div className="grid c2">
           {size.width !== undefined && <Size label="Width" value={size.width} min={0.3} big={BIG_WALL} hint={stopped === 'x' ? past : `Moves its right-hand ${r.source === 'zone' ? 'side' : 'wall'}`} onChange={resize('x')} />}
@@ -301,7 +304,7 @@ function RoomEditor({ id }: { id: ID }) {
           />
         </Field>
       )}
-      <RoomFinishes id={id} />
+      {!r.make && <RoomFinishes id={id} />}
       {b && over && (!r.make || (r.roof && !plain)) && (
         <div className="col gap4">
           <PartRoof buildingId={b.id} part={over} all={roofForm(b)!.parts.filter((x) => !x.fixed)} />
@@ -361,7 +364,7 @@ function RoomEditor({ id }: { id: ID }) {
         <button className={`btn sm ${copying ? 'on' : ''}`} aria-expanded={copying} onClick={() => setCopying(!copying)} title="Another room the same, with what is in it">
           <Copy size={15} /> Copy
         </button>
-        <button className="btn sm" onClick={() => act().setUi({ labelRoom: id })} title="Pick a name from the list">
+        <button className="btn sm" onClick={() => act().setUi({ labelRoom: id })} title="Choose a name from the list">
           <Tag size={15} /> Label
         </button>
         {!r.open && r.source !== 'zone' && (
@@ -718,7 +721,7 @@ function StairEditor({ id }: { id: ID }) {
         </dd>
         <dt>From → to</dt>
         <dd>
-          {l.name} → {up ? up.name : 'no level above yet'}
+          {l.name} → {up ? up.name : 'no storey above yet'}
         </dd>
       </dl>
       {up && (
@@ -770,7 +773,7 @@ function StairEditor({ id }: { id: ID }) {
             if (nid) act().toastUndo(`An empty ${name.toLowerCase()} added for these stairs to lead to`)
           }}
         >
-          <Plus size={16} /> Add the level these stairs lead to
+          <Plus size={16} /> Add the storey these stairs lead to
         </button>
       )}
 
@@ -1003,7 +1006,7 @@ function PointEditor({ id }: { id: ID }) {
                   </div>
                 </Field>
               </div>
-              {rBad && <Heed k={`p:${id}:r`} kind="p:r" measured={!isOpen(mR)} level="fail" title={pt.label || k.label} text={isOpen(mR) ? 'R1+R2 reads open circuit here — look for a break, or a conductor out of its terminal, between here and the previous point.' : `R1+R2 is ${(mR! - exp.r1r2).toFixed(2)} Ω above the model — look for a loose or high-resistance joint between here and the previous point.`} />}
+              {rBad && <Heed k={`p:${id}:r`} kind="p:r" measured={!isOpen(mR)} level="fail" title={pt.label || k.label} text={isOpen(mR) ? 'R1+R2 reads open circuit here — look for a break, or a conductor out of its terminal, between here and the previous point.' : `R1+R2 is ${(mR! - exp.r1r2).toFixed(2)} Ω above what is expected — look for a loose or high-resistance joint between here and the previous point.`} />}
               {zs && <Heed k={`pz:${id}`} kind="pz" level={zs.level} title={pt.label || k.label} text={zs.text} />}
             </>
           ) : (
@@ -1183,7 +1186,7 @@ function CableEditor({ id }: { id: ID }) {
       </dl>
       <CableWiring id={id} />
       <div className="grid c2">
-        <Num label="Measured length" unit="m" value={cb.lengthOverride} dp={1} min={0} placeholder="from model" onChange={(v) => set((x) => void (x.lengthOverride = v), `cl${id}`)} />
+        <Num label="Measured length" unit="m" value={cb.lengthOverride} dp={1} min={0} placeholder="as drawn" onChange={(v) => set((x) => void (x.lengthOverride = v), `cl${id}`)} />
         <Num label="Measured L–cpc leg" unit="Ω" value={cb.measured} dp={2} min={0} onChange={(v) => set((x) => void (x.measured = v), `cm${id}`)} />
       </div>
       {bad && <Heed k={`l:${id}`} kind={isOpen(cb.measured) ? 'l:open' : 'l:high'} measured={!isOpen(cb.measured)} level="fail" title={`Cable from ${nodeName(p, cb.a)} to ${nodeName(p, cb.b)}`} text={isOpen(cb.measured) ? 'This leg reads open circuit end to end.' : `This leg reads ${(cb.measured! - expLeg!).toFixed(2)} Ω above its expected value — suspect a joint or damage along this run.`} />}
@@ -1280,7 +1283,7 @@ function BuildingEditor({ id }: { id: ID }) {
         </div>
       </Field>
       <dl className="kv">
-        <dt>Levels</dt>
+        <dt>Storeys</dt>
         <dd>{storeys(b).length + andAttics(b)}</dd>
         <dt>Rooms</dt>
         <dd>{b.levels.reduce((a, l) => a + l.rooms.length, 0)}</dd>
@@ -1415,6 +1418,7 @@ export function Inspector() {
         startShut={false}
         onBack={sel ? dressed : undefined}
         onClose={undress}
+        undo
       >
         <FinishPicker on={ui.finishing} />
       </Sheet>
@@ -1583,7 +1587,7 @@ export function Inspector() {
  * The panel itself. On a phone it is a sheet over the bottom of the plan, so it can be folded down to its heading:
  * in 3D, and while buildings are being moved about the site, it starts folded, and what was tapped can be seen and moved.
  */
-function Sheet({ title, sub, icon, startShut, name = 'details', onBack, onClose, children }: { title: string; sub?: string; icon: ReactNode; startShut: boolean; name?: string; onBack?: () => void; onClose?: () => void; children: ReactNode }) {
+function Sheet({ title, sub, icon, startShut, name = 'details', onBack, onClose, undo, children }: { title: string; sub?: string; icon: ReactNode; startShut: boolean; name?: string; onBack?: () => void; onClose?: () => void; /** One thing after another is tried in it, and on a phone it lies over the button that takes the last of them back. */ undo?: boolean; children: ReactNode }) {
   const phone = useIsPhone()
   const sideways = useScreen(SIDEWAYS)
   const [shut, setShut] = useState(startShut)
@@ -1617,6 +1621,7 @@ function Sheet({ title, sub, icon, startShut, name = 'details', onBack, onClose,
             {sub && <small className="ellipsis">{sub}</small>}
           </h3>
         )}
+        {undo && phone && <UndoRedo />}
         {f.tools}
         <button className="icon-btn sm" onClick={onClose ?? (() => act().select(null))} aria-label="Close">
           <X size={16} />

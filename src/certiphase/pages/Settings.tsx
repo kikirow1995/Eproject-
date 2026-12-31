@@ -5,7 +5,7 @@ import { Copy, Plus, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { set, theHost, useChoices, useCp, useLatest, useMe, useRows, useSettings } from '../data/store'
 import { choicesOf } from '../model/choices'
-import { bankHolidays, type Closure, closures } from '../model/holidays'
+import { bankHolidays, closures, ofClosure } from '../model/holidays'
 import { nextAt, numberAt } from '../model/jobs'
 import type { Choices, Settings } from '../model/types'
 import { daysBetween, full, range, today } from '../model/when'
@@ -151,8 +151,7 @@ function Day() {
   const banks = bankHolidays(of, c.leave.where)
   const wrong = !d.on || !d.to ? '' : d.to < d.on ? 'This is before the first day.' : daysBetween(d.on, d.to) > LONGEST ? `This is more than ${LONGEST} days after the first day.` : ''
   /** Those days as they are to be, and the way back to how they were. */
-  const days = (x: Pick<Closure, 'from' | 'to'>, to: Choices['shut'], words: string) => {
-    const among = (y: { on: string }) => y.on >= x.from && y.on <= x.to
+  const days = (among: ReturnType<typeof ofClosure>, to: Choices['shut'], words: string) => {
     const had = c.shut.filter(among)
     const save = (list: Choices['shut']) => put((now) => ({ shut: [...now.shut.filter((y) => !among(y)), ...list] }))
     save(to)
@@ -160,7 +159,7 @@ function Day() {
   }
   const add = () => {
     const [from, to] = [d.on, d.to || d.on]
-    days({ from, to }, range(from, to).map((on) => ({ on, name: d.name.trim() || 'Closed', counts: d.counts })), 'Closure added')
+    days((y) => y.on >= from && y.on <= to, range(from, to).map((on) => ({ on, name: d.name.trim() || 'Closed', counts: d.counts })), 'Closure added')
     setD(NOT_YET)
   }
   return (
@@ -192,7 +191,7 @@ function Day() {
           {shut.map((x) => (
             <Item key={x.from + x.name}>
               <span className="cp-grow"><span className="cp-b">{x.name || 'Closed'}</span><span className="cp-2 cp-sm" style={{ display: 'block' }}>{full(x.from)}{x.to > x.from && ` to ${full(x.to)}`}{x.counts ? ', deducted from holiday' : ', in addition to holiday'}</span></span>
-              <Btn small as="plain" icon="Remove closure" onClick={() => days(x, [], 'Closure removed')}><Trash2 size={16} /></Btn>
+              <Btn small as="plain" icon="Remove closure" onClick={() => days(ofClosure(x), [], 'Closure removed')}><Trash2 size={16} /></Btn>
             </Item>
           ))}
         </div>

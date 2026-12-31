@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { newCertificate } from '../certs/autofill'
 import { buildDemo } from './demo'
 import { addNote } from './notes'
+import { defaultSupply } from './ops'
 import { pictureIds } from './photos'
 import { logDay, startProgress } from './progress'
-import { clientCopy, defaultShare, guessShare, makePack, readPack, sayShare, shareCounts, shareFor } from './share'
+import { clientCopy, defaultShare, emptyPages, guessShare, makePack, readPack, sayShare, shareCounts, shareFor } from './share'
 import { defaultSettings } from './store'
+import { anySaid, isRead, saidOf } from './supply'
 
 const by = { name: 'Example Electrical', phone: '', email: '', website: '', logo: '' }
 function job() {
@@ -92,6 +94,37 @@ describe('a copy for the client', () => {
     expect(JSON.stringify(clientCopy(p, by))).toContain('0.311')
   })
 
+  it('has no reading of the supply where they are left out, nor anything that looks like one', () => {
+    for (const earthing of ['TN-S', 'TN-C-S (PME)', 'TT'] as const)
+      for (const old of [false, true]) {
+        const p = job()
+        Object.assign(p.supply, { earthing, ze: 0.42, pfc: 1.1, how: 'Measurement', polarityConfirmed: true, earthChecked: true, bondChecked: true, electrodeRa: 61, fuseRating: 80 })
+        p.supply.said = ['earthing', 'ze', 'pfc', 'fuse']
+        // from before it was kept what somebody had put in
+        if (old) delete p.supply.said
+        const s = clientCopy(p, by, { ...defaultShare(), readings: false }).supply
+        expect([saidOf(s, 'ze'), saidOf(s, 'pfc'), s.how, s.polarityConfirmed, s.earthChecked, s.bondChecked, s.electrodeRa]).toEqual([false, false, undefined, false, undefined, undefined, undefined])
+        // what is there is not a reading, and is still said
+        expect([s.earthing, s.fuseRating, saidOf(s, 'fuse'), saidOf(s, 'earthing')]).toEqual([earthing, 80, true, true])
+        expect(clientCopy(p, by).supply).toEqual(p.supply)
+        // so that its sheet leaves out that part, and not shows them that none of it was done
+        expect([isRead(s), isRead(clientCopy(p, by).supply)]).toEqual([false, true])
+      }
+    // one that nobody has been through says no more of itself than it did
+    const p = job()
+    p.supply = { ...defaultSupply(), polarityConfirmed: true, bondWater: true, bondGas: true }
+    delete p.supply.said
+    expect(anySaid(clientCopy(p, by, { ...defaultShare(), readings: false }).supply)).toBe(false)
+  })
+
+  it('has a way to what was explained to them, where there is nothing else to read', () => {
+    const p = job()
+    Object.assign(p, { notebook: [], observations: [], explains: [{ id: 'e1', name: 'Turning it off', created: '', client: true, steps: [{ id: 's1', pic: 'a', w: 1, h: 1, view: 'plan', marks: [], words: 'This one' }] }] })
+    expect(emptyPages(clientCopy(p, by))).not.toContain('notes')
+    delete p.explains![0].client
+    expect(emptyPages(clientCopy(p, by))).toContain('notes')
+  })
+
   it('never carries what the job is priced at, or where it has got to', () => {
     const p = job()
     p.quote = { number: 'Q0001', date: '2026-01-01', validDays: 30, lines: [], rate: 45, markup: 15, detail: 'total', terms: '' }
@@ -148,6 +181,20 @@ describe('a copy for the client', () => {
     }
     // the job itself still has it
     expect(Object.keys(p.checked)).toEqual(['t:c1:zs'])
+  })
+
+  it('has nothing of how one that is not issued yet is being written, nor of what was typed on it and is no longer there', () => {
+    const p = job()
+    const c = p.certificates[0]
+    delete c.issued
+    Object.assign(c, { status: 'draft', gave: ['clientName'], apart: ['ze'], usual: { put: ['chk:inspFull:4.1'] }, putBy: { premisesOther: 'Let to somebody who is behind with the rent' } })
+    const d = clientCopy(p, by, { ...defaultShare(), certs: 'all' })
+    const mine = d.certificates.find((x) => x.id === c.id)!
+    expect(mine.data).toEqual(c.data)
+    for (const k of ['gave', 'apart', 'usual', 'putBy']) expect(mine, k).not.toHaveProperty(k)
+    expect(JSON.stringify(d)).not.toContain('behind with the rent')
+    // whoever is writing it still has it
+    expect(c.putBy).toEqual({ premisesOther: 'Let to somebody who is behind with the rent' })
   })
 
   it('has nothing of what was put away either, not even that there was anything: only that the drawing is not to scale', () => {

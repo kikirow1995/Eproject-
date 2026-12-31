@@ -56,6 +56,9 @@ export interface Layers {
   plain: boolean
 }
 
+/** The layer that each of these is on. A board is there whatever has been put out of sight. */
+const SORT: Partial<Record<Target['t'], keyof Layers>> = { point: 'points', cable: 'cables', obs: 'obs', note: 'obs' }
+
 /** A cable part-way through being drawn with the Cable tool. */
 export interface CableDraft {
   from: NodeRef
@@ -1072,7 +1075,7 @@ const SCREEN: Record<Exclude<UI['screen'], 'project'>, string> = {
   certiphase: 'Certiphase',
   jobs: 'your jobs',
   papers: 'Quotes and invoices',
-  library: 'the certificate library',
+  library: 'Certificates',
   things: 'the library',
   tools: 'the calculators',
   people: 'People',
@@ -1154,8 +1157,9 @@ function barred(): boolean {
 /**
  * A build from the account, brought up to date on this device. It is not a change made here, so it is
  * put in as it is. Not while the same build has something typed in it that is not saved yet: false.
+ * `look`: how much there was to put right or check on it where it was last worked on. What this device had made of the version before does not go for this one.
  */
-export async function takeFromAccount(p: Project): Promise<boolean> {
+export async function takeFromAccount(p: Project, look = 0): Promise<boolean> {
   await withJob()
   const { getState: get, setState: set } = useStore
   const open = () => (get().own ?? get().project)?.id === p.id
@@ -1170,6 +1174,7 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
     const { wishes: _w, explains: _e, ...rest } = q
     q = { ...rest, ...(wishes ? { wishes } : {}), ...(explains ? { explains } : {}) }
   }
+  looks = { id: q.id, n: look }
   await put(kv, q)
   passNumbers([q])
   if (open() && !get().dirty) {
@@ -1200,13 +1205,14 @@ export async function putIn(id: ID, fn: (p: Project) => void, stamp: (updated: s
   await withJob()
   const { getState: get, setState: set } = useStore
   const kv = await storage()
-  const as = (p: Project): Project => keepPrices(produce(p, (d) => (fn(d), void (d.updated = stamp(p.updated)))), tradeOf(get().settings))
+  // a client or an address put right from elsewhere goes on to the certificates still being written, as it does on the job itself
+  const too = (p: Project): Project => draftsFollow(produce(p, (d) => void fn(d)), p)
+  const as = (p: Project): Project => keepPrices(produce(too(p), (d) => void (d.updated = stamp(p.updated))), tradeOf(get().settings))
   const open = get().own ?? get().project
   if (open?.id === id) {
     const next = as(open)
     known.add(next.updated)
     // it was no step of theirs, so stepping back does not take it out again
-    const too = (p: Project): Project => produce(p, (d) => void fn(d))
     set((s) => (s.own ? { own: next } : { project: next, past: s.past.map(too), future: s.future.map(too), undone: s.undone.map(too), ui: keepUi(s.ui, next) }))
     await put(kv, next)
   } else {
@@ -1497,7 +1503,8 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({
       own: cur,
       project: clientCopy(cur, sharedBy(settingsOn(cur, s.settings)), opts),
-      ui: { ...s.ui, viewAs: true, tool: 'select', selection: null, panel: 'none', pickGroup: undefined, pickWall: false, cableDraft: undefined, chainFrom: undefined, tab: s.ui.tab === 'more' ? 'model' : s.ui.tab },
+      // going round what the app has pointed out ends with it, and nothing that was marked or lit up for that is left on the drawing
+      ui: { ...s.ui, looking: undefined, target: undefined, highlightCables: [], solo: s.ui.looking ? undefined : s.ui.solo, viewAs: true, tool: 'select', selection: null, panel: 'none', pickGroup: undefined, pickWall: false, cableDraft: undefined, chainFrom: undefined, tab: s.ui.tab === 'more' ? 'model' : s.ui.tab },
     }))
   },
 
@@ -1617,6 +1624,8 @@ export const useStore = create<State>((set, get) => ({
     const sample = !!raw.example
     if (sample && first) {
       for (const k of ['example', 'explains', 'wishes', 'quote', 'quotes'] as const) delete raw[k]
+      // whose network it is on is worked out for the real place, or asked for there
+      raw.supply.dno = ''
       for (const b of raw.boards) b.make = ''
       for (const a of raw.assets) a.make = a.model = ''
       for (const l of raw.buildings.flatMap((b) => b.levels)) delete l.underlay
@@ -1625,14 +1634,16 @@ export const useStore = create<State>((set, get) => ({
       for (const r of raw.roads ?? []) if (place.includes(r.name)) r.name = ROAD_KIND[r.kind].label
     }
     // the certificates issued for the first job belong to it alone; drafts go along, with numbers of their own
-    const { certs, seq } = draftsForCopy(raw.certificates ?? [], Math.max(get().settings.certSeq, highestAny(raw.certificates ?? []) + 1))
+    const { certs, seq } = draftsForCopy(raw.certificates ?? [], Math.max(get().settings.certSeq, highestAny(raw.certificates ?? []) + 1), first && raw)
     const copy: Project = { ...raw, id: uid(), name: first ? raw.name : `${raw.name} (copy)`, created: nowIso(), updated: nowIso(), certificates: certs }
     // a new job: not booked, agreed or paid for because the first one was, and one's own whoever's that was
     delete copy.status
     delete copy.booked
     delete copy.from
-    // nobody has looked at anything there yet
+    // nobody has looked at anything there yet, nor put anything away: what was said of the first could be hidden here, a reading that fails among it. A drawing that is not to scale still is not
     delete copy.checked
+    if (copy.away?.loose) copy.away = { loose: true }
+    else delete copy.away
     // its first quote comes too, with a number of its own; what else was charged for on that job does not
     delete copy.quote
     delete copy.quotes
@@ -1786,7 +1797,8 @@ export const useStore = create<State>((set, get) => ({
     // a time of its own, so that this is not taken for the older version it was
     const back = produce(kept, (d) => void (d.updated = nowIso()))
     pens.set(project, penOf(get().ui))
-    set((s) => ({ project: back, past: before, future: [project, ...future], coalesceKey: undefined, dirty: true, ui: keepUi(withPen(s.ui, pens.get(was)), back) }))
+    // a message with something to press speaks of what was put in last, which may be the very thing that has just gone
+    set((s) => ({ project: back, past: before, future: [project, ...future], coalesceKey: undefined, dirty: true, ui: keepUi(withPen(s.ui, pens.get(was)), back), said: s.said?.more ? undefined : s.said }))
     if (kept !== was) get().toast('An issued certificate stays issued. To change it, open it and press Amend.', 6000)
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
@@ -1993,9 +2005,10 @@ export const useStore = create<State>((set, get) => ({
           : null
     // a circuit is shown on its own, lit up, with its diagram to hand
     const circuit = target.t === 'circuit' ? { solo: target.id, activeCircuitId: target.id, highlightCables: p.cables.filter((k) => k.circuitId === target.id).map((k) => k.id), layers: { ...get().ui.layers, cables: true, points: true } } : {}
-    // whatever is gone to is there to be seen, though its sort had been put out of sight
+    // whatever is gone to is there to be seen, though its sort had been put out of sight, or its circuit
     const asset = target.t === 'asset' ? p.assets.find((x) => x.id === target.id) : undefined
-    const kind = asset && (withFurniture(asset) ? 'furniture' : 'assets')
+    const kind = asset ? (withFurniture(asset) ? 'furniture' : 'assets') : SORT[target.t]
+    const on = (target.t === 'point' ? p.points : target.t === 'cable' ? p.cables : []).find((x) => x.id === target.id)?.circuitId
     set((s) => ({
       ui: {
         ...s.ui,
@@ -2020,6 +2033,7 @@ export const useStore = create<State>((set, get) => ({
         pickGroup: undefined,
         ...circuit,
         ...(kind && !s.ui.layers[kind] ? { layers: { ...s.ui.layers, [kind]: true } } : {}),
+        ...(on && (s.ui.solo ? s.ui.solo !== on : s.ui.hidden[on]) ? { solo: undefined, hidden: { ...s.ui.hidden, [on]: false } } : {}),
       },
     }))
   },
@@ -2064,8 +2078,9 @@ if (typeof window !== 'undefined') {
 
 export const useProject = () => useStore((s) => s.project)!
 export const useUi = () => useStore((s) => s.ui)
-/** Whether wiring and routes that look unusual are to be pointed out. */
-export const useHints = () => useStore((s) => !!s.settings.hints)
+/** Whether wiring and routes that look unusual are to be pointed out: never on what a customer has, nor while it is looked at as they will. */
+export const pointsOut = (s: Pick<State, 'settings' | 'project'>): boolean => !!s.settings.hints && !s.project?.shared
+export const useHints = () => useStore(pointsOut)
 
 // handy when driving the app from a test or the console
 if (import.meta.env.DEV) (globalThis as unknown as { __store?: typeof useStore }).__store = useStore

@@ -1,4 +1,7 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { Checklist } from './Checklist'
 import { FORM } from './forms'
 import { addItem, chosen, describeItem, halves, inParts, itemsOf, leftIn, outcomeKey, outcomesOf, record, recordRest, removeItem, restDone, restSays, type List } from './lists'
 import { chkKey, observations, remKey, type CheckItem, type SectionDef } from './schema'
@@ -160,5 +163,21 @@ describe('an item of your own', () => {
     d.obs = observations(d).map((o) => ({ ...o, text: 'The cable to the shed is not buried' }))
     removeItem(d, coded, own, true)
     expect(observations(d)).toEqual([{ code: 'C2', text: 'The cable to the shed is not buried', where: '', item: '' }])
+  })
+})
+
+describe('a schedule on the screen', () => {
+  const drawn = (more: { copy?: boolean; locked?: boolean }) => renderToStaticMarkup(createElement(Checklist, { form: FORM.eic, sec: list(), data: {}, set: () => {}, hasObs: false, locked: false, ...more }))
+  it('says how much of it is still to be recorded, and fills in the rest with one press', () => {
+    expect(drawn({})).toContain('4 of 4 still to record')
+    expect(drawn({})).toContain('Rest N/A')
+    expect(drawn({ locked: true })).not.toContain('still to record')
+  })
+  it('does neither on a copy, whose original was left as it is', () => {
+    const html = drawn({ copy: true })
+    for (const x of ['still to record', 'items recorded', 'Rest N/A', 'the rest']) expect(html).not.toContain(x)
+    // what was read wrong can still be put right, item by item
+    expect(html).toContain('Mains supply labelled')
+    expect(html.match(/<button/g)!.length).toBeGreaterThan(4)
   })
 })

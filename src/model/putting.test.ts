@@ -4,6 +4,8 @@ import { stoodOn, wallSide } from './landing'
 import { loadShelf } from './library'
 import { addOpening, addRoom, newProject } from './ops'
 import { canBeWired, choose, coloursOf, dragThing, lastPut, letDown, paint, plugIn, putDown, putIn3D, putThing, recoloured, resize, sameAgain, setTurn, stretches, thingBy, turnHand, turnThing, turns, wireIn, wouldLand } from './putting'
+import { swapKind } from './place'
+import { readThing } from './readthing'
 import { addAssetOfType } from './site'
 import { footprint } from './stand'
 import { useStore } from './store'
@@ -91,6 +93,34 @@ describe('putting something in', () => {
     S().setSettings((s) => void (s.myThings = [own]))
     expect(put('mine-1', 3, 2)).toMatchObject({ lib: 'mine-1', name: 'My stool' })
     expect(S().project!.lib?.map((x) => [x.id, x.v])).toEqual([['mine-1', 3]])
+  })
+
+  it('changes those that are there from before it was last changed along with it, all through, and says so', () => {
+    open(9, 6)
+    const stool = (v: number, name: string, h: number) =>
+      readThing({ id: 'mine-1', v, made: 'you', kind: 'item', group: 'Seating', name, spec: { code: 'STL', parts: [{ s: 'box', size: [0.4, h, 0.4], at: [0, h / 2, 0], tone: '#aaaaaa' }] } }).thing!
+    S().setSettings((s) => void (s.myThings = [stool(3, 'My stool', 0.5)]))
+    const [a, b] = [put('mine-1', 2, 2), put('mine-1', 4, 2)]
+    resize(b.id, { ht: 0.6 })
+    expect(S().said).toBeUndefined()
+    S().setSettings((s) => void (s.myThings = [stool(4, 'My tall stool', 0.8)]))
+    // the job is as it was until one more of it goes in
+    expect(by(a.id)).toMatchObject({ name: 'My stool', ht: 0.5 })
+    const c = put('mine-1', 6, 2)
+    expect([a, b, c].map((x) => [by(x.id).name, by(x.id).ht])).toEqual([['My tall stool', 0.8], ['My tall stool', 0.6], ['My tall stool', 0.8]])
+    expect(S().said?.text).toBe('My tall stool has been changed since it was last put in here. The 2 that were here are now the same.')
+    // one Undo takes back the lot
+    S().undo()
+    expect(all().map((x) => [x.id, x.name, x.ht])).toEqual([[a.id, 'My stool', 0.5], [b.id, 'My stool', 0.6]])
+    expect(S().project!.lib?.map((x) => x.v)).toEqual([3])
+    // and another the same beside one of them is in step with it
+    const d = by(sameAgain(a.id))
+    expect([by(a.id).ht, d.ht]).toEqual([0.8, 0.8])
+    expect(S().said?.text).toContain('are now the same')
+    // there is nothing more to say of the next
+    useStore.setState({ said: undefined })
+    put('mine-1', 6, 4)
+    expect(S().said).toBeUndefined()
   })
 
   it('says where a thing for a wall goes, and does nothing, in the middle of a room', () => {
@@ -350,6 +380,20 @@ describe('plugged in, or wired in', () => {
     expect(wireIn(put('sofa-2', 2, 2).id)).toBeUndefined()
   })
 
+  it('is on the register no more once the item has been made into something else, but for what was written down of it', () => {
+    const a = open2()
+    const pt = wireIn(a.id)!
+    S().mutate((d) => swapKind(d, d.points.find((x) => x.id === pt)!, 'socket2'))
+    expect(all()).toEqual([])
+    S().undo()
+    expect(by(a.id)).toMatchObject({ name: 'My oven', lib: 'mine-oven', pointId: pt })
+    S().mutate((d) => void (d.assets[0].serial = 'SN 1'))
+    S().mutate((d) => swapKind(d, d.points.find((x) => x.id === pt)!, 'socket2'))
+    // whatever is there now, it is not an oven, nor does it look or plug in like one
+    expect(by(a.id)).toMatchObject({ name: 'Double socket', kind: 'other', serial: 'SN 1', pointId: pt })
+    expect([by(a.id).lib, by(a.id).elec, by(a.id).tints]).toEqual([undefined, undefined, undefined])
+  })
+
   it('has its plug back again, where it stands, in one step each way', () => {
     const a = open2()
     const was = { ...by(a.id) }
@@ -422,7 +466,7 @@ describe('the same again', () => {
   })
 
   it('is the next pallet in the racking, and then on the beams over that', () => {
-    open(8, 6)
+    open(8, 6, (p) => void (p.buildings[0].levels[0].height = 6))
     const bay = put('racking-2700-first', 4, 0.5)
     let a = put('pallet-boxes', 3.4, bay.y)
     const highs = [a.h]

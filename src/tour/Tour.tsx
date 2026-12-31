@@ -176,7 +176,7 @@ function Bar() {
         <button className="icon-btn" onClick={() => void next()} disabled={t.busy || last} aria-label="Next step" title="Next step (→)">
           <ChevronRight size={20} />
         </button>
-        <button className="btn tour-pick" onClick={() => void showMenu()} title="Pick another part, change the speed, or have it read out" aria-label="Demos">
+        <button className="btn tour-pick" onClick={() => void showMenu()} title="Choose another part, change the speed, or have it read out" aria-label="Demos">
           <ListVideo size={17} /> <span>Demos</span>
         </button>
         <button className="icon-btn" onClick={askLeave} aria-label="Leave the demo" title="Leave the demo (Esc)">
@@ -194,7 +194,7 @@ function Bar() {
   )
 }
 
-/** The demos there are for whoever is signed in: watch one through, or pick a part of it. */
+/** The demos there are for whoever is signed in: watch one through, or choose a part of it. */
 function Menu() {
   const t = useTour()
   const [shows, setShows] = useState<Show[]>()

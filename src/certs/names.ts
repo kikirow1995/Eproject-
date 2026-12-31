@@ -56,6 +56,15 @@ const NEXT: Record<string, 'inspection' | 'service' | 'test'> = {
   // there is a short test every month whatever the first three say, so the day on them is not that of the next test
   'el-completion': 'inspection', 'el-small': 'inspection', 'el-existing': 'inspection', 'el-periodic': 'inspection', 'el-monthly': 'test', pat: 'test',
 }
+/** Forms that keep the same date going: a report takes over from the certificate the work was done under, a service visit from the one before. */
+const FAMILY: Record<string, string> = {
+  eic: 'circuits', eicr: 'circuits', visual: 'circuits',
+  'fire-install': 'fire', 'fire-commission': 'fire', 'fire-service': 'fire', 'fire-domestic': 'home', 'fire-domestic-service': 'home',
+  'el-completion': 'emergency', 'el-small': 'emergency', 'el-existing': 'emergency', 'el-periodic': 'emergency', 'el-monthly': 'emergency',
+  pv: 'solar', 'pv-inspect': 'solar',
+}
+/** `kind`: what one that was brought in is, where it is none of the forms here. */
+export const familyOf = (formId: string, kind?: string): string => FAMILY[formId] ?? (formId === OTHER ? `other:${(kind ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')}` : formId)
 export const nextKind = (formId: string): 'inspection' | 'service' | 'test' | undefined => NEXT[formId]
 /** The same for a list, where one from outside is listed as well, and nobody knows what that is. */
 export const nextWord = (formId: string): string => NEXT[formId] ?? 'test'

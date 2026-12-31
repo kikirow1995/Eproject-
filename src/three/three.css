@@ -519,6 +519,10 @@
   [data-short] .round-what {
     max-height: 4.2em;
   }
+  /* and the map stops above what is said of the room that they are in */
+  [data-short]:has(.show-round) .minimap:not(.big) {
+    height: 98px;
+  }
   [data-short] .view3d:has(> .diagram-hud) .minimap,
   [data-low] .minimap:not(.big) {
     display: none;

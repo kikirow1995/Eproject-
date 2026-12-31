@@ -6,13 +6,15 @@
 
 import { Check, CircleCheck, X } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
-import type { Fault } from '../elec/faults'
+import { issueKey, type CircuitResult } from '../elec/calc'
+import type { Fault, Lots } from '../elec/faults'
 import { checkedSaid, getRid, itIsFine, lookAgain, putRight, regSaid } from '../features/answer'
 import { listNow, useSeen } from '../features/faultList'
 import { isAway, setLoose } from '../model/away'
 import { standing } from '../model/checked'
 import { readOnly, useHints, useStore } from '../model/store'
-import type { Checked, ID } from '../model/types'
+import type { Checked, ID, Project } from '../model/types'
+import { StatusChip } from './kit'
 
 const act = () => useStore.getState()
 
@@ -41,6 +43,40 @@ export function useAnswered(k: string, text: string): Checked | undefined {
     if (lots.on.some(isIt(k))) return undefined
     return lots.checked.some(isIt(k)) || standing({ checked: { [k]: was } }, { key: k, text }) === 'checked' ? was : undefined
   }, [was, lots, k, text])
+}
+
+/** Whoever was the last to say so, where all that does not come out on a circuit has been looked at and is right as it is. Nothing while there is one line of it that nobody has answered. */
+export function allFine(p: Project, r: CircuitResult, lots?: Lots): Checked | undefined {
+  if (r.status !== 'fail' && r.status !== 'warn') return undefined
+  const mine = (f: Fault) => f.circuitId === r.circuit.id && f.level !== 'info'
+  let last: Checked | undefined
+  for (const x of r.issues) {
+    if (x.level === 'info') continue
+    const key = issueKey(r.circuit.id, x)
+    let was = p.checked?.[key]
+    if (lots) {
+      was = lots.checked.find(isIt(key))?.was
+      // what no cable reaches is on the list by itself, each at its own place, and answered there
+      if (!was && x.code === 'unreached' && ![...lots.on, ...lots.written].some(mine)) was = lots.checked.find(mine)?.was
+    }
+    // until all of it has been worked out, which is a moment after a job is opened, it goes by what was said of this very line
+    else if (standing(p, { ...x, key }) !== 'checked' || (x.level === 'fail' && !was?.why)) return undefined
+    if (!was) return undefined
+    if (!last || was.at > last.at) last = was
+  }
+  return last
+}
+
+/** How a circuit comes out, in a word. What somebody has looked at and says is right as it is is not red any more, and who that was is behind it. */
+export function CircuitChip({ p, r }: { p: Project; r: CircuitResult }) {
+  const was = allFine(p, r, useSeen((s) => s.lots))
+  return was ? (
+    <span className="chip" title={checkedSaid(was)}>
+      Checked
+    </span>
+  ) : (
+    <StatusChip status={r.status} />
+  )
 }
 
 /** "It is fine", or "Look again" for one that somebody has looked at. */

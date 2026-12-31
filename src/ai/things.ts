@@ -22,7 +22,7 @@ import { letDown, looksAlong, resized, takeAlong, under } from '../model/stand'
 import { findThings, inOurWords } from '../model/thingsearch'
 import type { Asset, Building, ID, Level, Placed, Project, Room, RoomType, Vec2 } from '../model/types'
 import { standPlace } from './electrics'
-import { equipmentType, looksSaid, ownType, text, type OnShelf, type PlanAsset, type PlanSpot, type Side } from './plan'
+import { equipmentType, justItem, kindOf, looksSaid, ownType, text, type OnShelf, type PlanAsset, type PlanSpot, type Side } from './plan'
 import { nameKey, roomNamed } from './where'
 
 const WAYS: Record<Side, Vec2> = { top: v(0, -1), right: v(1, 0), bottom: v(0, 1), left: v(-1, 0) }
@@ -59,6 +59,8 @@ const LOOKS = new Set('big large huge little small tiny nice new old modern comf
 const meansIn = (type: RoomType, word: string, alone: boolean): string | undefined => {
   if (word === 'sink') return hasBath(type) ? 'basin' : undefined
   if (!alone) return undefined
+  // one in a kitchen or a bathroom is a fan, and not the machine that takes the dust off a saw
+  if (word === 'extractor') return hasBath(type) || type === 'kitchen' || type === 'utility' || type === 'wc' ? 'extractor fan' : undefined
   if (type === 'bedroom') return word === 'cupboard' || word === 'closet' ? 'wardrobe' : undefined
   if (type !== 'garage' && type !== 'store' && type !== 'plant') return undefined
   return word === 'router' ? 'plunge router' : /^shel(f|ve)$/.test(word) ? 'shelving' : undefined
@@ -69,8 +71,10 @@ const inSeats = (said: string) => said.replace(/\b([2-8])[ -]?seat(?:er|s)?\b/gi
 
 export interface Named {
   t?: Model
-  /** All that was said is in what it is called: it was not only made out from other words. */
+  /** It is what that one is called: it was not only made out from other words, or from those that it is looked for by, or taken for one sort of several. */
   sure?: boolean
+  /** One that has the word in its name and is something else: a pump for an air mattress, for a mattress. Or that only goes with what is an item by itself: the alarm that has a pendant. It is among the nearest, and is not put in for what was asked. */
+  not?: Model
   /** Others that could have been meant as well. */
   or: string[]
   /** The nearest there are, where nothing is called that. */
@@ -133,14 +137,18 @@ export function thingNamed(p: Pick<Project, 'lib' | 'premises'>, as: string, w: 
     ?? known(got) ?? got.find((x) => nameKey(x.words ?? '').includes(one))
   if (!t && bare && bare !== asked.join(' ')) return { ...thingNamed(p, bare, { ...w, ours: true }), sure: false }
   if (!t) return { or: [], near: [...new Set(asked.filter((w) => w.length > 2).flatMap((w) => all.filter((x) => ` ${nameKey(x.name)}`.includes(` ${single(w)}`)).slice(0, 4).map((x) => x.name)))].slice(0, 8) }
-  const sure = same.includes(t) || asked.every((w) => ` ${nameKey(t.name)}`.includes(` ${w.replace(/(?<=..)e?s$/, '')}`))
+  const [is, also] = [single(itself(t.name).split(' by ')[0]), ` ${single(nameKey(t.words ?? ''))} `]
+  // what a thing is comes last in what it is called: an office chair is a chair, and what is called an air mattress pump is no mattress
+  const ofIt = [is, is.split(' of ')[0]].some((x) => x.endsWith(what)) || also.includes(` ${what} `) || asked.some((w) => single(w) !== what && also.includes(` ${single(w)} `))
+  if (!same.includes(t) && (!ofIt || (!isOne(t.name, what) && justItem(said)))) return { not: t, or: [], near: [...new Set([t, ...got].map((x) => x.name))].slice(0, 6) }
+  const sure = same.includes(t) || is === one || (single(headOf(t.name)) === what && asked.every((w) => ` ${nameKey(t.name)}`.includes(` ${w.replace(/(?<=..)e?s$/, '')}`)))
   return { t, sure, or: got.filter((x) => headOf(x.name) !== headOf(t.name) && isOne(x.name, one)).slice(0, 6).map((x) => x.name), near: [] }
 }
 /** What the library has to say to a name that is no type of equipment: see readPlan. */
 export const onShelf = (p: Pick<Project, 'lib' | 'premises'>, mine?: unknown): OnShelf => (said) => {
   if (!shelfNow().size) return 'unknown'
-  const { t, sure } = thingNamed(p, said, { mine })
-  return t && (sure ? 'named' : 'like')
+  const { t, sure, not } = thingNamed(p, said, { mine })
+  return t && sure ? 'named' : t || not ? 'like' : undefined
 }
 
 /** What there is that answers to some words, for `find`: each with how big it is. */
@@ -228,8 +236,9 @@ export async function layOut(p: Project, { asked, furnish }: Wants, mine?: unkno
     const said = x.said ?? ''
     const r = isOut(x) ? undefined : x.room ? roomNamed(l, x.room) : x.at && roomForItem(l, { x: x.at.x, y: x.at.y })
     const { t, sure, or, near } = thingNamed(p, said, { r, b, out: !r && (isOut(x) || !!x.at), mine })
-    if (!t) look.push(`There is nothing called "${said}" in the library${near.length ? `: the nearest are ${inWords(near)}` : ''}. find { words } says what there is.`)
-    else if (or.length || !sure) look.push(`"${said}" was taken to be ${t.name}.${or.length ? ` There are also ${inWords(or)}.` : ''}`)
+    const item = t ? undefined : kindOf(said)
+    if (!t) look.push(`There is nothing called "${said}" in the library, so none was put in${near.length ? `. The nearest are ${inWords(near)}` : ''}.${item ? ` As an item it is ${item}.` : ''} find { words } says what there is.`)
+    else if (or.length || !sure) look.push(`"${said}" was taken to be ${t.name}${sure ? '' : ', the nearest there is: say so'}.${or.length ? ` There are also ${inWords(or)}.` : ''}`)
     return t ? [{ b, l, x, r, t }] : []
   })
   for (const [i, { b, l, x, r, t }] of known.sort((p1, p2) => turn(p1.t, p1.x) - turn(p2.t, p2.x)).entries()) {

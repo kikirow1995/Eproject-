@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { buildGraph } from '../elec/network'
 import { rectPoly, v } from '../geom/geom'
 import { assignCircuit, placeAuto } from './auto'
-import { addGang, addSwitchTo, asWired, cableMakeup, deriveSwitching, groupLetter, groupOfLight, groupsOfSwitch, lightingIssues, relay, removeSwitchFrom, setLightGroup, switchSummary, switchWays, terminations, tiedTo, toggleLight, wayOf } from './lighting'
-import { addBoard, addCircuit, addLevel, addRoom, newProject, removePoint } from './ops'
+import { addGang, addSwitchTo, asWired, cableMakeup, deriveSwitching, groupLetter, groupOfLight, groupsOfSwitch, lightingIssues, lightingPlan, relay, removeSwitchFrom, setLightGroup, switchSummary, switchWays, terminations, tiedTo, toggleLight, wayOf } from './lighting'
+import { addBoard, addCircuit, addLevel, addPoint, addRoom, newProject, removePoint } from './ops'
 import type { Cable, ID, Placed, Project } from './types'
 
 /** A lounge and a hall side by side on the ground floor, with a landing above, and a board in the hall. */
@@ -352,6 +352,28 @@ describe('which switch works which light', () => {
     expect(between(p, l1, l2)!.role).toBe('switched')
     expect(between(p, l2, sw)!.id).toBe('k3')
     expect(p.cables).toHaveLength(3)
+  })
+})
+
+describe('hundreds of lights one after another', () => {
+  it('are gone along once, and not again from the board for each of them', () => {
+    const { p, b, g } = house()
+    const c = addCircuit(p, p.boards[0].id, 'lights')
+    for (let i = 0; i < 240; i++) {
+      const last = p.points.at(-1)
+      const { id } = addPoint(p, 'light', { buildingId: b.id, levelId: g.id, x: 0.5 + (i % 40) * 0.1, y: 0.5 + Math.floor(i / 40) * 0.5, h: 2.4, angle: 0 }, undefined, undefined, { circuitId: c.id })
+      p.cables.push({ id: `one${i}`, circuitId: c.id, a: last ? { t: 'p', id: last.id } : { t: 'b', id: c.boardId }, b: { t: 'p', id }, route: 'auto', via: [], role: 'feed' })
+    }
+    const get = Map.prototype.get
+    let asked = 0
+    Map.prototype.get = function (k) {
+      asked++
+      return get.call(this, k)
+    }
+    const want = lightingPlan(p, c.id)
+    Map.prototype.get = get
+    expect(want.map((w) => [w.a.id, w.b.id])).toEqual(p.cables.map((k) => [k.a.id, k.b.id]))
+    expect(asked).toBeLessThan(20000)
   })
 })
 

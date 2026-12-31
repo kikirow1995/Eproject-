@@ -177,7 +177,7 @@ function Sheet({ at }: { at: Asked }) {
     } catch (e) {
       console.error(e)
       setBusy(false)
-      toast('That did not work. Please try again.')
+      toast('That did not work. Try again.')
     }
   }
 

@@ -90,7 +90,7 @@ const groundOf = (p: Project, g: Building): V3[] => [
   ...p.buildings.filter((b) => !b.grounds).flatMap(allOf),
 ]
 
-/** One look of a lesson. What cannot be found is not ringed, and there is always somewhere to look from. */
+/** One look of a lesson. What cannot be found is not ringed, and there is always somewhere to look from, but for a building with nothing in it. */
 export function aimOf(p: Project, look: Look | undefined, on: Which[] = [], wide = 1.5): Aim | undefined {
   if (!isSolid(look)) return undefined
   const found = on.map((w) => findOn(p, w)).filter((t): t is Target => typeof t !== 'string')
@@ -126,6 +126,7 @@ export function aimOf(p: Project, look: Look | undefined, on: Which[] = [], wide
   const tops = l.elevation + l.height * 0.9
   if (look.view === 'plan') {
     const pts = b.grounds ? groundOf(p, b) : high(out(r ? r.poly : levelPoints(l)), b, [l.elevation, tops])
+    if (!pts.length) return undefined
     // a hair off the upright, or there is no telling which way up the page is
     return { mode: '3d', ...nearestTo(pts, [-Math.cos(turn + Math.PI / 2) * 0.015, -1, -Math.sin(turn + Math.PI / 2) * 0.015], wide), o: { ...o, layers, whole }, names: named(r ? [r] : l.rooms), rings }
   }
@@ -133,6 +134,7 @@ export function aimOf(p: Project, look: Look | undefined, on: Which[] = [], wide
   const a = WAY[from] + turn + 0.4
   const up = whole ? 0.55 : 1.35
   const pts = b.grounds ? groundOf(p, b) : whole ? allOf(b) : high(out(levelPoints(l)), b, [l.elevation, tops])
+  if (!pts.length) return undefined
   return { mode: '3d', ...nearestTo(pts, [-Math.cos(a), -up, -Math.sin(a)], wide), o: { ...o, layers, whole }, names: whole ? [] : named(l.rooms, l.height * 0.8), rings }
 }
 const flat = (q: Vec2) => ({ x: q.x, z: q.y })

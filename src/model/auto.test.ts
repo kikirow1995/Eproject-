@@ -3,7 +3,7 @@ import { calcAll } from '../elec/calc'
 import { rectPoly, v } from '../geom/geom'
 import { addGrid, assignCircuit, boardFor, familyOf, loosePoints, placeAuto, planFor, wireLoose } from './auto'
 import { POINT_KINDS } from './catalog'
-import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, closeRing, connect, isRingClosed, joinRingGap, newProject, removePoint, ringGap, ringTail } from './ops'
+import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, chainTail, closeRing, connect, isRingClosed, joinRingGap, keepCable, newProject, removePoint, ringGap, ringTail, setCircuitKind } from './ops'
 import { placedIn3D, swapKind } from './place'
 import { ensureGrounds } from './site'
 import type { ID, Placed, Project } from './types'
@@ -279,11 +279,11 @@ describe('what an isolator is for', () => {
 })
 
 describe('how an item is wired in', () => {
-  it('closes the ring as soon as there are two sockets, and keeps it closed', () => {
+  it('goes out to the first socket on a ring and back from it, and stays closed', () => {
     const { p, at } = house()
     const id = placeAuto(p, 'socket2', at(2, 0)).circuitId!
-    expect(cablesOf(p, id)).toHaveLength(1)
-    expect(isRingClosed(p, id)).toBe(false)
+    expect(cablesOf(p, id)).toHaveLength(2)
+    expect(isRingClosed(p, id)).toBe(true)
     placeAuto(p, 'socket2', at(6, 2))
     expect(cablesOf(p, id)).toHaveLength(3)
     expect(isRingClosed(p, id)).toBe(true)
@@ -294,6 +294,33 @@ describe('how an item is wired in', () => {
     // every socket has exactly two legs: it is one loop, with no spurs
     for (const pt of onCircuit(p, id)) expect(cablesOf(p, id).filter((c) => c.a.id === pt.id || c.b.id === pt.id)).toHaveLength(2)
     expect(calcAll(p).get(id)?.ring).toBeDefined()
+  })
+
+  it('has the one cable to the only socket on it once a ring is made a radial', () => {
+    const { p, at } = house()
+    const { circuitId: id, pointId } = placeAuto(p, 'socket2', at(6, 2))
+    const round = calcAll(p).get(id!)!.totalLength
+    setCircuitKind(p, id!, 'radial')
+    expect(cablesOf(p, id).map((k) => [k.a.id, k.b.id])).toEqual([[p.boards[0].id, pointId]])
+    expect(calcAll(p).get(id!)!.totalLength).toBeCloseTo(round / 2, 3)
+    // but never one that somebody has had a hand in
+    setCircuitKind(p, id!, 'ring')
+    keepCable(closeRing(p, id!)!)
+    setCircuitKind(p, id!, 'radial')
+    expect(cablesOf(p, id)).toHaveLength(2)
+  })
+
+  it('goes on from the first socket on a ring where the rest are put on it by hand, and is brought back from the last', () => {
+    const { p, at } = house()
+    const { circuitId, pointId: first } = placeAuto(p, 'socket2', at(2, 0))
+    const id = circuitId!
+    expect(chainTail(p, id)!.id).toBe(first)
+    const [second, third] = [at(6, 2), at(3, 4)].map((q) => addPoint(p, 'socket2', q, id).id)
+    expect(cablesOf(p, id).map((k) => [k.a.id, k.b.id])).toEqual([[p.boards[0].id, first], [first, second], [second, third]])
+    expect(ringTail(p, id)!.id).toBe(third)
+    closeRing(p, id)
+    expect(isRingClosed(p, id)).toBe(true)
+    expect(cablesOf(p, id)).toHaveLength(4)
   })
 
   it('keeps both rings whole when sockets are moved from one to a new one', () => {

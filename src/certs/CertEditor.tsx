@@ -28,7 +28,7 @@ import { lookOver, measuredAll } from './check'
 import { coverSummary, takesCircuits } from './covers'
 import { Checklist } from './Checklist'
 import { Boxes } from './DetailBoxes'
-import { CheckBar, MoreSheet, NOTHING, PartDot, PartHead, PartLeft, PartsBar, useCheck, type PartLine } from './EditorBits'
+import { CheckBar, MoreSheet, NOTHING, PartDot, PartHead, PartLeft, PartsBar, useLooked, type PartLine } from './EditorBits'
 import { FieldInput, Fields, Observations, ToRead, type Data, type SetFn } from './EditorParts'
 import { CertPhotos, NewerForm, PartsOff } from './Ends'
 import { FileCert } from './FileCert'
@@ -47,9 +47,9 @@ import { CompanyBlock, companyDone } from './CompanyBlock'
 import { broughtFor, gist, isFinished, stateOf, WANTED, type At } from './parts'
 import { gapsIn, workedOut } from './quick'
 import { keepInStep } from './quickOffers'
-import { followedBy, isStale, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
+import { followedBy, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
 import { SchedGrid, type GoTo } from './SchedGrid'
-import { askedFor, blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, hasReadings, isSpare, observations, partsOn, rowsOf, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FieldDef, type FormDef, type Row } from './schema'
+import { askedFor, blank, BOARD_FIELDS, BOARD_RESULTS, boards, boxesFollow, CIRCUIT_COLS, expectedIn, FIRST_RESULT, hasReadings, isSpare, observations, partsOn, rowsOf, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FieldDef, type FormDef, type Row } from './schema'
 import { freeWays, unlisted, upTo, withSpares } from './spare'
 import { sentTo } from './sending'
 import { useOffered, useSteady } from './steady'
@@ -342,7 +342,10 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
         const before = (original(c) ?? c).data
         fn(c)
         // what follows from another box goes on with it here as it does on the quick way through
-        if (c.status !== 'issued') keepInStep(form, before, c.data)
+        if (c.status !== 'issued') {
+          keepInStep(form, before, c.data)
+          boxesFollow(form, before, c)
+        }
         // typed once: what the job has nothing for goes there from here
         followCert(d, before, c)
         c.updated = new Date().toISOString()
@@ -360,7 +363,6 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const newer = cert.replacedBy ? p.certificates.find((c) => c.id === cert.replacedBy) : undefined
   const amendment = issued ? amendmentOf(p, id) : undefined
   const dup = isDuplicate(cert, useMemo(() => duplicateNumbers(p.certificates), [p.certificates]))
-  const stale = !closed && isStale(p, cert)
   const differs = useDiffers(p, cert, !closed)
   const due = stillDue(p, cert)
   const tell = tellBy(cert)
@@ -370,7 +372,9 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const about = cert.about ? p.certificates.find((c) => c.id === cert.about) : undefined
   const remedials = form.id === 'eicr' ? remedialsFor(p, cert) : []
   const changes = useMemo(() => (cert.rev ? changesIn(p, cert, form) : []), [p, cert, form])
-  const found = useCheck(form, cert, p, settings.company, !closed)
+  const { open: found, fine } = useLooked(form, cert, p, settings.company, { on: !closed, typing: true })
+  // as the check has it, which waits for whoever is typing: to find out goes through every appliance and light on the job
+  const stale = [...found, ...fine].some((r) => r.code === 'moved')
   // once a check has been asked for, the list of the parts keeps count of what is left in each
   const left = useMemo(() => {
     const m = new Map<string, { n: number; bad: boolean }>()
@@ -453,7 +457,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const issue = (accepted: string[]) => {
     const s = settingsOn(p, useStore.getState().settings)
     mutate((d) => issueCert(d, id, s, form, accepted))
-    if (form.id === 'pat') useStore.getState().setSettings((x) => patTesterUsed(x, cert.data))
+    if (form.id === 'pat') useStore.getState().setSettings((x) => patTesterUsed(x, cert.data, cert.pulled?.got))
     setOnRecord(ontoRegister(id))
     setSheet('issued')
     document.querySelector('.cert-main')?.scrollTo({ top: 0 })
@@ -875,7 +879,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                       )}
                     </div>
                   )}
-                  {s.kind === 'checklist' && <Checklist form={form} sec={s} data={data} set={set} hasObs={hasObs} locked={locked} onSee={obsPart ? (i) => bring(obsPart, `obs:${i}`) : undefined} />}
+                  {s.kind === 'checklist' && <Checklist form={form} sec={s} data={data} set={set} hasObs={hasObs} locked={locked} copy={!!cert.from} onSee={obsPart ? (i) => bring(obsPart, `obs:${i}`) : undefined} />}
                   {s.kind === 'observations' && <Observations form={form} sec={s} cert={cert} set={set} locked={locked} />}
                   {s.kind === 'signatures' && <Signatures sec={s} data={data} set={set} locked={locked} company={co.name} />}
                   {s.kind === 'text' && (

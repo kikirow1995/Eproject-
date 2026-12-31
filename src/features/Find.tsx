@@ -2,7 +2,7 @@
 // Type a few words, or browse the building room by room; tap to see it on the
 // plan, tap the footprints to be stood next to it in 3D.
 
-import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, Footprints, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
+import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, DoorOpen, Footprints, Grid2x2, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from '../account/state'
 import { type Put, goingUp, roomForItem } from '../geom/geom'
@@ -121,6 +121,8 @@ function FoundIcon({ f }: { f: Found }) {
       return f.group === 'outside' ? <LandPlot size={17} color="var(--accent)" /> : <Building2 size={17} color="var(--accent)" />
     case 'level':
       return <Layers size={16} color="var(--muted)" />
+    case 'opening':
+      return f.kind === 'window' ? <Grid2x2 size={16} color="var(--muted)" /> : <DoorOpen size={16} color="var(--muted)" />
     case 'stair':
       return <TrendingUp size={16} color="var(--muted)" />
     case 'board':
@@ -225,8 +227,8 @@ function FoundRow({ f, words, on, onGo, showBuild }: { f: Found; words: string[]
       {canWalk && (
         <button
           className="icon-btn sm go"
-          title={f.type === 'circuit' ? 'Walk it with its wiring diagram' : 'Teleport here in 3D'}
-          aria-label={f.type === 'circuit' ? 'Walk it with its wiring diagram' : 'Teleport here in 3D'}
+          title={f.type === 'circuit' ? 'Walk it with its wiring diagram' : 'Walk to it in 3D'}
+          aria-label={f.type === 'circuit' ? 'Walk it with its wiring diagram' : 'Walk to it in 3D'}
           onClick={(e) => {
             e.stopPropagation()
             onGo(f, true)
@@ -262,8 +264,9 @@ function FindPanel() {
   const [active, setActive] = useState(0)
   const [rest, setRest] = useState<Beyond>(NONE)
   const input = useRef<HTMLInputElement>(null)
-  useLayer()
   const close = () => setUi({ explorer: false, findQuery: undefined, findFocus: undefined })
+  // the key takes the words out first, wherever the typing is by then. The Back of a phone puts it away at once
+  useLayer((e) => (q && e.isTrusted ? setQ('') : close()))
   const several = metas.length > (p ? 1 : 0)
 
   useEffect(() => {
@@ -316,11 +319,7 @@ function FindPanel() {
   }
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      if (q) setQ('')
-      else close()
-    } else if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown') {
       e.preventDefault()
       setActive((a) => Math.min(results.length - 1, a + 1))
     } else if (e.key === 'ArrowUp') {
@@ -398,7 +397,7 @@ function FindPanel() {
                 {results.length > 3 && (
                   <div className="find-keys desk-only">
                     <kbd>↑</kbd>
-                    <kbd>↓</kbd> to move · <CornerDownLeft size={12} /> to show it · <kbd>Shift</kbd>+<CornerDownLeft size={12} /> to walk there
+                    <kbd>↓</kbd> to move · <CornerDownLeft size={12} /> to show it · <kbd>Shift</kbd>+<CornerDownLeft size={12} /> to walk to it
                   </div>
                 )}
               </>
@@ -413,7 +412,7 @@ function FindPanel() {
                 <Search size={22} />
                 <div className="bold">Nothing matches{q ? ` “${q}”` : ''}</div>
                 <div className="small muted">
-                  Try fewer words, a tag or circuit number, or a different heading above.
+                  Try fewer words, the number of an asset or a circuit, or a different heading above.
                   {several && inProject && !everywhere && (
                     <>
                       {' '}
@@ -443,7 +442,7 @@ function FindPanel() {
                   <Search size={22} />
                   <div className="bold">Search every {job} on this device</div>
                   <div className="small muted">
-                    Type any part of a client, an address, a certificate{job === 'job' ? ', a quote or an invoice number' : ' number'}, a room, a circuit, an asset tag, a serial number or a note{job === 'job' ? ' — or what you want to do, such as “volt drop” or “price list”' : ''}.
+                    Type any part of a client, an address, a certificate{job === 'job' ? ', a quote or an invoice number' : ' number'}, a room, a circuit, an asset number, a serial number or a note{job === 'job' ? ' — or what you want to do, such as “volt drop” or “price list”' : ''}.
                   </div>
                 </div>
               )}
@@ -508,7 +507,7 @@ function Tree({ p }: { p: Project }) {
             on={selId === pt.id}
             icon={<ItemIcon p={p} pt={pt} color={c?.color ?? 'var(--muted)'} size={20} />}
             name={pt.label || pointKind(pt.kind).label}
-            sub={c ? `${circuitRef(p, c)}. ${c.name}` : 'not wired'}
+            sub={c ? `${circuitRef(p, c)}. ${c.name}` : p.shared ? undefined : 'not wired'}
             target={{ t: 'point', id: pt.id }}
           />
         )
@@ -612,7 +611,7 @@ function Tree({ p }: { p: Project }) {
                       </div>
                     )
                   })}
-                {open[l.id] && rooms.length === 0 && (l.stairs ?? []).length === 0 && <div className="find-hint" style={{ paddingLeft: 52 }}>Nothing drawn on this level yet.</div>}
+                {open[l.id] && rooms.length === 0 && (l.stairs ?? []).length === 0 && <div className="find-hint" style={{ paddingLeft: 52 }}>Nothing drawn on this storey yet.</div>}
               </div>
             ))}
         </div>
@@ -658,8 +657,8 @@ function Go({ target, title, diagram }: { target: Target; title?: string; diagra
   return (
     <button
       className="icon-btn sm go"
-      title={title ?? 'Teleport here in 3D'}
-      aria-label={title ?? 'Teleport here in 3D'}
+      title={title ?? 'Walk to it in 3D'}
+      aria-label={title ?? 'Walk to it in 3D'}
       onClick={(e) => {
         e.stopPropagation()
         useStore.getState().goTo(target, true)

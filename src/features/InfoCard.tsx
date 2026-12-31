@@ -190,7 +190,7 @@ export function AssetFacts({ a, sheet }: { a: Asset; sheet?: { where: string; on
     <>
       <Facts
         rows={[
-          [a.plain ? 'Number' : 'Asset code', a.tag ? <span className="mono bold">{a.tag}</span> : ''],
+          [a.plain ? 'Number' : 'Asset number', a.tag ? <span className="mono bold">{a.tag}</span> : ''],
           ['What it is', type],
           ['Where it is', sheet?.where],
           ['Make and model', [a.make, a.model].filter(Boolean).join(' ')],
@@ -254,7 +254,7 @@ function PointInfo({ pt }: { pt: Point }) {
           ['Switched from', lamp ? lamp.switches.map(name).filter(Boolean).join(', ') : ''],
           ['Joined in', Object.entries(pt.joins ?? {}).filter(([, j]) => j.type !== 'terminal').map(([k2, j]) => `${k2 === 'N' ? 'neutral' : k2 === 'E' ? 'earth' : 'live'}: ${JOINT[j.type].label.toLowerCase()}${j.note ? `, ${j.note}` : ''}`).join(' · ')],
           ['Cable from the board', exp?.connected ? `${exp.routeLength.toFixed(1)} m` : ''],
-          ['Asset code', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
+          ['Asset number', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
         ]}
       />
       {works.some((g) => worked(g).length) && (
@@ -262,7 +262,7 @@ function PointInfo({ pt }: { pt: Point }) {
           <Lightbulb size={14} /> Work this switch
         </button>
       )}
-      {c ? <CircuitRow p={p} c={c} /> : <div className="small muted">Not on a circuit.</div>}
+      {c ? <CircuitRow p={p} c={c} /> : !p.shared && <div className="small muted">Not on a circuit.</div>}
       {c && exp?.connected && (
         <div className="card tight col gap4" style={{ borderLeft: `3px solid ${c.color}` }}>
           <div className="row between">
@@ -347,12 +347,12 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['What it is', [BOARD_KIND_LABEL[b.kind] ?? 'Board', b.make].filter(Boolean).join(' · ')],
               ['Main switch', b.mainRating ? `${b.mainRating} A ${MAIN_WORDS[b.mainType] ?? 'main switch'}${b.mainType === 'rcd' && b.mainIdn ? `, ${b.mainIdn} mA` : ''}` : ''],
               ['Supply', `${b.phases === 3 ? 'Three-phase' : 'Single-phase'}${b.fedBy === 'origin' ? ` · ${p.supply.earthing}` : ''}`],
-              ['Fed from', feed ? `${feed.name} (${p.boards.find((x) => x.id === feed.boardId)?.name ?? 'board'})` : 'The incoming supply'],
+              ['Supplied from', feed ? `${feed.name} (${p.boards.find((x) => x.id === feed.boardId)?.name ?? 'board'})` : 'The incoming supply'],
               ['Earth loop here', `${fmtOhm(z.z)} Ω${z.source === 'measured' ? ' measured' : z.source === 'origin' ? ' at the origin' : ' by calculation'}`],
               ['Fault current', b.ipf !== undefined ? `${b.ipf} kA measured` : ''],
               ['Surge protection', b.spd ? `Fitted${b.spdType ? ` · ${b.spdType}` : ''}` : ''],
               ['Height', `${fmtM(b.h)} above the floor`],
-              ['Asset code', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
+              ['Asset number', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
             ]}
           />
           {circuits.length > 0 && (

@@ -56,8 +56,8 @@ function inWords(e: unknown): string {
   if (e instanceof Claude.AuthenticationError || e instanceof Claude.PermissionDeniedError) return 'Anthropic did not accept the key that this app has. Whoever runs the app needs to put in a new one.'
   if (kind === 'billing_error' || /credit balance|spend limit|billing/i.test(said)) return NO_CREDIT
   if (e instanceof Claude.RateLimitError) return 'Too many are being read at once. Try again in a few minutes.'
-  if (e instanceof Claude.InternalServerError || e instanceof Claude.APIConnectionError) return 'Claude is busy just now. Try again in a few minutes.'
-  return 'It could not be read just now. Please try again.'
+  if (e instanceof Claude.InternalServerError || e instanceof Claude.APIConnectionError) return 'The AI is busy just now. Try again in a few minutes.'
+  return 'It could not be read just now. Try again.'
 }
 const NO_CREDIT = 'There is no credit left for this at Anthropic. Whoever runs the app needs to add some.'
 
@@ -130,11 +130,11 @@ export async function startBoard(k: Kit, who: Person, id: string) {
   const fail = (why: string) => k.db<Read[]>(`board_reads?id=eq.${id}&status=eq.reading`, { method: 'PATCH', body: { status: 'failed', why, ended_at: new Date().toISOString() } })
   try {
     const about = aboutOf(x.about, x.pics)
-    if (!about) throw new Fail('Those pictures do not go together. Please try again.')
+    if (!about) throw new Fail('Those pictures do not go together. Try again.')
     const pics = await Promise.all(
       files(x).map(async (path) => {
         const r = await k.file(path)
-        if (!r) throw new Fail('Not all of the pictures arrived. Please try again.')
+        if (!r) throw new Fail('Not all of the pictures arrived. Try again.')
         return base64(new Uint8Array(await r.arrayBuffer()))
       }),
     )
@@ -167,12 +167,12 @@ export async function lookAtBoard(k: Kit, who: Person, id: string) {
   if (x.status !== 'reading') return said(x)
   const { claude } = claudeOf(k)
   const age = Date.now() - Date.parse(x.started_at ?? '')
-  if (!x.session) return age > 3 * MINUTE ? end(k, claude, x, { status: 'failed', why: 'It did not get as far as being read. Please try again.' }) : said(x)
+  if (!x.session) return age > 3 * MINUTE ? end(k, claude, x, { status: 'failed', why: 'It did not get as far as being read. Try again.' }) : said(x)
   const all: Happened[] = []
   try {
     for await (const e of claude.beta.sessions.events.list(x.session, { types: WATCHED, limit: 100 })) all.push(e as Happened)
   } catch (e) {
-    if (e instanceof Claude.NotFoundError) return end(k, claude, x, { status: 'failed', why: 'It could not be found any more. Please try again.' })
+    if (e instanceof Claude.NotFoundError) return end(k, claude, x, { status: 'failed', why: 'It could not be found any more. Try again.' })
     // no answer this time: it is asked again in a few seconds
     if (e instanceof Claude.RateLimitError || e instanceof Claude.InternalServerError || e instanceof Claude.APIConnectionError) return said(x)
     throw e
@@ -193,24 +193,24 @@ export async function lookAtBoard(k: Kit, who: Person, id: string) {
       const missed = all.filter((e) => e.type === 'session.error' && /^(media|image)_/.test(e.error?.type ?? '')).length
       return end(k, claude, x, { status: 'done', found: got, why: missed ? 'One of the pictures could not be opened, so it was read without it.' : null })
     }
-    if (put.length > 2) return fail('It was not read in a way that could be used. Please try again.')
+    if (put.length > 2) return fail('It was not read in a way that could be used. Try again.')
     await tell('user.custom_tool_result', { custom_tool_use_id: last.id, is_error: true, content: [{ type: 'text', text: wrong.join('\n') }] })
     return said(x)
   }
-  if (all.at(-1)?.type === 'session.status_terminated') return fail('It came to a stop before it was finished. Please try again.')
+  if (all.at(-1)?.type === 'session.status_terminated') return fail('It came to a stop before it was finished. Try again.')
   if (idle) {
     const error = all.filter((e) => e.type === 'session.error').at(-1)?.error
     if (error?.type === 'billing_error') return fail(NO_CREDIT)
-    if (idle.type === 'retries_exhausted') return fail('Claude is busy just now. Try again in a few minutes.')
+    if (idle.type === 'retries_exhausted') return fail('The AI is busy just now. Try again in a few minutes.')
     if (idle.type === 'budget_reached') return fail('It took more working out than is allowed for one board. Try with fewer photos, or clearer ones.')
-    if (idle.type === 'refusal') return fail('Claude would not read these photos. Try with ones that show only the board.')
+    if (idle.type === 'refusal') return fail('The AI would not read these photos. Try with ones that show only the board.')
     if (idle.type === 'end_turn') {
       // it has said something, and put nothing down
       if (all.filter((e) => e.type === 'user.message').length > 1) return fail('No board could be made out in the photo.')
       await tell('user.message', { content: [{ type: 'text', text: 'Put down what you have read by calling put_down. Nothing else that you write is seen.' }] })
     }
   }
-  if (age > HOUR) return fail('It was taking too long, so it was stopped. Please try again.')
+  if (age > HOUR) return fail('It was taking too long, so it was stopped. Try again.')
   return said(x)
 }
 

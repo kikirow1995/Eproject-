@@ -12,12 +12,14 @@ import { type Account, Away, NotOnTeam, NotSetUp, Refused } from './backend'
 import { dayNumber, type Opened, staying } from './keep'
 import { inMemory, keepForGood, type Kept, onDevice } from './kv'
 import { fitted } from './room'
-import { arrived, carry, newId, type Op as Change, PRICED, type Who, whole } from './rules'
+import { arrived, carry, jobCalled, newId, type Op as Change, PRICED, type Who, whole } from './rules'
 
 /** A photo to send up. It is on the device under file:<path>. */
 type Send = { id: string; do: 'up'; path: string; at?: string }
 /** `sent`: the account has it, but what came of it has not been fetched yet. */
 export type Doing = (Change | Send) & { sent?: true }
+/** A note, or a photo or a paper, that the account would not have: the job has gone, or they are not on it any more. `on`: what the job was called, where it was for one. */
+export type NotAdded = { id: ID; at?: Moment; on?: string } & ({ text: string } | Pick<Tables['files'], 'path' | 'thumb' | 'name' | 'type' | 'kind'>)
 
 export interface State {
   phase: 'loading' | 'ready' | 'setup' | 'closed' | 'first'
@@ -25,6 +27,8 @@ export interface State {
   all: All
   /** Waiting to be sent, and what has gone lately. */
   queue: Doing[]
+  /** What was refused and is nowhere else, for whoever wrote it or took it to copy or save. It stays until they are done with it. */
+  notAdded: NotAdded[]
   online: boolean
   busy: boolean
   /** When it was last heard from. */
@@ -38,7 +42,7 @@ export interface State {
   /** And for rates from a day, private notes about a client, and the VAT in an expense. */
   latest: boolean
 }
-export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], online: true, busy: false, full: false, newest: false, hourly: false, latest: false }))
+export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], notAdded: [], online: true, busy: false, full: false, newest: false, hourly: false, latest: false }))
 
 let host: Host
 let kv: Kept
@@ -56,8 +60,8 @@ export const theKept = () => kv
 /** How things stood in the account then is what is being shown. */
 export const upTo = (): Moment | undefined => since
 
-/** Say something went wrong, in the corner of the screen. Set by the page that can show it. */
-let tellThem: (words: string) => void = () => {}
+/** Say something went wrong, in the corner of the screen. Set by the page that can show it. `kept`: what it is about is in `notAdded`, to be looked at. */
+let tellThem: (words: string, kept?: true) => void = () => {}
 export const onTrouble = (fn: typeof tellThem) => void (tellThem = fn)
 
 const who = (): Who => useCp.getState().me
@@ -109,15 +113,15 @@ async function load(h: Host, early = false): Promise<void> {
   clearTimeout(noting)
   going = again = loose = asked = false
   tries = 0
-  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false, latest: false })
+  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], notAdded: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false, latest: false })
   try {
-    const [queue, at, full, newest, hourly, latest, days, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', 'hourly', 'latest', 'opened', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, boolean | undefined, Opened | undefined, ...(All[Table] | undefined)[]]
+    const [queue, notAdded, at, full, newest, hourly, latest, days, ...rows] = (await kv.many(['queue', 'notAdded', 'since', 'full', 'newest', 'hourly', 'latest', 'opened', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, NotAdded[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, boolean | undefined, Opened | undefined, ...(All[Table] | undefined)[]]
     if (mine !== turn) return
     opened = { ...days }
     since = at
     // what is waiting to be sent is there whether or not there was room for all of the rest, which is no good in part
     if (since) TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
-    useCp.setState({ ...(since ? { phase: 'ready' } : {}), full: !!full, newest: !!newest, hourly: !!hourly, latest: !!latest, queue: queue ?? [], all: seen(queue ?? []) })
+    useCp.setState({ ...(since ? { phase: 'ready' } : {}), full: !!full, newest: !!newest, hourly: !!hourly, latest: !!latest, queue: queue ?? [], notAdded: notAdded ?? [], all: seen(queue ?? []) })
   } catch {
     // nothing can be kept on this device: everything is fetched each time instead
     since = undefined
@@ -156,7 +160,7 @@ export async function putAway(id: ID, forGood = false): Promise<void> {
   // it can be open behind where they signed out, and fetching something. Somebody who has been shut out is told so by it, and is asked about again
   if (!forGood && whose === id) over()
   const kept = onDevice(id)
-  if (!forGood) for (const waiting of ['queue', 'feedback']) if ((await kept.get<{ sent?: true }[]>(waiting).catch(() => undefined))?.some((x) => !x.sent)) return
+  if (!forGood) for (const waiting of ['queue', 'notAdded', 'feedback']) if ((await kept.get<{ sent?: true }[]>(waiting).catch(() => undefined))?.some((x) => !x.sent)) return
   await kept.clear().catch(() => {})
 }
 
@@ -297,7 +301,7 @@ export async function sync(): Promise<void> {
       since = undefined
       opened = {}
       unkept = new Set()
-      useCp.setState({ phase: 'closed', all: base, queue: [], full: false, newest: false, hourly: false, latest: false })
+      useCp.setState({ phase: 'closed', all: base, queue: [], notAdded: [], full: false, newest: false, hourly: false, latest: false })
       void kv.clear().catch(() => {})
       return
     } else {
@@ -343,8 +347,8 @@ export async function clearOut(short = false): Promise<void> {
   const mine = turn
   // asked for before looking at what is waiting, so that one just added is on one list or the other
   const kept = (await kv.keys('file:')).map((k) => k.slice(5))
-  const { all, queue } = useCp.getState()
-  const stay = staying(all, queue.flatMap((o) => (o.do === 'up' ? [o.path] : [])), opened, short)
+  const { all, queue, notAdded } = useCp.getState()
+  const stay = staying(all, [...queue.flatMap((o) => (o.do === 'up' ? [o.path] : [])), ...notAdded.flatMap((x) => ('path' in x ? [x.path, x.thumb ?? x.path] : []))], opened, short)
   for (const path of kept) if (mine === turn && !stay.has(path)) await kv.del(`file:${path}`)
   if (mine !== turn) return
   opened = Object.fromEntries(Object.entries(opened).filter(([path]) => stay.has(path)))
@@ -374,8 +378,29 @@ function older(o: Change): Change | undefined {
   return o.do === 'set' && !Object.keys(row).length ? undefined : { ...o, row }
 }
 
+const isPhotoOf = (path: string) => (x: Doing) => x.do === 'add' && x.t === 'files' && x.row.path === path
+/** What somebody wrote, or took a photo of, that is nowhere else once this has been refused. With a photo that goes for the photo itself, whatever becomes of the line about it. */
+function ownWork(x: Doing): NotAdded | undefined {
+  const { all, queue } = useCp.getState()
+  const o = x.do === 'up' ? queue.find(isPhotoOf(x.path)) : x
+  if (o?.do !== 'add' && o?.do !== 'set') return
+  const job = (o.row.job_id ?? (all[o.t][o.key] as { job_id?: ID | null } | undefined)?.job_id) as ID | null | undefined
+  const at = { id: newId(), at: o.at, on: job ? jobCalled(all.jobs[job]) : undefined }
+  if (o.t === 'notes' && o.row.text) return { ...at, text: String(o.row.text) }
+  const { path, thumb, name, type, kind } = o.row as Partial<Tables['files']>
+  if (o.t === 'files' && o.do === 'add' && path) return { ...at, path, thumb: thumb ?? null, name: name ?? '', type: type ?? '', kind: kind ?? 'other' }
+}
+/** They have what they wanted of it, or do not want it. The way back puts it on the list again. */
+export function doneWith(x: NotAdded): () => void {
+  const to = kv
+  const put = (notAdded: NotAdded[]) => (useCp.setState({ notAdded }), void to.set('notAdded', notAdded).catch(() => {}))
+  put(useCp.getState().notAdded.filter((y) => y.id !== x.id))
+  return () => to === kv && put([...useCp.getState().notAdded, x])
+}
+
 async function send(mine: number): Promise<void> {
   let said = false
+  let saidKept = false
   let lost = false
   for (;;) {
     const o = useCp.getState().queue.find((x) => !x.sent)
@@ -401,11 +426,24 @@ async function send(mine: number): Promise<void> {
       if (mine !== turn) return
       if (!(e instanceof Refused)) throw e
       // it would not have it: it is taken back off the screen, and they are told once, whatever else that brings down with it
+      const own = ownWork(o)
       const queue = useCp.getState().queue.filter((x) => x.id !== o.id)
-      useCp.setState({ queue, all: seen(queue) })
+      const had = useCp.getState().notAdded
+      // a photo goes up first and then its small copy and the line about it: one of them is enough
+      const again = own && 'path' in own && had.some((x) => 'path' in x && x.path === own.path)
+      const small = o.do === 'up' && had.some((x) => 'path' in x && x.thumb === o.path)
+      const notAdded = own && !again ? [...had, own] : had
+      useCp.setState({ queue, notAdded, all: seen(queue) })
+      // kept first: closed between the two, it would be there twice and not nowhere
+      if (notAdded !== had) await kv.set('notAdded', notAdded).catch(() => {})
       await kv.set('queue', queue).catch(() => {})
-      if (!said) tellThem(e.message)
-      said = true
+      if (own) {
+        if (!saidKept && !again) tellThem(`${'text' in own ? 'A note' : /^image\//.test(own.type) ? 'A photo' : 'A document'}${own.on ? ` for ${own.on}` : ''} could not be added. It is still on this device.`, true)
+        saidKept = true
+      } else if (!said && !small) {
+        tellThem(e.message)
+        said = true
+      }
     } finally {
       flying = undefined
     }

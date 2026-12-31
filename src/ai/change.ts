@@ -7,13 +7,13 @@ import { defaultRoof, overhangAsBuilt, pitchAsBuilt } from '../geom/roof'
 import { setLoose } from '../model/away'
 import { assignCircuit, familyOf, wireAuto, wireLoose } from '../model/auto'
 import { kindName, pointKind } from '../model/catalog'
-import { removeGround } from '../model/ground'
+import { isLine, removeGround } from '../model/ground'
 import { onRegister } from '../model/library'
 import { canSwitch, isSwitch, relay } from '../model/lighting'
 import { editNote, removeNote, setDone, shiftItem } from '../model/notes'
 import { fitOpening } from '../model/openings'
 import { STYLE } from '../model/openstyles'
-import { closeRing, feedBoard, findOpening, findRoom, findStair, inWords, isRingClosed, joinRingGap, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, seatStair, setBoardPhases, setCable } from '../model/ops'
+import { closeRing, feedBoard, findOpening, findRoom, findStair, inWords, isRingClosed, joinRingGap, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, roomContents, seatStair, setBoardPhases, setCable } from '../model/ops'
 import { swapKind } from '../model/place'
 import { restyle, retype } from '../model/setin'
 import { setPremises } from '../model/site'
@@ -22,15 +22,16 @@ import { say } from '../model/supply'
 import type { Asset, Board, Building, CableTypeId, Circuit, CircuitTest, Earthing, Level, OcpdType, Placed, Point, Project, RefMethod, Supply, SupplyBox } from '../model/types'
 import { boxOf, buildingNamed, floorNamed, reshape } from './build'
 import { colourSaid, lookOf, openSaid, styleIn } from './doors'
-import { circuitNamed, placeOf } from './electrics'
-import { kindOf, num, outlineOf, placeSaid, roomTypeOf, sideOf, spotOf, text, wallsSaid } from './plan'
+import { boardBefore, circuitNamed, circuitSaid, feederNamed, isSupply, placeOf, subMain } from './electrics'
+import { kindOf, num, outlineOf, placeSaid, roadLine, roomTypeOf, sideOf, spotOf, text, wallsSaid } from './plan'
 import { letDown, stoodOn } from '../model/stand'
 import { finishTo, PARTS, roofTo, wallsTo } from './finishes'
 import { glassAsked } from './glass'
 import { glassTo, partTo } from './readymade'
-import { refTo, type RefKind } from './refs'
+import { refsOf, refTo, type RefKind } from './refs'
 import { gangsSaid, setWorks } from './switches'
 import { alter, assetPlace, goAlong, goingAlong } from './things'
+import { nameKey } from './where'
 
 type Told = Record<string, unknown>
 export interface Changed {
@@ -43,9 +44,14 @@ const yes = (x: unknown): boolean | undefined => (typeof x === 'boolean' ? x : /
 const obj = (x: unknown): Told | undefined => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Told) : undefined)
 const day = (x: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x)) ? String(x) : undefined)
 
+/** A thing as it is just now, to be held against what it is afterwards: it is only said to be changed where it was. */
+const asNow = (x: unknown): string => JSON.stringify(x)
+
 /** Takes from what was said the boxes that are known, and says which were not. */
 class Boxes {
   private left: Set<string>
+  /** How many of them went in. */
+  n = 0
   constructor(private of: Told) {
     this.left = new Set(Object.keys(of))
   }
@@ -57,13 +63,17 @@ class Boxes {
     return this.of[k]
   }
   text(k: string, put: (x: string) => void) {
-    if (this.has(k)) put(String(this.take(k)).trim())
+    if (!this.has(k)) return
+    put(String(this.take(k)).trim())
+    this.n++
   }
   num(k: string, put: (x: number) => void, least = 0, most = Infinity) {
     if (!this.has(k)) return
     const n = num(this.take(k))
-    if (n !== undefined && n >= least && n <= most) put(n)
-    else this.left.add(k)
+    if (n !== undefined && n >= least && n <= most) {
+      put(n)
+      this.n++
+    } else this.left.add(k)
   }
   /** One that cannot be read is said to be left over, and not lost without a word. */
   date(k: string, put: (x: string) => void) {
@@ -76,14 +86,18 @@ class Boxes {
     if (!this.has(k)) return
     const said = String(this.take(k)).toLowerCase().replace(/[^a-z0-9]/g, '')
     const hit = of.find((x) => x.toLowerCase().replace(/[^a-z0-9]/g, '') === said)
-    if (hit) put(hit)
-    else this.left.add(k)
+    if (hit) {
+      put(hit)
+      this.n++
+    } else this.left.add(k)
   }
   bool(k: string, put: (x: boolean) => void) {
     if (!this.has(k)) return
     const b = yes(this.take(k))
-    if (b !== undefined) put(b)
-    else this.left.add(k)
+    if (b !== undefined) {
+      put(b)
+      this.n++
+    } else this.left.add(k)
   }
   get unknown() {
     return [...this.left]
@@ -102,7 +116,8 @@ export function applyChanges(p: Project, list: unknown, mine?: unknown): Changed
     if (!x) continue
     const id = text(x.id)
     if (id === 'job' || id === 'supply') {
-      changeJob(p, id, obj(x.set) ?? {}, out)
+      if (yes(x.delete)) out.wrong.push(id === 'job' ? 'job: it is not deleted from here, they do that themselves: open_page { page: "tidy" } opens the menu that it is on' : 'supply: it cannot be taken out')
+      else changeJob(p, id, obj(x.set) ?? {}, out)
       continue
     }
     if (id === 'unwired') {
@@ -116,7 +131,8 @@ export function applyChanges(p: Project, list: unknown, mine?: unknown): Changed
       continue
     }
     if (yes(x.delete)) {
-      out.done.push(remove(p, ref.t, ref.id))
+      const said = remove(p, ref.t, ref.id, (why) => void out.wrong.push(why))
+      if (said) out.done.push(said)
       continue
     }
     changeOne(p, ref.t, ref.id, x, out, mine)
@@ -124,7 +140,8 @@ export function applyChanges(p: Project, list: unknown, mine?: unknown): Changed
   return out
 }
 
-function remove(p: Project, t: RefKind, id: string): string {
+/** In words what was taken out. Nothing where it was not: `no` has why. */
+function remove(p: Project, t: RefKind, id: string, no: (why: string) => void): string | void {
   switch (t) {
     case 'item': {
       const pt = p.points.find((x) => x.id === id)!
@@ -142,9 +159,10 @@ function remove(p: Project, t: RefKind, id: string): string {
       return `Took out the circuit ${c.name}. What was on it is still there, not wired`
     }
     case 'room': {
-      const r = findRoom(p, id)!.r
+      const { l, r } = findRoom(p, id)!
+      const inIt = Object.values(roomContents(p, l.id, l, id, true)).some((x) => x.length)
       removeRoom(p, id)
-      return `Took out ${r.name}`
+      return `Took out ${r.name}${inIt ? '. What was in it is still there' : ''}`
     }
     case 'opening': {
       const f = findOpening(p, id)!
@@ -182,16 +200,16 @@ function remove(p: Project, t: RefKind, id: string): string {
       const l = b.levels.find((q) => q.id === id)!
       const n = b.levels.length
       removeLevel(p, b.id, id, true)
-      return b.levels.length < n ? `Took out the ${l.name} and everything on it` : `The ${l.name} stays: it is the only floor there is`
+      return b.levels.length < n ? `Took out the ${l.name} and everything on it` : no(`The ${l.name} stays: it is the only floor there is`)
     }
     case 'building': {
       const b = p.buildings.find((q) => q.id === id)!
       const n = p.buildings.length
       removeBuilding(p, id, true)
-      return p.buildings.length < n ? `Took out ${b.name} and everything in it` : `${b.name} stays: it is the only building there is`
+      return p.buildings.length < n ? `Took out ${b.name} and everything in it` : no(`${b.name} stays: it is the only building there is`)
     }
     default:
-      return 'Certificates, quotes and invoices are not taken out from here: they are deleted on their own pages'
+      return no('Certificates, quotes and invoices are not taken out from here: they are deleted on their own pages')
   }
 }
 
@@ -213,6 +231,7 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
   const move = obj(x.move)
   const said: string[] = []
   const no = (why: string) => out.wrong.push(`${String(x.id)}: ${why}`)
+  const before = out.wrong.length
   let name = ''
   const told = (got: { said?: string; no?: string }) => {
     if (got.said) said.push(got.said)
@@ -256,7 +275,7 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
       }
     }
     if (t === 'item') changeItem(p, it, set, said, no)
-    if (t === 'board') changeBoard(p, it, set, said)
+    if (t === 'board') changeBoard(p, it, set, said, no)
     if (t === 'asset') changeAsset(p, it, set, said, no, mine)
     if (t === 'item' && x.wire !== undefined) wire(p, it, x.wire, said, no)
     // once it is on its circuit: what it works goes by that
@@ -302,6 +321,7 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
   } else if (t === 'opening') {
     const { l, o } = findOpening(p, id)!
     name = o.kind === 'gap' ? 'The opening' : `The ${o.kind}`
+    const was = asNow(o)
     // what it is first, and of what sort: that brings its usual size with it, and any size that was asked for goes on top of that
     const make = (s: NonNullable<ReturnType<typeof styleIn>>) => {
       if (s !== 'plain') retype(l, o, STYLE[s].of)
@@ -343,11 +363,12 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
     const to = move && spotOf(move.at)
     if (to) Object.assign(o, { x: to.x, y: to.y })
     else if (move) no('say where with move: { at: [x, y] }')
-    Object.assign(o, fitOpening(l, o))
-    said.push(`${o.width.toFixed(2)} m wide at [${o.x.toFixed(2)}, ${o.y.toFixed(2)}]${lookOf(o)}`)
+    if (asNow(o) !== was) Object.assign(o, fitOpening(l, o))
+    if (asNow(o) !== was) said.push(`${o.width.toFixed(2)} m wide at [${o.x.toFixed(2)}, ${o.y.toFixed(2)}]${lookOf(o)}`)
   } else if (t === 'stairs') {
     const { b, l, s } = findStair(p, id)!
     name = s.name
+    const was = asNow(s)
     const n = () => stairCount(s, stairRise(b, l, s))
     set.num('steps', (k) => (s.steps = Math.round(k)), 2, 60)
     set.num('width', (k) => (s.width = k), 0.4, 10)
@@ -357,8 +378,9 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
     if (way) s.angle = { top: -Math.PI / 2, bottom: Math.PI / 2, left: Math.PI, right: 0 }[way]
     const to = move && spotOf(move.at)
     if (to) Object.assign(s, { x: to.x, y: to.y })
-    seatStair(l, s, n())
-    said.push(`starting at [${s.x.toFixed(2)}, ${s.y.toFixed(2)}]`)
+    // it is left where it is for all that could not be made out
+    if (asNow(s) !== was) seatStair(l, s, n())
+    if (asNow(s) !== was) said.push(`starting at [${s.x.toFixed(2)}, ${s.y.toFixed(2)}]`)
   } else if (t === 'floor') {
     const b = p.buildings.find((q) => q.levels.some((l) => l.id === id))!
     const l = b.levels.find((q) => q.id === id)!
@@ -375,6 +397,8 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
   } else if (t === 'building') {
     const b = p.buildings.find((q) => q.id === id)!
     name = b.name
+    const now = () => asNow([b.name, b.rotation, b.origin, b.roof])
+    const was = now()
     set.text('name', (k) => (b.name = k))
     set.num('turn', (k) => turnBuilding(b, k), -360, 360)
     outsideTo(b, undefined, 'walls')
@@ -395,28 +419,35 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
     }
     const to = move && spotOf(move.at)
     if (to) b.origin = v(to.x, to.y)
-    said.push('changed')
+    if (now() !== was) said.push('changed')
   } else if (t === 'ground' || t === 'road') {
     const g = t === 'ground' ? p.ground!.find((q) => q.id === id)! : undefined
     const r = t === 'road' ? p.roads!.find((q) => q.id === id)! : undefined
     name = (g ?? r)!.name || 'It'
+    const was = asNow(g ?? r)
     set.text('name', (k) => ((g ?? r)!.name = k))
-    set.num('level', (k) => g && (g.level = k), -5, 5)
-    set.num('width', (k) => r && (r.width = k), 0.2, 60)
+    if (g) set.num('level', (k) => (g.level = k), -5, 5)
     const at = move && spotOf(move.at)
     if (at) {
       const bb = bbox((g ?? r)!.pts)
       ;(g ?? r)!.pts = (g ?? r)!.pts.map((q) => v(q.x + at.x - bb.minX, q.y + at.y - bb.minY))
     } else if (move) return no('say where its top left corner goes, with at: [x, y]')
-    const poly = outlineOf(obj(x.set) ?? {})
+    // a road is the line that it runs along, and a box is only how somebody says where that is. A fence is one too, and goes round a box
+    const along = (r ? r.kind !== 'parking' : isLine(g!) && set.has('line')) ? roadLine(obj(x.set) ?? {}) : undefined
+    const poly = along?.pts ?? (r && r.kind !== 'parking' ? undefined : outlineOf(obj(x.set) ?? {}))
     if (poly) {
-      for (const k of ['box', 'corners']) set.take(k)
+      for (const k of ['box', 'corners', 'line']) set.take(k)
       ;(g ?? r)!.pts = poly
+      if (r && along?.width) r.width = along.width
     }
+    if (r && r.kind !== 'parking') set.num('width', (k) => (r.width = k), 0.2, 60)
+    const drawn = asNow(g ?? r) !== was
     if (set.has('finish')) told(finishTo(p, { t, id }, set.take('finish'), mine))
-    said.push('changed')
+    if (drawn) said.push('changed')
   } else if (t === 'note') {
     name = 'The note'
+    const now = () => asNow({ ...p.notebook?.find((q) => q.id === id), updated: '', doneAt: '' })
+    const was = now()
     editNote(p, id, (n) => {
       set.text('text', (k) => (n.text = k))
       set.one('kind', ['note', 'todo', 'waiting', 'snag'] as const, (k) => (n.kind = k))
@@ -424,14 +455,16 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
       set.date('due', (d) => (n.due = d))
     })
     set.bool('done', (on) => setDone(p, id, on))
-    said.push('changed')
+    if (now() !== was) said.push('changed')
   } else if (t === 'observation') {
     const o = p.observations.find((q) => q.id === id)!
     name = 'The observation'
+    const was = asNow(o)
     set.text('text', (k) => (o.text = k))
+    set.text('where', (k) => (o.where = k))
     set.one('code', ['C1', 'C2', 'C3', 'FI', 'NOTE'] as const, (k) => (o.code = k))
     set.bool('done', (on) => (o.resolved = on))
-    said.push('changed')
+    if (asNow(o) !== was) said.push('changed')
   } else if (t === 'wall') {
     name = 'The wall'
     if (set.has('outside')) told(finishTo(p, { t: 'wall', id }, set.take('outside'), mine))
@@ -440,6 +473,7 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed, mi
 
   if (set.unknown.length) no(`these were not understood and were left: ${inWords(set.unknown)}`)
   if (said.length) out.done.push(`${name}: ${said.join(', ')}`)
+  else if (out.wrong.length === before) no(move || x.wire !== undefined || Object.keys(obj(x.set) ?? {}).length ? 'it is like that already, so nothing was changed' : 'nothing was said of what to change: give set, move, wire or delete')
 }
 const inside = (poly: { x: number; y: number }[], q: { x: number; y: number }) => {
   const bb = bbox(poly)
@@ -511,15 +545,15 @@ function wire(p: Project, it: Point, to: unknown, said: string[], no: (why: stri
     said.push(`wired to ${p.circuits.find((c) => c.id === p.points.find((q) => q.id === it.id)?.circuitId)?.name ?? 'nothing'}`)
     return
   }
-  const c = p.circuits.find((q) => q.id === refTo(p, want, ['circuit'])?.id) ?? circuitNamed(p, want)
+  const c = p.circuits.find((q) => q.id === refTo(p, want, ['circuit'])?.id) ?? circuitNamed(p, want, it)
   if (!c) return no(`there is no circuit called "${want}"`)
   assignCircuit(p, it.id, c.id)
-  said.push(`on ${c.name}`)
+  said.push(`on ${circuitSaid(p, c)}`)
 }
 
-function changeBoard(p: Project, b: Board, set: Boxes, said: string[]) {
+function changeBoard(p: Project, b: Board, set: Boxes, said: string[], no: (why: string) => void) {
   if (!set.unknown.length) return
-  const was = said.length
+  const [was, n] = [asNow(b), said.length]
   set.text('name', (k) => (b.name = k))
   set.num('ways', (k) => (b.ways = Math.round(k)), 1, 200)
   set.text('make', (k) => (b.make = k))
@@ -538,17 +572,32 @@ function changeBoard(p: Project, b: Board, set: Boxes, said: string[]) {
   set.num('ipf', (k) => (b.ipf = k), 0, 200)
   set.text('notes', (k) => (b.notes = k))
   if (set.has('fed_by')) {
-    const by = set.take('fed_by')
-    const c = p.circuits.find((q) => q.id === refTo(p, by, ['circuit'])?.id) ?? circuitNamed(p, String(by))
-    feedBoard(p, b.id, c?.id ?? 'origin')
+    const old = p.circuits.find((q) => q.id === b.fedBy)
+    const why = feedFrom(p, b, String(set.take('fed_by')).trim())
+    if (why) no(why)
+    // the wiring stays as it was drawn: a circuit that goes nowhere now is theirs to take out
+    if (old && b.fedBy !== old.id && !p.points.some((q) => q.circuitId === old.id) && !p.boards.some((q) => q.fedBy === old.id)) said.push(`changed. ${old.name} (${refsOf(p)('circuit', old.id)}) on ${p.boards.find((q) => q.id === old.boardId)?.name}, which fed it before, is still there${p.cables.some((q) => q.circuitId === old.id) ? ' with its cable' : ''}, and feeds nothing now`)
   }
-  if (said.length === was) said.push('changed')
+  if (said.length === n && asNow(b) !== was) said.push('changed')
+}
+
+/** A board on the circuit that goes to it, by the name of that, or of the board at the other end: then it has a circuit made for it there. In place of that, why it is left as it was. */
+function feedFrom(p: Project, b: Board, by: string): string | undefined {
+  const named = p.boards.find((q) => q.id === refTo(p, by, ['board'])?.id || (by && nameKey(q.name) === nameKey(by)))
+  if (!named && isSupply(by)) return void feedBoard(p, b.id, 'origin')
+  const ref = named ? undefined : refTo(p, by, ['circuit'])?.id
+  const from = named ?? (ref ? undefined : boardBefore(p, b, by))
+  const c = from ? undefined : (p.circuits.find((q) => q.id === ref) ?? feederNamed(p, b, by))
+  if (c) return feedBoard(p, b.id, c.id) ? undefined : `it cannot be fed by ${c.name}, which is on it or on a board that it feeds`
+  if (!from) return `there is no circuit or board called "${by}", so it is fed as it was`
+  if (p.circuits.find((q) => q.id === b.fedBy)?.boardId === from.id) return undefined
+  return subMain(p, b, from, p.cables.length > 0) ? undefined : `it cannot be fed from ${from.name}: that is the same board, or one that is fed from it`
 }
 
 function changeAsset(p: Project, a: Asset, set: Boxes, said: string[], no: (why: string) => void, mine?: unknown) {
   // it was only to be moved, and it is not said to be changed if there was nowhere for it to go
   if (!set.unknown.length) return
-  const was = said.length
+  const [was, n] = [asNow(a), said.length]
   const got = alter(p, a, Object.fromEntries(['type', 'number', 'tag', 'size', 'colours'].flatMap((k) => (set.has(k) ? [[k, set.take(k)]] : []))), mine)
   said.push(...got.said)
   got.wrong.forEach(no)
@@ -563,13 +612,14 @@ function changeAsset(p: Project, a: Asset, set: Boxes, said: string[], no: (why:
   for (const k of ['make', 'model', 'serial'] as const) set.text(k, (q) => (a[k] = q))
   for (const [k, box] of [['installed', 'installed'], ['last_service', 'lastService'], ['next_due', 'nextDue']] as const) set.date(k, (d) => (a[box] = d))
   set.one('condition', ['good', 'fair', 'poor', 'defective'] as const, (k) => (a.condition = k))
-  if (said.length === was && !got.wrong.length) said.push('changed')
+  if (said.length === n && asNow(a) !== was) said.push('changed')
 }
 
 /** The readings of a circuit, by the names they go by on the screen. */
 const READ: Record<string, keyof CircuitTest> = { r1: 'r1', rn: 'rn', r2: 'r2', r1r2: 'r1r2', r2_only: 'r2only', ir_ll: 'irLL', ir_le: 'irLE', ir_volts: 'irVolts', zs: 'zs', rcd_ms: 'rcdMs' }
 
 function changeCircuit(p: Project, c: Circuit, set: Boxes, said: string[], no: (why: string) => void) {
+  const was = asNow(c)
   set.text('name', (k) => {
     c.name = k
     said.push(`called ${k}`)
@@ -649,13 +699,15 @@ function changeCircuit(p: Project, c: Circuit, set: Boxes, said: string[], no: (
     r.bool('rcd_button', (k) => (c.test.rcdButton = k))
     r.text('remarks', (k) => (c.test.remarks = k))
     if (r.unknown.length) no(`these readings were not understood: ${inWords(r.unknown)}`)
-    said.push('readings written down')
+    if (r.unknown.length < Object.keys(read).length) said.push('readings written down')
   }
-  if (!said.length && set.unknown.length === 0) said.push('changed')
+  if (!said.length && asNow(c) !== was) said.push('changed')
 }
 
 function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed) {
   const set = new Boxes(given)
+  const before = out.wrong.length
+  let n = 0
   if (what === 'job') {
     set.text('name', (k) => k && (p.name = k))
     set.text('ref', (k) => (p.ref = k))
@@ -664,8 +716,15 @@ function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed
     set.text('site_postcode', (k) => (p.sitePostcode = k))
     set.text('notes', (k) => (p.notes = k))
     set.bool('to_scale', (k) => setLoose(p, !k))
-    const c = set.has('client') ? obj(set.take('client')) : undefined
-    if (c) for (const k of ['name', 'address', 'postcode', 'phone', 'email'] as const) if (typeof c[k] === 'string') p.client[k] = c[k] as string
+    const c = obj(given.client)
+    if (c) {
+      set.take('client')
+      const who = new Boxes(c)
+      for (const k of ['name', 'address', 'postcode', 'phone', 'email'] as const) who.text(k, (q) => (p.client[k] = q))
+      if (who.unknown.length) out.wrong.push(`job: these were not understood of client and were left: ${inWords(who.unknown)}`)
+      n += who.n
+    }
+    n += set.n
   } else {
     const s: Supply = p.supply
     const now: SupplyBox[] = []
@@ -703,7 +762,9 @@ function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed
       mark('bond')
     }, 1, 1000)
     if (now.length) say(s, ...now)
+    n = now.length
   }
   if (set.unknown.length) out.wrong.push(`${what}: these were not understood and were left: ${inWords(set.unknown)}`)
-  out.done.push(what === 'job' ? 'The details of the job were changed' : 'The supply was changed')
+  if (n) out.done.push(what === 'job' ? 'The details of the job were changed' : 'The supply was changed')
+  else if (out.wrong.length === before) out.wrong.push(`${what}: nothing was said of what to change: give set`)
 }

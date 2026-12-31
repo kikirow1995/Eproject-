@@ -179,6 +179,11 @@ describe('an alarm that would not do its job', () => {
     expect(says(p, 'fw')).toMatchObject([{ text: 'This is about 310 mm from the wall. A detector on a ceiling goes 500 mm or more from any wall.', reg: 'BS 5839-1' }])
     alarm.hall.x = 0.62
     expect(says(p, 'fw')).toEqual([])
+    // a light that is let into the ceiling keeps no smoke off what is beside it, and there is no room for anything else in it
+    const panel = addPoint(p, 'panel-light', { buildingId: b.id, levelId: g.id, x: alarm.hall.x + 0.25, y: alarm.hall.y + 0.2, h: 2.4, angle: 0 })
+    expect(says(p, 'fl')).toMatchObject([{ key: `fl:${alarm.hall.id}`, level: 'warn', text: 'This is drawn in the LED panel. A detector goes on the ceiling beside it.', mark: { of: [panel.id] } }])
+    panel.x += 0.15
+    expect(says(p, 'fl')).toEqual([])
     // in a cupboard there is nowhere better
     room(g, 6, 0, 0.9, 0.9, 'cupboard', 'Cupboard')
     addPoint(p, 'smoke', { buildingId: b.id, levelId: g.id, x: 6.45, y: 0.45, h: 2.4, angle: 0 })

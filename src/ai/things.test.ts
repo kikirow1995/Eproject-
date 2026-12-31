@@ -121,6 +121,31 @@ describe('furniture and appliances by their names', () => {
     expect([got('couch').sure, got('doormat').sure]).toEqual([false, true])
   })
 
+  it('are certain only where one is called that, and what has the word in its name and is something else is not put in for it', async () => {
+    const p = now()
+    const got = (said: string, where?: string) => thingNamed(p, said, where ? { r: room(where), b: p.buildings[0] } : {})
+    for (const w of ['sofa', 'filing cabinets', 'large picture']) expect(got(w).sure, w).toBe(true)
+    // nor by the words that one is only looked for by: a letterbox is no fire in the wall
+    for (const w of ['horse box', 'chair', 'heater', 'xbox', 'alarm clock', 'aquarium', 'juice extractor', 'larder', 'letterbox', 'loudspeaker', 'pendant light']) expect(got(w), w).toMatchObject({ t: { name: expect.any(String) }, sure: false })
+    for (const w of ['mattress', 'air mattress', 'carpet', 'door']) expect([got(w).t, got(w).near.length > 0], w).toEqual([undefined, true])
+    const r = await put([{ type: 'mattress', room: 'Bedroom' }, { type: 'extractor', room: 'Kitchen' }, { type: 'horse box', room: 'Lounge' }])
+    expect(now().assets.map((a) => a.name)).toEqual(['Vaulting box'])
+    expect(r.text).toContain('There is nothing called "mattress" in the library, so none was put in. The nearest are Air mattress pump')
+    expect(r.text).toMatch(/nothing called "extractor" .* As an item it is extractor\./)
+    expect(r.text).toContain('"horse box" was taken to be Vaulting box, the nearest there is: say so.')
+  })
+
+  it('are not put in for what is an item, where they only go with one or have one', async () => {
+    const r = await put([{ type: 'pendant', room: 'Kitchen' }, { type: 'spotlights', room: 'Kitchen', count: 4 }, { type: 'motor', room: 'Office' }, { type: 'emergency light', room: 'Hall' }, { type: 'outside light', outside: true, at: [-3, 3] }, { type: 'larder', room: 'Kitchen' }, { type: 'appliance', name: 'Pendant', room: 'Hall' }])
+    expect(now().assets.map((a) => [a.name, a.kind])).toEqual([['Pendant', 'appliance'], ['Fridge, tall', 'appliance']])
+    for (const [said, item] of [['pendant', 'light'], ['spotlights', 'downlight'], ['motor', 'motor'], ['emergency light', 'emergency-light'], ['outside light', 'outside-light']]) expect(r.text).toMatch(new RegExp(`There is nothing called "${said}" in the library, so none was put in\\..* As an item it is ${item}\\.`))
+    expect(r.text).toContain('"larder" was taken to be Fridge, tall, the nearest there is: say so.')
+    // and nothing is made into one of them either
+    const id = refsOf(now())('asset', called('Pendant')[0].id)
+    expect((await runTool('change', { changes: [{ id, set: { type: 'pendant' } }] })).text).toContain('nothing in the library is: the nearest are Care alarm')
+    expect(called('Pendant')).toHaveLength(1)
+  })
+
   it('are found whatever was said of how one is to look, and are of the sort that goes in the room', () => {
     const p = now()
     const is = (said: string, where?: string) => thingNamed(p, said, where ? { r: room(where), b: p.buildings[0] } : {}).t?.name

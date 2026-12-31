@@ -186,8 +186,8 @@ export function boxesIn(data: Record<string, unknown>, values: Record<string, un
     return typeof v === 'string' && str(data[id]) !== v ? [{ at: id, was: str(data[id]), now: v }] : []
   })
 }
-/** Writes these in. On one that was copied from another app, what stood there is kept, so that it can be said, and had back. */
-export function writeIn(c: Certificate, values: Record<string, unknown>): void {
+/** Writes these in. On one that was copied from another app, what stood there is kept, so that it can be said, and had back. `code`: which rule of the check it is for. */
+export function writeIn(c: Certificate, values: Record<string, unknown>, code?: string): void {
   if (c.from) {
     const had = new Map((c.from.fixed ?? []).map((x) => [x.at, x]))
     // one that is put right for the second time still goes back to what the original says
@@ -195,6 +195,8 @@ export function writeIn(c: Certificate, values: Record<string, unknown>): void {
     if (had.size) c.from.fixed = [...had.values()]
   }
   Object.assign(c.data, values)
+  // what the job has more of now was given by the job, and not written by somebody: it is said again where there are more still
+  if (code === 'moved' && c.pulled) c.pulled = { ...c.pulled, got: { ...c.pulled.got, ...values } }
 }
 /** What has been put right on a copy, for as long as it still says so. */
 export const stillFixed = (data: Record<string, unknown>, fixed: readonly Fixed[] | undefined): Fixed[] => (fixed ?? []).filter((x) => x.was !== x.now && boxAt(data, x.at) === x.now)

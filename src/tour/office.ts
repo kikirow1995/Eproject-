@@ -13,11 +13,11 @@ const open = async (name: string) => {
   const s = useStore.getState()
   await s.openProject(s.index.find((m) => m.name === name)!.id)
 }
-/** A line of today’s list: on a phone only the first few are shown until the rest are asked for. */
+/** A line of today’s list: only the first few are shown until the rest are asked for. */
 const YES = '[data-line]{Chris Hall said yes}'
 const all = async (h: Hand) => {
   await h.find('[data-line]')
-  if (!seen(YES, true)) await h.tap(`${T('today')} button{Show }`)
+  if (!seen(YES, true)) await h.tap(`${T('today')} .more-of`)
 }
 const who = '.modal .client-name input'
 const CAR = '[data-paper]{Car charger}'
@@ -42,7 +42,7 @@ const DAY: Section = {
       then: '.modal',
     },
     {
-      title: 'Pick a day',
+      title: 'Choose a day',
       say: 'Tap one, or put in how many it will take. If something else is on that day it says so. It can go in the calendar on your phone as well.',
       at: '.modal .chip-row',
       act: async (h) => {
@@ -70,7 +70,7 @@ const START: Section = {
       },
       then: '.client-list',
     },
-    { title: 'Nothing typed twice', say: 'Pick them, and their number, email and address come with them. The quote, the certificate and the invoice are all filled in from this.', at: '.client-pick{Dee Walsh}', act: (h) => h.tap('.client-pick{Dee Walsh}'), then: '.modal .field{Address of the work}' },
+    { title: 'Nothing typed twice', say: 'Choose them, and their number, email and address come with them. The quote, the certificate and the invoice are all filled in from this.', at: '.client-pick{Dee Walsh}', act: (h) => h.tap('.client-pick{Dee Walsh}'), then: '.modal .field{Address of the work}' },
     {
       title: 'Drawn or not',
       say: 'A house, a whole site, or no drawing at all, for a quote or a certificate by itself. It can always be drawn later.',
@@ -189,7 +189,7 @@ const SHOWN: Section = {
     },
     {
       title: 'Tap where it goes',
-      say: 'Pick a thing and tap the spot: in 3D, walking round with the customer, or on the plan. For anything else, write it in your own words.',
+      say: 'Choose a thing and tap the spot: in 3D, walking round with the customer, or on the plan. For anything else, write it in your own words.',
       at: '[data-kind="downlight"]',
       act: async (h) => {
         await h.tap('[data-kind="downlight"]')
@@ -294,7 +294,7 @@ const CERTS: Section = {
     { title: 'What is due', say: 'A test that is due is work waiting to be asked for. Tell the client from here, or put all the dates in your calendar.', at: '.page .find-chip{Due soon}', act: (h) => h.tap('.page .find-chip{Due soon}'), then: '.page .job-line' },
     {
       title: 'Only a certificate',
-      say: 'Nothing has to be drawn. Pick the form, say who and where, and start. A template of your own puts in what you always write.',
+      say: 'Nothing has to be drawn. Choose the form, say who and where, and start. A template of your own puts in what you always write.',
       at: T('lib-new'),
       act: async (h) => {
         await h.tap(T('lib-new'))
@@ -302,7 +302,7 @@ const CERTS: Section = {
       },
       then: '.modal',
     },
-    { title: 'The ones you had before', say: 'Bring in your old PDFs, or photos of paper ones. The number, the dates and the address are read off them for you to check. Certificates from Tysoft EasyCert become your own, box for box.', ui: { screen: 'library' }, at: T('lib-import'), act: (h) => h.tap('.modal [aria-label="Close"]') },
+    { title: 'The ones you had before', say: 'Import takes your old PDFs, or photos of paper ones. The number, the dates and the address are read off them for you to check. Any of Tysoft EasyCert’s forty forms becomes one of your own, box for box.', ui: { screen: 'library' }, at: T('lib-import'), act: (h) => h.tap('.modal [aria-label="Close"]') },
   ],
 }
 
@@ -329,7 +329,7 @@ const BOARD: Section = {
       then: '.modal .bp-shots',
     },
     {
-      title: 'Claude reads it',
+      title: 'The AI reads it',
       say: 'It goes over the board breaker by breaker, and that can take a few minutes with a real one. Carry on with something else: it will be waiting for you on Home.',
       at: B('Read it', '.modal'),
       act: async (h) => {

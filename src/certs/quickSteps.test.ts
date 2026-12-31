@@ -245,6 +245,28 @@ describe('what a box is called', () => {
   })
 })
 
+describe('an answer of “Other”', () => {
+  const asks = PICKS.flatMap((form) => form.sections.flatMap((s) => (s.kind === 'fields' ? s.fields.filter((f) => f.when?.endsWith('=Other')).map((f) => [pickId(form), f.id, f.when!.slice(0, -'=Other'.length), form] as const) : [])))
+  it.each(asks)('%s: %s is asked beside its question once that is the answer, and not before', (pick, id, question, form) => {
+    const c = begun(pick, newProject('Test'))
+    const steps = () => quickSteps(form, c, newProject('Test'), S)
+    const at = (box: string) => steps().find((x) => x.boxes.some((b) => b.f.id === box))
+    c.data[question] = ''
+    expect(at(id)?.boxes.some((b) => b.f.id === id && b.asked) ?? false).toBe(false)
+    // nothing that is being answered goes to another step for it
+    const where = () => steps().map((x) => [x.id, x.boxes.filter((b) => !b.f.when?.startsWith(question)).map((b) => b.f.id)])
+    c.data[question] = form.sections.flatMap((s) => (s.kind === 'fields' ? s.fields : [])).find((f) => f.id === question)!.options!.find((o) => o && o !== 'Other')
+    const was = where()
+    c.data[question] = 'Other'
+    expect(where()).toEqual(was)
+    const box = () => at(id)!.boxes.find((b) => b.f.id === id)!
+    expect([at(id)!.id, box().asked, box().empty]).toEqual([at(question)!.id, true, true])
+    // and it stays there, to be read and changed
+    c.data[id] = 'Something else'
+    expect([box().asked, box().empty]).toEqual([true, false])
+  })
+})
+
 describe('what is not known until later', () => {
   it('has a step of its own, for whoever comes back to it to find', () => {
     const p = newProject('Test')

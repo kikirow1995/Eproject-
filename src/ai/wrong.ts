@@ -21,6 +21,12 @@ export const lotsOn = (p: Project, s?: Settings): Lots => sortFaults(p, s && !p.
 /** To be put right or looked at. What somebody has written down themselves is with the notes. */
 export const isWrong = (f: Fault): boolean => f.level !== 'info' && f.group !== 'observation'
 
+/** Which of the three it is, in the words of the pages (features/Faults.tsx). */
+export const LEVEL: Record<Fault['level'], string> = { fail: 'To put right', warn: 'To check', info: 'Good to know' }
+
+/** What nobody is asked about any more: it has been written up, said to be right as it is, or put away. It is no more right than it was for that. */
+export const dealtWith = (lots: Lots): Fault[] => [...lots.written, ...lots.checked, ...lots.away]
+
 /** Who has looked at it, for those that somebody has. `open`: it is asked about again. */
 export function whoLooked({ was, bare }: Pick<Fault, 'was' | 'bare'>, open: boolean): string {
   if (!was) return ''
@@ -39,11 +45,12 @@ export function wrongLines(p: Project, list: readonly Fault[], { open = true, mo
     const kind = f.target && KIND_OF[f.target.t]
     return kind ? ref(kind, f.target!.id) : f.circuitId ? ref('circuit', f.circuitId) : ''
   }
-  const level = (f: Fault) => (!open || f.level === 'info' ? '' : f.level === 'fail' ? 'To put right: ' : 'To check: ')
+  const level = (f: Fault) => (!open || f.level === 'info' ? '' : `${LEVEL[f.level]}: `)
   const cards = cardsOf(list)
   const out = cards.slice(0, most).map(({ all }) => {
     const [f] = all
-    const is = `${f.text}${whoLooked(f, open)}${f.fix ? ` [Notes has a button for it: ${f.fix.label}]` : ''}`
+    const up = [...new Set(all.flatMap((x) => (x.written ? ref(x.written.t === 'obs' ? 'observation' : 'note', x.written.id) : [])))].slice(0, NAMED)
+    const is = `${f.text}${whoLooked(f, open)}${up.length ? ` [written up as ${up.join(', ')}]` : ''}${f.fix ? ` [Notes has a button for it: ${f.fix.label}]` : ''}`
     if (all.length === 1) return `${level(f)}${[at(f), f.title].filter(Boolean).join(' ')}${f.where ? `, ${f.where}` : ''}: ${is}`
     const refs = [...new Set(all.map(at).filter(Boolean))]
     return `${level(f)}${kindSaid(f)}, ${all.length} like this${refs.length ? ` (${refs.slice(0, NAMED).join(', ')}${refs.length > NAMED ? ` and ${refs.length - NAMED} more` : ''})` : ''}: ${is}`

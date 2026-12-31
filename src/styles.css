@@ -660,6 +660,21 @@ a.btn {
   background: var(--accent);
   color: var(--accent-ink);
 }
+/* a finger needs more than is seen of these: what takes the press goes on round them, over the edge of the bar that they are in */
+@media (pointer: coarse) {
+  .seg button {
+    position: relative;
+  }
+  .seg button::after,
+  .icon-btn.sm::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+  }
+  .seg button::after {
+    inset-inline: -1px;
+  }
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -1139,10 +1154,18 @@ input.cell.ok {
     opacity: 0;
   }
 }
-/* with no tools along the bottom to keep clear of, it goes low, where there is no height to spare */
+/* a phone on its side has no height to spare: along the bottom are the boxes and the buttons that are wanted next, so on a page of lists it goes over the name of the page */
 @media (max-height: 520px) and (min-width: 520px) {
-  body:not(:has(.workspace)) .toast {
-    bottom: calc(14px + var(--safe-b));
+  body:not(:has(.workspace, .scrim)) .toast {
+    bottom: auto;
+    top: calc(max(var(--tour-h, 0px), var(--try-h, 0px)) + var(--safe-t) + 3px);
+    left: calc(var(--nav) + var(--safe-l) + 4px);
+    right: auto;
+    margin-inline: 0;
+  }
+  /* in a lesson there is the way out of it in that corner */
+  body:has(.lesson):not(:has(.scrim)) .toast {
+    left: calc(var(--safe-l) + 54px);
   }
 }
 /* over a dialog it goes to the top, off the buttons along the bottom of it */
@@ -2714,7 +2737,8 @@ button.card {
 }
 /* with something to put back as well, the rest of the bar gives up some room for it */
 @media (max-width: 440px) {
-  .topbar:has(.undo-redo button:last-child:not(:disabled)) .btn > svg ~ .phone-only {
+  /* whether or not there is: the button would go from under the finger that presses it twice */
+  .topbar:has(.undo-redo) .btn > svg ~ .phone-only {
     display: none;
   }
   .topbar:has(.undo-redo) .seg button {
@@ -6373,8 +6397,10 @@ td .exp-mark,
   display: block;
 }
 /* a small phone on its side: what a heading says besides its buttons is said on the page as well */
-@media (max-height: 520px) and (min-width: 520px) and (max-width: 580px) {
-  .topbar > :is(.row.desk-only, .test-title) {
+@media (max-height: 520px) and (min-width: 520px) and (max-width: 620px) {
+  .topbar > :is(.row.desk-only, .test-title),
+  /* which storey it is comes before which building */
+  .level-btn .desk-only {
     display: none;
   }
   .topbar .seg button {

@@ -53,4 +53,15 @@ watchScreen()
 watchForOpening()
 watchForFeedback()
 
+// over a row that runs on to the side the wheel of a mouse moves the row. A finger has no need of that, so it is fetched at the first that is seen of a mouse
+const mouse = (e: PointerEvent) => {
+  if (e.pointerType !== 'mouse') return
+  window.removeEventListener('pointerover', mouse)
+  import('./ui/along').then(
+    (m) => m.watchWheel(e),
+    () => window.addEventListener('pointerover', mouse, { passive: true }),
+  )
+}
+window.addEventListener('pointerover', mouse, { passive: true })
+
 watchForNewer()

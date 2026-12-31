@@ -111,7 +111,7 @@ export function PartsBar({ outside }: { outside?: boolean }) {
       <label className="part-group">
         <span>{group ?? 'Fetching them…'}</span>
         <ChevronDown size={16} aria-hidden="true" />
-        <select value={group ?? ''} disabled={!group} onChange={(e) => useStore.getState().setUi({ partGroup: e.target.value })} aria-label="What sort of piece">
+        <select value={group ?? ''} disabled={!group} onChange={(e) => useStore.getState().setUi({ partGroup: e.target.value })} aria-label="What sort of building part">
           {groups.map((g) => (
             <option key={g}>{g}</option>
           ))}

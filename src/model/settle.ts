@@ -113,7 +113,9 @@ export function tookIn(mine: Settings, theirs: Partial<Settings>): Settings {
   if (theirs.templates?.length) out.templates = joinTemplates(mine.templates, theirs.templates).list
   const things = joinThings(mine.myThings, theirs.myThings)
   if (things.length) out.myThings = things
-  if (!mine.recentThings?.length && Array.isArray(theirs.recentThings)) out.recentThings = theirs.recentThings.filter((x) => typeof x === 'string')
+  for (const k of ['recentThings', 'recentKinds'] as const) if (!mine[k]?.length && Array.isArray(theirs[k])) out[k] = theirs[k].filter((x) => typeof x === 'string')
+  // put away from the list of what there is to do in the one place, it does not come back in the other
+  if (Array.isArray(theirs.putBy)) out.putBy = together(theirs.putBy.filter((x) => typeof x === 'string'), mine.putBy)
   // folders, what is in them and what is pinned: whichever was changed last, one at a time
   if (theirs.filing) out.filing = joinFiling(mine.filing, theirs.filing)
   if (theirs.trade)

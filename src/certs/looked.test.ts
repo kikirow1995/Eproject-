@@ -585,6 +585,33 @@ it('asks why one thing is fine at a time, and leaves the way back from the one b
   useStore.setState({ project: null, said: undefined })
 })
 
+it('asks why on a report as well, where the job has it to be put right until somebody says why', async () => {
+  const p = buildDemo()
+  const [a, b] = p.circuits
+  // the same two readings on the job, and one that was typed on the certificate alone
+  const { c, look } = job('eicr', { boards: board([{ cid: a.id, irLE: '0.3' }, { cid: b.id, irLE: '0.2' }, { irLE: '0.1' }]) }, p)
+  const { open } = look()
+  const low = open.filter((r) => r.code === 'irLE')
+  expect(low.map((r) => [r.level, !!r.job, !!r.over])).toEqual([['warn', true, true], ['warn', true, true], ['warn', false, false]])
+  // one reason may do for those that are alike, and that it was written up is the first of them
+  expect(likeIt(open, low[0])).toContain(low[1])
+  expect(reasonsFor([low[0]], false)[0]).toBe('It is written up as an observation')
+  expect(reasonsFor([low[2]], false)).not.toContain('It is written up as an observation')
+  useStore.setState({ project: p, settings: S })
+  vi.stubGlobal('window', { setTimeout })
+  itIsFine(c.id, [low[0]])
+  expect(useAsking.getState().on).toMatchObject({ why: true, rows: [{ key: low[0].key }] })
+  askNoMore()
+  itIsFine(c.id, [low[2]])
+  expect(useAsking.getState().on).toBeUndefined()
+  await new Promise((done) => setTimeout(done, 5))
+  // and on new work it is what it was: it cannot go out without
+  const { look: work } = job('eic', { boards: board([{ cid: a.id, irLE: '0.3' }]) }, buildDemo())
+  expect(work().open.filter((r) => r.code === 'irLE').map((r) => [r.level, !!r.over])).toEqual([['error', false]])
+  vi.unstubAllGlobals()
+  useStore.setState({ project: null, said: undefined })
+})
+
 it('counts for the list of certificates only what still stands in the way', () => {
   const { p, c } = job('eic', { siteAddress: '1 High Street', workType: 'Addition', extent: 'One circuit', boards: board([{ zs: '5' }]), ...Object.fromEntries(['design', 'construction', 'inspection'].map((r) => [sigKey(r, 'name'), 'Sam Carter'])) })
   const errors = () => checkCertificate(FORM.eic, c, p, TODAY).filter((r) => r.level === 'error')

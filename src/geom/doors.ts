@@ -2,7 +2,7 @@
 // Nothing in front of the first page of the app needs any of this.
 
 import type { Level, Opening, OpeningStyle, Vec2 } from '../model/types'
-import { add, dist, levelWalls, mul, norm, spanOnWall, sub, v } from './geom'
+import { add, dist, levelWalls, mul, norm, spanOnWall, sub, v, type WallSeg } from './geom'
 import { POST, postsOf } from './oneroof'
 
 /** Wider than this, a doorway has a pair of doors. */
@@ -30,6 +30,29 @@ export const doorOpen = (o: Opening): Vec2[] =>
     const [u, w] = [(end * o.width) / 2, (o.swing ? -1 : 1) * long]
     return { x: o.x + Math.cos(o.angle) * u - Math.sin(o.angle) * w, y: o.y + Math.sin(o.angle) * u + Math.cos(o.angle) * w }
   })
+
+/** How far it is from the face of the wall that an opening is in to the next wall, over all of its width: on the left of the way that it was drawn as the plan is looked at (−1), or on the right (1). `thick`: how thick its own wall is. */
+export function roomBehind(walls: readonly WallSeg[], o: Opening, thick: number, side: -1 | 1): number {
+  const d = v(Math.cos(o.angle), Math.sin(o.angle))
+  const n = v(-d.y * side, d.x * side)
+  let least = Infinity
+  for (const w of walls) {
+    const along = sub(w.b, w.a)
+    const turn = n.x * along.y - n.y * along.x
+    // one that goes the same way as the door does is not come up against
+    if (Math.abs(turn) < 1e-6) continue
+    for (const u of [-o.width / 2, 0, o.width / 2]) {
+      const from = v(w.a.x - o.x - d.x * u, w.a.y - o.y - d.y * u)
+      const far = (from.x * along.y - from.y * along.x) / turn
+      const at = (from.x * n.y - from.y * n.x) / turn
+      if (far > thick / 2 + 0.1 && at > -0.001 && at < 1.001) least = Math.min(least, far - w.thickness / 2 - thick / 2)
+    }
+  }
+  return least
+}
+
+/** What the tracks of a sectional door take up behind it, besides as much as the door is high: the corner that it goes round on its way up. */
+export const CORNER = 0.35
 
 /** How far open a door stands, from 0, which is shut, to 1, which is as far as it goes. One of which nothing is said stands open, and whatever else may be written there is as good as shut. */
 export const howOpen = ({ open }: Pick<Opening, 'open'>): number => (open === undefined ? 1 : open > 0 ? Math.min(1, open) || 0 : 0)
@@ -67,27 +90,47 @@ export function wayThrough(o: Opening): [from: number, to: number] | undefined {
   return o.hinge ? [-w, -w + clear] : [w - clear, w]
 }
 
+/** How far in from the wall a sectional door hangs, when it is shut: all of it is behind that. */
+const HANGS_IN = 0.1
+
+/** Something in the way of whoever walks. */
+export interface InTheWay {
+  a: Vec2
+  b: Vec2
+  /** How thick it is, the same to each side of its line. */
+  thick?: number
+  /** Which ends of it are at a way through it, or go on as something that is not as thick. */
+  cut?: [boolean, boolean]
+}
+
 /** What stands in the way of whoever walks: the posts that a roof is on, and the walls with what can be walked through taken out of them: archways, and doors as far as they stand open. */
-export function collisionSegs(level: Level): { a: Vec2; b: Vec2 }[] {
-  const out: { a: Vec2; b: Vec2 }[] = []
+export function collisionSegs(level: Level): InTheWay[] {
+  const out: InTheWay[] = []
   for (const w of levelWalls(level)) {
     const dir = norm(sub(w.b, w.a))
     const L = dist(w.a, w.b)
-    const gaps: [number, number][] = []
+    const parts: { span: [number, number]; shut: boolean }[] = []
     for (const o of level.openings) {
       const way = wayThrough(o)
-      if (!way) continue
-      const [mid, width] = [(way[0] + way[1]) / 2, way[1] - way[0]]
+      const shut = !way && o.style === 'sectional'
+      if (!way && !shut) continue
+      const [mid, width] = way ? [(way[0] + way[1]) / 2, way[1] - way[0]] : [0, o.width]
       const span = spanOnWall(mid ? { ...o, x: o.x + Math.cos(o.angle) * mid, y: o.y + Math.sin(o.angle) * mid, width } : o, w, dir, L)
-      if (span) gaps.push(span)
+      if (span) parts.push({ span, shut })
     }
-    gaps.sort((p, q) => p[0] - q[0])
+    parts.sort((p, q) => p.span[0] - q.span[0])
+    const put = (from: number, to: number, cut: [boolean, boolean], thick = w.thickness) => {
+      if (to > from + 0.01) out.push({ a: add(w.a, mul(dir, from)), b: to < L ? add(w.a, mul(dir, to)) : w.b, thick, cut })
+    }
     let cur = 0
-    for (const [g0, g1] of gaps) {
-      if (g0 > cur + 0.01) out.push({ a: add(w.a, mul(dir, cur)), b: add(w.a, mul(dir, Math.min(L, g0))) })
+    let after = false
+    for (const { span: [g0, g1], shut } of parts) {
+      put(cur, Math.min(L, g0), [after, !shut])
+      if (shut) put(Math.max(cur, g0), Math.min(L, g1), [true, true], w.thickness + 2 * HANGS_IN)
+      if (g1 > cur) after = !shut
       cur = Math.max(cur, g1)
     }
-    if (cur < L - 0.01) out.push({ a: add(w.a, mul(dir, cur)), b: w.b })
+    put(cur, L, [after, false])
   }
   // the posts of a porch or a carport
   for (const r of level.rooms) for (const q of postsOf(level, r)) out.push({ a: v(q.x - POST / 2, q.y), b: v(q.x + POST / 2, q.y) })

@@ -103,8 +103,8 @@ export function AssetFields({ id, full, naming }: { id: ID; full?: boolean; nami
           <input key={id} value={a.name} autoFocus={naming} onFocus={(e) => naming && e.target.select()} onChange={(e) => set((x) => void (x.name = e.target.value), `an${id}`)} />
         </Field>
       )}
-      <NumberField key={a.id} a={a} label={a.plain ? 'Number' : 'Asset code'} hint={full && bld && p.kind === 'site' ? `${bld.name} — codes begin ${buildingCode(p, bld)}-` : undefined} />
-      <Field label="What it is" hint={full && fixed ? 'This is the record of something on the plan. To change what it is, press Show on plan and change it there.' : undefined}>
+      <NumberField key={a.id} a={a} label={a.plain ? 'Number' : 'Asset number'} hint={full && bld && p.kind === 'site' ? `${bld.name} — numbers begin ${buildingCode(p, bld)}-` : undefined} />
+      <Field label="What it is" hint={full && fixed ? 'This is the record of something on the plan. To change what it is, press Show it on the plan and change it there.' : undefined}>
         <select value={a.lib ? '' : (a.kind ?? '')} disabled={fixed} onChange={(e) => set((x) => setAssetType(p, x, e.target.value))}>
           {(a.lib || !a.kind) && <option value="">{a.lib ? typeName(a, p) : ASSET_CATEGORY[a.category].label}</option>}
           {[false, true].map((outdoor) => (

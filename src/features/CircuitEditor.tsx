@@ -19,7 +19,7 @@ import { limitOhm } from './Reading'
 import { calculateFor } from './tools/job'
 import { LightingMethod, RingOffer, RingOpen } from './Wiring'
 import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, ReadingKey, RefMethod } from '../model/types'
-import { Heed, setNotToScale } from '../ui/Heed'
+import { CircuitChip, Heed, setNotToScale } from '../ui/Heed'
 import { fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle } from '../ui/kit'
 import './circuits.css'
 
@@ -82,8 +82,8 @@ export function Working({ r }: { r: CircuitResult }) {
           {f1(r.mv, 2)} mV/A/m × I<sub>b</sub> {f1(r.Ib)} A × {f1(r.dropLength)} m ÷ 1000
           {ring ? ' — a ring is fed both ways, so its furthest point counts as a quarter of the way round' : ''}
           {r.ring?.spur ? `, with ${f1(r.ring.spur.m)} m of spur carrying ${f1(Math.min(r.ring.spur.amps, r.Ib), 0)} A` : ''}
-          {r.dropLength > r.designLength + 0.05 && c.kind === 'lighting' ? ` — ${f1(r.designLength)} m to the furthest light, and its share of the way down to the switch and back` : ''} · length from {r.lengthSource === 'manual' ? 'your measurement' : r.lengthSource === 'model' ? 'the model' : 'nothing yet'}
-          {r.upMissing?.drop ? '. The sub-main to this board is not wired yet, so its share is left out' : ''}
+          {r.dropLength > r.designLength + 0.05 && c.kind === 'lighting' ? ` — ${f1(r.designLength)} m to the furthest light, and its share of the way down to the switch and back` : ''} · length from {r.lengthSource === 'manual' ? 'your measurement' : r.lengthSource === 'model' ? 'the drawing' : 'nothing yet'}
+          {r.upMissing?.drop ? (theirs ? '. The share of the sub-main to this board is not in it' : '. The sub-main to this board is not wired yet, so its share is left out') : ''}
         </div>
         {!theirs && (
           <div className={`bar ${vdOk ? ((r.vdPct ?? 0) / r.vdLimit > 0.85 ? 'warn' : '') : 'bad'}`}>
@@ -102,7 +102,7 @@ export function Working({ r }: { r: CircuitResult }) {
         </div>
         <div className="tiny muted">
           Z<sub>db</sub> {fmtOhm(r.zdbHot)} Ω ({r.zdbSource}{r.zdbHot > r.zdb + 0.005 ? `; ${fmtOhm(r.zdb)} Ω cold` : ''}) + (R1+R2) {fmtOhm(r.r1r2)} Ω × {cable.temp === 90 ? '1.28' : '1.20'} at {cable.temp} °C. Conductors {r.r1m.toFixed(2)} + {r.r2m.toFixed(2)} mΩ/m.
-          {r.upMissing?.z ? ' The sub-main to this board is not wired yet, so its part of Zdb is left out.' : ''}
+          {r.upMissing?.z ? (theirs ? ' The part of the sub-main to this board is not in Zdb.' : ' The sub-main to this board is not wired yet, so its part of Zdb is left out.') : ''}
         </div>
         <dl className="kv figs" style={{ marginTop: 4 }}>
           <dt>Expect to measure R1+R2</dt>
@@ -286,7 +286,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             {circuitRef(p, c)}. {c.name}
             {p.boards.length > 1 && board ? ` · ${board.name}` : ''}
           </span>
-          {!p.shared && <StatusChip status={r.status} />}
+          {!p.shared && <CircuitChip p={p} r={r} />}
         </span>
       }
       onClose={onClose}
@@ -303,7 +303,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           <button
             className="btn foot-short"
             data-edit
-            aria-label="Duplicate"
+            aria-label="Copy"
             onClick={() => {
               let made: string | undefined
               mutate((d) => void (made = duplicateCircuit(d, id)?.id))
@@ -311,7 +311,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               useStore.getState().toastUndo('This is the copy. It has no points, readings, notes or typed length yet.')
             }}
           >
-            <Copy size={16} /> <span>Duplicate</span>
+            <Copy size={16} /> <span>Copy</span>
           </button>
           <span className="grow" />
           <button className="btn foot-short" onClick={() => go({ diagram: true, solo: id })}>
@@ -328,7 +328,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           </button>
           {points || c.kind === 'distribution' ? (
             <button className="btn primary" onClick={() => go({ solo: id })}>
-              <Eye size={16} /> Show in model
+              <Eye size={16} /> Show it on the drawing
             </button>
           ) : (
             <button className="btn primary" data-edit onClick={place}>
@@ -536,10 +536,10 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             )}
             <Num label="Grouped circuits" value={c.grouped} min={1} required onChange={(v) => set((x) => void (x.grouped = Math.max(1, Math.round(v!))), `grp${id}`)} />
             <Num label="In thermal insulation" unit="mm" value={c.insulationMm} min={0} required hint="Length surrounded by insulation (0 = none)" onChange={(v) => set((x) => void (x.insulationMm = v!), `ins${id}`)} />
-            <Select label="Cable route in model" value={c.route} onChange={(v) => set((x) => void (x.route = v))} options={ROUTES} />
-            <Num label="Circuit length" unit="m" value={c.lengthOverride} dp={1} min={0} placeholder={`${r.totalLength.toFixed(1)} (model)`} hint={c.kind === 'ring' ? 'Once round the ring and back, without spurs. Empty: as drawn' : 'Leave empty to use the modelled route'} onChange={(v) => set((x) => void (x.lengthOverride = v), `len${id}`)} />
+            <Select label="Cable route" value={c.route} onChange={(v) => set((x) => void (x.route = v))} options={ROUTES} />
+            <Num label="Circuit length" unit="m" value={c.lengthOverride} dp={1} min={0} placeholder={`${r.totalLength.toFixed(1)} (as drawn)`} hint={c.kind === 'ring' ? 'Once round the ring and back, without spurs. Leave it empty to go by the drawing' : 'Leave it empty to go by the drawing'} onChange={(v) => set((x) => void (x.lengthOverride = v), `len${id}`)} />
             {c.kind === 'ring' && c.lengthOverride !== undefined && (
-              <Num label="Longest spur" unit="m" value={c.spurLength} dp={1} min={0} placeholder={r.ring?.spur && c.spurLength === undefined ? `${f1(r.ring.spur.m)} (model)` : 'none'} hint="Off the ring, on its own" onChange={(v) => set((x) => (v ? void (x.spurLength = v) : void delete x.spurLength), `spr${id}`)} />
+              <Num label="Longest spur" unit="m" value={c.spurLength} dp={1} min={0} placeholder={r.ring?.spur && c.spurLength === undefined ? `${f1(r.ring.spur.m)} (as drawn)` : 'none'} hint="Off the ring, on its own" onChange={(v) => set((x) => (v ? void (x.spurLength = v) : void delete x.spurLength), `spr${id}`)} />
             )}
             <Num label="Voltage drop limit" unit="%" value={c.maxVd} dp={1} min={0.5} placeholder={`${r.vdLimit} (default)`} onChange={(v) => set((x) => void (x.maxVd = v), `mvd${id}`)} />
           </div>
@@ -586,7 +586,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           </div>
           <Working r={r} />
           <p className="tiny faint">
-            Checked against {STANDARD} tables as built into this app. {points} point{points === 1 ? '' : 's'}, {r.totalLength.toFixed(1)} m of cable modelled. Always confirm the design against the current edition of the standard.
+            Checked against {STANDARD} tables as built into this app. {points} point{points === 1 ? '' : 's'}, {r.totalLength.toFixed(1)} m of cable drawn. Always confirm the design against the current edition of the standard.
           </p>
         </div>
       </div>

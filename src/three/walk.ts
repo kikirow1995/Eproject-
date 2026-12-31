@@ -43,8 +43,10 @@ export const EYE = 1.62
 export const CRAWL = 0.75
 /** The biggest change of floor height that can be walked over in one go. */
 export const STEP = 0.55
-/** How near a wall anyone gets. */
+/** How near a wall anyone gets, from the middle of it. */
 export const BODY = 0.24
+/** And how near the face of it, where it is a thick one. Any nearer and the eye is through that, and sees what is in the wall. */
+const FACE = 0.13
 /** How thick a flight of stairs is under each of its steps, as well as the depth of a step. */
 export const FLIGHT = 0.18
 /** With less room than this overhead nobody stands up straight. */
@@ -73,6 +75,8 @@ export interface Barrier {
   y1: number
   /** How near its line anyone can get. */
   r: number
+  /** Which ends of it are at a way through, where it is as near as to any wall: nobody would get through a narrow door in a thick one. */
+  cut?: [boolean, boolean]
   /** A wall of a building, and the storey it is on. */
   buildingId?: ID
   levelId?: ID
@@ -180,7 +184,13 @@ export function standingAt(p: Project, x: number, z: number, round: ID, anyHead 
 
 /** The walls of one storey, less the doorways. */
 export const wallsOf = (b: Building, l: Level): Barrier[] =>
-  collisionSegs(l).map((s) => ({ a: toSite(b, s.a), b: toSite(b, s.b), y0: l.elevation, y1: l.elevation + l.height, r: BODY, buildingId: b.id, levelId: l.id }))
+  collisionSegs(l).map(({ a, b: z, thick = 0, cut }) => {
+    const r = Math.max(BODY, thick / 2 + FACE)
+    return { a: toSite(b, a), b: toSite(b, z), y0: l.elevation, y1: l.elevation + l.height, r, ...(r > BODY && cut?.some(Boolean) && { cut }), buildingId: b.id, levelId: l.id }
+  })
+
+/** How near one gets to it at so many metres from the one end of it and from the other: nearer and nearer, towards a way through. */
+const nearTo = (s: Barrier, from: number, to: number) => Math.min(s.r, s.cut?.[0] ? BODY + from : Infinity, s.cut?.[1] ? BODY + to : Infinity)
 
 export interface Bay {
   a: Vec2
@@ -320,10 +330,13 @@ export function stepTo(p: Project, w: Walker, x: number, z: number, barriers: Ba
         const pz = s.a.y + az * t
         const d = Math.hypot(nx - px, nz - pz)
         if (d >= s.r || d < 1e-6) continue
+        const L = s.cut ? Math.sqrt(l2) : 0
+        const r = s.cut ? nearTo(s, t * L, (1 - t) * L) : s.r
+        if (d >= r) continue
         // put down in the middle of something that is not a wall: free to walk out of it
         if (!s.levelId && closestOnSeg(v(w.x, w.z), s.a, s.b).d < s.r - 0.02) continue
-        nx = px + ((nx - px) / d) * s.r
-        nz = pz + ((nz - pz) / d) * s.r
+        nx = px + ((nx - px) / d) * r
+        nz = pz + ((nz - pz) / d) * r
       }
   // squeezed between a wall and something stood by it, each pushes the other way: never out through the wall
   if (!ghost && barriers.some((s) => s.levelId && inTheWay(s, w) && crosses(w.x, w.z, nx, nz, s.a, s.b))) return undefined

@@ -69,6 +69,14 @@ describe('what is said with a certificate when it is sent', () => {
     expect(coverText({ ...c, data: { ...c.data, overall: 'SATISFACTORY', obs: [] } }, p, 'Report', '')).toContain('The result is satisfactory. It should next be inspected by 5 March 2031.')
   })
 
+  it('says that a change of occupier comes before the day, where the certificate does', () => {
+    const said = (nextInspection: string) => coverText(cert('eic', { nextInspection }, { issued: '2026-03-06', firstIssued: '2026-03-06', laid: 3 }), p, 'EIC-0001', '')
+    expect(said('10 years')).toMatch(/It should next be inspected by 6 March 2036\.$/)
+    expect(said('10 years or change of occupancy')).toMatch(/It should next be inspected by 6 March 2036, or when the occupier changes if that is sooner\.$/)
+    // that somebody new moved in may be why it was looked at, and says nothing of the next time
+    expect(coverText(cert('eicr', { nextInspectionDate: '2031-03-06', nextReason: 'Change of occupancy' }, { issued: '2026-03-06' }), p, 'EICR-0001', '')).toMatch(/by 6 March 2031\.$/)
+  })
+
   it('says no more of a draft than what it is', () => {
     expect(coverText(cert('eicr', { overall: 'UNSATISFACTORY', nextInspectionDate: '2031-03-05' }, { status: 'draft' }), p, 'EICR-0001', '')).toBe('Hello Pat Lowe,\n\nThis is a draft of the EICR-0001 for 8 Orchard Road.')
   })

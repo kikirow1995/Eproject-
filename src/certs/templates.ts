@@ -8,7 +8,7 @@ import { itemsAcross, joinWork, splitWork } from './cuts'
 import { inCut, onNewest, pickOn } from './forms'
 import { FOUND, TABLE_RESULTS } from './life'
 import { shortList } from './schedules'
-import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, observations, partsOn, RESULT_COLS, rows, rowsOf, tblKey, type BoardSched, type FieldDef, type FormDef, type Row, type SectionDef } from './schema'
+import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, holds, observations, partsOn, RESULT_COLS, rows, rowsOf, str, tblKey, type BoardSched, type FieldDef, type FormDef, type Row, type SectionDef } from './schema'
 
 type Data = Record<string, unknown>
 type Table = Extract<SectionDef, { kind: 'table' }>
@@ -188,7 +188,9 @@ export function putTemplate(form: FormDef, d: Data, t: CertTemplate, o: UseOpts 
       const supply = SUPPLY_SECTIONS.has(sec.id)
       if (!parts[supply ? 'supply' : 'words']) continue
       const over = o.fresh ? !supply : o.over
-      for (const f of sec.fields) if (inTemplate(f) && filled(from[f.id]) && (over || !filled(d[f.id]) || (f.id === 'extent' && own))) d[f.id] = from[f.id]
+      /** It goes by what another box says, and here that says something else. */
+      const idle = (f: FieldDef) => !!f.when && !holds(f.when, d) && filled(d[/^[^!=]+/.exec(f.when)![0]]) && str(from[f.id]).trim() !== 'N/A'
+      for (const f of sec.fields) if (inTemplate(f) && filled(from[f.id]) && !idle(f) && (over || !filled(d[f.id]) || (f.id === 'extent' && own))) d[f.id] = from[f.id]
     }
     if (sec.kind === 'boards' && parts.schedule && boards(from).length && (!boards(d).some((b) => b.circuits.length) || (o.parts && !o.fresh))) {
       const had = boards(d).filter((b) => b.circuits.length || Object.values(b.f).some((v) => !blank(v)))

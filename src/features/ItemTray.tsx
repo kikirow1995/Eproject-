@@ -125,13 +125,7 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
     <div className="float tray" role="toolbar" aria-label="Electrical items">
       {/* only where there is no room for it along the top as well (see three.css) */}
       {ui.mode !== '2d' && <div className="tray-hint">{placeHint(boardTool ? 'board' : ui.placeKind, ui.mode === 'walk', onGrounds)}</div>}
-      <div
-        className="tray-items"
-        ref={strip}
-        onWheel={(e) => {
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
-        }}
-      >
+      <div className="tray-items" ref={strip}>
         <button className={`tray-item ${boardTool ? 'on' : ''} ${noBoard && !boardTool ? 'nudge' : ''}`} onClick={pickBoard} title={onGrounds ? 'Feeder pillar' : 'Consumer unit or distribution board'}>
           <BoardIcon pillar={onGrounds} />
           {onGrounds ? 'Feeder pillar' : noBoard ? 'Consumer unit' : 'Board'}
@@ -204,7 +198,7 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
         )}
         {manual?.kind === 'ring' && ringTail(p, manual.id) && (
           <button className="btn sm primary" style={{ flex: '0 0 auto' }} onClick={() => ringToBoard(manual.id)} title="Run the second leg of the ring from its last socket back to the board">
-            Ring back to board
+            Close the ring
           </button>
         )}
         <button className="btn sm" style={{ flex: '0 0 auto' }} onClick={() => setUi({ tool: 'select', chainFrom: undefined })} title="Finish adding items (Esc)">

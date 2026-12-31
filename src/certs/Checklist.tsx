@@ -265,7 +265,7 @@ function keys(e: KeyboardEvent<HTMLElement>, press: (no: string, key: string) =>
   } else if (press(row.dataset.no!, e.key)) e.preventDefault()
 }
 
-export function Checklist({ form, sec, data, set, hasObs, locked, bare, onSee }: { /** A template: there is no job to look at. */ bare?: boolean; form: FormDef; sec: List; data: Data; set: SetFn; hasObs: boolean; locked: boolean; /** To an observation, by its place in the list of them. */ onSee?: (i: number) => void }) {
+export function Checklist({ form, sec, data, set, hasObs, locked, bare, copy, onSee }: { /** A template: there is no job to look at. */ bare?: boolean; /** Copied from another app: what its original left empty is not still to be recorded, nor filled in with one press. */ copy?: boolean; form: FormDef; sec: List; data: Data; set: SetFn; hasObs: boolean; locked: boolean; /** To an observation, by its place in the list of them. */ onSee?: (i: number) => void }) {
   const p = useProject()
   const [asking, setAsking] = useState(false)
   /** The items whose remark has been asked for. */
@@ -275,7 +275,7 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare, onSee }:
   const once = useOneOff()
   const items = allItems(sec, data)
   const real = itemsOf(sec, data)
-  const left = locked ? [] : leftIn(sec, data, real)
+  const left = locked || copy ? [] : leftIn(sec, data, real)
   const sync = hasObs && sec.outcomes.includes('C1')
   const live = useRef({ sec, set, hasObs, onSee })
   live.current = { sec, set, hasObs, onSee }
@@ -319,8 +319,8 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare, onSee }:
     act.put(it!, to)
     return true
   }
-  const absent = locked || bare || !p ? [] : mayBeAbsent(form, sec, data, p)
-  const under = new Map(inParts(items).flatMap((x) => (x.head ? [[x.head.no, leftIn(sec, data, x.items)] as const] : [])))
+  const absent = locked || bare || copy || !p ? [] : mayBeAbsent(form, sec, data, p)
+  const under = new Map(inParts(items).flatMap((x) => (x.head && !copy ? [[x.head.no, leftIn(sec, data, x.items)] as const] : [])))
   // an item with one observation against it has the words of that under it. One that is given no code after all still has it,
   // where it has been written up, and says so
   const obs = new Map<string, { i: number; says: string[]; text: string }>()
@@ -372,7 +372,7 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare, onSee }:
   const every = restOf(sec, left)
   return (
     <div className={`cx-list ${wide ? '' : 'cx-plain'}`} style={{ '--no': wide ? `${Math.max(2, wide) * 7.4 + 6}px` : '0px' } as CSSProperties}>
-      {!sec.pick && !locked && (
+      {!sec.pick && !locked && !copy && (
         <div className="row wrap" style={{ gap: 6, marginBottom: 6 }}>
           <span className="small muted grow">{left.length ? `${left.length} of ${real.length} still to record` : `All ${real.length} items recorded`}</span>
           {left.length > 0 && (

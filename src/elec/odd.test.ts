@@ -229,7 +229,7 @@ describe('the supply', () => {
     expect(say({ earthCsa: 10 })).toEqual([])
     expect(say({ bondCsa: 6 })).toMatchObject([{ code: 'bond', field: 'bondCsa', reg: '544.1.1', text: 'The main bonding is 6 mm². On a PME supply Table 54.8 asks for at least 10 mm².' }])
     expect(say({ earthing: 'TN-S', bondCsa: 6 })).toEqual([])
-    expect(say({ demand: 120, fuse: 100 })).toMatchObject([{ code: 'demand', field: 'maxDemand', text: 'The maximum demand is down as 120 A, and the supply fuse is 100 A.' }])
+    expect(say({ demand: 120, fuse: 100 })).toMatchObject([{ code: 'demand', field: 'maxDemand', text: 'The maximum demand is down as 120 A, and the main fuse is 100 A.' }])
     // no number is given for that one: it could not be looked up
     expect(say({ demand: 120, fuse: 100 })[0].reg).toBeUndefined()
   })

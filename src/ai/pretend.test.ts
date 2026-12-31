@@ -255,7 +255,10 @@ describe('what needs no job', () => {
     expect(job().buildings[0].levels[0].rooms).toHaveLength(5)
   })
   it('has what the design checks find on it said, and does not put that down to a socket that goes in afterwards', async () => {
-    open(newProject('A new job'))
+    // at the far end of a long line, where no breaker is quick enough without its RCD
+    const far = newProject('A new job')
+    far.supply.ze = 6
+    open(far)
     const said = await say('Build me a house')
     const wrong = [...calcAll(job()).values()].flatMap((x) => x.issues.filter((i) => i.level !== 'info').map((i) => i.text))
     expect(wrong.length).toBeGreaterThan(0)
@@ -374,6 +377,15 @@ describe('a customer who has it', () => {
     expect(wishesOf(job()).map((w) => w.kind)).toEqual(['socket2'])
     expect(await say('Make a note that the loft is boarded')).toContain('there is not much that I know')
     expect(await say('What is each fuse for?')).toContain(`**${job().circuits[0].name}**`)
+    // neither that something is wrong with it nor that nothing is, and not what is still to be done to it
+    const cooker = job().circuits.find((c) => c.kind === 'cooker')!
+    useStore.setState({ project: { ...job(), circuits: job().circuits.map((c) => (c.id === cooker.id ? { ...c, ocpd: { ...c.ocpd, rating: 80 }, test: {} } : c)) } })
+    for (const ask of [`Is anything wrong with the ${cooker.name} circuit?`, 'Check my electrics', 'Does it all meet BS 7671?']) {
+      const said = await say(ask)
+      expect(said, ask).toContain('for your electrician to say')
+      expect(said, ask).not.toMatch(/design checks|nothing wrong|\bmet\b|tested yet/)
+    }
+    expect(await say('What is still to be done?')).not.toMatch(/Wire \d|\bTest \d|Test all|Finish and issue|Start a certificate|nothing left to do/)
   })
 })
 

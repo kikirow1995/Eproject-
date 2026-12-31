@@ -184,7 +184,8 @@ describe('solar', () => {
     expect(says()).toEqual([undefined, false, undefined, []])
     const day = fmtDate(now().sent!.at)
     expect(sentTo(now())).toBe(`to P Lowe, ${day}; to ${NGED}, ${day}`)
-    expect([certLines(useStore.getState().project!)[0].sent, goesTo(now(), p)[0].name]).toEqual([{ at: now().sent!.at, to: 'P Lowe' }, 'P Lowe'])
+    // and its line in the lists has all of them, as it has itself
+    expect([certLines(useStore.getState().project!)[0].sent, goesTo(now(), p)[0].name]).toEqual([{ at: now().sent!.at, to: 'P Lowe', before: [{ at: now().sent!.at, to: NGED }] }, 'P Lowe'])
     // in Northern Ireland there are 30 days, and one that was on an older form was never kept track of
     const by = (x: Partial<Certificate>, data = {}) => tellBy({ ...c, ...x, data: { ...c.data, ...data } })
     expect([by({}, { gUnder: 'G98/NI' }), by({}, { gUnder: 'G83/2' }), by({ laid: 2 }), by({ laid: undefined }), by({ status: 'draft' }), by({ replacedBy: 'x' })]).toEqual(['2027-01-28', undefined, undefined, undefined, undefined, undefined])

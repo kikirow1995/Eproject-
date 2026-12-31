@@ -11,6 +11,7 @@ import type { Cert } from '../model/types'
 import { addDays, full, today } from '../model/when'
 import { Btn, Card, Empty, Head, Item, LinkBtn, Pill, Search, Seg, useSome } from '../ui/kit'
 import { useWidth } from '../ui/brand'
+import { useDropped } from '../ui/dropped'
 import { go, open, turn, useNav } from '../ui/nav'
 import { SeeFile } from '../ui/photos'
 import { CertForm } from './CertForm'
@@ -27,7 +28,9 @@ export function Certs() {
   const me = useMe()
   const at = useNav((s) => s.at)
   const { jobs, clients, files } = useCp((s) => s.all)
-  const certs = useRows('certs')
+  const every = useRows('certs')
+  const gone = useDropped()
+  const certs = useMemo(() => every.filter((c) => !gone.has(c.id)), [every, gone])
   const [find, setFind] = useState('')
   const [kind, setKind] = useState('')
   const due = at.tab === 'due'

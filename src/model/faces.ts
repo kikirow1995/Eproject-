@@ -185,6 +185,25 @@ export interface FaceRun {
   to?: 'up' | 'down' | 'out'
 }
 
+type OffPt = FacePt & { off: number }
+/** A run with a corner put in wherever it goes through the roof: one that comes down from over that is in the wall below it, and is to be seen there. */
+function underRoof(pts: OffPt[], head: (s: number) => number): OffPt[] {
+  const over = (q: OffPt) => q.z > head(q.s)
+  const between = (p: OffPt, q: OffPt, t: number): OffPt => ({ s: p.s + (q.s - p.s) * t, off: p.off + (q.off - p.off) * t, z: p.z + (q.z - p.z) * t })
+  return pts.flatMap((q, i) => {
+    const p = pts[i - 1]
+    if (!p || over(p) === over(q)) return [q]
+    // a roof is not straight from end to end, so the place is closed in on from both sides
+    let [low, high] = over(p) ? [1, 0] : [0, 1]
+    for (let n = 0; n < 16; n++) {
+      const t = (low + high) / 2
+      if (over(between(p, q, t))) high = t
+      else low = t
+    }
+    return [between(p, q, low), q]
+  })
+}
+
 /**
  * The parts of a 3D run that are in (or on) this wall, flattened onto it. A
  * run through the joists right over the wall, or under the floor at its foot,
@@ -197,11 +216,10 @@ export interface FaceRun {
  */
 export function faceRuns(path: Route['path'], b: Building, l: Level, f: Frame, tol = 0.2, head?: (s: number) => number): FaceRun[] {
   const H = l.height
-  const pts = path.map((q) => {
-    const t = toFace(f, fromSite(b, v(q.x, q.z)))
-    const z = q.y - l.elevation
-    const hidden = !!head && t.off < -0.05 && z > H - 0.03
-    return { s: t.s, z, on: !hidden && Math.abs(t.off) <= tol && t.s >= -0.06 && t.s <= f.L + 0.06 && z >= -0.3 && z <= (head ? head(t.s) + 0.1 : H + 0.3) }
+  const flat = path.map((q) => ({ ...toFace(f, fromSite(b, v(q.x, q.z))), z: q.y - l.elevation }))
+  const pts = (head ? underRoof(flat, head) : flat).map(({ s, off, z }) => {
+    const hidden = !!head && off < -0.05 && z > H - 0.03
+    return { s, z, on: !hidden && Math.abs(off) <= tol && s >= -0.06 && s <= f.L + 0.06 && z >= -0.3 && z <= (head ? head(s) + 0.1 : H + 0.3) }
   })
   const how = ({ s, z }: FacePt): 'up' | 'down' | 'out' => (z >= (head ? head(s) - 0.1 : H - 0.03) ? 'up' : z <= 0.03 ? 'down' : 'out')
   const runs: FaceRun[] = []

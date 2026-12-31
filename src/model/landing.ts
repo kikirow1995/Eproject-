@@ -676,11 +676,10 @@ const stoodAt = (a: Asset, to: { x: number; y: number; h: number }, quarter: num
   return { x: mm(a.x + to.x * c - to.y * s), y: mm(a.y + to.x * s + to.y * c), h: mm(a.h + to.h), angle: tidy(a.angle + quarter * QUARTER), on: a.id }
 }
 
-/** How high the ceiling is over a thing: out of doors there is none, nor where racking goes up through it, for nobody has said yet how high it is there. */
+/** How high the ceiling is over a thing: out of doors there is none. Racking may go up through it, where nobody has said yet how high it is there, and what is stood on that does not. */
 function ceilingOver({ b, l }: About, a: Asset): number {
   if (b.grounds || !l.rooms.some((r) => !r.open && r.source !== 'zone' && pointInPoly(a, r.poly))) return Infinity
-  const high = headAt(b, l, a)
-  return a.h + a.ht > high ? Infinity : high + 0.02
+  return headAt(b, l, a) + 0.02
 }
 
 /** Onto what a place is on top of, the same way round as that, clear of its edges and of what is on it already. `beside`: from how far off what stands on tables is drawn onto one. */

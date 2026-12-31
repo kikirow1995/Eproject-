@@ -114,7 +114,7 @@ describe('backups', () => {
     const text = await sent[0].blob.text()
     fakeDevice()
     const b = await app()
-    expect(await b.takeIn(text)).toBe('Job imported.')
+    expect(await b.takeIn(text)).toBe('Job brought in.')
     expect(b.S().project?.name).toBe('Job')
     expect(await b.getPicture('mine')).toBe(jpg('mine'))
     await a.exportProject(a.S().project!.id)
@@ -144,7 +144,7 @@ describe('backups', () => {
     const { photos: _none, ...old } = a.S().project!
     const file = JSON.stringify({ app: 'eproject', version: 1, project: old }, null, 1)
     await a.S().deleteProject(old.id)
-    expect(await a.takeIn(file)).toBe('Job imported.')
+    expect(await a.takeIn(file)).toBe('Job brought in.')
     expect(await a.takeIn(file)).toContain('already here')
     expect(await a.takeIn('{"app":"eproject","projects":[{"id"')).toContain('damaged')
     expect(await a.takeIn('hello')).toContain('not an EProject backup')

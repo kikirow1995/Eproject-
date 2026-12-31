@@ -19,7 +19,7 @@ import { Stands, tryTo } from './Account'
 import './account.css'
 import { ChangePerson, PaysOrFree } from './LetIn'
 import { PackSheet } from './PackSheet'
-import { isLate, isNewTest, lastTest, nextTest, type Pack, type Test, tested } from './packs'
+import { inForce, isLate, isNewTest, lastTest, nextTest, type Pack, type Test, tested, theySee, wentOut } from './packs'
 import { type All, type Firm, isOff, jobsOf, type Job, type Person } from './people'
 import { paidUp, pounds, useAccount } from './state'
 import { linkFor, sayTo } from './words'
@@ -73,6 +73,8 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
   const builds = jobsOf(all, p.email)
   // a package to be offered begins as the usual one, the wiring every five years
   const last = lastTest(builds.map((b) => b.job), pack ? pack.test_every_months : 60)
+  // what they have of each place: what has gone out since is not on their copy
+  const theirs = builds.flatMap(({ job, copy }) => (copy ? [inForce(job.meta).filter((c) => wentOut(c) <= copy.shared_at)] : []))
   const off = p.status === 'removed'
   // as the jobs here have them, which may be more than they have put in themselves
   const known = clientNamed(clientsOf(index), p.name)
@@ -165,7 +167,7 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
                 <p className="small">
                   <b>{pack.name}</b>, {pounds(pack.monthly_pence)} a month{pack.status === 'offered' ? '. Offered, and not taken yet' : ''}.{pack.next_test && ` Next test ${isLate(pack) ? 'was due' : 'due'} ${fmtDate(pack.next_test)}.`}
                 </p>
-                {pack.next_test && <Tested pack={pack} onDone={(next) => tested(pack, next, name, again)} last={isNewTest(pack, last) ? last : undefined} />}
+                {pack.next_test && <Tested pack={pack} onDone={(next) => tested(pack, next, name, again)} last={isNewTest(pack, last) ? last : undefined} sees={(next) => theySee(pack, next, theirs)} />}
               </>
             ) : (
               <p className="small muted">A price of their own, for regular testing or whatever you agree.</p>
@@ -195,7 +197,7 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
 }
 
 /** Their place has been tested, so when is the next? The day of it is on the certificate, where there is one. */
-function Tested({ pack, last, onDone }: { pack: Pack; last?: Test; onDone: (next: string) => Promise<void> }) {
+function Tested({ pack, last, onDone, sees }: { pack: Pack; last?: Test; onDone: (next: string) => Promise<void>; /** What is said of what they see, once the next one is due on that day. */ sees: (next: string) => string }) {
   const [on, setOn] = useState(() => last?.on ?? localToday())
   const [picked, setNext] = useState<string>()
   const [open, setOpen] = useState(false)
@@ -235,6 +237,7 @@ function Tested({ pack, last, onDone }: { pack: Pack; last?: Test; onDone: (next
           <input className="input" type="date" value={next} min={on} onChange={(e) => setNext(e.target.value)} />
         </Field>
       </div>
+      <p className="small muted">{sees(next)}</p>
       <div className="row" style={{ gap: 8 }}>
         <button className="btn sm primary" disabled={busy || (!on && !next)} onClick={() => void go()}>
           Save

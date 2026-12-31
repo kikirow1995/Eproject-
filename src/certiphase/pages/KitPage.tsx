@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { add, change, del, set, useCp, useMe, useNewest, useRow, useRows, useTeam } from '../data/store'
 import { KIT_KIND } from '../model/choices'
 import { matches, onlyChanged } from '../model/jobs'
+import { noNumber } from '../model/testers'
 import type { ID, Kit, KitKind } from '../model/types'
 import { addDays, ago, daysBetween, full, today } from '../model/when'
 import { dueAgain } from '../model/whereabouts'
@@ -69,6 +70,7 @@ export function KitPage() {
                     <span className="cp-grow">
                       <span className="cp-row tight wrap"><b className="cp-b">{k.name}</b>{k.ident && <Tag>{k.ident}</Tag>}</span>
                       <span className="cp-2 cp-sm" style={{ display: 'block' }}>{k.staff_id ? <Name who={k.staff_id} /> : 'Not assigned'}</span>
+                      {noNumber(k) && <span className="cp-2 cp-sm" style={{ display: 'block' }}>No serial number, so it cannot be named on a certificate</span>}
                       {k.fault && <span className="cp-sm cp-late" style={{ display: 'block' }}>Fault: {k.fault}</span>}
                     </span>
                     {d && <Pill look={d.look ?? 'line'}>{d.words}</Pill>}
@@ -156,7 +158,7 @@ export function KitForm({ was }: { was?: Kit }) {
       </Group>
       <div className="cp-two half">
         <Text label="Name" value={x.name} set={(name) => put({ name })} placeholder={x.kind === 'van' ? 'Ford Transit' : x.kind === 'tester' ? 'Insulation tester' : ''} />
-        <Text label={x.kind === 'van' ? 'Registration' : 'Serial number'} optional value={x.ident} set={(ident) => put({ ident: x.kind === 'van' ? ident.toUpperCase() : ident })} />
+        <Text label={x.kind === 'van' ? 'Registration' : 'Serial number'} optional hint={noNumber(x) ? 'Without it, this tester cannot be named on a certificate.' : undefined} value={x.ident} set={(ident) => put({ ident: x.kind === 'van' ? ident.toUpperCase() : ident })} />
       </div>
       <div className="cp-field">
         <span className="cp-label">Assigned to</span>

@@ -125,7 +125,7 @@ describe('everything on a job that wants looking at', () => {
   it('has it written up still where another rule comes to say the same, but for one that says it is worse', () => {
     const p = old()
     // long enough for its Zs to be over by the lengths alone, with nothing measured
-    for (const x of p.points) if (x.circuitId === sockets(p).id) (x.x *= 12), (x.test = {})
+    for (const x of p.points) if (x.circuitId === sockets(p).id) Object.assign(x, { x: x.x * 12, test: {} })
     sockets(p).test = {}
     const f = siteFaults(kept(p)).find((x) => x.key === `d:${sockets(p).id}:zs`)!
     expect(f).toMatchObject({ level: 'fail' })
@@ -269,7 +269,7 @@ describe('what a job and its certificates both have to say', () => {
     expect(lookOver(FORM.eicr, said.certificates[0], said, DAY).fine.map((r) => r.key)).toContain(zs.key)
     const f = siteFaults(said, theirs(said)).find((x) => x.key === zs.key)!
     expect(f).toMatchObject({ level: 'fail', bare: true, was: { by: 'Sam Carter' } })
-    expect(sinceSaid(f)).toMatch(/^Sam Carter checked this on \d+ \w+ \d{4}, and gave no reason\.$/)
+    expect(sinceSaid(f)).toMatch(/^Sam Carter checked this on \d+ \w+ \d{4}, and gave no reason\. It stays here until it has one\.$/)
     expect(sortFaults(kept(produce(said, (d) => tickFaults(d, [f], 'Sam Carter', WHY)))).checked.map((x) => x.key)).toContain(zs.key)
   })
 

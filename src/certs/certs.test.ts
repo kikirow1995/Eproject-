@@ -410,6 +410,32 @@ describe('bugs found in the review of certificates', () => {
     expect(followedBy(p, monthly)?.id).toBe(next.id)
   })
 
+  it('the report is the later of two that go out on one day, whichever was made out first', () => {
+    const p = job()
+    const [work, report] = [newCertificate('eic', p, S), newCertificate('eicr', p, S)]
+    p.certificates = [work, report]
+    work.data.nextInterval = '10 years'
+    report.data.nextInterval = '5 years'
+    for (const c of [report, work]) issueCert(p, c.id, S, FORM[c.formId], [], '2026-01-05')
+    expect([followedBy(p, work)?.id, followedBy(p, report)?.id]).toEqual([report.id, undefined])
+  })
+
+  it('an old report that is put right after the next one has gone out is still the older of the two', () => {
+    const p = job()
+    for (const [day, next] of [['2021-01-01', '2026-01-01'], ['2026-01-05', '2031-01-05']]) {
+      const c = newCertificate('eicr', p, S)
+      c.data.nextInspectionDate = next
+      p.certificates.unshift(c)
+      issueCert(p, c.id, S, FORM.eicr, [], day)
+    }
+    const [now, old] = p.certificates
+    const again = amendCert(p, old.id)!
+    issueCert(p, again.id, S, FORM.eicr, [], '2026-06-10')
+    const last = p.certificates.find((c) => c.id === again.id)!
+    expect(last).toMatchObject({ status: 'issued', issued: '2026-06-10', firstIssued: '2021-01-01' })
+    expect([followedBy(p, last)?.id, stillDue(p, last), followedBy(p, now)?.id, stillDue(p, now)]).toEqual([now.id, undefined, undefined, '2031-01-05'])
+  })
+
   it('a report brought in from outside is on the whole of it, unless it says which circuits it is on', () => {
     const p = job()
     const old = newCertificate('eicr', p, S)
@@ -788,6 +814,20 @@ describe('the installation certificate and the condition report as they are laid
     expect(first).not.toContain('Phase sequence confirmed Yes')
     expect(first).not.toBe(second)
     expect(items(SECOND.eic!).length).toBeLessThan(items(BEFORE.eic).length)
+  })
+
+  it('say at the foot of every page of an example, or of a copy of one, that it is made up, and of nothing else', async () => {
+    const p = buildDemo()
+    const c = newCertificate('eic', p, settings())
+    p.certificates = [c]
+    const EXAMPLE = /Example: made up, not a real installation/g
+    p.example = 'home'
+    const pages = (await buildPdf(c, FORM.eic, p, settings())).getNumberOfPages()
+    expect([(await text(c, p)).match(EXAMPLE)?.length, pages > 1]).toEqual([pages, true])
+    issueCert(p, c.id, settings(), FORM.eic)
+    expect((await text(c, p)).match(EXAMPLE)?.length).toBe(pages)
+    delete p.example
+    expect(await text(c, p)).not.toMatch(EXAMPLE)
   })
 
   it('put what was ticked on the long list under the headings that take its place', () => {

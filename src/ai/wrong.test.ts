@@ -1,18 +1,19 @@
 // What the AI hears of what looks out of place: with what it has just done it hears of it at once, and puts it right. Whether
 // something is right as it is, is for whoever was there: it hears who has said so, and cannot say it for them.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { sortFaults } from '../elec/faults'
+import { sortFaults, type Fault } from '../elec/faults'
 import { newCertificate } from '../certs/autofill'
+import { putAway } from '../model/away'
 import { tickOff } from '../model/checked'
 import { buildDemo } from '../model/demo'
 import { newProject } from '../model/ops'
 import { clientCopy } from '../model/share'
 import { useStore } from '../model/store'
 import type { Checked, Project } from '../model/types'
-import { describeCircuit, describeElectrics, describeJob, describeNotes } from './describe'
+import { describeCircuit, describeElectrics, describeFloor, describeJob, describeNotes } from './describe'
 import { refsOf } from './refs'
 import { runTool } from './tools'
-import { lotsOn, newSince, wrongLines } from './wrong'
+import { isWrong, lotsOn, newSince, wrongLines } from './wrong'
 
 // what is seen has to be drawn, and there is nothing to draw on here
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
@@ -65,12 +66,12 @@ describe('what looks out of place, in words', () => {
     const said = describeElectrics(p)
     expect(said).not.toContain(`To put right: ${refsOf(p)('circuit', c.id)}`)
     expect(said.slice(said.indexOf('SAID TO BE RIGHT AS IT IS'))).toContain(who)
-    expect(describeCircuit(p, c)).toContain(`Fine as it is: ${over.text}`)
+    expect(describeCircuit(p, c)).toContain(`Checked, and fine as it is: ${over.text}`)
     expect(describeCircuit(p, c)).toContain(who)
     expect(describeNotes(p, settings())).toContain(who)
     // it is asked about again once it is another matter, and that somebody had looked is still said
     c.ocpd = { ...c.ocpd, rating: 100 }
-    expect(describeCircuit(p, c)).toMatch(/NOT MET: .*\(checked by Sam Carter, 2027-03-01: Agreed with the maker, and it has changed since\)/)
+    expect(describeCircuit(p, c)).toMatch(/To put right: .*\(checked by Sam Carter, 2027-03-01: Agreed with the maker, and it has changed since\)/)
   })
 
   it('has what a certificate says with the rest of it, with the box that it is in', () => {
@@ -106,7 +107,7 @@ describe('what looks out of place, in words', () => {
     expect(await read({ status: 'issued', checked })).not.toMatch(/LOOKED AT|STILL TO|0\.55 Ω is/)
     const from = { app: 'Another app', at: '2026-12-01', standard: 'BS 7671:2018+A2:2022', pdf: { id: 'x', name: 'old.pdf' } }
     const copy = await read({ status: 'issued', from })
-    expect(copy).toMatch(/STILL TO PUT RIGHT: to look at: .*0\.55 Ω/)
+    expect(copy).toMatch(/STILL TO PUT RIGHT: to check: .*0\.55 Ω/)
     // it says what the original does, and what was left out of that is not for anybody to fill in now
     expect(copy).not.toContain('needed:')
   })
@@ -125,7 +126,71 @@ describe('what looks out of place, in words', () => {
     for (const f of lotsOn(p).on.slice(0, 3)) tickOff(p, f, 'Sam Carter', 'Seen on site')
     const copy = clientCopy(p, by, { certs: 'all', readings: true, remarks: true, photos: true, progress: true, dayLog: true })
     const c = copy.circuits.find((x) => x.kind === 'cooker')!
-    for (const x of [describeJob(copy, settings(), true), describeElectrics(copy), describeCircuit(copy, c), describeNotes(copy, settings())]) expect(x).not.toMatch(/LOOKS WRONG|NOT MET|not met|To check|To put right|GOOD TO KNOW|looks wrong|checks met|Sam Carter|Look at:/)
+    for (const x of [describeJob(copy, settings(), true), describeElectrics(copy), describeCircuit(copy, c), describeNotes(copy, settings())]) expect(x).not.toMatch(/LOOKS WRONG|NOT MET|not met|To check|To put right|Good to know|GOOD TO KNOW|PUT AWAY|WRITTEN UP|looks wrong|checks met|Sam Carter|Look at:/)
+  })
+
+  it('is never said to be met, whatever has been done about it', async () => {
+    const say = async (deal: (p: Project, all: Fault[]) => void) => {
+      const { p, c } = demo()
+      delete c.test.irLE
+      const mine = lotsOn(p).on.filter((f) => f.circuitId === c.id && f.level === 'fail')
+      expect(mine.length).toBeGreaterThan(0)
+      // all that is wrong with the rest of the house is out of the way, so that this is the only thing that there is
+      for (const f of lotsOn(p).on.filter((x) => isWrong(x) && !mine.includes(x))) tickOff(p, f, 'Sam Carter', 'Seen')
+      for (const k of Object.keys(p.checked!)) if (!k.includes(c.id)) p.checked![k].why = 'Seen'
+      deal(p, mine)
+      open(p)
+      expect(lotsOn(now()).on.filter((f) => isWrong(f) && f.group === 'design')).toEqual([])
+      const id = refsOf(p)('circuit', c.id)
+      const built = (await runTool('build', { buildings: [{ floors: [{ name: 'Ground floor', rooms: [] }] }], outside: [{ kind: 'lawn', box: [40, 40, 5, 5] }] })).text
+      const [all, one, job, notes] = [describeElectrics(now()), describeCircuit(now(), now().circuits.find((x) => x.id === c.id)!), describeJob(now(), settings()), describeNotes(now(), settings())]
+      expect(all).not.toContain('Every design check is met')
+      expect(all).not.toMatch(new RegExp(`${id} way.*checks met`))
+      expect(built).toMatch(new RegExp(`The design checks are met on all \\d+ circuits, but for what somebody has written up, put away or said is fine: that is on .*${id}`))
+      return { all, one, job, notes, id, text: mine[0].text }
+    }
+    const up = await say((p, all) => all.forEach((f, i) => p.observations.push({ id: `obs${i}xx`, code: 'C2', text: 'Too small', where: '', from: f.key } as never)))
+    for (const x of [up.all, up.job]) expect(x).toMatch(new RegExp(`${up.id} way .*checks? not met that somebody has written up`))
+    expect(up.all.slice(up.all.indexOf('WRITTEN UP, and still so:'))).toMatch(/\[written up as x:\w+\]/)
+    expect(up.one).toContain(`Written up as x:`)
+    const away = await say((p, all) => all.forEach((f) => putAway(p, f.key, f.title, f.text)))
+    for (const x of [away.all, away.job]) expect(x).toMatch(new RegExp(`${away.id} way .*checks? not met that somebody has put away`))
+    expect(away.all.slice(away.all.indexOf('PUT AWAY'))).toContain(away.text)
+    expect(away.one).toContain(`Put away on Notes, and still so: ${away.text}`)
+    expect(away.notes.slice(away.notes.indexOf('PUT AWAY'))).toContain(away.text)
+    const fine = await say((p, all) => all.forEach((f) => tickOff(p, f, 'Sam Carter', 'Agreed with the maker')))
+    expect(fine.job).toMatch(new RegExp(`${fine.id} way .*checks? not met that somebody has said is fine`))
+  })
+
+  it('says how much there is of it where that is more than is sent, with what is still open first', () => {
+    const p = newProject('A big job')
+    p.notebook = Array.from({ length: 250 }, (_, i) => ({ id: `n${String(i).padStart(4, '0')}`, kind: 'todo', text: `Thing ${i}`, on: { t: 'job' }, created: '', updated: '', done: i < 240 }) as never)
+    const said = describeNotes(p, settings()).split('\n')
+    expect(said[0]).toBe('250 notes and observations, 10 of them still open. These are 200, the open ones first: find { words } looks through the rest.')
+    expect(said.slice(1, 11).every((x) => !x.includes('(done)'))).toBe(true)
+    expect(said).toHaveLength(201)
+    p.notebook.length = 200
+    expect(describeNotes(p, settings()).split('\n')).toHaveLength(200)
+  })
+
+  it('gives a customer no figure beside what it may come to, nor what is still to be wired: either says by itself that something is not right', () => {
+    const { p } = demo()
+    const c = p.circuits.find((x) => x.kind === 'cooker')!
+    // one that is on no circuit yet
+    const loose = p.points.find((x) => x.kind === 'socket2')!
+    delete loose.circuitId
+    const floor = (q: Project) => {
+      const b = q.buildings.find((x) => x.id === loose.buildingId)!
+      return describeFloor(q, b, b.levels.find((l) => l.id === loose.levelId)!)
+    }
+    const all = (q: Project) => [describeJob(q, settings()), describeElectrics(q), describeCircuit(q, q.circuits.find((x) => x.id === c.id)!), floor(q)]
+    const LIMITS = /NOT WIRED|volt drop|\ballowed\b|\bmaximum\b|after diversity|\bresult\b|\bIz\b/
+    const copy = clientCopy(p, by, { certs: 'all', readings: true, remarks: true, photos: true, progress: true, dayLog: true })
+    for (const x of all(copy)) expect(x).not.toMatch(LIMITS)
+    // what there is of it is there still: the device, the cable, what is on it and what was read
+    expect(all(copy)[2]).toMatch(/Device: .*\nRead on test: .*irLE 0\.6.*\nOn it: /)
+    // and whoever is doing the job has all of it
+    for (const x of all(p)) expect(x).toMatch(LIMITS)
   })
 })
 

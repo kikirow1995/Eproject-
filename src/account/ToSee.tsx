@@ -16,7 +16,7 @@ import { useStore } from '../model/store'
 import { readSuits, stillToCome, suitsWord, suitWord } from '../model/suits'
 import { confirmDialog, fmtDate } from '../ui/kit'
 import { tryTo } from './Account'
-import { openBoard, useBoards } from './boardPhoto'
+import { openBoard, readsToSee, useBoards } from './boardPhoto'
 import { NewPerson } from './LetIn'
 import { useFeedback } from './feedback'
 import { lookForDue, nextTest, tested, useDue } from './packs'
@@ -106,10 +106,7 @@ export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
     lines.push({ key: `offer:${o.id}`, at: 1, line: <SeeLine key={o.id} kind="offer" icon={<Inbox size={17} />} tone="warn" name={o.name || 'A job'} say={`Sent to you by ${from}, ${fmtDate(o.sent_at)}`} onClick={add1} acts={go(busy === o.id ? 'One moment…' : 'Add to my jobs', add1, offline)} onAway={() => void refuse(o)} /> })
   }
   // boards that they have had read from photos, and not been through yet
-  for (const x of reads ?? []) {
-    const m = index.find((y) => y.id === x.job_id)
-    const c = m?.certs?.find((y) => y.id === x.cert_id)
-    if (!m || !c) continue
+  for (const { x, m, c } of readsToSee(reads ?? [], index)) {
     const open = () => openBoard(x)
     const say = [m.name, certName(c)].filter(Boolean).join(' · ')
     if (x.status === 'reading') add(`board:${x.id}`, 2.5, { kind: 'board', icon: <Camera size={17} />, name: 'Reading a board from your photos', say, onClick: open, acts: go('See', open) })
@@ -154,7 +151,7 @@ export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
     const [one] = all
     const x = one && stands.get(one.id)
     const see = () => (all.length === 1 ? toThing(one.id) : toLibrary('mine'))
-    add(`things:${today}:${things}`, 3.5, { kind: 'things', icon: <Armchair size={17} />, tone: x && all.length === 1 && x.state !== 'no' ? 'ok' : undefined, name: all.length !== 1 || !x ? `${things} of yours in the library have an answer` : x.state === 'no' ? `Everybody is not having ${one.name}` : `Everybody has ${one.name} now`, say: (all.length === 1 && x?.answer) || 'You offered it to everybody', onClick: see, acts: go('See', see) })
+    add(`things:${today}:${things}`, 3.5, { kind: 'things', icon: <Armchair size={17} />, tone: x && all.length === 1 && x.state !== 'no' ? 'ok' : undefined, name: all.length !== 1 || !x ? `${things} of yours in the library have an answer` : x.state === 'no' ? `${one.name} is not in everybody’s library` : `Everybody has ${one.name} now`, say: (all.length === 1 && x?.answer) || 'You offered it to everybody', onClick: see, acts: go('See', see) })
   }
   if (told) add(`told:${today}:${told}`, 4, { kind: 'told', icon: <MessageSquareWarning size={17} />, name: me?.role === 'creator' ? `${told} new ${told === 1 ? 'thing' : 'things'} said about ${about}` : about === 'the app' ? 'Your feedback has been answered' : `Your feedback on ${about} has been answered`, onClick: () => setUi({ screen: 'feedback' }), acts: go('Read', () => setUi({ screen: 'feedback' })) })
 

@@ -261,6 +261,9 @@ function* makeOne(): Steps {
 
 // ───────────────────────── what is wrong, and what is left ─────────────────────────
 
+/** A customer hears neither that something is wrong with it nor that nothing is: what the app makes of a job is for whoever is doing it. */
+const FOR_THEM = 'That is for your electrician to say: their number is on your first page. If something is hot, buzzing or scorched, keep away from it and ring them.'
+
 /** What the design checks find on each circuit, the worst of it first, and not what somebody has looked at and says is fine. */
 function wrongWith(p: Project): (c: Circuit) => string[] {
   const all = lotsOn(p).on.filter((x) => isWrong(x) && x.group === 'design')
@@ -300,15 +303,16 @@ function* whatIsLeft(): Steps {
   const notes = allNotes(now).filter((x) => x.open && !x.done)
   const [loose, left] = [loosePoints(now).length, now.circuits.filter(untested).length]
   const drafts = now.certificates.filter((c) => c.status !== 'issued').length
+  const ours = !now.shared
   const to = [
-    loose && `Wire ${plural(loose, 'item')} that ${loose === 1 ? 'is' : 'are'} on no circuit`,
-    left && `Test ${left === now.circuits.length ? `all ${plural(left, 'circuit')}` : plural(left, 'more circuit')}`,
-    drafts && `Finish and issue ${plural(drafts, 'certificate')}`,
-    !now.certificates.length && now.circuits.length && 'Start a certificate',
+    ours && loose && `Wire ${plural(loose, 'item')} that ${loose === 1 ? 'is' : 'are'} on no circuit`,
+    ours && left && `Test ${left === now.circuits.length ? `all ${plural(left, 'circuit')}` : plural(left, 'more circuit')}`,
+    ours && drafts && `Finish and issue ${plural(drafts, 'certificate')}`,
+    ours && !now.certificates.length && now.circuits.length && 'Start a certificate',
     ...notes.slice(0, 5).map((x) => x.text),
     notes.length > 5 && `${plural(notes.length - 5, 'more note')}, on the **Notes** page`,
   ].filter((x): x is string => !!x)
-  yield say(to.length ? `This is what I can see that is left:\n${list(to)}` : 'There is nothing left to do that I can see.')
+  yield say(to.length ? `This is what I can see that is left:\n${list(to)}` : ours ? 'There is nothing left to do that I can see.' : FOR_THEM)
 }
 /** What each fuse is for, for somebody who has a copy of their home. */
 function* fuses(p: Project): Steps {
@@ -439,6 +443,7 @@ export function* answerTo({ words, pics, role }: Asked): Steps {
   if (is(/\bwhere('s| is| are)\b|\bshow me\b|\btake me to\b|\bfind\b|\bopen\b|\bgo to\b/i)) return yield* findIt(words)
   if (is(/\blook\b|what can you see/i)) return yield* lookAt(words)
   if (is(/wrong|check|put(ting)? right|bs ?7671|\bregs\b|\bmet\b|fault|circuit/i)) {
+    if (!trade) return void (yield say(FOR_THEM))
     if (!p) return void (yield say(NONE))
     const c = circuitSaid(p, words)
     return yield* c ? checkOne(p, c) : checkAllOf(p)

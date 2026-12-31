@@ -118,7 +118,7 @@ function Shelves() {
         )}
       </div>
       <div className="lib-bar">
-        <div className="seg" role="group" aria-label="Which shelf">
+        <div className="seg" role="group" aria-label="What sort">
           {SHELVES.map((s) => {
             const some = hits?.filter((t) => t.kind === s.id).length
             return (
@@ -153,7 +153,7 @@ function Shelves() {
           ) : hits ? (
             'Nothing is called that. Try another word for it.'
           ) : whose === 'mine' ? (
-            <Empty icon={<Inbox size={26} />} title="Nothing of your own here yet" text="Open anything in the library, and make one like it in another size, other colours or another name." />
+            <Empty icon={<Inbox size={26} />} title="Nothing of your own here yet" text={`Open anything in the library, and make one like it in another size, other colours or another name.${ask ? ' Or have the AI make one, from a few words or a photo.' : ''}`} />
           ) : (
             'Nothing here yet.'
           )}

@@ -214,7 +214,7 @@ export const SHARED: Record<string, Box> = {
     },
   },
   zeHow: { on: FULL, label: 'Ze and Ipf obtained by', read: one(HOW), put: (p, v: Supply['how']) => void (p.supply.how = v), off: (p) => void delete p.supply.how },
-  supplyBs: fuse('Supply fuse'),
+  supplyBs: fuse('Main fuse'),
   supplyType: fuse('Fuse type'),
   supplyRating: fuse('Fuse rating', 'A'),
   polaritySupply: tick('polarityConfirmed', FULL, 'Supply polarity confirmed'),
@@ -495,8 +495,11 @@ export function differs(p: Project, c: Certificate): Differs[] {
 export const putOnJob = (p: Project, c: Certificate, ids: readonly string[]): boolean => putAll(p, c, ids).length > 0
 
 /** The job is right: the certificate takes these from it. */
-export function takeFromJob(p: Project, c: Certificate, ids: readonly string[]): void {
+export function takeFromJob(p: Project, c: Certificate, take: readonly string[]): void {
   const job = says(p, c)
+  // the telephone and the email of another client are not this one's, nor is whoever lives at another address, though the job has none to put in their place
+  const along = [...(take.includes('clientName') ? ['clientPhone', 'clientEmail'] : []), ...(take.includes('siteAddress') ? ['occupier'] : [])]
+  const ids = [...new Set([...take, ...along.filter((id) => sharedOn(c.formId).includes(id) && !c.apart?.includes(id))])]
   for (const id of ids) {
     c.data[id] = job[id]
     keepGot(c, id, job[id])
@@ -534,7 +537,7 @@ export function unsaidFor(p: Project, c: Certificate): Unsaid {
     earthing: str(offer.earthing),
     ze: `Ze ${str(offer.ze)} Ω`,
     pfc: `Ipf ${str(offer.ipf)} kA`,
-    fuse: `supply fuse ${[offer.supplyBs, offer.supplyType].map(str).filter(Boolean).join(' ')} ${str(offer.supplyRating)} A`,
+    fuse: `main fuse ${[offer.supplyBs, offer.supplyType].map(str).filter(Boolean).join(' ')} ${str(offer.supplyRating)} A`,
     earthCsa: `earthing conductor ${str(offer.earthCsa)} mm²`,
     bondCsa: `main bonding ${str(offer.bondCsa)} mm²`,
   }

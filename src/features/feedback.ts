@@ -46,8 +46,12 @@ const SCREENS: Partial<Record<UI['screen'], string>> = {
   home: 'Home',
   jobs: 'Jobs and folders',
   settings: 'Settings',
-  tools: 'Tools',
+  tools: 'Calculators',
   library: 'Certificates',
+  things: 'Library',
+  shared: 'Shared notes',
+  films: 'Films and builds',
+  try: 'Try it out',
   papers: 'Quotes and invoices',
   people: 'People',
   requests: 'Requests',
@@ -62,15 +66,15 @@ export const APPS: Record<AppName, string> = { eproject: 'EProject', certiphase:
 export const appOf = (place: string): AppName => (/^Certiphase(:|$)/.test(place) ? 'certiphase' : 'eproject')
 export const pageOf = (place: string): string => place.replace(/^Certiphase(: |$)/, '')
 
-/** Every page there is to choose from. `theirs`: the ones a customer has. */
-export const PLACES: { name: string; theirs?: boolean }[] = [
+/** Every page there is to choose from. `theirs`: the ones a customer has. `boss`: only whoever runs the app has it. */
+export const PLACES: { name: string; theirs?: boolean; boss?: boolean }[] = [
   { name: 'Home', theirs: true },
   { name: 'Jobs and folders' },
   { name: 'Plan', theirs: true },
   { name: '3D', theirs: true },
   { name: 'Walk', theirs: true },
   { name: 'Circuits', theirs: true },
-  { name: 'Circuit lab' },
+  { name: 'Working diagrams' },
   { name: 'Test', theirs: true },
   { name: 'Certificates', theirs: true },
   { name: 'Assets', theirs: true },
@@ -83,13 +87,17 @@ export const PLACES: { name: string; theirs?: boolean }[] = [
   { name: 'Quotes and invoices', theirs: true },
   { name: 'Drawings to print', theirs: true },
   { name: 'Sending a job to somebody' },
+  { name: 'Library' },
+  { name: 'Shared notes' },
   { name: 'Learning' },
-  { name: 'Tools' },
+  { name: 'Calculators' },
   { name: 'Settings' },
   { name: 'Signing in or paying', theirs: true },
   { name: 'Requests', theirs: true },
   { name: 'Account', theirs: true },
   { name: 'People' },
+  { name: 'Films and builds', boss: true },
+  { name: 'Try it out', boss: true },
   { name: 'The demos' },
   { name: 'Somewhere else', theirs: true },
 ]
@@ -99,7 +107,7 @@ export function placeName(ui: Pick<UI, 'screen' | 'tab' | 'mode' | 'moreView' | 
   if (ui.screen !== 'project' || !inJob) return ui.screen === 'project' ? 'Home' : SCREENS[ui.screen]
   if (ui.tab === 'model') return VIEWS[ui.mode]
   if (ui.tab === 'more') return MORE[ui.moreView ?? 'menu']
-  return ui.tab === 'circuits' && ui.labId ? 'Circuit lab' : TABS[ui.tab]
+  return ui.tab === 'circuits' && ui.labId ? 'Working diagrams' : TABS[ui.tab]
 }
 
 let last = 'Home'
@@ -138,12 +146,14 @@ export function watchForFeedback(): void {
   window.addEventListener('unhandledrejection', (e) => noticeTrouble(e.reason))
 }
 
+/** The page that they are on, or were on before the menu that they are on now. */
+export const pageNow = (): string => placeName(useStore.getState().ui, !!useStore.getState().project) ?? last
+
 /** Put the sheet up. `trouble`: what the page that asked for it had just come up against. */
 export function tellUs(trouble?: string): void {
   if (trouble) noticeTrouble(trouble)
   const { draft } = useTelling.getState()
-  const place = placeName(useStore.getState().ui, !!useStore.getState().project) ?? last
-  useTelling.setState({ up: true, trouble: troubleLately(), draft: draft && (draft.words.trim() || draft.pics.length) ? draft : { kind: 'problem', words: '', place, pics: [] } })
+  useTelling.setState({ up: true, trouble: troubleLately(), draft: draft && (draft.words.trim() || draft.pics.length) ? draft : { kind: 'problem', words: '', place: pageNow(), pics: [] } })
 }
 
 /** Which copy of the app this is: when it was made. */

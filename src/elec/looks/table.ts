@@ -74,6 +74,7 @@ const TABLE = {
   ct: { name: 'Higher than the ceiling', group: 'place', obs: false },
   gw: { name: 'In the way of a garage door', group: 'place', obs: false },
   gt: { name: 'Under the track of a garage door', group: 'place', obs: false },
+  gs: { name: 'Garages too short for their door', group: 'place', obs: false },
 
   // ── rooms, doors, stairs and glass (rooms.ts)
   rd: { name: 'Rooms with no way in', group: 'build', obs: false },
@@ -123,6 +124,7 @@ const TABLE = {
   ch: { name: 'Heavy loads on a ring', group: 'design', obs: 'C3' },
   mx: { name: 'Cable sizes on a circuit', group: 'design', obs: false },
   cl: { name: 'Lights on more than 16 A', group: 'design', obs: 'C3' },
+  km: { name: 'Cables in the ground, by another method', group: 'design', obs: false },
   c0: { name: 'Circuits with nothing on them', group: 'unfinished', obs: false },
   c3: { name: 'Phases of a circuit', group: 'design', obs: 'FI' },
   e2: { name: 'Charge points that share an RCD', group: 'design', obs: 'C3' },

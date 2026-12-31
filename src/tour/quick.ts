@@ -35,7 +35,7 @@ const STEPS: Step[] = [
   },
   {
     title: 'Doors and windows',
-    say: 'Pick one and tap a wall. It goes in square, and you can give it any size you like.',
+    say: 'Choose one and tap a wall. It goes in square, and you can give it any size you like.',
     at: T('tool-door'),
     ui: scene('g', { tool: 'door' }),
     run: (p, c) => {
@@ -59,7 +59,7 @@ const STEPS: Step[] = [
   },
   {
     title: 'Sockets',
-    say: 'Pick an item and tap where it goes. The app makes the circuit, runs the cable and numbers it. You can move any of it, or draw the cable yourself.',
+    say: 'Choose an item and tap where it goes. The app makes the circuit, runs the cable and numbers it. You can move any of it, or draw the cable yourself.',
     at: '.tray-items',
     ui: scene('g', { tool: 'point', placeKind: 'socket2' }),
     run: (p, c) => {

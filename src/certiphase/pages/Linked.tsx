@@ -152,6 +152,8 @@ export function InEProject({ job }: { job: Job }) {
       </Card>
     )
   if (job.eproject) return <NotHere there={job.eproject} unlink={unlink} />
+  // nothing is drawn or tested for one that will not go ahead
+  if (job.status === 'cancelled') return null
   const maybe = couldBe(job, c, jobs, drawn).slice(0, 5)
   const link = async (id: string, had: string) => {
     set('jobs', job.id, { eproject: id })
@@ -198,7 +200,7 @@ export function DrawnFor({ client, jobs }: { client: Client; jobs: Job[] }) {
   const [shown, more] = useSome(list, 6)
   if (!list.length) return null
   return (
-    <Card className="none" title="EProject jobs">
+    <Card className="none" title="EProject projects">
       <div className="cp-list">
         {shown.map((d) => (
           <Item key={d.id} press={() => openThere(d.id)}>

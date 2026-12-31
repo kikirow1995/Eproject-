@@ -7,11 +7,12 @@ import { today as localToday } from '../model/ops'
 import type { Certificate, CertLine, ID, Project, ProjectMeta } from '../model/types'
 import { checkCertificate, checkCounts } from './check'
 import { coverSummary, movedOn } from './covers'
-import { dueState, type DueState } from './due'
+import { dueState, runsFrom, type DueState } from './due'
 import { followedBy, stillDue } from './follow'
 import { dayInFull, judged, tellBy } from './front'
 import { FORM, formOf } from './forms'
 import { lineFile } from './kinds'
+import { newCounts, newOnLists } from './merge'
 import { REMEDIAL_DONE } from './names'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
 import { allItems, chkKey, partsOn, str, type FormDef } from './schema'
@@ -20,7 +21,11 @@ import { resultWord, statusChip, statusLabel } from './standing'
 export { followedBy, statusChip, statusLabel, stillDue }
 
 /** Changed in the project since the certificate was filled from it, or since it was issued. */
-export const isStale = (p: Project, c: Certificate): boolean => !c.replacedBy && movedOn(p, c)
+export function isStale(p: Project, c: Certificate): boolean {
+  if (c.replacedBy) return false
+  const form = c.pulled?.got && formOf(c)
+  return movedOn(p, c) || (!!form && newOnLists(form, c, p).length + newCounts(form, c, p).length > 0)
+}
 
 /** The confirmations of remedial work that go with a report, whichever revision of it they were started from. */
 export function remedialsFor(p: Project, report: Certificate): Certificate[] {
@@ -66,7 +71,7 @@ export function attention(p: Project, c: Certificate, today = localToday(), dup 
     if (unsettled(p, c)) out.push('Unsatisfactory, and no remedial work is confirmed yet')
   }
   if (c.status === 'issued') {
-    const s = dueState(stillDue(p, c), today)
+    const s = dueState(stillDue(p, c), today, c.firstIssued ?? c.issued)
     if (s === 'overdue') out.push('Next inspection overdue')
     else if (s === 'soon') out.push('Next inspection due soon')
   }
@@ -106,7 +111,7 @@ export function registerRow(p: Project, c: Certificate, today = localToday()): R
   if (!form) return undefined
   // a certificate that has been replaced, or followed by a later inspection, no longer sets the date
   const due = stillDue(p, c)
-  return { p, c, no: certNo(c) || 'No number', form, covers: coverSummary(p, c), outcome: outcomeOf(form, c), due, state: c.status === 'issued' ? dueState(due, today) : 'none' }
+  return { p, c, no: certNo(c) || 'No number', form, covers: coverSummary(p, c), outcome: outcomeOf(form, c), due, state: c.status === 'issued' ? dueState(due, today, c.firstIssued ?? c.issued) : 'none' }
 }
 
 /** A certificate as the library lists it: by the line kept of it in the list of jobs, so that no job has to be read. */
@@ -124,7 +129,7 @@ export function listed(m: ProjectMeta, lines: readonly CertLine[] = m.certs ?? [
     const form = formOf({ formId: c.formId, file: lineFile(c), data: { variant: c.variant } })
     if (!form) return []
     const outcome = resultWord(c)
-    return [{ m, c, no: c.no || 'No number', form, state: c.status === 'issued' ? dueState(c.due, today) : 'none', ...(outcome ? { outcome } : {}) }]
+    return [{ m, c, no: c.no || 'No number', form, state: c.status === 'issued' ? dueState(c.due, today, runsFrom(c)) : 'none', ...(outcome ? { outcome } : {}) }]
   })
 }
 

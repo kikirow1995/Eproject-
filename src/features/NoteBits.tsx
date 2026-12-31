@@ -26,7 +26,7 @@ function rememberTrade(who: string | undefined) {
   })
 }
 
-const NOTE_ON: Partial<Record<Found['type'], NoteOn>> = { building: 'building', level: 'level', room: 'room', stair: 'stair', board: 'board', circuit: 'circuit', point: 'point', cable: 'cable', asset: 'asset', road: 'road', ground: 'ground', cert: 'cert' }
+const NOTE_ON: Partial<Record<Found['type'], NoteOn>> = { building: 'building', level: 'level', room: 'room', opening: 'opening', stair: 'stair', board: 'board', circuit: 'circuit', point: 'point', cable: 'cable', asset: 'asset', road: 'road', ground: 'ground', cert: 'cert' }
 
 /** Choose what a note is about, by searching for it. */
 export function PinPicker({ onPick, onClose }: { onPick: (on: About) => void; onClose: () => void }) {
@@ -347,7 +347,7 @@ export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
                 <MapPin size={15} /> Show it on the plan
               </button>
               <button className="btn sm" onClick={() => (onClose(), act().goTo(target, true))}>
-                <Footprints size={15} /> Walk there
+                <Footprints size={15} /> Walk to it
               </button>
             </>
           )}

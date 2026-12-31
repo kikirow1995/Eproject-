@@ -8,9 +8,17 @@ import type { ID } from '../model/types'
 
 /**
  * How the menu was left. `room`: the one that it was opened for. `folded`: down to the one line that says what is in hand, so that the
- * drawing has the rest. `typed`: what is being looked for. `top`: how far down it had been pushed.
+ * drawing has the rest. `typed`: what is being looked for. `top`: how far down it had been pushed. `was`: and before there was a word to
+ * look for, for once that is gone again.
  */
-export const useMenu = create<{ room?: ID; folded: boolean; typed: string; top: number }>(() => ({ folded: false, typed: '', top: 0 }))
+export const useMenu = create<{ room?: ID; folded: boolean; typed: string; top: number; was?: number }>(() => ({ folded: false, typed: '', top: 0 }))
+
+/** How far down it goes as what is looked for changes: what is found is seen from the top, and with no word left it is where it was before the first letter. */
+export function placeFor(found: string): number {
+  const { top, was } = useMenu.getState()
+  useMenu.setState({ was: found ? (was ?? top) : undefined })
+  return found ? 0 : (was ?? top)
+}
 
 /** Whether it is up: it has been opened, or something out of it is in hand, and it is there that that is said. */
 export const menuUp = (ui: UI): boolean => ui.panel === 'things' || (ui.tool === 'asset' && !!ui.placeLib && ui.panel === 'none')
@@ -19,7 +27,7 @@ export const menuUp = (ui: UI): boolean => ui.panel === 'things' || (ui.tool ===
 export function openThings(room?: ID): void {
   const { ui, setUi } = useStore.getState()
   const sel = ui.selection
-  useMenu.setState({ room: room ?? (sel?.t === 'room' ? sel.id : undefined), folded: false, typed: '', top: 0 })
+  useMenu.setState({ room: room ?? (sel?.t === 'room' ? sel.id : undefined), folded: false, typed: '', top: 0, was: undefined })
   void getPutting().catch(() => {})
   setUi({ panel: 'things', tool: 'select', placeLib: undefined, placeTints: undefined, selection: null, chainFrom: undefined, pickWall: false, pickGroup: undefined, operate: false, opAt: undefined, diagram: false })
   // what was said about the last thing done goes: its Undo is not to be under a finger that has begun on the next

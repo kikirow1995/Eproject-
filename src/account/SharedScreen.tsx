@@ -7,6 +7,7 @@ import { explainName } from '../model/explain'
 import { ago, NOTE_KIND, writer } from '../model/notes'
 import { useStore } from '../model/store'
 import type { ID, NoteKind } from '../model/types'
+import { keep, kept } from '../platform/kept'
 import { FindBox, Some } from '../ui/Arrange'
 import { confirmDialog, Empty, fmtDate, Seg } from '../ui/kit'
 import { tryTo } from './Account'
@@ -52,7 +53,7 @@ function Line({ kind, color, text, tag, meta, place, fresh, done, busy, go, more
             <button className="icon-btn sm" title="Show it on the plan" aria-label="Show it on the plan" disabled={busy} onClick={() => go(false)}>
               <MapPin size={16} />
             </button>
-            <button className="icon-btn sm" title="Teleport there in 3D" aria-label="Teleport there in 3D" disabled={busy} onClick={() => go(true)}>
+            <button className="icon-btn sm" title="Walk to it in 3D" aria-label="Walk to it in 3D" disabled={busy} onClick={() => go(true)}>
               <Footprints size={16} />
             </button>
           </>
@@ -81,7 +82,12 @@ export default function SharedScreen() {
   const offline = useAccount((s) => s.offline)
   const { mine, sent, every, before, wrong } = useShown()
   const creator = me?.role === 'creator'
-  const [which, setWhich] = useState<Which>(creator && !useAccount.getState().shown ? 'every' : 'mine')
+  // what has just been shared with them comes first, and otherwise the list that they were on the last time
+  const [which, setWhich] = useState<Which>(() => {
+    const was = kept<Which>('shared-list')
+    return useAccount.getState().shown ? 'mine' : was && (creator || was !== 'every') ? was : creator ? 'every' : 'mine'
+  })
+  useEffect(() => keep('shared-list', which), [which])
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   /** What the creator calls themselves on their own notes: those are never new to them. */

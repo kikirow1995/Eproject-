@@ -289,10 +289,15 @@ const HOME = ['Hall', 'Kitchen', 'Living room', 'Landing', 'Bedroom 1', 'Bedroom
 const WORK = ['Office', 'Reception', 'Corridor', 'Staircase', 'Kitchen', 'Store', 'Staff room', 'Plant room', 'Meter cupboard', 'Outside']
 /** The standards that are for places of work and the like: a fire alarm to part 1, emergency lights, extinguishers, and what is tested in service. */
 const AT_WORK = /5839-1\b|5266|5306|in-service/i
-/** The rooms of a job by name, each once: where nearly everything on a certificate is. With none drawn, those there are in most places of the kind this form is for. */
-export function roomNames(p: Pick<Project, 'buildings'>, form?: Pick<FormDef, 'standard'>): string[] {
+/** The rooms of a job by name, each once: where nearly everything on a certificate is. With none drawn, those there are in most places of its kind. `premises`: what it says they are, and where nothing does, the kind that this form is for comes first. */
+export function roomNames(p: Pick<Project, 'buildings'> & Partial<Pick<Project, 'premises'>>, form?: Pick<FormDef, 'standard'>, premises = ''): string[] {
   const own = [...new Set(p.buildings.flatMap((b) => b.levels.flatMap((l) => l.rooms.map((r) => r.name.trim()))).filter(Boolean))]
-  return own.length ? own : [...new Set(AT_WORK.test(form?.standard ?? '') ? [...WORK, ...HOME] : [...HOME, ...WORK])]
+  if (own.length) return own
+  // a job is a home until somebody says otherwise, so that it is one says nothing
+  const kind = premises.trim() || (p.premises === 'domestic' ? '' : (p.premises ?? ''))
+  if (/^domestic/i.test(kind)) return HOME
+  if (/^(commercial|industrial)/i.test(kind)) return WORK
+  return [...new Set(AT_WORK.test(form?.standard ?? '') ? [...WORK, ...HOME] : [...HOME, ...WORK])]
 }
 
 const iso = (v: unknown): string | undefined => (/^\d{4}-\d{2}-\d{2}$/.test(str(v)) ? str(v) : undefined)

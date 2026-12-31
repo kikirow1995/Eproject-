@@ -4,9 +4,9 @@ import { OVERHANG, PITCH } from '../geom/roof'
 import { buildDemo } from '../model/demo'
 import { defaultSettings } from '../model/store'
 import { groupOfLight, groupsOfSwitch } from '../model/lighting'
-import { addCircuit, addPoint, isRingClosed } from '../model/ops'
+import { addBoard, addCircuit, addPoint, isRingClosed } from '../model/ops'
 import { addAssetOfType, putOnRegister } from '../model/site'
-import type { Project } from '../model/types'
+import type { Board, Project } from '../model/types'
 import { applyChanges } from './change'
 import { describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeRegister } from './describe'
 import { refTo, refsOf } from './refs'
@@ -162,6 +162,134 @@ describe('small changes', () => {
     expect(r.wrong.join('\n')).toContain('nothing on the job called "i:nothere"')
     expect(r.wrong.join('\n')).toContain('3 mm² is not a size of cable')
   })
+  it('says that a thing was changed only where it was, by looking', () => {
+    const p = house()
+    const ref = refsOf(p)
+    const { b, l } = floor(p)
+    p.ground = [{ id: 'patio1', kind: 'patio', name: 'Patio', pts: [{ x: 0, y: 12 }, { x: 4, y: 12 }, { x: 4, y: 15 }, { x: 0, y: 15 }], level: 0 } as never]
+    p.notebook = [{ id: 'note1', text: 'Sticks', kind: 'note', on: { t: 'job' }, created: '', updated: '', done: false } as never]
+    const door = l.openings.find((o) => o.kind === 'door')!
+    const asked: [string, object][] = [
+      ['job', { colour: 'red', client: { mobile: '1' } }], ['job', { client: 'Sam Carter' }], ['supply', { earthing: 'magic' }], [ref('board', p.boards[0].id), { ways: -3 }], [ref('building', b.id), { height: 9 }], [ref('ground', 'patio1'), { width: 9 }],
+      [ref('note', 'note1'), { colour: 'red' }], [ref('opening', door.id), { style: 'porthole' }], [ref('stairs', l.stairs[0].id), { shape: 'helix' }], [ref('circuit', p.circuits[0].id), { readings: { zz: 1 } }],
+    ]
+    for (const [id, set] of asked) {
+      const was = JSON.stringify(p)
+      const r = applyChanges(p, [{ id, set }])
+      expect([r.done, r.wrong.length > 0], id).toEqual([[], true])
+      expect(JSON.stringify({ ...p, notebook: 0 })).toBe(JSON.stringify({ ...JSON.parse(was), notebook: 0 }))
+    }
+    // and one that is like that already is said to be, for whoever asked to know that nothing came of it
+    expect(applyChanges(p, [{ id: ref('opening', door.id), set: { width: door.width } }])).toEqual({ done: [], wrong: [expect.stringContaining('it is like that already')] })
+    expect(applyChanges(p, [{ id: ref('opening', door.id) }]).wrong.join()).toContain('nothing was said of what to change')
+    const r = applyChanges(p, [{ id: 'job', delete: true }, { id: ref('board', p.boards[0].id), set: { ways: p.boards[0].ways + 1, zz: 1 } }])
+    expect(r.wrong[0]).toMatch(/^job: it is not deleted from here/)
+    expect(r.done).toEqual([expect.stringMatching(/: changed$/)])
+  })
+  it('tells how a door is hung, so that it can be hung the other way', () => {
+    const p = house()
+    const { b, l } = floor(p)
+    const o = l.openings.find((x) => x.kind === 'door')!
+    const id = refsOf(p)('opening', o.id)
+    const line = () => describeFloor(p, b, l).split('\n').find((x) => x.includes(id))!
+    delete o.hinge
+    delete o.swing
+    expect(line()).not.toMatch(/hung_other|opens_other/)
+    expect(applyChanges(p, [{ id, set: { hung_other_side: true, opens_other_way: true } }]).done.join()).toContain('hung_other_side, opens_other_way')
+    expect(line()).toContain('hung_other_side, opens_other_way')
+    // a second time is not the other side again
+    expect(applyChanges(p, [{ id, set: { hung_other_side: true } }]).wrong.join()).toContain('it is like that already')
+    applyChanges(p, [{ id, set: { hung_other_side: false } }])
+    expect(o.hinge).toBeUndefined()
+  })
+  it('gives a road the line that it runs along, whichever way that is said', () => {
+    const p = house()
+    p.roads = [{ id: 'road1', kind: 'road', name: 'Road', code: 'R1', width: 5, pts: [{ x: 0, y: 32.5 }, { x: 20, y: 32.5 }] } as never, { id: 'yard1', kind: 'parking', name: 'Yard', code: 'CP1', width: 0, pts: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }] } as never]
+    const id = refsOf(p)('road', 'road1')
+    const [road, yard] = p.roads!
+    expect(applyChanges(p, [{ id, set: { box: [0, 30, 25, 5] } }])).toEqual({ done: ['Road: changed'], wrong: [] })
+    expect([road.pts, road.width]).toEqual([[{ x: 0, y: 32.5 }, { x: 25, y: 32.5 }], 5])
+    applyChanges(p, [{ id, set: { line: [[0, 40], [10, 40], [10, 60]], width: 4 } }])
+    expect([road.pts.length, road.width]).toEqual([3, 4])
+    applyChanges(p, [{ id, set: { box: [0, 0, 1.2, 9], width: 2 } }])
+    expect([road.pts, road.width]).toEqual([[{ x: 0.6, y: 0 }, { x: 0.6, y: 9 }], 2])
+    // what is parked on is an area
+    applyChanges(p, [{ id: refsOf(p)('road', 'yard1'), set: { box: [0, 0, 6, 5] } }])
+    expect(yard.pts).toHaveLength(4)
+  })
+  it('puts a board on what feeds it by the name of the circuit or of the board, and leaves it where neither is there', () => {
+    const p = house()
+    const main = p.boards[0]
+    const garage = addBoard(p, { buildingId: main.buildingId, levelId: main.levelId, x: 1, y: 1, h: 1.6, angle: 0 }, { name: 'Garage board' })
+    const sub = addCircuit(p, main.id, 'submain', { name: 'Garage submain' })
+    const id = refsOf(p)('board', garage.id)
+    const by = (fed_by: string) => applyChanges(p, [{ id, set: { fed_by } }])
+    expect([by('garage submain').wrong, garage.fedBy]).toEqual([[], sub.id])
+    const r = by('Garden feed')
+    expect(r).toEqual({ done: [], wrong: [expect.stringContaining('there is no circuit or board called "Garden feed", so it is fed as it was')] })
+    expect(garage.fedBy).toBe(sub.id)
+    // it is fed from there already
+    const n = p.circuits.length
+    by(main.name)
+    expect([garage.fedBy, p.circuits.length]).toEqual([sub.id, n])
+    by('supply')
+    expect(garage.fedBy).toBe('origin')
+    by(main.name)
+    expect(p.circuits.find((c) => c.id === garage.fedBy)).toMatchObject({ boardId: main.id, name: 'Sub-main to Garage board' })
+    // and never from itself, round about
+    for (const x of ['Garage board', main.name]) expect(applyChanges(p, [{ id: refsOf(p)('board', main.id), set: { fed_by: x } }]).wrong.join()).toContain(`it cannot be fed from ${x}`)
+    expect([main.fedBy, p.circuits.length]).toEqual(['origin', n + 1])
+  })
+  it('puts a board on the one that has part of that for its name, and says what is left of the way that it was fed before', () => {
+    const p = house()
+    p.boards[0].name = 'Main board'
+    const [main] = p.boards
+    const board = (name: string, x: number) => addBoard(p, { buildingId: main.buildingId, levelId: main.levelId, x, y: 1, h: 1.6, angle: 0 }, { name })
+    const [annexe, workshop] = [board('Annexe board', 1), board('Workshop board', 2)]
+    const by = (b: Board, fed_by: string) => applyChanges(p, [{ id: refsOf(p)('board', b.id), set: { fed_by } }])
+    const feeder = (b: Board) => p.circuits.find((c) => c.id === b.fedBy)
+    expect(by(annexe, 'main').done).toEqual(['Annexe board: changed'])
+    by(workshop, 'Main')
+    const old = feeder(workshop)!
+    expect([feeder(annexe), old]).toMatchObject([{ boardId: main.id, name: 'Sub-main to Annexe board' }, { boardId: main.id, name: 'Sub-main to Workshop board' }])
+    // the wiring stays as it was drawn, and what goes nowhere now is said, by what it can be taken out by
+    const cables = p.cables.filter((k) => k.circuitId === old.id).length
+    expect(cables).toBeGreaterThan(0)
+    const { done } = by(workshop, 'annexe')
+    expect(feeder(workshop)).toMatchObject({ boardId: annexe.id })
+    expect(done.join()).toContain(`Sub-main to Workshop board (${refsOf(p)('circuit', old.id)}) on Main board, which fed it before, is still there with its cable, and feeds nothing now`)
+    expect(p.cables.filter((k) => k.circuitId === old.id)).toHaveLength(cables)
+    // a circuit that has something else on it is not one that is left over
+    p.points[0].circuitId = feeder(annexe)!.id
+    expect(by(annexe, 'supply').done).toEqual(['Annexe board: changed'])
+  })
+  it('puts an item on the circuit of its own building where two boards have one of that name, and says on which board that is', () => {
+    const p = house()
+    const [main] = p.boards
+    const other = p.buildings.find((b) => b.id !== main.buildingId && !b.grounds)!
+    const garage = addBoard(p, { buildingId: other.id, levelId: other.levels[0].id, x: 1, y: 1, h: 1.6, angle: 0 }, { name: 'Second board' })
+    const [a, b] = [main, garage].map((q) => addCircuit(p, q.id, 'lighting', { name: 'Spare lights' }))
+    const put = (at: { buildingId: string; levelId: string }, circuit: string) => {
+      const pt = addPoint(p, 'light', { ...at, x: 2, y: 2, h: 2.4, angle: 0 })
+      const { done } = applyChanges(p, [{ id: refsOf(p)('item', pt.id), wire: circuit }])
+      return [p.points.find((x) => x.id === pt.id)!.circuitId, done.join()]
+    }
+    expect(put({ buildingId: other.id, levelId: other.levels[0].id }, 'Spare lights')).toEqual([b.id, expect.stringContaining('on Spare lights on Second board')])
+    expect(put({ buildingId: main.buildingId, levelId: main.levelId }, 'spare lights')).toEqual([a.id, expect.stringContaining(`on Spare lights on ${main.name}`)])
+    // by its reference it is that one, wherever the item is
+    expect(put({ buildingId: main.buildingId, levelId: main.levelId }, refsOf(p)('circuit', b.id))[0]).toBe(b.id)
+  })
+  it('gives a fence, a hedge or a garden wall the line that it runs along', () => {
+    const p = house()
+    p.ground = [{ id: 'fence1', kind: 'fence', name: 'Back fence', level: 1.8, pts: [{ x: 0, y: 9 }, { x: 9, y: 9 }] }, { id: 'lawn1', kind: 'lawn', name: 'Lawn', level: 0, pts: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }] }]
+    const [fence, lawn] = p.ground
+    const to = (id: string, set: unknown) => applyChanges(p, [{ id: refsOf(p)('ground', id), set }])
+    expect(to('fence1', { line: [[0, 9], [12, 9], [12, 14]] })).toEqual({ done: ['Back fence: changed'], wrong: [] })
+    expect(fence.pts).toEqual([{ x: 0, y: 9 }, { x: 12, y: 9 }, { x: 12, y: 14 }])
+    // a line has two ends, and a lawn is no line
+    for (const [id, line] of [['fence1', [[3, 3]]], ['lawn1', [[0, 0], [5, 0]]]] as const) expect(to(id, { line }).wrong.join(), id).toContain('these were not understood and were left: line')
+    expect([fence.pts.length, lawn.pts.length]).toEqual([3, 3])
+  })
   it('turns a building about its own middle, wherever on the site that is', () => {
     const p = house()
     const { b, l } = floor(p)
@@ -211,6 +339,14 @@ describe('small changes', () => {
     expect(applyChanges(p, [{ id, set: { next_due: 'next March', installed: '2020-05-05' } }]).wrong.join()).toContain('next_due')
     expect(a).toMatchObject({ nextDue: '2027-03-01', installed: '2020-05-05' })
   })
+  it('takes out a room and says that what stood in it is there yet, as it is when that is done by hand', () => {
+    const p = house()
+    const { l } = floor(p)
+    const [all, r] = [p.points.length + p.assets.length, l.rooms.find((x) => x.type === 'kitchen')!]
+    expect(applyChanges(p, [{ id: refsOf(p)('room', r.id), delete: true }]).done).toEqual([`Took out ${r.name}. What was in it is still there`])
+    expect(l.rooms).not.toContain(r)
+    expect(p.points.length + p.assets.length).toBe(all)
+  })
   it('takes out a floor, but never the last one', () => {
     const p = house()
     const ref = refsOf(p)
@@ -218,6 +354,7 @@ describe('small changes', () => {
     const real = b.levels.filter((l) => !l.attic)
     const r = applyChanges(p, real.map((l) => ({ id: ref('floor', l.id), delete: true })))
     expect(b.levels.filter((l) => !l.attic)).toHaveLength(1)
-    expect(r.done.join()).toContain('it is the only floor there is')
+    expect(r.wrong.join()).toContain('it is the only floor there is')
+    expect(r.done.join()).not.toContain('stays')
   })
 })

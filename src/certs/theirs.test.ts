@@ -336,6 +336,28 @@ describe('one of theirs, read', () => {
     expect(Object.values(x.data).filter((v) => typeof v === 'string' && v)).toEqual([])
   })
 
+  it('takes a sentence that is printed on all of them for an answer only where somebody has written on the one', async () => {
+    const solar = async (title: string, printed: string, client: string, ids: string[]) => {
+      const s = fakeSheet(title)
+      s.say(printed, 30, 400)
+      s.panel('1', 'DETAILS OF THE CLIENT', 60).box('Client:', 100, 20, 200, client).box('Address:', 100, 38, 200)
+      // the lines of it are numbered, whether there is anything on them or not
+      if (/HANDOVER/.test(title)) s.panel('4', 'PRODUCT INSTALLED, COMMISSIONED AND TESTED', 80).table(10, 24, [[['Item'], 40, true], [['Description'], 200, true], [['Make'], 100, true], [['Quantity'], 60, true]], [['1', '', '', ''], ['2', '', '', '']])
+      const x = await read(s)
+      return [...ids.map((id) => x.data[id]), x.see]
+    }
+    const EMPTY = ['Nothing has been filled in on it.']
+    for (const [title, printed, answers] of [
+      ['SOLAR PV CLIENT HANDOVER CERTIFICATE', 'Installed to MIS 3002, with its performance using the MCS Method', { mcsIs: 'Yes', pvYieldBy: 'The MCS method' }],
+      ['SOLAR PV SYSTEM INSPECTION REPORT', 'The a.c. side was inspected to the requirements of IEC 60364-6', { acInspected: 'Yes' }],
+      ['G83 SSEG INSTALLATION COMMISSIONING CONFIRMATION', 'Connected under G83/2. I enclose a copy of the circuit diagram', { gUnder: 'G83/2', diagramSent: 'Yes' }],
+    ] as const) {
+      const ids = Object.keys(answers)
+      expect([title, ...(await solar(title, printed, 'Pat Lowe', ids))]).toEqual([title, ...Object.values(answers), []])
+      expect([title, ...(await solar(title, printed, '', ids))]).toEqual([title, ...ids.map(() => undefined), EMPTY])
+    }
+  })
+
   it('is known by its title where the name of a firm stands beside that, or over it', async () => {
     const x = await read(accepted({ more: (s) => (s.say('Carter Electrical', 30, 30, 12), s.say('Registered in Sampleton', 30, 44, 10)) }))
     expect(x).toMatchObject({ formId: 'fire-accept', number: NUMBER, see: [] })

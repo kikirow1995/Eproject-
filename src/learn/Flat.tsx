@@ -234,7 +234,7 @@ function WallView({ p, look, on, wide }: Drawn<'wall'>) {
     ...faceOpenings(l, f).map(({ o, s }) => ({ a: X(across(s) - o.width / 2), b: X(across(s) + o.width / 2), top: Y(o.sill + o.height), low: Y(o.sill) })),
     ...here.map((q) => ({ a: X(q.s) - 18, b: X(q.s) + 18, top: Y(q.z) - 18, low: Y(q.z) + 18, of: q.x.id })),
   ]
-  // how high something is, written to one side of it: as near as there is room for that, and not over a door or what else is there
+  // how high something is, written to one side of it: as near as there is room for that, and not over a door, what else is there or the end of the wall
   const heights = lit.slice(0, 3).map((q) => {
     const words = cm(q.z)
     const long = words.length * 10.4 + 10
@@ -242,7 +242,7 @@ function WallView({ p, look, on, wide }: Drawn<'wall'>) {
       .map((d) => {
         const x = X(q.s) + d
         const [a, b] = d > 0 ? [x - 6, x + long] : [x - long, x + 6]
-        const over = inTheWay.filter((w) => w.of !== q.x.id && w.a < b && w.b > a && w.top < Y(0) && w.low > Y(q.z)).length
+        const over = inTheWay.filter((w) => w.of !== q.x.id && w.a < b && w.b > a && w.top < Y(0) && w.low > Y(q.z)).length + [X(0), X(f.L)].filter((e) => a < e && b > e).length
         return { x, d, a, b, bad: over + (a < 2 || b > seen * M - 2 ? 5 : 0) + Math.abs(d) / 1000 }
       })
       .reduce((m, c) => (c.bad < m.bad ? c : m))
@@ -384,7 +384,7 @@ interface Spots {
 /** One after another, back and forth, in as many rows as are seen best in the room there is. */
 function aRow(order: { node: number; parent: number }[], wide: number): Spots {
   const nodes = order.map((o) => o.node)
-  const [cw, ch] = [78, 74]
+  const [cw, ch, side] = [78, 74, 6]
   const spot = (i: number, cols: number): [number, number] => {
     const row = Math.floor(i / cols)
     return [row % 2 ? cols - 1 - (i % cols) : i % cols, row]
@@ -400,17 +400,21 @@ function aRow(order: { node: number; parent: number }[], wide: number): Spots {
   const cols = Array.from({ length: Math.min(nodes.length, 12) }, (_, i) => i + 1).reduce((a, n) => (seen(n) > seen(a) * 1.001 ? n : a), 1)
   const at = new Map(nodes.map((n, i) => {
     const [col, row] = spot(i, cols)
-    return [n, { x: (col + 0.5) * cw, y: row * ch + 26 }]
+    return [n, { x: side + (col + 0.5) * cw, y: row * ch + 26 }]
   }))
   return {
     at,
-    w: cols * cw,
+    w: cols * cw + 2 * side,
     h: Math.ceil(nodes.length / cols) * ch + 4,
     cell: cw,
     most: 3,
     way(a, b) {
       const [q, r] = [at.get(a)!, at.get(b)!]
       const near = Math.abs(nodes.indexOf(a) - nodes.indexOf(b)) === 1
+      // down to the next row it goes round the side of the name that is under the first of them
+      if (near && q.y !== r.y) return `M ${q.x} ${q.y} H ${q.x + (nodes.indexOf(a) % (2 * cols) < cols ? 1 : -1) * (cw / 2 + 2)} V ${r.y} H ${r.x}`
+      // and to what is further on and right under it, beside the name
+      if (q.x === r.x) return `M ${q.x} ${q.y} C ${q.x + cw * 0.64} ${q.y + 16}, ${r.x + cw * 0.64} ${r.y - 16}, ${r.x} ${r.y}`
       // one that goes off to the side of the run bows out over what is between the two
       return near ? `M ${q.x} ${q.y} L ${r.x} ${r.y}` : `M ${q.x} ${q.y} C ${q.x} ${q.y - 22}, ${r.x} ${r.y - 22}, ${r.x} ${r.y}`
     },

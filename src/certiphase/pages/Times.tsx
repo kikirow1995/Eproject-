@@ -6,7 +6,7 @@ import { agreeAll, clashes, sendWeek, usual } from '../data/acts'
 import { add, change, choicesNow, del, set, useChoices, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { TIME_KIND } from '../model/choices'
 import { daysOff } from '../model/holidays'
-import { breakFor, dayHours, expected, lookAt, TIME_STATE, total, type Week, weekFor, worked } from '../model/hours'
+import { breakFor, dayHours, expected, leftOut, lookAt, sentIn, TIME_STATE, total, type Week, weekFor, worked } from '../model/hours'
 import { onlyChanged, toPick } from '../model/jobs'
 import { covers, LEAVE } from '../model/leave'
 import type { Day, ID, Time, TimeKind, TimeState } from '../model/types'
@@ -280,9 +280,7 @@ function Everybody() {
     () => staff.filter((s) => s.active || times.some((t) => t.staff_id === s.id && monday(dayOf(t.starts)) === monday(day))).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)).map((s) => ({ s, w: weekFor(times, s.id, day, now) })).filter((r) => !r.s.boss || r.w.times.length),
     [staff, times, day, now],
   )
-  // what has been sent in is what is approved: the rest of a week that is still being worked is looked at when it has been
-  const sent = (w: Week) => w.times.filter((t) => t.state === 'sent')
-  const waiting = rows.filter((r) => sent(r.w).length)
+  const waiting = rows.filter((r) => sentIn(r.w).length)
   const approve = (times: Time[], words: string) => say(words, { name: 'Undo', act: agreeAll(times) })
   const sum = rows.reduce((n, r) => n + r.w.hours, 0)
   const off = useOff(day)
@@ -296,7 +294,7 @@ function Everybody() {
       </Head>
       <div className="cp-row far wrap">
         <WeekNav day={day} />
-        {waiting.length > 0 && <Btn as="lead" onClick={() => approve(waiting.flatMap((r) => sent(r.w)), `${waiting.length} ${waiting.length === 1 ? 'timesheet' : 'timesheets'} approved`)}><CheckCheck size={16} />Approve all submitted</Btn>}
+        {waiting.length > 0 && <Btn as="lead" onClick={() => approve(waiting.flatMap((r) => sentIn(r.w)), `${waiting.length} ${waiting.length === 1 ? 'timesheet' : 'timesheets'} approved`)}><CheckCheck size={16} />Approve all submitted</Btn>}
       </div>
       {earlier.length > 0 && (
         <div className="cp-chips">
@@ -319,9 +317,8 @@ function Everybody() {
               {rows.map(({ s, w }) => {
                 const p = people[s.id]
                 const looks = lookAt(w, p)
-                // what Approve leaves out is said beside it
-                const rest = (state: TimeState, words: string) => { const n = total(w.times.filter((t) => t.ends && t.state === state)); return sent(w).length && n ? [`${span(n)} ${words}`] : [] }
-                const words = [...looks, ...rest('open', 'not submitted yet'), ...rest('queried', 'with a query raised')]
+                const sent = sentIn(w)
+                const words = [...looks, ...leftOut(w)]
                 const show = () => go('times', { id: s.id, day })
                 return (
                   <Fragment key={s.id}>
@@ -334,8 +331,8 @@ function Everybody() {
                       return <td key={d.day} className={cls('n each', d.day === today() && 'now', !d.hours && 'cp-3', why && 'cp-xs')} title={why?.full}>{d.hours ? span(d.hours) : (why?.short ?? (d.day < today() && p?.days.includes(weekday(d.day)) ? '–' : ''))}</td>
                     })}
                     <td className="n"><b>{span(w.hours)}</b>{looks.length > 0 && <CircleAlert size={15} className="cp-look-at" aria-hidden="true" />}</td>
-                    <td className="n" onClick={(e) => sent(w).length && e.stopPropagation()}>
-                      {sent(w).length ? <Btn small as="lead" onClick={() => approve(sent(w), `Timesheet approved for ${firstName(s)}`)}>Approve</Btn> : <Pill look={LOOK[w.state]}>{HOW[w.state]}</Pill>}
+                    <td className="n" onClick={(e) => sent.length && e.stopPropagation()}>
+                      {sent.length ? <Btn small as="lead" onClick={() => approve(sent, `Timesheet approved for ${firstName(s)}`)}>Approve</Btn> : <Pill look={LOOK[w.state]}>{HOW[w.state]}</Pill>}
                     </td>
                   </tr>
                   {words.length > 0 && <tr className="press cp-also" onClick={show}><td colSpan={10}>{words.join('. ')}.</td></tr>}
@@ -353,14 +350,15 @@ function Everybody() {
 }
 
 function TheirWeek({ id }: { id: ID }) {
+  const own = useMe().id === id
   const day = useNav((s) => s.at.day) ?? today()
   const s = useRow('staff', id)
   const p = useRow('people', id)
   const times = useRows('times')
   const now = useNow()
   const w = weekFor(times, id, day, now)
-  const looks = lookAt(w, p)
-  const open_ = w.times.filter((t) => t.ends && t.state !== 'agreed')
+  const looks = [...lookAt(w, p), ...leftOut(w, own)]
+  const sent = sentIn(w, own)
   if (!s) return null
   return (
     <div className="cp-page">
@@ -375,7 +373,7 @@ function TheirWeek({ id }: { id: ID }) {
       <div className="cp-row far wrap">
         <WeekNav day={day} />
         <div className="cp-btns">
-          {open_.length > 0 && <Btn as="lead" onClick={() => say(`Timesheet approved for ${firstName(s)}`, { name: 'Undo', act: agreeAll(open_) })}><CheckCheck size={16} />Approve {span(total(open_))}</Btn>}
+          {sent.length > 0 && <Btn as="lead" onClick={() => say(`Timesheet approved for ${firstName(s)}`, { name: 'Undo', act: agreeAll(sent) })}><CheckCheck size={16} />Approve {span(total(sent))}</Btn>}
         </div>
       </div>
       {looks.length > 0 && <Note>{looks.join('. ')}.</Note>}

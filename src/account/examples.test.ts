@@ -118,6 +118,9 @@ describe('a copy that is kept of one', () => {
     // what it counts for is said as it is kept, as the strip over it has no room for that on a phone
     expect(one.st().said?.text).toMatch('It stays on this device, and nothing on it counts as yours.')
     expect(one.store.readOnly(one.st())).toBe(false)
+    // nor can anybody made up be reached from what was made out to them
+    const certs = one.st().project!.certificates
+    expect([certs.length > 0, ...certs.flatMap((c) => [c.data.clientName, c.data.clientPhone, c.data.clientEmail])]).toEqual([true, ...certs.flatMap(() => ['Pat Lowe', undefined, undefined])])
     await addPicture(one, 'pic-on-example')
     await one.st().createProject('12 High Street')
     await addPicture(one, 'pic-on-real')
@@ -216,7 +219,7 @@ describe('a copy that is kept of one', () => {
     expect(p).not.toHaveProperty('example')
     for (const k of ['quote', 'quotes', 'explains', 'wishes', 'notebook', 'photos'] as const) expect(p[k] ?? [], k).toEqual([])
     expect(p.circuits.length).toBeGreaterThan(5)
-    expect(JSON.stringify(p).match(/Carter|Alex|Pat Lowe|Oakfield|Orchard|01632|\.example|demo-/g)).toBeNull()
+    expect(JSON.stringify(p).match(/Carter|Alex|Pat Lowe|Oakfield|Orchard|Westbury|01632|\.example|demo-/g)).toBeNull()
     expect(run()).toEqual(before)
     await one.sync.syncNow()
     expect(names()).toEqual(['5 Station Road'])

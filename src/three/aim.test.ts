@@ -4,6 +4,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { levelPoints, pointInPoly, toSite } from '../geom/geom'
 import { exampleOf } from '../model/examples'
 import type { Look } from '../model/lessons'
+import { addBuilding, newProject } from '../model/ops'
+import { ensureGrounds } from '../model/site'
 import type { Project, Vec3 } from '../model/types'
 import { aimOf, type Eye, nearestTo, ringsOn, type V3 } from './aim'
 
@@ -100,6 +102,13 @@ describe('where a slide looks from', () => {
     const a = aimOf(p, { view: 'plan', floor: 'Ground floor' }, [{ t: 'circuit', name: c.name }])!
     expect(a.rings).toEqual([])
     expect([...a.o.highlightCables!].sort()).toEqual(p.cables.filter((x) => x.circuitId === c.id).map((x) => x.id).sort())
+  })
+
+  it('has nowhere to look from where nothing at all has been drawn, and is not sent off into nowhere', () => {
+    const bare = newProject('New')
+    addBuilding(bare, 'Annexe')
+    ensureGrounds(bare)
+    for (const look of [{ view: 'plan' }, { view: '3d' }, { view: '3d', whole: true }, { view: 'plan', building: 'Annexe' }, { view: '3d', building: 'Site grounds' }] as Look[]) expect(aimOf(bare, look), JSON.stringify(look)).toBeUndefined()
   })
 
   it('has somewhere to look from even for what is not there', () => {

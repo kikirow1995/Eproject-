@@ -248,6 +248,71 @@ describe('a property built from a description', () => {
   })
 })
 
+describe('a board that is fed from another', () => {
+  const garage = (fed_by: string, circuits: object[] = []) => {
+    const p = newProject('t')
+    const { plan, wrong } = readPlan({
+      buildings: [
+        { name: 'House', floors: [{ name: 'Ground floor', rooms: [{ name: 'Hall', box: [0, 0, 5, 4] }], doors: [{ between: ['Hall', 'outside'] }], boards: [{ name: 'Main board', room: 'Hall' }] }] },
+        { name: 'Garage', at: [40, 0], floors: [{ name: 'Ground floor', rooms: [{ name: 'Garage', box: [0, 0, 5, 4] }], doors: [{ between: ['Garage', 'outside'] }], boards: [{ name: 'Garage board', room: 'Garage', fed_by }] }] },
+      ],
+      circuits,
+    })
+    expect(wrong).toEqual([])
+    const made = buildPlan(p, plan)
+    const board = p.boards.find((b) => b.name === 'Garage board')!
+    return { p, board, by: p.circuits.find((c) => c.id === board.fedBy), made }
+  }
+  it('is on the circuit that goes to it, by the name of that or of the board it comes from, and cabled', () => {
+    const one = garage('Garage submain', [{ name: 'Garage submain', type: 'submain', board: 'Main board', rating: 40, csa: 10 }])
+    expect(one.by).toMatchObject({ name: 'Garage submain', csa: 10 })
+    expect(one.p.circuits).toHaveLength(1)
+    const two = garage('Main board')
+    expect(two.by?.name).toBe('Sub-main to Garage board')
+    for (const { p, board, by } of [one, two]) expect(p.cables.filter((k) => k.circuitId === by!.id).map((k) => [k.a.id, k.b.id].includes(board.id))).toEqual([true])
+  })
+  it('is said to be straight off the supply where nothing is called that', () => {
+    const { board, made } = garage('Garden feed')
+    expect(board.fedBy).toBe('origin')
+    expect(made.look.join('\n')).toContain('Garage board is straight off the supply: there is no circuit or board called "Garden feed"')
+    // which is nothing to say where that is what was asked for
+    expect(garage('the supply').made.look.join()).not.toContain('straight off')
+  })
+  it('is on the board that has part of that for its name, and not on the circuit that goes to another one', () => {
+    const three = (main: string, by: [string, string]) => {
+      const p = newProject('t')
+      const rooms = ['Hall', 'Garage', 'Workshop'].map((name, i) => ({ name, box: [i * 5, 0, 5, 4] }))
+      const boards = [{ name: main, room: 'Hall' }, { name: 'Garage board', room: 'Garage', fed_by: main }, ...by.map((fed_by, i) => ({ name: `Workshop board ${i + 1}`, room: 'Workshop', at: [11 + i * 2, 0], fed_by }))]
+      const { plan } = readPlan({ buildings: [{ name: 'House', floors: [{ name: 'Ground floor', rooms, boards }] }], circuits: [{ name: 'Garage sockets', board: 'Garage board', type: 'radial20' }] })
+      const { look } = buildPlan(p, plan)
+      const feeder = (name: string) => p.circuits.find((c) => c.id === p.boards.find((b) => b.name === name)!.fedBy)
+      return { look, on: [1, 2].map((i) => [feeder(`Workshop board ${i}`)?.name, p.boards.find((b) => b.id === feeder(`Workshop board ${i}`)?.boardId)?.name]) }
+    }
+    expect(three('Main board', ['Main', 'Garage']).on).toEqual([['Sub-main to Workshop board 1', 'Main board'], ['Sub-main to Workshop board 2', 'Garage board']])
+    // no board here is called main: the sub-main to the garage is not what was meant, and that is said
+    const { on, look } = three('Consumer unit', ['Main', 'Sub-main to Garage board'])
+    expect(on).toEqual([[undefined, undefined], ['Sub-main to Garage board', 'Consumer unit']])
+    expect(look.join('\n')).toContain('Workshop board 1 is straight off the supply: there is no circuit or board called "Main"')
+  })
+  it('has its own lights on it where another board has a circuit of the same name, and says that there are two', () => {
+    const p = newProject('t')
+    const { plan } = readPlan({
+      buildings: [
+        { name: 'House', floors: [{ name: 'Ground floor', rooms: [{ name: 'Hall', box: [0, 0, 5, 4] }], boards: [{ name: 'Main board', room: 'Hall' }], items: [{ kind: 'light', room: 'Hall', circuit: 'Lighting' }] }] },
+        { name: 'Garage', at: [12, 0], floors: [{ name: 'Ground floor', rooms: [{ name: 'Garage', box: [0, 0, 5, 4] }], boards: [{ name: 'Garage board', room: 'Garage', fed_by: 'Main board' }], items: [{ kind: 'light', room: 'Garage', circuit: 'Lighting' }] }] },
+      ],
+      circuits: [{ name: 'Lighting', board: 'Main board', type: 'lighting' }, { name: 'Lighting', board: 'Garage board', type: 'lighting' }],
+    })
+    const { look } = buildPlan(p, plan)
+    const on = (name: string) => {
+      const b = p.buildings.find((x) => x.name === name)!
+      return p.points.filter((x) => x.buildingId === b.id).map((x) => p.boards.find((q) => q.id === p.circuits.find((c) => c.id === x.circuitId)?.boardId)?.name)
+    }
+    expect([on('House'), on('Garage')]).toEqual([['Main board'], ['Garage board']])
+    expect(look.join('\n')).toContain('More than one board has a circuit called "Lighting": each thing went on that of the board in its own building.')
+  })
+})
+
 describe('reading what was sent', () => {
   it('takes the everyday words for things', () => {
     expect(roomTypeOf(undefined, 'Master bedroom')).toBe('bedroom')
@@ -271,6 +336,32 @@ describe('reading what was sent', () => {
     expect(wrong).toHaveLength(3)
     expect(readPlan({}).wrong[0]).toContain('nothing to build')
     expect(readPlan('rubbish').wrong[0]).toContain('nothing to build')
+  })
+})
+
+describe('what was sent and could not be made out', () => {
+  const one = (floor: object) => readPlan({ buildings: [{ floors: [{ name: 'Ground floor', rooms: [{ name: 'Hall', box: [0, 0, 5, 4] }], ...floor }] }] }).wrong
+  it('is said of each thing that it was said of, and never dropped without a word', () => {
+    expect(one({ doors: [{ between: ['Hall', 'outside'], colour: 'crimson', style: 'moonlit' }] })).toEqual(['The door between Hall and outside on the Ground floor: style "moonlit" and colour "crimson" were not understood, and were left out.'])
+    expect(one({ windows: [{ room: 'Hall', style: 'porthole', colour: 'plaid', wall: 'ceiling' }] }).join()).toMatch(/^The window in Hall .*style "porthole", colour "plaid" and wall "ceiling" were not/)
+    expect(one({ stairs: [{ room: 'Hall', shape: 'helix' }] })).toEqual(['The stairs on the Ground floor: shape "helix" was not understood, and was left out.'])
+    expect(one({ boards: [{ name: 'Main board', room: 'Hall', ways: 'lots', main: -1, phases: 2 }] }).join()).toMatch(/^The board Main board on .*ways "lots", main -1 and phases 2 were not/)
+    expect(one({ assets: [{ type: 'boiler', room: 'Hall', count: 500 }], items: [{ kind: 'socket2', room: 'Hall', count: 201 }] })).toEqual([expect.stringMatching(/^201 of socket2 is more than goes in at once: 200 did/), expect.stringMatching(/^500 of boiler/)])
+  })
+  it('and nothing is said of what was', () => {
+    expect(one({
+      doors: [{ between: ['Hall', 'outside'], colour: '#383e42', style: 'panel', kind: 'door', hinge: 'left', wall: 'top' }, { between: ['Hall', 'outside'], kind: 'sliding doors', colour: 'none' }, { between: ['Hall', 'outside'], kind: 'double garage', style: 'plain', open: 'half', bars: 0 }],
+      windows: [{ room: 'Hall', style: 'sash', frosted: true, bars: 2 }, { room: 'Hall' }],
+      stairs: [{ room: 'Hall', shape: 'L-left', towards: 'top' }],
+      boards: [{ room: 'Hall', ways: 12, main: '100 A', phases: '3' }],
+    })).toEqual([])
+  })
+  it('is said to be in millimetres where no building is as big as that, and is not built', () => {
+    const { plan, wrong } = readPlan({ buildings: [{ floors: [{ rooms: [{ name: 'Kitchen', box: [0, 0, 4200, 3600] }, { name: 'WC', box: [4300, 0, 900, 1500] }], usual: 'all' }] }], circuits: [{ name: 'Ring' }] })
+    expect([plan.buildings, plan.circuits]).toEqual([[], []])
+    expect(wrong).toEqual([expect.stringMatching(/^Nothing was built: Kitchen would be 4200 metres across. .* in metres/)])
+    // a very long shed is only that
+    expect(readPlan({ buildings: [{ floors: [{ rooms: [{ name: 'Shed', box: [0, 0, 600, 90] }] }] }] }).wrong).toEqual([])
   })
 })
 

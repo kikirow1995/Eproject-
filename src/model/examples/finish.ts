@@ -20,7 +20,7 @@ import { ALEX, day, pricesFor, ROBIN } from '../../tour/firm'
 import { pointKind } from '../catalog'
 import { fillReadings } from '../demo'
 import { addNote } from '../notes'
-import { uid } from '../ops'
+import { connect, uid } from '../ops'
 import { addPaper, addPart, setInvoiceStep, setPaid, setQuoteStep, sumsFor } from '../papers'
 import { addPhoto, pictureIds } from '../photos'
 import { logDay, startProgress } from '../progress'
@@ -84,6 +84,12 @@ export function untested(p: Project): void {
 
 /** What is said of the circuit that a fire alarm is on. */
 export const ON_THE_LOOP = 'Marked: do not switch off. It feeds the panel. The detectors, the sounders and the call points are on the loop of the panel, and are drawn on this circuit with it.'
+
+/** From the last thing on the loop of a fire alarm back to its panel, which is the first of them: with a break anywhere on it, what is past that is still reached from the other end. */
+export function backToPanel(p: Project, circuitId: ID) {
+  const on = p.points.filter((x) => x.circuitId === circuitId)
+  connect(p, circuitId, { t: 'p', id: on.at(-1)!.id }, { t: 'p', id: on[0].id })
+}
 
 /** What a house like these takes from the sockets and the cooker, in amperes, by the names of their circuits. */
 export const AT_HOME: Record<string, number> = { 'Sockets — ground floor': 20, 'Sockets — first floor': 10, Cooker: 26, 'Garage sockets': 10 }

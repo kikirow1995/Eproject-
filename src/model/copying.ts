@@ -3,19 +3,23 @@
 // flats on either side of a landing usually are, and a pair of semis.
 
 import { findLevel } from '../elec/routes'
-import { bbox, buildingBounds, fromSite, levelPoints, toSite, v } from '../geom/geom'
+import { bbox, buildingBounds, closestOnSeg, fromSite, levelPoints, pointInPoly, toSite, v } from '../geom/geom'
 import { plainly, roofedRooms } from '../geom/oneroof'
 import { overlap, regionArea } from '../geom/regions'
 import { cutMirrored } from '../geom/stairs'
 import { familyOf, joinCircuit, wireAuto } from './auto'
 import { unread } from './assets'
 import { carriedBy, isWithin } from './carry'
+import { partOf, sideOf } from './facings'
+import { IN_WALL } from './inwall'
+import { libOf, shelfNow } from './library'
 import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
 import { faceStretch, facedRound } from './refacing'
 import { openingAt } from './openings'
+import { isGarageDoor } from './openstyles'
 import { addBoard, addBuilding, addLevel, connect, duplicateCircuit, findRoom, roundRing, syncSpaces, uid, uniqueRoomName } from './ops'
 import { isLinked, numbersFor, typeCode } from './site'
-import type { Building, Cable, Circuit, ID, Level, NodeRef, Project, Roof, Room, Vec2, WallMake } from './types'
+import type { Asset, Building, Cable, Circuit, ID, Level, NodeRef, Opening, Project, Roof, Room, Vec2, WallMake } from './types'
 
 /** What is done about the electrics: put on the circuits they came from, given circuits of their own, or left out. */
 export type CopyWiring = 'same' | 'new' | 'none'
@@ -32,6 +36,8 @@ interface Shift {
   look: (angle: number) => number
   /** The way that the width of something runs. Its front is a quarter turn on from there, and comes out on the side that it should. */
   along: (angle: number) => number
+  /** It is a mirror image. */
+  mirror: boolean
 }
 
 /** Each storey that things are copied from, and the one they go on. */
@@ -45,6 +51,7 @@ function shift(by: Vec2, axis?: number): Shift {
     at: (q) => v(mm((axis === undefined ? q.x : 2 * axis - q.x) + by.x), mm(q.y + by.y)),
     look: (a) => (axis === undefined ? a : Math.atan2(Math.sin(a), -Math.cos(a))),
     along: (a) => (axis === undefined ? a : 0 - a),
+    mirror: axis !== undefined,
   }
 }
 
@@ -53,14 +60,26 @@ const roofLike = (r: Roof, mirror: boolean): Roof => ({ ...r, ...(mirror && r.tu
 /** A room or a wall with what it is made of, and the roof it has of its own. */
 const likeIt = <T extends { make?: WallMake; roof?: Roof }>(x: T, mirror: boolean): T => ({ ...x, ...(x.make && { make: { ...x.make } }), ...(x.roof && { roof: roofLike(x.roof, mirror) }) })
 
+/** What stands in the mirror image in place of something that comes in two hands: a corner sofa, or a bath with its taps at one end. */
+function otherHand(p: Project, a: Asset): Partial<Pick<Asset, 'lib' | 'name'>> {
+  const name = libOf(p, a.lib)?.name ?? ''
+  const turned = name.replace(/\b(left|right)\b/g, (x) => (x === 'left' ? 'right' : 'left'))
+  const other = turned === name ? undefined : [...shelfNow().values()].find((x) => x.name === turned && x.spec.t === 'model')
+  return other ? { lib: other.id, ...(a.name === name ? { name: turned } : {}) } : {}
+}
+
 /**
  * What the copy of something is called. A name with the place in it takes the name of the new place ("Kitchen hob",
- * "Kitchen 2 hob"), and one that is in use on that storey already is numbered on.
+ * "Kitchen 2 hob"), and one that is in use on that storey already is numbered on. `small`: with a small letter where
+ * the old one had that ("Sockets, first floor").
  */
-function calledAfter(places: Map<string, string>, name: string, taken: string[]): string {
+function calledAfter(places: Map<string, string>, name: string, taken: string[], small = false): string {
   const said = [...places.keys()].filter((x) => x.trim()).sort((a, b) => b.length - a.length)
   const words = said.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-  const place = (x: string) => places.get(said.find((q) => q.toLowerCase() === x.toLowerCase())!)!
+  const place = (x: string) => {
+    const to = places.get(said.find((q) => q.toLowerCase() === x.toLowerCase())!)!
+    return small && x[0] === x[0].toLowerCase() ? to[0].toLowerCase() + to.slice(1) : to
+  }
   const now = words && name ? name.replace(new RegExp(`(^|[^\\p{L}\\d])(${words})(?![\\p{L}\\d]| ?\\d)`, 'giu'), (_all, before: string, x: string) => before + place(x)) : name
   const used = new Set(taken.map((x) => x.toLowerCase()))
   if (!now || !used.has(now.toLowerCase())) return now
@@ -94,7 +113,7 @@ function copyFabric(l: Level, n: Level, s: Shift, mirror: boolean) {
   n.walls = l.walls.map((w) => ({ ...likeIt(w, mirror), id: uid(), a: s.at(w.a), b: s.at(w.b) }))
   if (l.facings) n.facings = l.facings.map((f) => ({ ...f, a: s.at(f.a), b: s.at(f.b) }))
   n.rooms = l.rooms.map((r) => {
-    const { notes: _notes, ...rest } = r
+    const { notes: _notes, had: _had, ...rest } = r
     return { ...likeIt(rest, mirror), id: uid(), poly: mirror ? r.poly.map(s.at).reverse() : r.poly.map(s.at) }
   })
   copyOpenings(l, n, new Set(l.openings.map((x) => x.id)), s, mirror)
@@ -105,16 +124,20 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
   const here = (x: { levelId: ID }) => ({ buildingId: to.get(x.levelId)!.b.id, levelId: to.get(x.levelId)!.l.id })
   const on = <T extends { levelId: ID }>(list: T[], levelId: ID) => list.filter((x) => x.levelId === levelId)
   const next = numbersFor(p)
-  for (const a of p.assets.filter((x) => ids.has(x.id) && !isLinked(x))) {
+  const another = (a: Asset, more: Partial<Asset> = {}): Asset => {
     const q = s.at(v(a.x, a.y))
     const at = here(a)
     // six of the same chair are told apart by their numbers, and go on being called a chair
     const name = a.lib ? a.name : calledAfter(places, a.name, on(p.assets, at.levelId).map((x) => x.name))
-    const c = { ...a, ...at, id: uid(), name, tag: next(at.buildingId, typeCode(a, p)), x: q.x, y: q.y, angle: s.along(a.angle), serial: '', installed: '', lastService: '', nextDue: '', circuitId: undefined, pat: [] }
+    // nobody has looked at this one, or written anything about it
+    const fresh = { serial: '', installed: '', lastService: '', nextDue: '', condition: 'good' as const, notes: '', circuitId: undefined, pat: [] }
+    const c: Asset = { ...a, ...at, id: uid(), name, tag: next(at.buildingId, typeCode(a, p)), x: q.x, y: q.y, angle: s.along(a.angle), ...fresh, ...more }
     delete c.missed
     if (c.elec) c.elec = unread(c.elec)
     p.assets.push(c)
+    return c
   }
+  for (const a of p.assets.filter((x) => ids.has(x.id) && !isLinked(x))) another(a, s.mirror ? otherHand(p, a) : {})
   if (wiring === 'none') return
 
   const now = new Map<ID, ID>()
@@ -122,7 +145,7 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
     for (const b of p.boards.filter((x) => ids.has(x.id))) {
       const at = { ...here(b), ...s.at(v(b.x, b.y)), h: b.h, angle: s.look(b.angle) }
       // what was read or looked at on the one board has not been on the other
-      const { id: _id, zdb: _zdb, ipf: _ipf, name: _name, spdOk: _spd, phaseSeq: _seq, polarity: _polarity, ...rest } = b
+      const { id: _id, zdb: _zdb, ipf: _ipf, name: _name, spdOk: _spd, phaseSeq: _seq, polarity: _polarity, notes: _notes, ...rest } = b
       // supplied from the same place: put right below where that is a circuit of its own
       now.set(b.id, addBoard(p, at, { ...rest, ...at, fedBy: 'origin' }).id)
     }
@@ -136,6 +159,12 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
     p.points.push(c)
   }
   const live = (id: ID) => p.points.find((x) => x.id === now.get(id))!
+  // an oven that is wired in is on the register as one with a plug on it is, and so is its copy
+  for (const a of p.assets.filter((x) => now.has(x.pointId ?? x.boardId ?? ''))) {
+    const c = another(a, a.pointId ? { pointId: now.get(a.pointId) } : { boardId: now.get(a.boardId!) })
+    // what goes by the number of its record goes by its own
+    if (a.pointId && points.find((x) => x.id === a.pointId)?.label === a.tag) live(a.pointId).label = c.tag
+  }
   /** What works what, as far as both the switch and the light came. Done once they are on their circuits: a set is only kept for things that are on one. */
   const sets = new Map<ID, ID>()
   const copySets = () => {
@@ -172,7 +201,7 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
   for (const b of p.boards) if (now.has(b.id) && b.fedBy !== 'origin') wanted.add(b.fedBy)
   const made = [...wanted].flatMap((id) => {
     const c = circuitOf(id)
-    const nc = c && startCopy(p, c, now, points, place)
+    const nc = c && startCopy(p, c, now, points, place, places)
     return nc ? [{ c, nc }] : []
   })
   copySets()
@@ -180,15 +209,18 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
 }
 
 /** A circuit of its own for the copy, with the things on it but none of its cables yet. */
-function startCopy(p: Project, c: Circuit, now: Map<ID, ID>, points: Project['points'], place: string): Circuit | undefined {
+function startCopy(p: Project, c: Circuit, now: Map<ID, ID>, points: Project['points'], place: string, places: Map<string, string>): Circuit | undefined {
   const made = duplicateCircuit(p, c.id)
   if (!made) return undefined
   const nc = p.circuits.find((x) => x.id === made.id)!
   const board = now.get(c.boardId)
-  if (board) Object.assign(nc, { boardId: board, way: c.way, phase: c.phase, name: c.name })
+  const after = calledAfter(places, c.name, [], true)
+  if (board) Object.assign(nc, { boardId: board, way: c.way, phase: c.phase, name: after })
   else {
     const taken = new Set(p.circuits.filter((x) => x.id !== nc.id).map((x) => x.name.toLowerCase()))
-    const base = `${c.name}, ${place}`
+    // "Sockets, ground floor" is not the ground floor's any more, and is not to say so before it says what it is
+    const own = [...places.keys()].some((x) => c.name.toLowerCase().endsWith(`, ${x.toLowerCase()}`))
+    const base = own ? after : `${c.name}, ${place}`
     nc.name = base
     for (let n = 2; taken.has(nc.name.toLowerCase()); n++) nc.name = `${base} ${n}`
   }
@@ -293,27 +325,54 @@ function copyCable(k: Cable, circuitId: ID, a: NodeRef, b: NodeRef, sets: Map<ID
   return c
 }
 
-/** Everything that belongs to a room, whichever way its walls are kept. */
+/**
+ * Everything that belongs to a room, whichever way its walls are kept. A door in the wall of the house that a
+ * conservatory or a porch is up against is the house's; but what is fixed to that wall inside is in the room as much as the rest.
+ */
 function ofRoom(p: Project, b: Building, l: Level, r: Room) {
-  const c = carriedBy(p, b, l, r.source === 'walls' ? { ...r, source: undefined } : r)
-  const all = [...c.edges, ...c.inside]
-  const ids = (...t: string[]) => new Set(all.filter((x) => t.includes(x.t)).map((x) => x.id))
-  return { openings: ids('opening'), things: ids('point', 'board', 'asset'), walls: ids('wall'), roofs: c.roofs.map((x) => x.i) }
+  const own = r.source === 'walls' ? { ...r, source: undefined } : r
+  const c = carriedBy(p, b, l, own)
+  const inIt = r.make || r.roof ? carriedBy(p, b, l, { ...own, make: undefined, roof: undefined }) : c
+  const ids = (x: typeof c, ...t: string[]) => new Set([...x.edges, ...x.inside].filter((q) => t.includes(q.t)).map((q) => q.id))
+  return { openings: ids(c, 'opening'), things: ids(inIt, 'point', 'board', 'asset'), walls: ids(c, 'wall'), roofs: c.roofs.map((x) => x.i) }
 }
 
-/** Beside the room if there is space there — to the right for choice — and clear of the whole storey if there is not. */
-function besides(l: Level, r: Room, mirror: boolean): Shift {
+/** How far off the others a copy of a room is put where it cannot go right up against them. */
+const OFF = 0.5
+
+/**
+ * Beside the room if there is space there — to the right for choice — and clear of the whole storey if there is not. Wall to wall, the two
+ * have the one wall, and what is in it goes with whichever of them is dragged away: so not where the one has a door or a window that is not
+ * meant for both, or is faced with something. Of places a little way off, and of any, the first is taken that walls up the fewest doors.
+ */
+function besides(l: Level, r: Room, mirror: boolean, openings: Set<ID>): Shift {
   const bb = bbox(r.poly)
   const w = bb.maxX - bb.minX
   const h = bb.maxY - bb.minY
   const axis = mirror ? (bb.minX + bb.maxX) / 2 : undefined
-  const tries = [v(w, 0), v(-w, 0), v(0, h), v(0, -h)].map((by) => shift(by, axis))
-  const free = (s: Shift) => {
+  const rooms = l.rooms.filter((x) => !x.open && x.source !== 'zone').map((x) => x.poly)
+  const own = l.openings.filter((x) => openings.has(x.id))
+  const faced = facedRound(l, r)
+  const on = (poly: Vec2[], q: Vec2) => poly.some((a, i) => closestOnSeg(q, a, poly[(i + 1) % poly.length]).d < IN_WALL)
+  const inOne = (q: Vec2) => rooms.some((x) => pointInPoly(q, x))
+  const along = (f: (typeof faced)[number], poly: Vec2[]) => poly.some((_, i) => partOf(f, sideOf(poly, i)).length > 0)
+  const isDoor = (o: Opening) => o.kind !== 'window'
+  /** Where somebody is who has gone through it, one way or the other. */
+  const through = (o: Opening) => [0.6, -0.6].map((k) => v(o.x - Math.sin(o.angle) * k, o.y + Math.cos(o.angle) * k))
+  const places = [0, OFF].flatMap((off) => [v(w + off, 0), v(-w - off, 0), v(0, h + off), v(0, -h - off)]).flatMap((by) => {
+    const s = shift(by, axis)
     const poly = r.poly.map(s.at)
-    return l.rooms.every((x) => x.open || x.source === 'zone' || regionArea(overlap([[poly]], [[x.poly]])) < 0.05)
-  }
+    if (rooms.some((x) => regionArea(overlap([[poly]], [[x]])) >= 0.05)) return []
+    // what is in a wall of the house stays there when a conservatory or a porch is dragged off it, and so would what is the copy's own
+    if (r.make || r.roof ? own.some((o) => rooms.some((x) => on(x, s.at(o)))) : l.openings.some((o) => on(poly, o))) return []
+    if (faced.some((f) => along(f, poly) || along({ ...f, a: s.at(f.a), b: s.at(f.b) }, r.poly))) return []
+    // a door in the wall itself leads from the one to the other, which is no good to a car
+    const shut = l.openings.filter((o) => isDoor(o) && (isGarageDoor(o) || !on(poly, o)) && through(o).some((q) => pointInPoly(q, poly)))
+    const mine = own.filter((o) => isDoor(o) && (isGarageDoor(o) || !rooms.some((x) => on(x, s.at(o)))) && through(o).some((q) => !inOne(q) && inOne(s.at(q))))
+    return [{ s, n: shut.length + mine.length }]
+  })
   const all = bbox(l.rooms.flatMap((x) => x.poly))
-  return tries.find(free) ?? shift(v(all.maxX - bb.minX + 0.5, 0), axis)
+  return places.sort((x, y) => x.n - y.n)[0]?.s ?? shift(v(all.maxX - bb.minX + OFF, 0), axis)
 }
 
 /** Another room the same, beside it. */
@@ -321,12 +380,12 @@ export function copyRoom(p: Project, id: ID, o: CopyOptions): ID | undefined {
   const f = findRoom(p, id)
   if (!f) return undefined
   const { b, l, r } = f
-  const s = besides(l, r, !!o.mirror)
   const mine = ofRoom(p, b, l, r)
+  const s = besides(l, r, !!o.mirror, mine.openings)
   const poly = r.poly.map(s.at)
   if (o.mirror) poly.reverse()
   const again = (x: Room): Room => {
-    const { id: _id, notes: _notes, unwalled: _unwalled, ...rest } = x
+    const { id: _id, notes: _notes, unwalled: _unwalled, had: _had, ...rest } = x
     const outline = x.poly.map(s.at)
     return { ...likeIt(rest, !!o.mirror), id: uid(), name: uniqueRoomName(l, x.name.replace(/ \d+$/, '')), poly: o.mirror ? outline.reverse() : outline }
   }

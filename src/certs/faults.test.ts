@@ -81,6 +81,23 @@ describe('what the certificates have to say on the job', () => {
     expect(list(kept(cert('1', 'eicr', {}, { status: 'issued', from })))).toEqual([])
   })
 
+  it('says of a copy that it is one, and whose: it can be so on the original, and is held to it before anything on it is changed', () => {
+    const wrong = { overall: 'SATISFACTORY', obs: [{ code: 'C2', text: 'No cover', where: 'Hall', item: '' }] }
+    const of = (more: Partial<Certificate>) => list(kept(cert('1', 'eicr', wrong, more))).find((f) => f.kind === 'c:bad-overall')!
+    expect(of({})).toMatchObject({ level: 'fail', must: true, where: 'EICR X-1', fix: { label: 'Use UNSATISFACTORY' } })
+    const copy = of({ status: 'issued', from })
+    expect(copy).toMatchObject({ level: 'warn', where: 'EICR X-1, copied from Another' })
+    expect([copy.must, copy.fix]).toEqual([undefined, undefined])
+    // said to be so, it is out of the list, on the job and on the copy alike
+    const p = still(kept(cert('1', 'eicr', wrong, { status: 'issued', from })))
+    const said = produce(p, (d) => tickFaults(d, list(p).filter((f) => f.kind === 'c:bad-overall'), 'Sam Carter', undefined))
+    expect(sortFaults(said, list(said)).checked.map((f) => f.kind)).toContain('c:bad-overall')
+    const { open, fine } = lookOver(FORM.eicr, said.certificates[0], said, TODAY, undefined, false)
+    expect([open, fine].map((l) => l.some((r) => r.code === 'bad-overall'))).toEqual([false, true])
+    // the press for it is still where the original is
+    expect(lookOver(FORM.eicr, p.certificates[0], p, TODAY, undefined, false).open.find((r) => r.code === 'bad-overall')?.fix?.label).toBe('Use UNSATISFACTORY')
+  })
+
   it('says by itself that two have one number, which is nothing that anybody can say is fine', () => {
     const p = kept(cert('1', 'eicr', {}, { number: 'A-1' }), cert('2', 'eicr', {}, { number: 'A-1' }))
     const twice = list(p).filter((f) => f.kind === 'c:number-twice')
@@ -222,8 +239,8 @@ describe('what the certificates have to say on the job', () => {
     const [read, ofOthers] = [new Set<string>(), new Set<string>()]
     const watch = <T extends object>(x: T, into: Set<string>): T => new Proxy(x, { get: (o, k) => (typeof k === 'string' && into.add(k), Reflect.get(o, k)) })
     const now = still(p)
-    const watched = watch({ ...now, certificates: now.certificates.map((x) => watch(x, ofOthers)) } as Project, read)
-    for (const x of now.certificates) lookOver(FORM[x.formId], x, watched, TODAY, S.company)
+    // its own it may read as it likes: it is gone over again whenever that changes
+    for (const x of now.certificates) lookOver(FORM[x.formId], x, watch({ ...now, certificates: now.certificates.map((o) => (o === x ? o : watch(o, ofOthers))) } as Project, read), TODAY, S.company)
     // what has been said back is laid over the answer by the list itself, and never changes what there is to say. What is put away
     // is read with the sums of a circuit, for its design checks: a certificate asks those only for the readings
     expect([...read].filter((k) => APART.has(k)).sort()).toEqual(['away', 'certificates', 'checked'])

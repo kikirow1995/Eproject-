@@ -91,8 +91,10 @@ function bookOn(j: Job, day: Day, who: ID, time?: string) {
   const starts = at(day, time ?? u.start)
   // no more than a day of it, however long the job is to take
   const whole = Math.max(60, minutes(u.end) - minutes(u.start))
-  const id = book({ job_id: j.id, starts, ends: new Date(Date.parse(starts) + Math.min(Number(j.hours) * 60 || whole, whole) * 60000).toISOString(), staff: [who] })
-  say(`${j.number} scheduled for ${short(day)}`, { name: 'Undo', act: () => unbook([id], j) })
+  const ends = new Date(Date.parse(starts) + Math.min(Number(j.hours) * 60 || whole, whole) * 60000).toISOString()
+  const [bump] = clashes([who], starts, ends)
+  const id = book({ job_id: j.id, starts, ends, staff: [who] })
+  say(`${j.number} scheduled for ${short(day)}${bump ? `. Note: ${firstName(useCp.getState().all.staff[who])} is ${bump.why}` : ''}`, { name: 'Undo', act: () => unbook([id], j) })
 }
 /** What came down on a cell: "visit <id> <from>" or "job <id>". */
 const landed = (what: { v?: Visit; from?: ID; j?: Job }) => ({ to, el, left }: { to: string; el: HTMLElement; left: number }) => {
@@ -218,7 +220,7 @@ function Entry({ v, all, from, who, day }: { v: Visit; all: All; from?: ID; who?
   const j = v.job_id ? all.jobs[v.job_id] : undefined
   const c = clientOf(j, all.clients)
   const s = all.staff[from ?? v.staff[0]]
-  const Icon = j && isDone(j) ? Check : j?.status === 'cancelled' ? Ban : j?.status === 'going' ? Clock : j?.status === 'unfinished' ? RotateCcw : undefined
+  const Icon = !goesAhead(v, all.jobs) ? Ban : j && isDone(j) ? Check : j?.status === 'going' ? Clock : j?.status === 'unfinished' ? RotateCcw : undefined
   const words = (
     <>
       <span className="cp-ev-time cp-num">
@@ -226,7 +228,7 @@ function Entry({ v, all, from, who, day }: { v: Visit; all: All; from?: ID; who?
         {Icon && <Icon size={14} />}
       </span>
       <b className="cp-cut2">{j ? j.title : v.title || 'Other'}</b>
-      {j && <span className="cp-cut cp-ev-who">{[c?.name, town(placeOf(j, c))].filter(Boolean).join(', ')}</span>}
+      {j && <span className="cp-cut2 cp-ev-who">{[c?.name, town(placeOf(j, c))].filter(Boolean).join(', ')}</span>}
       {who && v.staff.length > 0 && <span className="cp-cut cp-ev-who">{v.staff.map((x) => firstName(all.staff[x])).join(', ')}</span>}
     </>
   )
@@ -439,9 +441,12 @@ function Month({ all, day, visits, small, dates = NO_DATES }: { all: All; day: D
     </>
   )
 }
+/** Why nobody has to go, where that is so. */
+const notGoing = (v: Visit, all: All): string | undefined => (goesAhead(v, all.jobs) ? undefined : all.jobs[v.job_id!].status === 'cancelled' ? 'Cancelled' : 'Job completed before this visit')
 function Small({ v, all }: { v: Visit; all: All }) {
   const me = useMe()
   const j = v.job_id ? all.jobs[v.job_id] : undefined
+  const not = notGoing(v, all)
   const words = (
     <>
       {!v.all_day && <span className="cp-num">{timeOf(v.starts)}</span>}
@@ -450,7 +455,7 @@ function Small({ v, all }: { v: Visit; all: All }) {
   )
   const style = { '--who': colourOf(all.staff[v.staff[0]]) } as CSSProperties
   return (
-    <button type="button" className={cls('cp-month-ev', j && !isLive(j) && 'done')} style={style} title={`${v.staff.map((s) => firstName(all.staff[s])).join(', ')}: ${j ? `${j.number} ${j.title}${j.status === 'cancelled' ? ', cancelled' : ''}` : v.title}`} onClick={() => (me.boss || !j ? open(<BookIn was={v} />) : go('job', { id: j.id }))} onPointerDown={me.boss ? (e) => grab(e, { ghost: <div className="cp-month-ev" style={style}>{words}</div>, drop: landed({ v }) }) : undefined}>
+    <button type="button" className={cls('cp-month-ev', j && !isLive(j) && 'done')} style={style} title={`${v.staff.map((s) => firstName(all.staff[s])).join(', ')}: ${j ? `${j.number} ${j.title}${not ? `, ${not.toLowerCase()}` : ''}` : v.title}`} onClick={() => (me.boss || !j ? open(<BookIn was={v} />) : go('job', { id: j.id }))} onPointerDown={me.boss ? (e) => grab(e, { ghost: <div className="cp-month-ev" style={style}>{words}</div>, drop: landed({ v }) }) : undefined}>
       {words}
     </button>
   )
@@ -527,11 +532,12 @@ function OwnEntry({ v, all, day, press }: { v: Visit; all: All; day: Day; press:
   const j = v.job_id ? all.jobs[v.job_id] : undefined
   const c = clientOf(j, all.clients)
   const mate = v.staff.filter((s) => s !== useCp.getState().me.id)
+  const not = notGoing(v, all)
   return (
     <button type="button" className={cls('cp-ev', j && !isLive(j) && 'done', j?.status === 'going' && 'going', !j && 'other')} style={{ '--who': j ? colourOf(all.staff[useCp.getState().me.id]) : 'var(--line-2)' } as CSSProperties} onClick={press}>
       <span className="cp-ev-time cp-num">{v.all_day ? 'All day' : timesSaid(v, day)}</span>
       <b>{j ? j.title : v.title}</b>
-      {j?.status === 'cancelled' && <span className="cp-ev-who">Cancelled</span>}
+      {not && <span className="cp-ev-who">{not}</span>}
       {j && <span className="cp-ev-who">{[c?.name, town(placeOf(j, c))].filter(Boolean).join(', ')}</span>}
       {mate.length > 0 && <span className="cp-ev-who">With {mate.map((s) => firstName(all.staff[s])).join(' and ')}</span>}
     </button>

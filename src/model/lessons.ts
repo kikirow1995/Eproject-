@@ -503,7 +503,7 @@ export async function lessonRules(p?: Project, floor?: string): Promise<string> 
     return typeof at === 'string' ? at : at.map(({ b, l }) => describeFloor(p, b, l)).join('\n\n')
   }
   const how = `A lesson is ${LEAST.slides} to ${MOST.slides} slides on one of the example builds, for somebody learning the trade with a phone in their hand. After it they can do it, know what it should read, and know what can hurt them.
-{ title, about: what they can do after it, in a line, sort: ${SORTS.join(', ')}, level: 1 starting out, 2 some experience, 3 nearly qualified, build, slides }
+{ title: up to 28 letters, as a longer one is cut off on a phone, about: what they can do after it, in a line, sort: ${SORTS.join(', ')}, level: 1 starting out, 2 some experience, 3 nearly qualified, build, slides }
 A slide: { title, words: under 60 words, and never over ${MOST.words} letters, look?, on?, show?, check?, warn?, ask? }. It has a look, a show, or both, and with both the words are under 40. A line of words that begins "- " is a point in a list.
 look: what is behind it. { view, … }. view: ${VIEW_NAMES.map((v) => `"${v}" ${VIEWS[v].rule} (takes ${VIEWS[v].takes.join(', ')})`).join('. ')}.
 on: what is ringed there, up to ${MOST.on}, by name: { t: ${KINDS.join(', ')}; name, room?, floor?, building?, n? }. n: which one, where there are several of the name: from the left on the plan, then from the top. A circuit on a plan, in 3D or in a room shows its cables.

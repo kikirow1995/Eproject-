@@ -9,10 +9,11 @@ import { saidOf } from '../../model/supply'
 import type { Board, Circuit, ID, Level, Point, Project, Room } from '../../model/types'
 import { isBlank } from '../../model/ways'
 import { cableSize } from '../cables'
+import { CABLE_TYPE } from '../bs7671'
 import { calcAll, calledOf, isCharger, isFused, oncePer, pointsOf, rcdOf, shortOfCores, spursOf, takesLoad, type CircuitResult } from '../calc'
 import { forSockets, isSocket, plateAmps } from '../load'
 import { ringInfo, type CircuitGraph } from '../network'
-import { nodeKey } from '../routes'
+import { nodeKey, routeOf } from '../routes'
 import { circuitName, circuitsBut, circuitTitle, held, look, nameOf, onBoard, some, thingsOf, whole, type Look } from './kit'
 import type { LookKind } from './table'
 
@@ -107,6 +108,31 @@ const own = oncePer((p: Project, r: CircuitResult): AtItem[] => {
           do: (d) => {
             const x = d.circuits.find((q) => q.id === c.id)
             if (x) x.test.remarks = [x.test.remarks?.trim(), `Cables of ${words}.`].filter(Boolean).join(' ')
+          },
+        },
+      })
+    }
+  }
+
+  // where it carries too little there its own checks have said so, and in twin and earth it is the cable that is wrong for it
+  if (!said('ground', 'method')) {
+    const under = { D1: 0, D2: 0 }
+    for (const k of thingsOf(p).cablesOn(c.id)) if (k.outside === 'duct' || k.outside === 'buried') under[k.outside === 'duct' ? 'D1' : 'D2'] += routeOf(p, k, c).outdoor
+    const way = under.D1 > under.D2 ? 'D1' : 'D2'
+    const long = under.D1 + under.D2
+    const both = Math.min(under.D1, under.D2) > 1
+    if (long > 1 && c.method !== way && !(both && (c.method === 'D1' || c.method === 'D2')) && CABLE_TYPE[c.cable].methods.includes(way)) {
+      // up to the ceiling and down again at both ends takes as much cable as a short way across a yard
+      const much = long > r.totalLength / 3
+      const is = way === 'D1' ? 'in a duct in the ground' : 'straight in the ground'
+      say('km', much ? 'warn' : 'info', `${much ? 'A good part' : 'Some'} of this is drawn ${is}, and the circuit is down as method ${c.method}. ${is.charAt(0).toUpperCase()}${is.slice(1)} is ${way}, and a certificate says which it is.`, {
+        reg: 'Appendix 4',
+        mark: { of: [way, c.method] },
+        fix: {
+          label: `Make it ${way}`,
+          do: (d) => {
+            const x = d.circuits.find((q) => q.id === c.id)
+            if (x) x.method = way
           },
         },
       })

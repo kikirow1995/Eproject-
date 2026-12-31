@@ -229,6 +229,32 @@ describe('the wall of the house in a conservatory', () => {
     expect(high.z).toBeGreaterThan(low.z + 0.2)
     for (const q of runs[0].pts) expect(q.z).toBeLessThan(head(q.s))
   })
+
+  it('shows one that comes down from over the ceiling to a socket at the side, where the roof is lower than that, all the way from the roof', () => {
+    for (const style of ['leanto', 'edwardian', 'victorian', 'gable'] as const) {
+      const { p, b, g, at, circuit } = house()
+      const r = addConservatory(p, { buildingId: b.id, levelId: g.id, at: v(2.2, 3.2) }, { ...USUAL, style })
+      if (typeof r === 'string') throw new Error(r)
+      const sides = roomSides(r)
+      const side = sides.findIndex((w) => Math.abs(w.a.y - 3) < 0.05 && Math.abs(w.b.y - 3) < 0.05)
+      const wall = { ...sides[side], roomId: r.id, side }
+      const [x0, x1] = [Math.min(wall.a.x, wall.b.x), Math.max(wall.a.x, wall.b.x)]
+      const [a, c] = [x0 + 0.4, x1 - 0.3].map((x) => addPoint(p, 'socket2', at(x, 3, 0.45, DOWN)))
+      const k = connect(p, circuit.id, { t: 'p', id: a.id }, { t: 'p', id: c.id })!
+      const head = headAlong(b, g, wall)!
+      const runs = faceRuns(routeOf(p, k, circuit).path, b, g, frame(wall), undefined, head)
+      const down = (x: number) => {
+        const s = toFace(frame(wall), v(x, 3)).s
+        const zs = runs.flatMap((q) => q.pts).filter((q) => Math.abs(q.s - s) < 0.02).map((q) => q.z)
+        return [Math.min(...zs), Math.min(g.height, head(s)) - Math.max(...zs)]
+      }
+      for (const x of [a.x, c.x]) {
+        expect(down(x)[0], style).toBeCloseTo(0.45)
+        expect(down(x)[1], style).toBeLessThan(0.05)
+      }
+      for (const q of runs.flatMap((x) => x.pts)) expect(q.z, style).toBeLessThan(head(q.s) + 0.11)
+    }
+  })
 })
 
 describe('runs left part-way', () => {

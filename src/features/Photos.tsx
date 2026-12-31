@@ -14,7 +14,7 @@ import { useKept } from '../platform/kept'
 import { getPicture, getThumb, putPicture, readPicture } from '../platform/pictures'
 import { FindBox, Pick, Under } from '../ui/Arrange'
 import { useNear } from '../ui/near'
-import { Empty, Seg, Text, Toggle } from '../ui/kit'
+import { Empty, Seg, Text, Toggle, useLayer } from '../ui/kit'
 import { useSought } from './jobs'
 import './work.css'
 
@@ -168,6 +168,11 @@ export function PhotoViewer({ ids, at, onClose }: { ids: ID[]; at: ID; onClose: 
     if (to) setId(to.id)
   }
   useEffect(() => box.current?.focus({ preventScroll: true }), [])
+  useLayer((e) => {
+    // with the words being typed the key only leaves the box. The Back of a phone puts the photo away
+    if (e.isTrusted && box.current?.querySelector('input[type=text]:focus')) box.current.focus({ preventScroll: true })
+    else onClose()
+  })
   if (!x) return null
   const about = photoSubject(p, x.on)
   const edit = (fn: (q: Photo) => void, key?: string) => act().mutate((d) => editPhoto(d, x.id, fn), key)
@@ -183,8 +188,7 @@ export function PhotoViewer({ ids, at, onClose }: { ids: ID[]; at: ID; onClose: 
       onKeyDown={(e) => {
         e.stopPropagation()
         if (marking || (e.target as HTMLElement).tagName === 'INPUT') return
-        if (e.key === 'Escape') onClose()
-        else if (e.key === 'ArrowLeft') step(-1)
+        if (e.key === 'ArrowLeft') step(-1)
         else if (e.key === 'ArrowRight') step(1)
       }}
     >
@@ -308,6 +312,10 @@ function MarkUp({ src, onSave, onClose }: { src: string; onSave: (pic: { data: s
   const live = useRef<Mark | null>(null)
   const [ready, setReady] = useState(false)
   const [saving, setSaving] = useState(false)
+  // what has been drawn is nowhere else, and nothing brings it back
+  const [asking, setAsking] = useState(false)
+  const leave = () => (marks.length ? setAsking(true) : onClose())
+  useLayer(() => (asking ? setAsking(false) : leave()))
 
   useEffect(() => {
     const el = new Image()
@@ -363,7 +371,7 @@ function MarkUp({ src, onSave, onClose }: { src: string; onSave: (pic: { data: s
   return (
     <>
       <div className="photo-bar">
-        <button className="btn ghost" onClick={onClose}>
+        <button className="btn ghost" onClick={leave}>
           Cancel
         </button>
         <span className="grow" />
@@ -389,6 +397,8 @@ function MarkUp({ src, onSave, onClose }: { src: string; onSave: (pic: { data: s
             e.preventDefault()
             e.currentTarget.setPointerCapture(e.pointerId)
             live.current = { t: tool, c: colour, pts: [at(e)] }
+            // drawing on is going back to it
+            setAsking(false)
           }}
           onPointerMove={(e) => {
             const m = live.current
@@ -410,22 +420,34 @@ function MarkUp({ src, onSave, onClose }: { src: string; onSave: (pic: { data: s
           }}
         />
       </div>
-      <div className="photo-foot pens">
-        <Seg
-          value={tool}
-          onChange={setTool}
-          options={[
-            { value: 'arrow', label: <span className="pen-opt"><ArrowUpRight size={17} /> Arrow</span> },
-            { value: 'ring', label: <span className="pen-opt"><Circle size={16} /> Ring</span> },
-            { value: 'pen', label: <span className="pen-opt"><Pencil size={15} /> Pen</span> },
-          ]}
-        />
-        <div className="row gap8">
-          {PENS.map((c, i) => (
-            <button key={c} className={`pen-dot ${c === colour ? 'on' : ''}`} style={{ background: c }} onClick={() => setColour(c)} aria-label={['Red', 'Yellow', 'White', 'Black'][i]} />
-          ))}
+      {asking ? (
+        <div className="photo-foot pens" role="alert">
+          <b style={{ flexBasis: '100%', textAlign: 'center' }}>This has not been saved.</b>
+          <button className="btn" onClick={onClose}>
+            Close without saving
+          </button>
+          <button className="btn primary" onClick={() => setAsking(false)}>
+            Go back to it
+          </button>
         </div>
-      </div>
+      ) : (
+        <div className="photo-foot pens">
+          <Seg
+            value={tool}
+            onChange={setTool}
+            options={[
+              { value: 'arrow', label: <span className="pen-opt"><ArrowUpRight size={17} /> Arrow</span> },
+              { value: 'ring', label: <span className="pen-opt"><Circle size={16} /> Ring</span> },
+              { value: 'pen', label: <span className="pen-opt"><Pencil size={15} /> Pen</span> },
+            ]}
+          />
+          <div className="row gap8">
+            {PENS.map((c, i) => (
+              <button key={c} className={`pen-dot ${c === colour ? 'on' : ''}`} style={{ background: c }} onClick={() => setColour(c)} aria-label={['Red', 'Yellow', 'White', 'Black'][i]} />
+            ))}
+          </div>
+        </div>
+      )}
     </>
   )
 }

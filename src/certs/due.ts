@@ -2,7 +2,7 @@
 // certificate recommends. No screen code: the list, the register and the
 // tests use it.
 
-import type { Certificate } from '../model/types'
+import type { Certificate, CertLine } from '../model/types'
 
 export const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 
@@ -84,11 +84,23 @@ function ownDays(d: Certificate['data']): unknown[] {
 /** Everybody that it has been sent to, and when, the last of them first. A list of certificates says so, and there is one on the first page of the app. */
 export const hadBy = (c: Pick<Certificate, 'sent'>): { at: string; to?: string }[] => (c.sent ? [c.sent, ...(c.sent.before ?? [])] : [])
 
+/**
+ * The day that the time to the next one runs from, of one in a list: the day it first went out, as amending it does nothing anew.
+ * An amendment that says no such day may have been listed before that was kept, so of that one it is not known. A monthly test goes
+ * by the day it has all the same: it would be due again from the day it was done.
+ */
+export const runsFrom = (c: Pick<CertLine, 'formId' | 'no' | 'issued' | 'first'>): string | undefined => c.first ?? (/ Rev [A-Z\d]+$/.test(c.no) && c.formId !== 'el-monthly' ? undefined : c.issued)
+
 export type DueState = 'none' | 'ok' | 'soon' | 'overdue'
 
-/** Overdue, due within about two months, or neither. */
-export function dueState(due: string | undefined, today: string): DueState {
+const daysFrom = (a: string, b: string) => (Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 86400000
+/**
+ * Overdue, due before long, or neither. Before long is within about two months, or the last quarter of the time there is from one
+ * to the next where that is less: a test that is done every month is not due from the day that it was done. `since`: the day of the last one.
+ */
+export function dueState(due: string | undefined, today: string, since?: string): DueState {
   if (!due) return 'none'
   if (due < today) return 'overdue'
-  return due <= addMonths(today, 2) ? 'soon' : 'ok'
+  const near = since && since.slice(0, 10) < due ? Math.max(7, daysFrom(since, due) / 4) : Infinity
+  return due <= addMonths(today, 2) && daysFrom(today, due) <= near ? 'soon' : 'ok'
 }

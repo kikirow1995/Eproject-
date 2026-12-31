@@ -110,6 +110,16 @@ describe('settings from a backup', () => {
       expect([same.myThings, (same.recentThings ?? []).length]).toEqual([undefined, 0])
     }
   })
+
+  it('keeps put away what was put away in either place, and has the kinds of item that were picked lately where none have been here', () => {
+    const got = tookIn({ ...base(), putBy: ['due:a', 'ask:b'] }, { putBy: ['quote:c', 'due:a', 7 as never], recentKinds: ['usb'] })
+    expect([...got.putBy!].sort()).toEqual(['ask:b', 'due:a', 'quote:c'])
+    expect(got.recentKinds).toEqual(['usb'])
+    // a new phone has none of its own yet
+    expect(tookIn(base(), { putBy: ['due:a'] }).putBy).toEqual(['due:a'])
+    expect(tookIn({ ...base(), putBy: ['due:a'], recentKinds: ['cooker'] }, { recentKinds: ['usb'] })).toMatchObject({ putBy: ['due:a'], recentKinds: ['cooker'] })
+    for (const wrong of [undefined, null, 'x']) expect('putBy' in tookIn(base(), { putBy: wrong as never, recentKinds: wrong as never })).toBe(false)
+  })
 })
 
 describe('in the app', () => {
@@ -189,5 +199,40 @@ describe('in the app', () => {
     await st().openProject(first)
     expect(st().project!.notes).toBe('onetwothree')
     expect(await putIn('gone', add('x'))).toBe(false)
+  })
+
+  it('goes on to the certificates still being written when it puts a client right, whether the job is open or not', async () => {
+    const app = await openApp()
+    const { putIn } = await import('./store')
+    const { newCertificate } = await import('../certs/autofill')
+    const st = app.getState
+    await st().createProject('First')
+    const first = st().project!.id
+    st().mutate((p) => {
+      Object.assign(p.client, { name: 'Alice Old', email: 'alice@example.com' })
+      p.siteAddress = '1 Old Road'
+    })
+    st().mutate((p) => {
+      p.certificates = ['pat', 'eicr', 'fire-service'].map((form) => newCertificate(form, p, st().settings))
+      // one has gone out, and on another somebody wrote who it is for themselves
+      p.certificates[1].status = 'issued'
+      p.certificates[2].data.clientName = 'The landlord'
+    })
+    const said = () => st().project!.certificates.map((c) => `${String(c.data.clientName)}, ${String(c.data.siteAddress)}, ${String(c.data.clientEmail)}`)
+    const right = (name: string) => (p: { client: { name: string; email: string }; siteAddress: string }) => {
+      Object.assign(p.client, { name, email: `${name.toLowerCase().replace(' ', '.')}@example.com` })
+      p.siteAddress = `The house of ${name}`
+    }
+    const now = (name: string) => [`${name}, The house of ${name}, ${name.toLowerCase().replace(' ', '.')}@example.com`, 'Alice Old, 1 Old Road, alice@example.com', `The landlord, The house of ${name}, ${name.toLowerCase().replace(' ', '.')}@example.com`]
+    await putIn(first, right('Alice New'))
+    expect(said()).toEqual(now('Alice New'))
+    // stepping back does not bring the first client back on any of them
+    st().mutate((p) => void (p.ref = 'R1'))
+    st().undo()
+    expect(said()).toEqual(now('Alice New'))
+    await st().closeProject()
+    await putIn(first, right('Anne Third'))
+    await st().openProject(first)
+    expect(said()).toEqual(now('Anne Third'))
   })
 })

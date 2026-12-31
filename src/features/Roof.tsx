@@ -154,7 +154,7 @@ function SideAttic({ buildingId, part }: { buildingId: ID; part: RoofPart }) {
         if (!made) return
         go(made.id)
         const { project, ui } = useStore.getState()
-        toast(`${made.name} added${ui.mode === '2d' ? ` — ${levelTags(project!.buildings.find((x) => x.id === buildingId)!).get(made.id)} on the level buttons` : ''}`)
+        toast(`${made.name} added${ui.mode === '2d' ? ` — ${levelTags(project!.buildings.find((x) => x.id === buildingId)!).get(made.id)} on the storey buttons` : ''}`)
       }}
     >
       <Triangle size={14} /> Add an attic
@@ -317,7 +317,7 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
         const made = useStore.getState().project?.buildings.find((x) => x.id === buildingId)
         // where to find what came with it is for somebody on the plan: in 3D it is there to be seen
         const plan = useStore.getState().ui.mode === '2d'
-        toast(!on ? 'Roof chosen — it will appear once walls are drawn' : made && atticOf(made) ? `Roof added over ${theStorey(on)}, with an attic under it${plan ? ' — A on the level buttons' : ''}` : `Roof added over ${theStorey(on)}${plan ? ' — look at it in 3D or Walk' : ''}`, 4200)
+        toast(!on ? 'Roof chosen — it will appear once walls are drawn' : made && atticOf(made) ? `Roof added over ${theStorey(on)}, with an attic under it${plan ? ' — A on the storey buttons' : ''}` : `Roof added over ${theStorey(on)}${plan ? ' — look at it in 3D or Walk' : ''}`, 4200)
       }
     }
   }

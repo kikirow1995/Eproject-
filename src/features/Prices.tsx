@@ -395,7 +395,7 @@ function QuotePage({ q, sum, now, t }: { q: Quote; sum: Sums; now?: Sums; t: Tra
   const until = addDays(goesOn(q, 'quote', localToday()).date, q.validDays)
   const old = step === 'sent' && until < localToday()
   const some = partsOf(p, q).length > 0
-  const said: Record<QuoteStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', accepted: 'Marked as accepted', declined: 'Marked as turned down' }
+  const said: Record<QuoteStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', accepted: 'Marked as accepted', declined: 'Marked: they said no' }
   const invoice = (first: boolean) =>
     q.invoice ? (
       <button className={`btn ${first ? 'primary' : ''}`} onClick={() => show('invoice', paperId(q))}>
@@ -412,7 +412,7 @@ function QuotePage({ q, sum, now, t }: { q: Quote; sum: Sums; now?: Sums; t: Tra
         <div className="row wrap gap12">
           <div className="grow">
             <div className="tiny muted">
-              {q.number} · {q.accepted ? `accepted ${fmtDate(q.accepted)}` : q.declined ? `turned down ${fmtDate(q.declined)}` : q.sent ? `sent ${fmtDate(q.sent.at)}${q.asked ? `, asked again ${fmtDate(q.asked)}` : ''}` : 'not sent yet'}
+              {q.number} · {q.accepted ? `accepted ${fmtDate(q.accepted)}` : q.declined ? `they said no on ${fmtDate(q.declined)}` : q.sent ? `sent ${fmtDate(q.sent.at)}${q.asked ? `, asked again ${fmtDate(q.asked)}` : ''}` : 'not sent yet'}
             </div>
             <div className="price-big">{money(sum.total)}</div>
             <div className="tiny muted">{q.vat === undefined ? 'No VAT' : q.reverse ? `plus ${money(sum.vat)} VAT for them to account for` : `${money(sum.net)} + ${money(sum.vat)} VAT`}</div>

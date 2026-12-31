@@ -2,9 +2,9 @@
 // Each thing has one button that does what comes next. And the same for one job: the next thing to do on it.
 
 import { lineTitle } from '../certs/kinds'
-import { dueState } from '../certs/due'
-import { nextWord } from '../certs/names'
-import { inOneLine } from './address'
+import { dueState, runsFrom } from '../certs/due'
+import { familyOf, nextWord } from '../certs/names'
+import { bare, inOneLine, isSamePlace, splitAddress } from './address'
 import { byName, isAway } from './filing'
 import { bookedWord, daysOf, daysTo, dayTitle, dayWord } from './dates'
 import { whoWhere } from './party'
@@ -77,6 +77,42 @@ const ORDER: DayLine['about'][] = ['booked', 'yes', 'late', 'note', 'missed', 'w
 
 const ofJob = (m: ProjectMeta) => m.name || m.clientName || 'No name'
 
+/** Whoever does one of these goes over all there is of its sort at a place. A round of appliances, the test of a charger and what was put in since may each be of others than the first, and a list does not say which. */
+const OVER_ALL = /^(eicr|visual|fire-(domestic-)?service|el-(existing|periodic|monthly)|pv-inspect)$/
+/**
+ * The certificates whose next one has been done since on another job, for the same people at the same place: there is nobody to be
+ * told that it is due. It was done by a later one of the sort that is for all of it and says itself when the next is: about the
+ * wiring a report on the whole, and a monthly test does for nothing but the one of the month before. On one job that is known
+ * already, and such a line has no date (see followedBy in certs/follow.ts). `of`: the ones that are asked about.
+ */
+export function doneSince(index: readonly ProjectMeta[], of: (c: CertLine) => boolean = () => true): Set<ID> {
+  const all = index.filter(isOurs).flatMap((m) => (m.certs ?? []).flatMap((c) => (c.due && c.issued && !c.old ? [{ m, c, sort: familyOf(c.formId, typeof c.file === 'string' ? c.file : '') }] : [])))
+  type One = (typeof all)[number]
+  const out = ({ c }: One) => (runsFrom(c) ?? c.issued!).slice(0, 10)
+  const every = (x: One) => daysTo(out(x), x.c.due!)
+  const who = ({ m, c }: One) => (c.client || m.clientName).trim().toLowerCase()
+  const at = ({ m, c }: One) => (c.address ? { address: c.address } : { address: m.siteAddress, postcode: m.postcode })
+  // the ones that can be the same sort at the same place, so that each is held against a few and not against every one there is. Of one with no address nobody can say where it was
+  const key = (x: One) => {
+    const place = bare(splitAddress(at(x).address, at(x).postcode).address)
+    return place.trim() && x.sort + place
+  }
+  const alike = new Map<string, One[]>()
+  for (const x of all) {
+    const k = key(x)
+    const those = alike.get(k)
+    if (those) those.push(x)
+    else if (k) alike.set(k, [x])
+  }
+  const does = (n: One, x: One) =>
+    OVER_ALL.test(n.c.formId) && n.m.id !== x.m.id && n.c.id !== x.c.id && out(n) > out(x) && n.c.due! > x.c.due! &&
+    (x.sort !== 'circuits' || (n.c.formId === 'eicr' && /^(Whole|Every|$)/.test(n.c.covers ?? '')) || (n.c.formId === 'visual' && x.c.formId === 'visual')) &&
+    (x.sort !== 'emergency' || every(n) * 1.25 > every(x)) &&
+    (!who(n) || !who(x) || who(n) === who(x)) &&
+    isSamePlace(at(n), at(x))
+  return new Set(all.filter((x) => of(x.c) && alike.get(key(x))?.some((n) => does(n, x))).map((x) => x.c.id))
+}
+
 /**
  * Everything there is to do, the most pressing first, and never many of one kind before the first of another. What has
  * been put away is left out, and what is in the archive counts only for money and for tests that come due.
@@ -94,10 +130,12 @@ export function toDo(index: readonly ProjectMeta[], f: Filing, today: string, pu
   const rows = paperRows(mine, today)
   // somebody who has never made an invoice here does it somewhere else
   const bills = rows.some((r) => r.kind === 'invoice')
+  const near = (c: CertLine) => !!c.due && ['soon', 'overdue'].includes(dueState(c.due, today, runsFrom(c)))
+  const done = doneSince(mine, near)
   for (const m of mine) {
     const away = isAway(f, m.id)
     for (const c of m.certs ?? [])
-      if (c.due && ['soon', 'overdue'].includes(dueState(c.due, today))) {
+      if (c.due && near(c) && !done.has(c.id)) {
         const reach = m.client?.phone.trim() || m.client?.email.trim()
         const late = c.due < today
         add(String(Math.abs(daysTo(today, c.due))).padStart(6, '0'), {

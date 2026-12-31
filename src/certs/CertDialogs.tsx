@@ -271,7 +271,7 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
   // an amendment puts one thing right: what has been added to the job since is not on it unless asked for
   const [added, setAdded] = useState(!cert.rev)
   const [gone, setGone] = useState(true)
-  const [tables, setTables] = useState(true)
+  const [tables, setTables] = useState(!cert.rev)
   const [obs, setObs] = useState(!cert.rev)
   const [goneObs, setGoneObs] = useState(false)
   const [before, setBefore] = useState(false)

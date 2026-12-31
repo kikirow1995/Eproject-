@@ -145,8 +145,8 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
             </button>
             <button
               className="icon-btn sm"
-              title="Teleport there in 3D"
-              aria-label="Teleport there in 3D"
+              title="Walk to it in 3D"
+              aria-label="Walk to it in 3D"
               onClick={(e) => {
                 e.stopPropagation()
                 act().goTo(v.target!, true)
@@ -381,7 +381,7 @@ export function NotesTab() {
             listed && !find && !nFaults && <div className="card muted">Nothing is left to put right or to check.</div>
           ) : list.length === 0 ? (
             kind === 'fault' && !find ? (
-              <Empty icon={<NotebookText size={26} />} title="Nothing that looks out of place" text="The design checks pass, the readings agree with the cables, and nothing in the drawing looks odd. Whatever does is listed here as you draw and test, each with the place to go to." />
+              <Empty icon={<NotebookText size={26} />} title="Nothing looks wrong" text="The design checks pass, the readings agree with the cables, and nothing in the drawing or on a certificate looks odd. Whatever does is listed here as you work, each with the place to go to." />
             ) : all.length === 0 && !find ? (
               <Empty icon={<NotebookText size={26} />} title="Nothing written down yet" text={`${drawn ? 'Leave a note on the job, or on any room, circuit, item or asset from its own panel.' : 'Leave a note on the job or on any of its certificates.'} Observations written on a certificate are listed here too. Whatever asks for something — a thing to do, something you are waiting on, a snag — stays on this list until it is ticked off.`} />
             ) : (

@@ -7,8 +7,9 @@ import { bbox, rectPoly, v } from '../geom/geom'
 import { GROUND_KIND } from '../model/ground'
 import { POINT_KIND, POINT_KINDS, ROOM_TYPE } from '../model/catalog'
 import { isGarageDoor } from '../model/openstyles'
+import { inWords } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES } from '../model/site'
-import type { GroundKind, RoofKind, RoomType, Vec2, WallFinish } from '../model/types'
+import type { GroundKind, RoofKind, RoomType, Vec2 } from '../model/types'
 import { lookSaid, styleIn, type Look } from './doors'
 import { glassAsked, type GlassSaid } from './glass'
 
@@ -205,6 +206,19 @@ const more = (x: unknown): number | undefined => {
 }
 const yes = (x: unknown): boolean | undefined => (typeof x === 'boolean' ? x : x === 'true' || x === 'yes' ? true : x === 'false' || x === 'no' ? false : undefined)
 
+/** What was said of something and could not be made out, for whoever said it to know that it is not there. `got`: what was made of each. */
+function left(what: string, x: Bag, got: Record<string, unknown>, wrong: string[]) {
+  const lost = Object.keys(got).filter((k) => got[k] === undefined && x[k] !== undefined && x[k] !== null && x[k] !== '')
+  if (lost.length) wrong.push(`${what}: ${inWords(lost.map((k) => `${k} ${(JSON.stringify(x[k]) ?? '').slice(0, 60)}`))} ${lost.length === 1 ? 'was' : 'were'} not understood, and ${lost.length === 1 ? 'was' : 'were'} left out.`)
+}
+/** As many as can go in at once of one thing. */
+const MANY = 200
+function howMany(x: Bag, what: string, wrong: string[]): number {
+  const n = Math.max(1, Math.round(num(x.count ?? x.n) ?? 1))
+  if (n > MANY) wrong.push(`${n} of ${what} is more than goes in at once: ${MANY} did, or as many as there was room for.`)
+  return Math.min(MANY, n)
+}
+
 /** A place: [x, y], or {x, y}. */
 export function spotOf(x: unknown): Vec2 | undefined {
   const [a, b] = Array.isArray(x) ? [num(x[0]), num(x[1])] : [num(bag(x).x), num(bag(x).y)]
@@ -327,6 +341,12 @@ export function kindOf(said: unknown): string | undefined {
   for (const [is, kind] of ITEM_WORDS) if (is.test(p)) return kind || undefined
   return POINT_KINDS.find((k) => plain(k.label).includes(p) || (p.length > 4 && p.includes(plain(k.label))))?.id
 }
+/** The same, where that is all that was said: a spotlight is one of them, and a juice extractor only has the name of one in it. */
+export function justItem(said: string): string | undefined {
+  const p = plain(said).replace(/(?<=..)s$/, '')
+  const kind = kindOf(p)
+  return kind && ([kind, POINT_KIND[kind].label].some((x) => plain(x) === p) || ITEM_WORDS.some(([is]) => is.exec(p)?.[0] === p)) ? kind : undefined
+}
 
 /** The type of equipment that is meant, by the app's own word for it or by its name. */
 export const ownType = (said: string): string | undefined => (ASSET_TYPE[said] ? said : ASSET_TYPES.find((t) => plain(t.id) === plain(said) || plain(t.label) === plain(said))?.id)
@@ -369,8 +389,15 @@ function doorSaid(d: Bag): Pick<PlanDoor, 'kind' | 'look' | 'width'> {
   const kind = isGarageDoor({ kind: 'door', style: look.style }) ? 'garage' : (DOORS[called] ?? 'door')
   return { kind: kind === 'opening' && look.style ? 'door' : kind, look, width: more(d.width) ?? (called === 'double garage' ? 4.267 : undefined) }
 }
+/** What was made of the rest of what was said of how a door or a window looks. */
+const lookLeft = (x: Bag, look: Look) => ({ [x.colour === undefined ? 'color' : 'colour']: /^(none|usual|plain)$/i.test(String(x.colour ?? x.color)) || look.colour, panels: look.panels, bars: num(x.bars) === 0 || look.bars, open: look.open })
 const SHAPES = new Set(['straight', 'l-left', 'l-right', 'u-left', 'u-right'])
 const OUTSIDE = /^(outside|outdoors|garden|street|front|back|exterior|drive|none)$/i
+
+/** A room bigger than this both ways was given in millimetres, metres. */
+const TOO_BIG = 400
+const across = (r: PlanRoom) => ((q) => q.maxX - q.minX)(bbox(r.poly ?? []))
+const down = (r: PlanRoom) => ((q) => q.maxY - q.minY)(bbox(r.poly ?? []))
 
 /** Reads what was sent into a plan that can be built. `wrong`: what could not be made out, each in words that say how to put it right. */
 export function readPlan(input: unknown, shelf?: OnShelf): { plan: Plan; wrong: string[] } {
@@ -396,6 +423,9 @@ export function readPlan(input: unknown, shelf?: OnShelf): { plan: Plan; wrong: 
   // the floors given by themselves are those of the one building there is
   if (!plan.buildings.length && list(x.floors).length) plan.buildings.push(readBuilding(x, wrong, shelf))
   if (!plan.buildings.length && !plan.outside.length && !plan.circuits.length) wrong.push('There is nothing to build: give at least one building with a floor and its rooms.')
+  // no room is half a kilometre each way, and the smallest cupboard is as much in millimetres
+  const huge = plan.buildings.flatMap((b) => b.floors.flatMap((f) => f.rooms)).find((r) => across(r) > TOO_BIG && down(r) > TOO_BIG)
+  if (huge) return { plan: { ...plan, buildings: [], outside: [], circuits: [] }, wrong: [`Nothing was built: ${huge.name} would be ${Math.round(across(huge))} metres across. Sizes and places are in metres, 4.2 and not 4200: give all of it again like that.`] }
   return { plan, wrong }
 }
 
@@ -448,7 +478,10 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
         wrong.push(`Door ${i + 1} ${on} does not say which rooms it is between: give between: ["Hall", "Kitchen"], or ["Hall", "outside"].`)
         return []
       }
-      return [{ a: p, b: q, at: spotOf(d.at), wall: sideOf(d.wall), ...doorSaid(d), height: more(d.height), into: text(d.opens_into), hinge: sideOf(d.hinge) }]
+      const door = doorSaid(d)
+      const called = text(d.kind)?.toLowerCase().replace(/\W+doors?$/, '')
+      left(`The door between ${p} and ${q ?? 'outside'} ${on}`, d, { kind: called && !DOORS[called] ? styleIn(called, 'door') : true, style: styleIn(d.style, 'door'), ...lookLeft(d, door.look), wall: sideOf(d.wall), hinge: sideOf(d.hinge) }, wrong)
+      return [{ a: p, b: q, at: spotOf(d.at), wall: sideOf(d.wall), ...door, height: more(d.height), into: text(d.opens_into), hinge: sideOf(d.hinge) }]
     }),
     windows: list(x.windows).flatMap((y, i): PlanWindow[] => {
       const w = bag(y)
@@ -457,7 +490,9 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
         wrong.push(`Window ${i + 1} ${on} does not say which room it is in.`)
         return []
       }
-      return [{ room, wall: sideOf(w.wall), at: spotOf(w.at), along: num(w.along), width: more(w.width), height: more(w.height), sill: num(w.sill), look: lookSaid(w, 'window') }]
+      const look = lookSaid(w, 'window')
+      left(`The window in ${room} ${on}`, w, { style: styleIn(w.style, 'window'), ...lookLeft(w, look), wall: sideOf(w.wall) }, wrong)
+      return [{ room, wall: sideOf(w.wall), at: spotOf(w.at), along: num(w.along), width: more(w.width), height: more(w.height), sill: num(w.sill), look }]
     }),
     glass: list(x.conservatories).flatMap((y): PlanGlass[] => {
       const [said, called] = [glassAsked(y), text(bag(y).name)]
@@ -475,11 +510,14 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
     stairs: list(x.stairs).map((y): PlanStairs => {
       const s = bag(y)
       const shape = text(s.shape)?.toLowerCase()
+      left(`The stairs ${on}`, s, { shape: shape && SHAPES.has(shape) ? shape : undefined, towards: sideOf(s.towards) }, wrong)
       return { room: text(s.room), at: spotOf(s.at), towards: sideOf(s.towards), shape: shape && SHAPES.has(shape) ? (shape as PlanStairs['shape']) : undefined, width: more(s.width), steps: more(s.steps) }
     }),
     boards: list(x.boards).map((y): PlanBoard => {
       const b = bag(y)
-      return { ...placeSaid(b), name: text(b.name), ways: more(b.ways), make: text(b.make), main: more(b.main), phases: num(b.phases) === 3 ? 3 : num(b.phases) === 1 ? 1 : undefined, from: text(b.fed_by) }
+      const [ways, main, phases] = [more(b.ways), more(b.main), num(b.phases) === 3 ? 3 : num(b.phases) === 1 ? 1 : undefined] as const
+      left(`The board ${text(b.name) ?? ''} ${on}`.replace('  ', ' '), b, { ways, main, phases }, wrong)
+      return { ...placeSaid(b), name: text(b.name), ways, make: text(b.make), main, phases, from: text(b.fed_by) }
     }),
     items: list(x.items).flatMap((y): PlanItem[] => {
       const it = bag(y)
@@ -488,12 +526,12 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
         wrong.push(`There is no item called "${text(it.kind) ?? ''}" (${on}): use one of the kinds listed.`)
         return []
       }
-      return [{ ...placeSaid(it), kind, n: Math.max(1, Math.min(200, Math.round(num(it.count ?? it.n) ?? 1))), label: text(it.label), circuit: text(it.circuit), kw: more(it.kw), notes: text(it.notes) }]
+      return [{ ...placeSaid(it), kind, n: howMany(it, kind, wrong), label: text(it.label), circuit: text(it.circuit), kw: more(it.kw), notes: text(it.notes) }]
     }),
     assets: list(x.assets).flatMap((y): PlanAsset[] => {
       const a = bag(y)
       const called = text(a.name)
-      const about = { ...placeSaid(a), ...looksSaid(a), n: Math.max(1, Math.min(200, Math.round(num(a.count ?? a.n) ?? 1))), make: text(a.make), model: text(a.model), serial: text(a.serial), notes: text(a.notes) }
+      const about = { ...placeSaid(a), ...looksSaid(a), n: howMany(a, called ?? text(a.type) ?? 'that', wrong), make: text(a.make), model: text(a.model), serial: text(a.serial), notes: text(a.notes) }
       const said = text(a.type)
       const own = said && ownType(said)
       // an appliance that is called Kettle is the one off the shelf, which has its looks, its class and its fuse
@@ -511,6 +549,18 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
   }
 }
 
+/** The line that a road or a path runs along, and how wide it is. One given as a box runs along the middle of that. */
+export function roadLine(x: Bag): { pts: Vec2[]; width?: number } | undefined {
+  const line = spots(x.line)
+  if (line.length > 1) return { pts: line, width: more(x.width) }
+  const poly = outlineOf(x)
+  if (!poly) return undefined
+  const bb = bbox(poly)
+  const [w, d] = [bb.maxX - bb.minX, bb.maxY - bb.minY]
+  const mid = w >= d ? [v(bb.minX, (bb.minY + bb.maxY) / 2), v(bb.maxX, (bb.minY + bb.maxY) / 2)] : [v((bb.minX + bb.maxX) / 2, bb.minY), v((bb.minX + bb.maxX) / 2, bb.maxY)]
+  return { pts: mid, width: Math.min(w, d) }
+}
+
 function readGround(x: Bag, wrong: string[]): PlanGround[] {
   const kind = text(x.kind)?.toLowerCase()
   const road = kind === 'road' || kind === 'path' || kind === 'parking'
@@ -523,12 +573,6 @@ function readGround(x: Bag, wrong: string[]): PlanGround[] {
     wrong.push(`The ${kind} has no shape: give it a box [left, top, width, depth], its corners, or for a fence, hedge, wall, road or path the line it runs along.`)
     return []
   }
-  // a path given as a box runs along the middle of it
-  if ((kind === 'road' || kind === 'path') && !list(x.line).length) {
-    const bb = bbox(pts)
-    const [w, d] = [bb.maxX - bb.minX, bb.maxY - bb.minY]
-    const mid = w >= d ? [v(bb.minX, (bb.minY + bb.maxY) / 2), v(bb.maxX, (bb.minY + bb.maxY) / 2)] : [v((bb.minX + bb.maxX) / 2, bb.minY), v((bb.minX + bb.maxX) / 2, bb.maxY)]
-    return [{ kind, pts: mid, width: Math.min(w, d), name: text(x.name), finish: text(x.finish) }]
-  }
+  if ((kind === 'road' || kind === 'path') && !list(x.line).length) return [{ kind, ...roadLine(x)!, name: text(x.name), finish: text(x.finish) }]
   return [{ kind: kind as PlanGround['kind'], pts, level: num(x.level), width: more(x.width), name: text(x.name), finish: text(x.finish) }]
 }

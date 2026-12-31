@@ -246,6 +246,8 @@ describe('what is told of one', () => {
 describe('how one is written, for the AI', () => {
   it('has everything that may be asked for in it, and is no longer than it has to be', async () => {
     const rules = await lessonRules()
+    // the bar over a slide has room for so much on a phone on its side
+    expect(rules).toContain('{ title: up to 28 letters')
     for (const x of [...SORTS, ...VIEW_NAMES, ...Object.keys(SHOWS), ...Object.keys(DIALS), ...Object.keys(FITTINGS), ...Object.keys(THINGS), ...Object.keys(CUTAWAYS), ...BUTTONS, ...Object.keys(FIGURES), ...EXAMPLES.map((e) => e.id)]) expect(rules).toContain(x)
     for (const n of [MOST.slides, MOST.asks]) expect(rules).toContain(String(n))
     expect(rules.length).toBeLessThan(16000)

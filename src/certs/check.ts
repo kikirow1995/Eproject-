@@ -6,22 +6,25 @@ import { IR_MIN_MOHM, maxZsRcd, MEASURED_ZS_FACTOR, OPEN_OHMS, RCD_MAX_MS, RCD_S
 import { calcAll, rcdOf } from '../elec/calc'
 import { oddReadings, readingMark } from '../elec/odd'
 import { findings } from '../elec/readings'
+import { inOneLine, isSamePlace } from '../model/address'
 import { holds, markOf, standing } from '../model/checked'
 import { today as localToday } from '../model/ops'
 import type { Basis, Certificate, Checked, Project, ReadingKey, Settings } from '../model/types'
 import { TO_PUT_RIGHT } from './autofill'
 import { unsaid, wholeBoard } from './boardAsks'
-import { FORM_BOX, unsaidFor, type Unsaid } from './both'
+import { alike, FORM_BOX, unsaidFor, WHOSE, type Unsaid } from './both'
 import { movedOn, readingsMark, takesCircuits } from './covers'
 import { boxesIn, wayWords, withBoxes } from './device'
-import { verdictOf } from './front'
-import { supplyOffer, supplyState } from './gives'
+import { dayInFull, verdictOf } from './front'
+import { jobSays, supplyOffer, supplyState } from './gives'
+import { dayTested, ranOut } from './listed'
 import { lineOn } from './line'
 import { asksLeft } from './lists'
 import { boardIs, boxesOn, boxKey, itemSaid, jobKey, lineKey, lineOf, linesOfJob, looks, minorLine, placed, short, type Look } from './looks'
+import { newCounts, newOnLists } from './merge'
 import { isSheet, REMEDIAL_DONE } from './names'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
-import { allItems, askKey, blank, boards, chkKey, codedSchedule, codeFor, EXPECTED_MARK, expectedIn, isAdded, isCode, isSpare, itemLabel, mayBeUnsigned, observations, partsOn, reading, rolesOn, rows, rowsOf, saidRows, sigKey, str, tblKey, type FieldDef, type FormDef, type ObsRow } from './schema'
+import { allItems, askKey, blank, boards, chkKey, codedSchedule, codeFor, EXPECTED_MARK, expectedIn, isAdded, isCode, isSpare, itemLabel, mayBeUnsigned, observations, partsOn, reading, rolesOn, rows, rowsOf, saidRows, sigKey, str, tblKey, untested, type FieldDef, type FormDef, type ObsRow, type Row } from './schema'
 import { onceDone } from './tables'
 
 export interface CheckRow {
@@ -50,6 +53,8 @@ export interface CheckRow {
   reg?: string
   /** The job has the same thing to say of the same circuit: what has been said to that is kept there, and holds in both places. */
   job?: boolean
+  /** A figure over its limit, which a report may well go out with. On the job it is to be put right until somebody says why it is not, so that is asked here as well. */
+  over?: boolean
   /** It is about what is still to be done to the certificate, and not about what it says. */
   gap?: boolean
   /** The same thing of several circuits, or of several lines, said once: each of them is answered for by itself. */
@@ -166,6 +171,16 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
     if (gaps.length) gap('company', 'warn', `It does not give your company’s ${list(gaps.map(([, w]) => w))}. Put ${gaps.length === 1 ? 'it' : 'them'} in once and ${gaps.length === 1 ? 'it goes' : 'they go'} on every certificate.`, 'company', `co-${gaps[0][0]}`, all('company', 'company', gaps.map(([k]) => k)))
   }
 
+  // ── who and where it is for ──
+  // one that went along with a copy of another job may still say whose that was. A landlord, or one flat of many, differs in only one of the two
+  const [whose, at] = [str(data.clientName).trim(), str(data.siteAddress).trim()]
+  const job = { name: p.client.name.trim(), address: p.siteAddress, postcode: p.sitePostcode }
+  if (!p.only && !cert.from && !cert.rev && whose && at && job.name && job.address.trim() && !cert.apart?.some((id) => id === 'clientName' || id === 'siteAddress') && !alike(whose, job.name) && !isSamePlace({ address: at }, job)) {
+    const [says, is] = [jobSays(p, form.id, cert.covers), inOneLine(job.address, job.postcode)]
+    const values = Object.fromEntries([...WHOSE].filter((id) => where.has(id)).map((id) => [id, str(says[id])]))
+    add('whose', 'warn', `It is for ${whose} at ${inOneLine(at)}, and this job is for ${job.name} at ${is}.`, where.get('clientName')?.section ?? first, 'clientName', { mark: { of: [whose, at, job.name, is] }, fix: { label: 'Use the job’s', values, alone: true } })
+  }
+
   // ── what a new job starts with, which nobody has said is what is there ──
   const st = supplyState(p)
   // a job with no build has nothing to offer: the figures it starts with are for calculations nobody has asked for
@@ -215,9 +230,9 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
     else if (!known && !cert.pulled && takesCircuits(form.id) && str(data[id]) === offer[id]) gap('start-figure', 'warn', `${name} ${offer[id]} ${unit} is the figure a new job starts with. Check it is what you measured or were told.`, sec(id), id)
   }
   if (cert.rev && blank(cert.reason)) gap('no-reason', 'warn', 'This is an amendment. Say why it was made: the reason is printed under the revision.', first, 'rev-reason')
-  // a Minor Works asks for what was read at the board, and there is nothing to offer for that
+  // a Minor Works asks for what was read at the board, and there is nothing to offer for that. On several boards each has its own on its schedule
   if (form.id !== 'meiwc' && form.id !== 'meiwc-many') reading2('ze', 'Ze', 'Ω', st.ze)
-  else if (empty('ze')) gap('empty', 'warn', 'Zdb is empty.', sec('ze'), 'ze')
+  else if (empty('ze') && boards(data).length < 2) gap('empty', 'warn', 'Zdb is empty.', sec('ze'), 'ze')
   reading2('ipf', 'Ipf', 'kA', st.pfc)
   if (/^TT\b/.test(str(data.earthing)) && empty('electrodeRa')) gap('no-ra', 'warn', 'The supply is TT, and there is no reading for its earth electrode.', sec('electrodeRa'), 'electrodeRa')
   if (empty('earthing')) gap('empty', 'warn', `No earthing arrangement is given.${unconfirmed}`, sec('earthing'), 'earthing', orUse({ label: `Use ${offer.earthing}`, values: { earthing: offer.earthing, ...(empty('meansEarthing') ? { meansEarthing: offer.meansEarthing } : {}) }, alone: !st.known, says: `Earthing: ${offer.earthing}` }))
@@ -246,8 +261,11 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   ask('verified', { earthVerified: 'earthing conductor', bondVerified: 'main bonding' }, (x) => `It is not said whether the connection${x.length > 1 ? 's' : ''} of the ${list(x)} ${x.length > 1 ? 'were' : 'was'} verified.`, (ids) => ({ label: ids.length > 1 ? 'Both verified' : 'Verified', values: Object.fromEntries(ids.map((id) => [id, 'Yes'])), alone: true }))
   if (form.id === 'eicr') ask('about', { wiringAge: 'how old the wiring is', alterations: 'whether it has been altered', recordsAvailable: 'whether there are records' }, (x) => `Nothing says ${list(x, 'or')}.`)
   if (form.id === 'ev') ask('charger', { evMake: 'make', evModel: 'model', evSerial: 'serial number', evRating: 'rating' }, (x) => `No ${list(x, 'or')} is given for the charge point.`)
-  const testers = takesCircuits(form.id) || isSheet(form.id) ? [...where.keys()].filter((id) => /^inst[A-Z]/.test(id)) : []
-  if (testers.length && testers.every(empty)) gap('no-tester', 'warn', 'Nothing says what it was tested with. The serial or asset number of each instrument goes on it.', sec(testers[0]), testers[0], all('testers', 'no-tester'))
+  const pat = form.id === 'pat'
+  const testers = pat ? ['instMake', 'instMft'].filter((id) => where.has(id)) : takesCircuits(form.id) || isSheet(form.id) ? [...where.keys()].filter((id) => /^inst[A-Z]/.test(id)) : []
+  const lacks = testers.filter(empty)
+  if (pat && lacks.length === 1) gap('no-tester', 'warn', `No ${lacks[0] === 'instMake' ? 'make and model' : 'serial number'} is given for the tester, ${str(data[lacks[0] === 'instMake' ? 'instMft' : 'instMake'])}.`, sec(lacks[0]), lacks[0])
+  else if (testers.length && testers.every(empty)) gap('no-tester', 'warn', `Nothing says what it was tested with. ${pat ? 'The make and serial number of the tester go on it.' : 'The serial or asset number of each instrument goes on it.'}`, sec(testers[0]), testers[0], all('testers', 'no-tester'))
   for (const [id, text] of [['polaritySupply', 'The polarity of the supply is recorded as incorrect.'], ['earthVerified', 'The connection of the earthing conductor is recorded as not verified.'], ['bondVerified', 'The connection of the main bonding is recorded as not verified.'], ['earthPresent', 'The earthing conductor is recorded as missing or not adequate.'], ['earthingAdequate', 'The earthing and bonding are recorded as not adequate for the work.']]) if (ids.has(id) && data[id] === 'No') add('said-no', fail, `${text}${coded}`, sec(id), id, { can: true, mark: {} })
 
   // ── a Minor Works certificate carries one circuit's readings in boxes of its own ──
@@ -337,7 +355,14 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
       const lines = rowsOf(s, data).flatMap((r, i) => (s.columns.some((c) => c.id !== s.numbered && !blank(r[c.id])) ? [{ r, i }] : []))
       for (const col of s.columns) {
         const left = col.need ? lines.filter(({ r }) => blank(r[col.id]) && !onceDone(s, col, r)) : []
-        if (left.length) gap('line-gaps', col.need === 'must' ? 'error' : 'warn', `${s.title}: ${left.length === 1 ? 'one line has' : `${left.length} lines have`} nothing under “${col.label}”.`, s.id, `t-${s.id}:r${left[0].i}:${col.id}`, all(`${s.id}:${col.id}`, 'line-gaps', left.map(({ r, i }) => r.rid || String(i))))
+        // the ones that nobody has got to: whoever was there says that they were not tested, all of them at once
+        const not = form.id === 'pat' && col.id === 'result' && col.options?.includes('Not tested') ? left.filter(({ r }) => untested(r)) : []
+        const were = not.length < left.length ? `${not.length} of them ${not.length === 1 ? 'was' : 'were'} not tested` : not.length === 1 ? 'It was not tested' : 'They were not tested'
+        if (left.length)
+          gap('line-gaps', col.need === 'must' ? 'error' : 'warn', `${s.title}: ${left.length === 1 ? 'one line has' : `${left.length} lines have`} nothing under “${col.label}”.`, s.id, `t-${s.id}:r${left[0].i}:${col.id}`, {
+            ...all(`${s.id}:${col.id}`, 'line-gaps', left.map(({ r, i }) => r.rid || String(i))),
+            ...(not.length ? { fix: { label: were, values: { [tblKey(s.id)]: rowsOf(s, data).map((r, i) => (not.some((x) => x.i === i) ? { ...r, [col.id]: 'Not tested' } : r)) }, alone: true } } : {}),
+          })
       }
     }
     if (s.kind === 'table' && s.id === 'sources') {
@@ -410,7 +435,7 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
           const job = c && theirs.has(r)
           const read = (code: string, bad: boolean, text: string, col: string) => {
             const key = job ? jobKey(c.id, code) : lineKey(cert, scheds, bi, ri, code)
-            add(code, bad ? fail : 'warn', `${label}: ${text}${bad ? coded : ''}`, s.id, at(col), { ...own, can: true, key, mark: placed(key, readingMark(code, x), r.desc), ...(job ? { job: true } : {}) })
+            add(code, bad ? fail : 'warn', `${label}: ${text}${bad ? coded : ''}`, s.id, at(col), { ...own, can: true, key, mark: placed(key, readingMark(code, x), r.desc), ...(job ? { job: true, ...(bad && !certifies ? { over: true } : {}) } : {}) })
           }
           const gaps: string[] = []
           let firstGap = ''
@@ -523,6 +548,7 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   const from = data.inspDateFrom
   const to = data.inspDateTo
   if (isDate(from) && isDate(to) && to < from) add('ends-first', 'error', 'The inspection ends before it starts.', sec('inspDateTo'), 'inspDateTo')
+  for (const { t, box } of ranOut(data, dayTested(data, today))) add('calibration', 'warn', `The calibration of ${t.ident} was due on ${dayInFull(t.until!)}, before the day of the test.`, sec(box), box, { mark: { of: [t.ident, t.until!] } })
   for (const id of ['inspDateTo', 'dateCompleted', 'visitDate', 'pvCommissioned', 'dangerDate', 'reportDate']) if (ids.has(id) && isDate(data[id]) && (data[id] as string) > today) add('future', 'warn', `“${short(where.get(id)!.def.label)}” is in the future.`, sec(id), id, { mark: { of: [data[id] as string] } })
   const next = data.nextInspectionDate
   if (ids.has('nextInspectionDate') && isDate(next) && next <= (isDate(to) ? to : isDate(from) ? from : today)) add('next', 'warn', 'The next inspection is recommended for a date that has already passed, or is not after this one.', sec('nextInspectionDate'), 'nextInspectionDate', { mark: { of: [next] } })
@@ -530,6 +556,13 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   // ── the project has moved on since the certificate was filled from it ──
   if (movedOn(p, cert))
     gap('moved', 'warn', 'Something in the job has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true, ...all('job', 'moved', [readingsMark(p, cert.covers, cert.formId)]) })
+  for (const { id, title, more, came, now } of newOnLists(form, cert, p)) {
+    const has = (x: readonly Row[], what: string) => (x.length ? [`${x.length === 1 ? 'one has' : `${x.length} have`} ${what}`] : [])
+    const says = [...(more.length ? [`${more.length === 1 ? 'one on the job is' : `${more.length} on the job are`} not on it`] : []), ...has(came, `been ${came.every((r) => r.result === 'Pass' || r.result === 'Fail') ? 'tested' : 'seen to'} since it was filled in`), ...has(now, 'changed on the job')]
+    gap('moved', 'warn', `${title}: ${list(says)}.`, id, undefined, { pull: true, ...all(id, 'moved', [...more, ...came, ...now].map((r) => `${r.rid} ${r.date ?? ''} ${r.result ?? ''}`.trim())) })
+  }
+  for (const { id, was, now } of newCounts(form, cert, p).filter((x) => where.has(x.id)))
+    gap('moved', 'warn', `“${short(where.get(id)!.def.label)}” says ${was}, and the job has ${now} now.`, sec(id), id, { mark: { of: [was, now] }, fix: { label: `Make it ${now}`, values: { [id]: now }, alone: true } })
 
   return out
 }
@@ -575,7 +608,7 @@ function together(list: readonly Look[], data: Record<string, unknown>, looked =
     const about = `${r.alike!.many} ${wayWords(all.map((x) => x.alike!.no))}`
     // one press for all of them, where what it writes is known box by box
     const fix = r.fix && all.every((x) => x.boxes) ? { ...r.fix, values: withBoxes(data, all.flatMap((x) => x.boxes!)), label: r.fix.label.replace(/^Make it/, 'Make them') } : undefined
-    return [{ ...r, about, text: `${about}${r.text.slice(r.about!.length)}`, fix, each: all }]
+    return [{ ...r, about, text: `${about}${r.text.slice(r.about!.length)}`, fix, each: all, ...(all.some((x) => x.over) ? { over: true } : {}) }]
   })
 }
 
@@ -629,7 +662,8 @@ export function lookOver(form: FormDef, cert: Certificate, p: Project, today = l
   const out: Record<keyof Looked, Look[]> = { open: [], know: [], fine: [] }
   for (const x of oncePerBox([...rules(form, cert, p, today, company), ...looks(form, cert, p, today)])) {
     if (x.gap && !gaps) continue
-    const r = itsOwn(p, cert, x)
+    // a copy says what its original does, so there is nothing that it cannot be with
+    const r = itsOwn(p, cert, !gaps && x.level === 'error' ? { ...x, level: 'warn', can: true } : x)
     const on = r.job ? p : cert
     const was = on.checked?.[r.key]
     const how = r.can && was ? standing(on, r) : 'open'

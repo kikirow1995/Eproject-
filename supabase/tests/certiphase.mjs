@@ -1045,6 +1045,27 @@ const longAgo = (t, key, columns, by) => sql(`set session_replication_role = rep
   is('what people had changed about themselves by then was not sent at all, so it goes once to whoever may see it', [await details(amy), (await details(boss)).includes(amy.id), (await details(boss)).includes(ben.id)], [[amy.id], true, true])
   upTo(from)
 
+  // an invoice that is on another job from now on takes its scans there
+  {
+    const [from, to] = [await jobFor([ben.id, amy.id]), await jobFor([ben.id])]
+    const [page, second, photo] = [await scan(ben, from), await scan(ben, from), id()]
+    await ben.put(`jobs/${from.id}/${photo}.jpg`, 'image/jpeg')
+    await ben.add('cp_files', { id: photo, job_id: from.id, kind: 'before', path: `jobs/${from.id}/${photo}.jpg`, type: 'image/jpeg' })
+    const bill = await one(ben, 'bills', { supplier: 'City Supplies', job_id: from.id, net_pence: 5000, file_id: page, pages: [second, photo] })
+    const where = () => JSON.parse(sql(`select json_agg(json_build_array(case f.job_id when '${from.id}' then 'from' when '${to.id}' then 'to' end, f.staff_id = '${ben.id}', f.hidden) order by array_position(array['${page}', '${second}', '${photo}']::uuid[], f.id)) from cp_files f where f.id in ('${page}', '${second}', '${photo}')`))
+    const goes = async (who, job_id) => [(await who.set(`cp_bills?id=eq.${bill.id}`, { job_id })).rows, ...where()]
+    is('an invoice takes its scans to another job, and nothing else that is on it', await goes(ben, to.id), [1, ['to', null, false], ['to', null, false], ['from', null, false]])
+    is('where they are still theirs to open', [(await ben.file(`jobs/${from.id}/${page}.jpg`)).ok, (await amy.file(`jobs/${from.id}/${page}.jpg`)).ok], [true, false])
+    is('on no job they are with whoever put it in', [await goes(ben, null), (await ben.file(`jobs/${from.id}/${page}.jpg`)).ok, (await amy.file(`jobs/${from.id}/${page}.jpg`)).ok], [[1, [null, true, false], [null, true, false], ['from', null, false]], true, false])
+    is('and back they are as they were', await goes(boss, from.id), [1, ['from', null, false], ['from', null, false], ['from', null, false]])
+    await boss.set(`cp_files?id=eq.${second}`, { hidden: true })
+    is('one that the creator has hidden stays hidden on the other job', await goes(boss, to.id), [1, ['to', null, false], ['to', null, true], ['from', null, false]])
+    const own = await scan(boss, from)
+    const theirs = await one(boss, 'bills', { supplier: 'Wholesale Ltd', job_id: from.id, file_id: own })
+    await boss.set(`cp_bills?id=eq.${theirs.id}`, { job_id: null })
+    is('the creator’s own are the creator’s alone on no job', (await boss.get(`cp_files?id=eq.${own}&select=job_id,staff_id,hidden`)).data, [{ job_id: null, staff_id: null, hidden: true }])
+  }
+
   // a line about a file is about one of their own
   const theirs = `jobs/${j.id}/${bossScan}.jpg`
   is('somebody else’s file cannot be listed as one of their own', [(await amy.add('cp_files', { staff_id: amy.id, kind: 'photo', path: theirs })).ok, (await amy.add('cp_files', { job_id: j.id, kind: 'photo', path: `jobs/${j1.id}/x.jpg` })).ok, (await amy.add('cp_files', { job_id: j.id, kind: 'photo', path: `jobs/${j.id}/${id()}.jpg`, thumb: 'boss/papers/x.jpg' })).ok, (await amy.file(theirs)).ok], [false, false, false, false])

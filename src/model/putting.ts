@@ -13,6 +13,7 @@ import { colour } from './fields'
 import { alongIt, askew, bodyFrom, bodyOf, goesWith, isClear, isIn, landing, onThisSide, swung, tidy, wallSide, type Body, type How, type Landed, type Spot } from './landing'
 import { addLib, assetFrom, libOf, shelfNow, type LibThing, type ModelSpec } from './library'
 import { madeBy, madeNow } from './made'
+import { alongWith, bringNewer } from './newer'
 import { shiftItem } from './notes'
 import { addAsset, addPoint, removePoint, uid } from './ops'
 import type { Hit3D } from './place'
@@ -107,7 +108,9 @@ export function putThing(at: Spot, key = oneGo()): ID | undefined {
   const to = landing(p, bodyFrom(t), at, { turn: st.ui.placeTurn, quarter: aside })
   if (!to) return void st.toast(t.spec.stands === 'wall' ? 'That goes on a wall. Tap a wall, or the floor right beside one.' : 'There is nothing up there to stand it on. Tap inside the walls.')
   let id = ''
+  const along = alongWith(p, t)
   st.mutate((d) => void (id = add(d, t, { buildingId: at.buildingId, levelId: at.levelId, ...to }, st.ui.placeTints)), key)
+  if (along) st.toastUndo(along)
   used(t.id)
   last = at
   ahead = false
@@ -122,7 +125,8 @@ export function add(d: Project, t: Model, at: { buildingId: ID; levelId: ID; x: 
   const { buildingId, levelId, x, y, h, angle } = at
   const a = addAsset(d, { buildingId, levelId, x, y, h, angle }, name, category, { ...rest, ...more })
   a.tag = nextAssetCode(d, buildingId, t.spec.code, a.id)
-  addLib(d, t, madeNow())
+  // those that are there from before it was last changed go along with it in all, and are not left in its new shape at their old size
+  if (!bringNewer(d, t, madeNow())) addLib(d, t, madeNow())
   return a.id
 }
 
@@ -385,6 +389,7 @@ export function sameAgain(id: ID): ID | undefined {
   if (!to) return void st.toast('There is no room beside it. Tap where the next one goes.')
   let nid = ''
   const at = to
+  const along = t && alongWith(p, t)
   st.mutate((d) => {
     const looks = { w: body.w, d: body.d, ht: body.ht, ...(a.elec && { elec: unread(a.elec) }) }
     if (t) return void (nid = add(d, t, { ...place, ...at }, a.tints, t === was ? { ...looks, ...(a.plain ? { plain: true } : { plain: undefined }) } : {}))
@@ -394,6 +399,7 @@ export function sameAgain(id: ID): ID | undefined {
     n.tag = nextAssetCode(d, a.buildingId, typeCode(a, d), n.id)
     nid = n.id
   }, oneGo())
+  if (along) st.toastUndo(along)
   inSight(withFurniture(a) ? 'furniture' : 'assets')
   if (useStore.getState().ui.tool === 'asset') wasPut(nid)
   else st.select({ t: 'asset', id: nid })

@@ -1380,7 +1380,7 @@ function alongRuns(p: Project, res: CircuitResult, exp: Map<string, PointExpecta
     kind: open ? 'open' : 'high',
     text: open
       ? `Open circuit: readings are good up to the highlighted section. Check terminations at each end of ${pick.length > 1 ? 'these cables' : 'this cable'}.`
-      : `High resistance: readings rise above the model beyond the highlighted section — suspect a loose or corroded termination.${extra}`,
+      : `High resistance: readings are higher than expected beyond the highlighted section — suspect a loose or corroded termination.${extra}`,
     cableIds,
     pointIds,
   }
@@ -1395,7 +1395,7 @@ export function checkRing(res: CircuitResult): RingCheck[] {
   if (t.r1 === undefined || !out.length || out.some((x) => x.level === 'fail')) return out
   if (res.ring && !res.loose) {
     const d = t.r1 - res.ring.r1
-    if (Math.abs(d) > Math.max(0.05, res.ring.r1 * 0.25)) out.push({ code: 'ring-length', level: 'warn', text: `Measured r1 is ${d > 0 ? 'higher' : 'lower'} than the modelled ring (${res.ring.r1.toFixed(2)} Ω for ${res.ring.loop.toFixed(0)} m) — the route may differ from the model.` })
+    if (Math.abs(d) > Math.max(0.05, res.ring.r1 * 0.25)) out.push({ code: 'ring-length', level: 'warn', text: `Measured r1 is ${d > 0 ? 'higher' : 'lower'} than for the ring as drawn (${res.ring.r1.toFixed(2)} Ω for ${res.ring.loop.toFixed(0)} m) — it may not run the way it is drawn.` })
   }
   return out
 }

@@ -13,6 +13,7 @@ import { byName, filingOf, folderOf, isAway, pathName } from '../model/filing'
 import { withJob } from '../model/job'
 import { today } from '../model/ops'
 import { migrate, useStore } from '../model/store'
+import { doneSince } from '../model/today'
 import type { Certificate, CertLine, Filing, ID, Project, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
 import { Chips, FindBox, Heads, Pick, Some, Under } from '../ui/Arrange'
@@ -148,7 +149,10 @@ function useListed(): Listed[] | undefined {
   }, [without, read])
   return useMemo(() => {
     const day = today()
-    const out = index.flatMap((m) => listed(m, open?.id === m.id && now ? now : (read[key(m)] ?? m.certs ?? []), day))
+    const all = index.map((m) => ({ ...m, certs: open?.id === m.id && now ? now : (read[key(m)] ?? m.certs ?? []) }))
+    // what another job has done since is due no more
+    const done = doneSince(all)
+    const out = all.flatMap((m, i) => listed(index[i], m.certs.map((c) => (done.has(c.id) ? { ...c, due: undefined } : c)), day))
     return out.length || without.every((m) => read[key(m)]) ? out : undefined
   }, [index, open?.id, now, read, without])
 }

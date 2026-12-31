@@ -7,12 +7,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { checkCertificate } from '../../certs/check'
 import { formOf } from '../../certs/forms'
 import { addMonths } from '../../certs/due'
-import { allItems, askedFor, askKey, blank, boards, chkKey, hasSigned, partsOn, rolesOn, rows } from '../../certs/schema'
+import { allItems, askedFor, askKey, blank, boards, chkKey, hasSigned, partsOn, rolesOn, rows, tblKey } from '../../certs/schema'
 import { boardDemand, calcAll, incomingRating } from '../../elec/calc'
 import { intakeIssues } from '../../elec/intake'
 import { siteFaults } from '../../elec/faults'
 import { boardLeft, testSteps } from '../../elec/readings'
-import { routeOf } from '../../elec/routes'
+import { cableLength, routeOf } from '../../elec/routes'
 import { fromSite, pointInPoly, roomAt as roomIn, roomForItem, toSite, v } from '../../geom/geom'
 import { ALEX, madeFirm, ROBIN } from '../../tour/firm'
 import { hasBath, pointKind } from '../catalog'
@@ -235,7 +235,10 @@ function amiss(p: Project, today: string, meant: (text: string) => boolean = () 
     const before = checkCertificate(form, { ...c, status: 'draft', issued: undefined, snapshot: undefined }, p, c.issued, CARTER)
     // where all of it has been tested again since, what the job has is not what this one was filled from, and it keeps the readings of its own day
     const later = !!c.covers?.length && c.covers.every((x) => testedSince(p, c, x))
-    for (const [when, list] of [['before it was issued', before], ['since', checkCertificate(form, c, p, today, CARTER)]] as const) for (const { text } of list) if (!meant(text) && !(later && /^Something in the job has changed/.test(text))) out.push(`${c.number} ${when}: ${text}`)
+    // nor is one thing on a list, where a new one in its place was tested after that day
+    const again = rows(c.data, 'items').filter((r) => (p.assets.find((a) => a.id === r.rid)?.pat?.[0]?.date ?? '') > c.issued!).length
+    const since = again ? new RegExp(`: ${again === 1 ? 'one has' : `${again} have`} been tested since it was filled in\\.$`) : undefined
+    for (const [when, list] of [['before it was issued', before], ['since', checkCertificate(form, c, p, today, CARTER)]] as const) for (const { text } of list) if (!meant(text) && !since?.test(text) && !(later && /^Something in the job has changed/.test(text))) out.push(`${c.number} ${when}: ${text}`)
     say(!c.issued || weekday(c.issued), `${c.number} was issued on ${c.issued}, a weekend`)
     // whoever has to turn it off can find it: it is in a room that has a name or, out of doors, beside something
     for (const at of [...boards(c.data).map(({ f }) => f.location), ...('mainLocation' in c.data ? [String(c.data.mainLocation)] : [])]) say(!/^((ground|first|second) floor|site grounds)$/i.test(at), `${c.number} says no more of where a board is than “${at}”`)
@@ -437,6 +440,20 @@ describe('the furniture', () => {
     expect(plugs.length).toBeGreaterThan(80)
     expect(plugs.filter((a) => a.pat[0]?.result !== 'pass' || a.pat[0].cls !== a.elec!.cls || a.lastService !== a.pat[0].date || a.nextDue < addMonths(a.pat[0].date, 12) || a.condition !== 'good').map((a) => a.name)).toEqual([])
     expect(plugs.filter((a) => a.pat.some((r) => r.result === 'fail')).map((a) => [a.name, a.pat.length])).toEqual([['Toaster', 2]])
+  })
+
+  it.each(['work', 'plots'] as const)('of the fire alarm of %s is on a loop, out from the panel and back to it', async (id) => {
+    const { p } = await exampleOf(id).make()
+    const panel = p.points.find((x) => x.kind === 'fire-panel')!
+    const c = p.circuits.find((x) => x.id === panel.circuitId)!
+    const loop = p.cables.filter((k) => k.circuitId === c.id && k.a.t === 'p')
+    const at = (x: ID) => loop.filter((k) => k.a.id === x || k.b.id === x).length
+    // two cables at everything on it, the panel as well: the one from the mains is not one of them
+    expect(p.points.filter((x) => x.circuitId === c.id).map((x) => at(x.id))).toEqual(p.points.filter((x) => x.circuitId === c.id).map(() => 2))
+    // what is read of it from end to end is for the whole way round
+    const long = loop.reduce((m, k) => m + cableLength(p, k, c), 0)
+    const read = p.certificates.filter((x) => x.formId === 'fire-install').flatMap((x) => (x.data[tblKey('cables')] as { circuit: string; cont: string }[]).filter((r) => r.circuit === 'Loop 1').map((r) => r.cont))
+    expect(read).toEqual(id === 'work' ? [((long * 12.1) / 1000).toFixed(2)] : [])
   })
 
   it.each(['home', 'trade', 'house'] as const)('has a door in the garage of %s that goes up', async (id) => {

@@ -7,12 +7,13 @@ import { inRegions, regionArea } from '../geom/regions'
 import { roofForm, slopeShown } from '../geom/roof'
 import { voidAbove } from '../geom/voids'
 import { roomSides } from './faces'
-import { addConservatory, conservatoryOf, CONSERVATORIES, coverRoof, doorsIn, endsOf, footOf, glassRoom, makeGlass, makeSolid, pulled, reshape, restyle, setDoors, setWallMake, spotFor, startOn, faceNear, USUAL, type Conservatory } from './conservatory'
+import { addConservatory, conservatoryOf, CONSERVATORIES, coverRoof, doorsIn, endsOf, footOf, glassRoom, makeGlass, makeSolid, pulled, reshape, restyle, setDoors, setWallMake, spotFor, startOn, faceNear, turnToGlass, USUAL, type Conservatory } from './conservatory'
 import { settleAttics } from './attic'
 import { copyBuilding, copyFloor, copyRoom } from './copying'
-import { reshapeRoom, takeHold } from './carry'
+import { carryAll, goesWith, reshapeRoom, takeHold } from './carry'
 import { addLevel, addOpening, addPoint, addRoom, addWall, findRoom, newProject, syncSpaces } from './ops'
-import type { RoofKind, Vec2 } from './types'
+import { setStoreyHeight } from './storeys'
+import type { Building, Level, Project, RoofKind, Vec2 } from './types'
 
 const STYLES = CONSERVATORIES.map((x) => x.id)
 
@@ -304,6 +305,21 @@ describe('what hangs in one', () => {
     expect(again[1]).toBeCloseTo(head(...low), 2)
     expect(again.slice(2)).toEqual([1.9, 0.45])
   })
+
+  it('stays under its own roof when the storey is given another height, and only the lights of the house go with the ceiling', () => {
+    const { p: made, b, l, put } = house()
+    put()
+    const at = (x: number, y: number, h?: number) => ({ buildingId: b.id, levelId: l.id, x, y, h: h ?? Math.round(headAt(b, l, v(x, y)) * 1000) / 1000, angle: 0 })
+    for (const q of [at(6.5, 8.5), at(7, 8.5, 1.9), at(2, 2)]) addPoint(made, 'light', q)
+    let p = settleAttics(structuredClone(made))
+    const [roof] = p.points.map((x) => x.h)
+    expect(roof).toBeGreaterThan(2.6)
+    for (const height of [2.7, 2.2, 2.4]) {
+      p = settleAttics(produce(p, (d) => setStoreyHeight(d, d.buildings[0], d.buildings[0].levels[0], height)), p)
+      expect(headAt(p.buildings[0], p.buildings[0].levels[0], v(6.5, 8.5)), `${height}`).toBeCloseTo(roof, 2)
+      expect(p.points.map((x) => x.h), `${height}`).toEqual([roof, 1.9, height])
+    }
+  })
 })
 
 describe('making another of it', () => {
@@ -337,6 +353,51 @@ describe('making another of it', () => {
     expect(n.openings.map((o) => [o.kind, o.x, o.y])).toEqual(l.openings.slice(0, 3).map((o) => [o.kind, o.x, o.y]))
     expect(p.points.filter((x) => x.levelId === n.id)).toHaveLength(1)
     expect(underGlass(b, l, r)).toBe(true)
+  })
+
+  /** Two sockets and a switch on the wall of the house inside it, one on another wall of it, a light over the door that was there before it and the socket on the other side of the wall. */
+  function wired(p: Project, b: Building, l: Level) {
+    const at = (kind: string, x: number, y: number, angle: number, h = 0.45) => addPoint(p, kind, { buildingId: b.id, levelId: l.id, x, y, h, angle }).id
+    const [out, back] = [Math.PI / 2, -Math.PI / 2]
+    return { its: [at('socket2', 5.2, 7, out), at('socket2', 7.8, 7, out), at('switch1', 5.5, 7, out, 1.2), at('light', 6.5, 8.5, 0, 2.6)], theirs: [at('outside-light', 6.2, 7, out, 2.2), at('socket2', 5, 7, back)] }
+  }
+
+  it('has all that is fixed to the wall of the house in it, and nothing that is on the other side of that', () => {
+    for (const mirror of [false, true]) {
+      const { p, b, l, put } = house()
+      const r = put({ width: 4, depth: 3 })
+      wired(p, b, l)
+      const n = p.points.length
+      copyRoom(p, r.id, { mirror, wiring: 'same' })
+      expect(p.points.slice(n).map((x) => x.kind)).toEqual(['socket2', 'socket2', 'switch1', 'light', 'outside-light'])
+    }
+  })
+
+  it('takes them with it when it is dragged off, or the wall that they are on is moved, and the light over the door goes with the house', () => {
+    const { p, b, l, put } = house()
+    const r = put({ width: 4, depth: 3 })
+    const { its, theirs } = wired(p, b, l)
+    const y = (ids: string[]) => ids.map((id) => p.points.find((x) => x.id === id)!.y)
+    // the room behind it made half a metre deeper
+    const dining = l.rooms.find((x) => x.type === 'dining')!
+    const i = dining.poly.findIndex((q, k) => q.y === 7 && dining.poly[(k + 1) % 4].y === 7)
+    const hold = takeHold(p, b, l, dining, [i])
+    reshapeRoom(p, l, hold, dining.poly.map((q) => (q.y === 7 ? v(q.x, 7.5) : q)))
+    expect(y(its)).toEqual([7.5, 7.5, 7.5, 8.5])
+    expect(y(theirs)).toEqual([7.5, 7.5])
+    const c = goesWith(p, b, l, r)
+    r.poly = r.poly.map((q) => v(q.x, q.y + 4))
+    carryAll(p, l, c, v(0, 4))
+    expect(y(its)).toEqual([11.5, 11.5, 11.5, 12.5])
+    expect(y(theirs)).toEqual([7.5, 7.5])
+  })
+
+  it('leaves nothing of it on the outside of the storey that is copied from the one that it is on', () => {
+    const { p, b, l, put } = house({ storeys: 1 })
+    put({ width: 4, depth: 3 })
+    wired(p, b, l)
+    const made = copyFloor(p, b.id, l.id, { wiring: 'same' })
+    expect(p.points.filter((x) => x.levelId === made).map((x) => x.kind)).toEqual(['socket2'])
   })
 
   it('goes with the building', () => {
@@ -405,6 +466,94 @@ describe('making a room that is there one of glass', () => {
     makeSolid(l, r)
     expect(glassWalls(l)).toHaveLength(0)
     expect(JSON.stringify([l.rooms, l.openings.slice(0, 3)])).toBe(was)
+  })
+
+  it('gives it doors out to the garden if it has none, and it is just as it was once its walls are solid again', () => {
+    for (const turn of [0, 30]) {
+      const { p: made, b, l, q } = house({ turn })
+      const { id } = addRoom(made, b.id, l.id, [q(1, 7), q(4, 7), q(4, 10), q(1, 10)], 'conservatory')!
+      const add = (kind: 'door' | 'window', x: number, y: number, side = 0) => addOpening(made, b.id, l.id, { kind, ...q(x, y), angle: ((turn + side) * Math.PI) / 180, width: 0.9, height: 1.2, sill: kind === 'door' ? 0 : 0.9 })!.id
+      const [front, side] = [add('window', 2.5, 10), add('window', 4, 8.5, 90)]
+      let p = produce(made, () => {})
+      const on = (fn: (p: Project, b: Building, l: Level, r: Level['rooms'][number]) => void) => {
+        p = produce(p, (d) => {
+          const x = findRoom(d, id)!
+          fn(d, x.b, x.l, x.r)
+        })
+        const x = findRoom(p, id)!
+        return { ...x, has: x.l.openings.map((o) => o.id) }
+      }
+      const was = JSON.stringify(p.buildings)
+      const glass = on(turnToGlass)
+      expect(doorsIn(glass.l, glass.r), `${turn}`).toMatchObject([{ style: 'french' }])
+      expect([glass.has.includes(front), glass.has.includes(side)]).toEqual([false, false])
+      on((_p, _b, l, r) => makeSolid(l, r))
+      expect(JSON.stringify(p.buildings), `${turn}`).toBe(was)
+      // doors that somebody has chosen since stay, and only the window that they are in the place of is gone
+      on(turnToGlass)
+      on((p, b, l, r) => setDoors(p, b, l, r, 'bifold'))
+      const back = on((_p, _b, l, r) => makeSolid(l, r))
+      expect([back.has.includes(front), back.has.includes(side)]).toEqual([false, true])
+      expect(back.l.openings.filter((o) => o.style === 'bifold')).toHaveLength(1)
+      expect(back.r.had).toBeUndefined()
+    }
+    // one with a door of its own has that
+    const { p, b, l, q } = house()
+    const r = addRoom(p, b.id, l.id, [q(1, 7), q(4, 7), q(4, 10), q(1, 10)], 'conservatory')!
+    const own = addOpening(p, b.id, l.id, { kind: 'door', ...q(4, 9), angle: Math.PI / 2, width: 0.9, height: 2, sill: 0 })!
+    turnToGlass(p, b, l, r)
+    expect(doorsIn(l, r).map((o) => o.id)).toEqual([own.id])
+    makeSolid(l, r)
+    expect(l.openings).toContain(own)
+    // and one that never was anything else keeps the doors that it was drawn with
+    const drawn = addRoom(p, b.id, l.id, [q(5, 7), q(8, 7), q(8, 10), q(5, 10)], 'conservatory')!
+    glassRoom(p, b, l, drawn)
+    const [door] = doorsIn(l, drawn)
+    makeSolid(l, drawn)
+    expect(l.openings).toContain(door)
+  })
+
+  it('has its windows again where its outside wall goes on past it as that of the next room', () => {
+    for (const turn of [0, 30]) {
+      const { p, b, l, q } = house({ turn })
+      const has = () => new Map(l.openings.map((o) => [o.id, { ...o }]))
+      const was = has()
+      for (const r of [l.rooms[2], l.rooms[3]]) {
+        turnToGlass(p, b, l, r)
+        expect(has(), `${r.name} at ${turn}`).not.toEqual(was)
+        makeSolid(l, r)
+        expect(has(), `${r.name} at ${turn}`).toEqual(was)
+      }
+      // but not over what has been put in that wall since, or once there is another room on the other side of it
+      turnToGlass(p, b, l, l.rooms[2])
+      addOpening(p, b.id, l.id, { kind: 'window', ...q(2.6, 7), angle: (turn * Math.PI) / 180, width: 1.2, height: 1.2, sill: 0.9 })
+      makeSolid(l, l.rooms[2])
+      expect(l.openings.filter((o) => o.kind === 'window').map((o) => o.width)).toEqual([1.2, 1.2])
+      turnToGlass(p, b, l, l.rooms[3])
+      addRoom(p, b.id, l.id, [q(7, 7), q(9, 7), q(9, 10), q(7, 10)], 'store')
+      makeSolid(l, l.rooms[3])
+      expect(l.openings.some((o) => o.kind === 'window' && dist(o, q(8, 7)) < 0.01)).toBe(false)
+    }
+  })
+
+  it('has them where they would have gone with it, if it was dragged or one side of it was pulled in the meantime', () => {
+    for (const turn of [0, 30]) {
+      const { p, b, l, q } = house({ turn })
+      const r = addRoom(p, b.id, l.id, [q(1, 7), q(4, 7), q(4, 10), q(1, 10)], 'conservatory')!
+      const add = (x: number, y: number, side = 0) => addOpening(p, b.id, l.id, { kind: 'window', ...q(x, y), angle: ((turn + side) * Math.PI) / 180, width: 0.9, height: 1.2, sill: 0.9 })!
+      const [front, side] = [add(2.5, 10), add(4, 8.5, 90)]
+      turnToGlass(p, b, l, r)
+      const c = goesWith(p, b, l, r)
+      r.poly = r.poly.map((x) => v(x.x + q(3, 0).x, x.y + q(3, 0).y))
+      carryAll(p, l, c, q(3, 0))
+      syncSpaces(l)
+      syncSpaces(l, reshapeRoom(p, l, takeHold(p, b, l, r, [2]), [q(4, 7), q(7, 7), q(7, 11), q(4, 11)]))
+      expect(doorsIn(l, r), `${turn}`).toHaveLength(1)
+      makeSolid(l, r)
+      // the doors that were put in for it go again, though they are not where they were put
+      expect(l.openings.slice(3).map((o) => o.id), `${turn}`).toEqual([front.id, side.id])
+      for (const [o, at] of [[front, q(5.5, 11)], [side, q(7, 8.5)]] as const) expect(dist(l.openings.find((x) => x.id === o.id)!, at), `${turn}`).toBeLessThan(0.001)
+    }
   })
 
   it('leaves the roof alone where there is another storey on top of it', () => {

@@ -123,8 +123,9 @@ export const toItsFeedback = () => void leaveFor(() => theHost().feedback?.(), t
 
 /** Out, once everything that was done has gone. */
 export function signOut(): void {
-  const w = toGo(useCp.getState().queue)
-  const said = useWaiting.getState().list.length
+  const { queue, notAdded } = useCp.getState()
+  const w = toGo(queue)
+  const said = useWaiting.getState().list.length + notAdded.length
   const n = w.n + said
   const out = () => void stop().then(() => theHost().signOut())
   if (!n) return out()

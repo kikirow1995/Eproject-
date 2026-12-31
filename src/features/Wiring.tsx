@@ -777,9 +777,10 @@ export function Terminals({ id }: { id: ID }) {
   )
 }
 
-/** How a lighting circuit is looped, with a check of its wiring for whenever one is wanted. */
-export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; checks?: boolean }) {
+/** How a lighting circuit is looped, with a check of its wiring for whenever one is wanted. Not for a customer: that it finds something, or that it finds nothing, is what they are not to be told. */
+export function LightingMethod({ circuitId, checks: may = true }: { circuitId: ID; checks?: boolean }) {
   const p = useProject()
+  const checks = may && !p.shared
   const hints = useHints()
   const [asked, setAsked] = useState<ID | null>(null)
   const c = p.circuits.find((x) => x.id === circuitId)
@@ -825,6 +826,7 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
         {byHand && (
           <button
             className="btn sm"
+            data-edit
             title="Let the app lay every cable of this circuit out again. Undo brings back what you drew."
             onClick={() => {
               act().mutate((d) => layAgain(d, circuitId))
@@ -890,7 +892,7 @@ export function RingOpen({ circuitId }: { circuitId: ID | undefined }) {
       </div>
       <div className="row gap6 wrap">
         <button className="btn sm primary" onClick={() => ringToBoard(c.id)}>
-          <Undo2 size={15} /> Take it back to the board
+          <Undo2 size={15} /> Close the ring
         </button>
         <button
           className="btn sm"

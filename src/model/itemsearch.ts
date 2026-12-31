@@ -24,16 +24,21 @@ export function farOff(q: string, { own, also, group = '' }: Names): number | un
   // "45a" is found in "45 A", and "wi-fi" in "wifi"
   const run = own.map((x) => words(x).join('')).join(' ')
   let sum = 0
-  for (const typed of asked) {
+  for (const [i, typed] of asked.entries()) {
     let best = Infinity
     for (const w of new Set([typed, one(typed)])) {
       for (const [list, far] of said)
         for (const t of list) {
-          // two letters are found at the start of a word and not in the middle of one
-          const how = t === w || one(t) === w ? 0 : t.startsWith(w) ? 1 : w.length > 2 && t.includes(w) ? 3 : Infinity
+          // two or three letters are found at the start of a word and not in the middle of one: there is an aga in every magazine
+          const how = t === w || one(t) === w ? 0 : t.startsWith(w) ? 1 : w.length > 3 && t.includes(w) ? 3 : Infinity
           best = Math.min(best, how + far)
         }
-      if (w.length > 2 && run.includes(w)) best = Math.min(best, 2)
+      if ((w.length > 3 || (w.length > 2 && /\d/.test(w))) && run.includes(w)) best = Math.min(best, 2)
+    }
+    // what is one word in the name may be typed as two: a key pad, or a lap top
+    if (i && best) {
+      const both = one(asked[i - 1] + typed)
+      for (const [list, far] of said) if (list.some((t) => t.startsWith(both) && one(t) === both)) best = Math.min(best, far)
     }
     if (best === Infinity) return undefined
     sum += best

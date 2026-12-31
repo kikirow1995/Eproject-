@@ -20,7 +20,7 @@ import { say, SUPPLY_BOXES } from '../supply'
 import type { Asset, Board, Certificate, Circuit, ID, Level, Placed, Project, RoomType, Settings, Trade } from '../types'
 import { CHARGER, EMERGENCY } from './answers'
 import { carter } from './carter'
-import { comesIn, explained, finder, furnish, issued, knownLoads, logged, noted, ON_THE_LOOP, photographed, picsOf, plated, plugsTested, priced, pricesOf, registered, settled, tested, thatDay, workday, workdays } from './finish'
+import { backToPanel, comesIn, explained, finder, furnish, issued, knownLoads, logged, noted, ON_THE_LOOP, photographed, picsOf, plated, plugsTested, priced, pricesOf, registered, settled, tested, thatDay, workday, workdays } from './finish'
 import { BOTTOM, LEFT, OFFICES, RIGHT, type Stands, TOP } from './furniture'
 import { HANDS } from './hands'
 import type { Made } from './index'
@@ -217,6 +217,7 @@ function wired(p: Project, floors: Level[]) {
     put(fire, l, 'smoke', 12.9, 8.9, 3, 0)
     put(fire, l, 'call-point', 10.6, 8, 1.4, BOTTOM)
   })
+  backToPanel(p, fire)
   put(undefined, floors[0], 'data', 0.05, 4, 0.45, LEFT)
   for (const x of [11, 23.8]) put(undefined, floors[0], 'cctv', x, 0, 2.8, BOTTOM)
   // the plant that keeps the air moving is beside the main panel. It is for somebody else to service

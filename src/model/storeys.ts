@@ -2,6 +2,8 @@
 // underneath, and which way the building is turned.
 
 import { bbox, levelPoints, storeyName, toSite, v } from '../geom/geom'
+import { openHead } from '../geom/glass'
+import { whileStill } from '../geom/still'
 import { pointKind } from './catalog'
 import { libOf } from './library'
 import { newLevel } from './ops'
@@ -25,10 +27,19 @@ export function setStoreyHeight(p: Project, b: Building, l: Level, height: numbe
   const by = height - l.height
   if (!by || l.attic) return
   const was = l.height
+  const lights = p.points.filter((x) => x.levelId === l.id && pointKind(x.kind).mount === 'ceiling')
+  const things = p.assets.filter((x) => x.levelId === l.id && hangsUp(p, x))
+  // a conservatory keeps the roof that it has, and what hangs in there keeps to that
+  const over = () => whileStill(() => [...lights, ...things].map((x) => openHead(b, l, x) ?? l.height))
+  const before = over()
   l.height = height
   for (const x of b.levels) if (!x.attic && x.elevation > l.elevation + 0.01) x.elevation = mm(x.elevation + by)
-  for (const pt of p.points) if (pt.levelId === l.id && pointKind(pt.kind).mount === 'ceiling') pt.h = Math.max(0, mm(pt.h + by))
-  for (const a of p.assets) if (a.levelId === l.id && Math.abs(a.h + a.ht - was) < 0.03 && hangsUp(p, a)) a.h = Math.max(0, mm(a.h + by))
+  over().forEach((up, i) => {
+    const thing = things[i - lights.length]
+    if (thing && Math.abs(thing.h + thing.ht - before[i]) >= 0.03) return
+    const x = thing ?? lights[i]
+    x.h = Math.max(0, mm(x.h + up - before[i]))
+  })
   // an archway that went right up still does, and so does glass: a door that only just went in under a low ceiling stays the door that it was
   const follows = (o: Level['openings'][number]) => o.kind !== 'door' || o.height > FULL
   for (const o of l.openings) if (follows(o) && Math.abs(o.sill + o.height - was) < 0.025) o.height = Math.max(0.3, mm(height - o.sill))

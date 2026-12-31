@@ -4,7 +4,7 @@
 import type { Certificate, CertLine } from '../model/types'
 import { hadBy, laidOn } from './due'
 import { REMEDIAL_DONE } from './names'
-import { codedOn, counted, extraItems, isAdded, isCode, observations, str } from './schema'
+import { codedOn, counted, extraItems, isAdded, isCode, noResult, observations, rows, str } from './schema'
 
 export type Codes = Record<'C1' | 'C2' | 'C3' | 'FI', number>
 
@@ -53,12 +53,15 @@ export function verdictOf(c: Judged): Verdict | undefined {
       return v('dangerCode') ? { label: /^C1/.test(v('dangerCode')) ? 'C1 DANGER PRESENT' : 'C2 POTENTIALLY DANGEROUS', cls: 'bad' } : undefined
     case 'pat': {
       const [tested, failed] = ['patTested', 'patFailed'].map((id) => Number(counted(id, d) ?? v(id)) || 0)
+      // the round is still going on, and what is left of it may fail. One that has gone out says what it said that day
+      if (!failed && c.status && c.status !== 'issued' && rows(d, 'items').some(noResult)) return undefined
       return failed ? { label: `${failed} FAILED`, cls: 'bad' } : tested ? { label: 'ALL PASSED', cls: 'ok' } : undefined
     }
   }
-  // a report says it in a box of its own
-  return v('overall') ? { label: v('overall'), cls: /unsat/i.test(v('overall')) ? 'bad' : 'ok' } : undefined
+  // a report says it in a box of its own, and a copy of somebody else's in whatever words theirs had
+  return v('overall') ? { label: v('overall'), cls: NOT_RIGHT.test(v('overall')) ? 'bad' : 'ok' } : undefined
 }
+const NOT_RIGHT = /unsat|^(unacc|unsafe|unsuit|no$|fail|not\b(?! app))/i
 
 /**
  * What it came to, for everything that lists certificates: here, on the customer's page and in the other app. What is said on it,

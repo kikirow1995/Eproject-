@@ -70,7 +70,7 @@ export const TeamWelcome = ({ me, onDone }: { me: Standing; onDone: () => void }
 
 export const TeamClosed = () => (
   <Way>
-    <WordDoor title="Account closed" words="Your Certiphase account is no longer active. If you believe this is a mistake, please contact your manager.">
+    <WordDoor title="Account closed" words="Your Certiphase account is no longer active. If you think this is a mistake, ask your manager.">
       <Btn big onClick={() => void leave()}>Sign out</Btn>
     </WordDoor>
   </Way>

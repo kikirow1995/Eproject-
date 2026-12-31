@@ -241,8 +241,8 @@
 
 /* one of them */
 .lib-thing {
-  /* how high the page is, without the bar that a demo has over it */
-  --room: calc(var(--app-h) - var(--tour-h, 0px));
+  /* how high the page is, without the bar that a demo or the try-out has over it */
+  --room: calc(var(--app-h) - max(var(--tour-h, 0px), var(--try-h, 0px)));
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   gap: 16px 24px;
@@ -426,7 +426,8 @@
   }
   .lib-bar .seg {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    /* each as wide as its word, and what is over shared out: of the same width, the longest has no room for how many were found */
+    grid-template-columns: repeat(4, auto);
     width: 100%;
   }
   .lib-bar .seg button {

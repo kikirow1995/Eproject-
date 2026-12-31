@@ -66,13 +66,22 @@ describe('what was looked at is for the firm, whichever way a job is copied', ()
 
   it('is not there while an engineer looks at the job as the customer will, and is again afterwards', async () => {
     const { getState } = await openApp()
+    const { pointsOut } = await import('./store')
     await getState().importProject(job())
     const id = getState().project!.id
+    // part-way round what the app has pointed out, with things marked on the drawing as well
+    const target = { t: 'level' as const, id: getState().project!.buildings[0].levels[0].id }
+    getState().setSettings((s) => void (s.hints = true))
+    getState().setUi({ looking: { stops: [['a']], i: 0, at: [target] }, target, highlightCables: ['k'], solo: 'c' })
+    expect(pointsOut(getState())).toBe(true)
     await getState().viewAsClient(true, ALL[1])
     nothingOf(getState().project)
+    expect(getState().ui).toMatchObject({ looking: undefined, target: undefined, highlightCables: [], solo: undefined })
+    expect(pointsOut(getState())).toBe(false)
     // and there is nothing to be seen that says there was any
     expect(sortFaults(getState().project!).checked).toEqual([])
     await getState().viewAsClient(false)
+    expect(pointsOut(getState())).toBe(true)
     expect(getState().project!.id).toBe(id)
     expect(Object.keys(getState().project!.checked!)).toHaveLength(4)
   })

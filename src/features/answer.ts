@@ -157,7 +157,8 @@ export function sinceSaid(f: Pick<Fault, 'text' | 'was' | 'bare'>): string {
   const was = f.was
   if (!was) return ''
   const whoWhen = was.by ? `${was.by} checked this on ${day(was.at)}` : `This was checked on ${day(was.at)}`
-  if (f.bare) return `${whoWhen}, and ${was.by ? 'gave no reason' : 'no reason was given'}.`
+  // it is to be put right, and is only fine with a reason: without saying so, it looks as if the tick had not been taken in
+  if (f.bare) return `${whoWhen}, and ${was.by ? 'gave no reason' : 'no reason was given'}. It stays here until it has one.`
   const now = new Set(f.text.match(FIGURES) ?? [])
   const gone = (was.text.match(FIGURES) ?? []).filter((x) => !now.has(x))
   const then = gone.length ? ` It was ${gone.length > 1 ? `${gone.slice(0, -1).join(', ')} and ${gone[gone.length - 1]}` : gone[0]}.` : was.text !== f.text ? ` It said: ${stop(was.text)}` : ''

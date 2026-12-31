@@ -9,6 +9,7 @@ import { reaches, workOut } from '../features/tools/job'
 import { CIRCUIT_KIND_LABEL } from '../model/catalog'
 import type { CircuitKind, Ocpd } from '../model/types'
 import { num, text } from './plan'
+import { LEVEL } from './wrong'
 
 type Bag = Record<string, unknown>
 const to = (n: number, dp = 2) => (Math.round(n * 10 ** dp) / 10 ** dp).toString()
@@ -50,7 +51,7 @@ function circuit(x: Bag): string {
     `${CIRCUIT_KIND_LABEL[kind]}: ${s.auto ? (s.best ? `smallest that will do is ${c.csa}/${c.cpc} mm²` : `nothing in this cable will do: shown for the largest, ${c.csa}/${c.cpc} mm²`) : `${c.csa}/${c.cpc} mm²`} ${CABLE_TYPES.find((q) => q.id === c.cable)?.label ?? c.cable}, method ${c.method}, on ${deviceShort(c.ocpd)}`,
     `Ib ${to(r.Ib, 1)} A, In ${r.In} A, Iz ${r.Iz === undefined ? 'not known' : `${to(r.Iz, 1)} A`}; length ${to(r.designLength, 1)} m${box.length === undefined ? ' (assumed: no length was given)' : ''}`,
     `Volt drop ${r.vdPct === undefined ? 'not known' : `${to(r.vdPct)}% of ${r.vdLimit}% allowed`}; R1+R2 ${ohm(r.r1r2)} at 20 °C; Zs ${ohm(r.zsDesign)} hot, maximum ${ohm(r.zsMax)}; maximum when measured cold ${ohm(r.zsMaxMeasured)}`,
-    ...r.issues.map((i) => `${i.level === 'fail' ? 'NOT MET' : i.level === 'warn' ? 'Look at' : 'Note'}: ${i.text}${i.reg ? ` (${i.reg})` : ''}`),
+    ...r.issues.map((i) => `${LEVEL[i.level]}: ${i.text}${i.reg ? ` (${i.reg})` : ''}`),
   ]
   const far = reaches(s).filter((q) => q.carries).slice(0, 5)
   if (far.length) out.push(`Longest run on this device: ${far.map((q) => `${q.csa} mm² ${to(Math.min(q.drop ?? Infinity, q.zs ?? Infinity), 0)} m`).join(', ')}`)

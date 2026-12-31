@@ -8,7 +8,6 @@ import { lookedAt, readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary, PopUp } from './ui/ErrorBoundary'
 import { Hosts } from './ui/Hosts'
 import { dialogOpen, fmtDate, Modal } from './ui/kit'
-import { goToPlace, startBack } from './platform/back'
 import { TourHost, openTourMenu, useTour } from './tour/state'
 import { fetchTheRest, soon, twice } from './ui/lazy'
 import { Loading } from './ui/Loading'
@@ -73,6 +72,8 @@ const SharedScreen = __ACCOUNTS__ ? soon(() => import('./account/SharedScreen').
 const LearningScreen = __ACCOUNTS__ ? soon(() => import('./learn/Learning').then((m) => m.default), undefined, () => learns(useAccount.getState().me)) : nothing
 const FilmsScreen = __ACCOUNTS__ ? soon(() => import('./account/Films').then((m) => m.default), undefined, isCreator) : nothing
 const TryScreen = __ACCOUNTS__ ? soon(() => import('./try/TryScreen').then((m) => m.default), undefined, isCreator) : nothing
+/** What the Back of a phone does. It comes right behind the first page: until that is up there is nothing to go back to. */
+const wayBack = () => twice(() => import('./platform/back'))
 const ShareNote = lazy(() => twice(() => import('./features/ShareNote')))
 const StepSheet = lazy(() => twice(() => import('./features/StepSheet')))
 const WhySheet = lazy(() => twice(() => import('./features/WhySheet')))
@@ -116,7 +117,7 @@ const SCREENS: { id: UI['screen']; label: ReactNode; icon: ReactNode; who?: Role
   { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
   { id: 'shared', label: <span><span className="desk-only">Shared</span><span className="phone-only">Shared notes</span></span>, icon: <Share2 size={20} />, who: ['creator', 'engineer'] },
   { id: 'learning', label: 'Learning', icon: <GraduationCap size={20} />, who: ['creator', 'engineer'] },
-  { id: 'tools', label: 'Tools', icon: <Wrench size={20} />, not: ['customer'] },
+  { id: 'tools', label: 'Calculators', icon: <Wrench size={20} />, not: ['customer'] },
   { id: 'films', label: <span>Films<span className="phone-only"> and builds</span></span>, icon: <Film size={20} />, who: ['creator'] },
   { id: 'try', label: 'Try it out', icon: <FlaskConical size={20} />, who: ['creator'] },
   { id: 'feedback', label: 'Feedback', icon: <MessageSquareWarning size={20} />, who: ['creator', 'engineer', 'customer'] },
@@ -135,7 +136,7 @@ function BackBar({ inProject, theirs }: { inProject: boolean; /** The bar of ano
   if (from)
     return (
       <div className="back-bar">
-        <button className="back-to ellipsis" onClick={() => void goToPlace(from)}>
+        <button className="back-to ellipsis" onClick={() => void wayBack().then((m) => m.goToPlace(from))}>
           <ArrowLeft size={16} /> <span className="ellipsis">Back to {from.label}</span>
         </button>
         <button className="icon-btn sm" onClick={() => setUi({ from: undefined })} aria-label="Stay here" title="Stay here">
@@ -233,7 +234,7 @@ function Inside() {
   useEffect(() => useSide.subscribe((s, was) => void (s.side === 'certiphase' && was.side !== 'certiphase' && onTeam(useAccount.getState().me) && toCertiphase())), [])
 
   useEffect(() => {
-    startBack()
+    void wayBack().then((m) => m.startBack()).catch(() => {})
     if (opening || useStore.getState().ready) return
     opening = true
     void useStore
@@ -310,7 +311,7 @@ function Inside() {
   const closeTheirs = () => {
     const to = useStore.getState().ui.from
     // back on whoever's card it was opened from
-    void goToPlace(to && !to.project ? to : { ui: { screen: 'people' } })
+    void wayBack().then((m) => m.goToPlace(to && !to.project ? to : { ui: { screen: 'people' } }))
   }
   const leave = () => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))
   // on a phone, what is reached through More lights More up

@@ -75,6 +75,25 @@ describe('every sort of door and window', () => {
   })
 })
 
+describe('a sectional door in a room that is shorter than it is high', () => {
+  /** As deep a room as is wanted, with the door in the wall along y = 5. */
+  const short = (deep: number, open: number | undefined) => {
+    const { p, b, l } = room('sectional', { open })
+    l.rooms[0].poly = [v(0, 5 - deep), v(6, 5 - deep), v(6, 5), v(0, 5)]
+    return { p, box: drawn(build(b, new Paint()).group).box }
+  }
+
+  it('has its tracks as far as the wall across from it and no further, and stops where they do', () => {
+    for (const [deep, open] of [[1, undefined], [1, 1], [1.9, undefined], [1.9, 1], [2.3, 1], [1.9, 0], [6, 1]] as const) {
+      const { box } = short(deep, open)
+      // the face of the wall across from it, in the plaster
+      expect(box.min.z, `${deep} m, ${open}`).toBeGreaterThan(5 - deep + 0.05)
+      if (deep < 2) expect(box.min.z, `${deep} m, ${open}`).toBeLessThan(5 - deep + 0.25)
+      else if (deep > 5) expect(5 - box.min.z).toBeGreaterThan(2.3)
+    }
+  })
+})
+
 describe('a door that is opened and shut', () => {
   const doors = STYLES.filter((s) => s.of === 'door').map((s) => s.id)
   const put = (p: Project) => {

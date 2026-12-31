@@ -345,7 +345,7 @@ export function company(now = new Date()): World {
     if (m.paid_on) pay(m.paid_on, due - part)
   }
   // two that they had before they were clients here: one is due again in a few weeks, and one is overdue
-  for (const [i, kind, number, months, due] of [[2, 'Electrical Installation Condition Report (EICR)', 'EICR-0102', 60, 26], [4, 'PAT test report', 'PAT-0217', 12, -9]] as const)
+  for (const [i, kind, number, months, due] of [[2, EICR, 'EICR-0102', 60, 26], [4, 'PAT test report', 'PAT-0217', 12, -9]] as const)
     put('certs', { client_id: clients[i], kind, number, outcome: 'satisfactory', issued_on: addMonths(addDays(day0, due), -months), next_on: addDays(day0, due), by_id: ALEX }, back(30))
   const finished = Object.values(all.jobs).filter((j) => j.finished_at).sort((a, b) => (a.finished_at! < b.finished_at! ? 1 : -1))
   for (const [i, j] of finished.entries()) {

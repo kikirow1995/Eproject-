@@ -249,7 +249,7 @@ export function JobsScreen() {
                     <Plus size={16} /> New job
                   </button>
                   <button className="btn" onClick={pick}>
-                    <Upload size={16} /> Import
+                    <Upload size={16} /> Bring in files
                   </button>
                 </div>
               </Empty>

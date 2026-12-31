@@ -10,7 +10,7 @@ import type { CertLine, ProjectMeta } from '../model/types'
 import '../ui/arrange.css'
 import { CertIcon } from '../ui/Kind'
 import { fmtDate } from '../ui/kit'
-import { dueState } from './due'
+import { dueState, runsFrom } from './due'
 import { kindOfForm, lineCut, lineTitle } from './kinds'
 import { sentTo } from './sending'
 import { resultWord, statusChip, statusLabel } from './standing'
@@ -24,7 +24,7 @@ export function CertRow({ m, c, said, twice, onOpen, onPdf }: { m: ProjectMeta; 
   const cut = said === 'cut' ? '' : lineCut(c)
   const result = resultWord(c)
   const due = c.status === 'issued' ? c.due : undefined
-  const state = dueState(due, now)
+  const state = dueState(due, now, runsFrom(c))
   // one for somewhere else than its job says where, and which job it is kept on
   const place = c.address ? inOneLine(c.address) : m.name || 'No name'
   const others = (c.address || c.client ? [c.client || m.clientName, c.address && m.name] : [whoWhere(m)]).filter(Boolean)
@@ -73,7 +73,12 @@ export function CertRow({ m, c, said, twice, onOpen, onPdf }: { m: ProjectMeta; 
               <CalendarClock size={12} /> {state === 'overdue' ? 'Was due' : 'Due'} {fmtDate(due)}
             </span>
           )}
-          {c.sent && <span className="chip">Sent {sentTo(c)}</span>}
+          {c.sent && <span className="chip">Sent {sentTo({ sent: { ...c.sent, before: [] } })}</span>}
+          {c.sent?.before?.slice(0, 2).map((s, i) => (
+            <span key={i} className="chip">
+              And {sentTo({ sent: s })}
+            </span>
+          ))}
         </span>
         <span className="job-side tiny faint nowrap" title={c.issued ? `${c.file ? 'Dated' : 'Issued'} ${fmtDate(c.issued)}` : `Last worked on ${fmtDate(c.updated)}`}>
           {c.issued ? fmtDate(c.issued) : dayShort(c.updated, now)}

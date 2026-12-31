@@ -1,7 +1,8 @@
 // Automatic wiring: which circuit a newly placed item belongs on, and how it
 // joins it. Sockets go on a ring for their storey, lights and their switches on
-// that storey's lighting circuit, a cooker or shower on a circuit of its own —
-// so placing an item is one tap, with nothing to set up first.
+// that storey's lighting circuit, each of them until that is full (fullup.ts),
+// and a cooker or shower on a circuit of its own — so placing an item is one
+// tap, with nothing to set up first.
 
 import { graphOf, ringInfo } from '../elec/network'
 import { findLevel, nodeItem, worldPos } from '../elec/routes'
@@ -9,9 +10,10 @@ import { storeys } from '../geom/attic'
 import { bbox, closestOnSeg, dist, dist3, fromSite, levelBelow, pointInPoly, roomAt, roomForItem, round, toSite, v } from '../geom/geom'
 import { CIRCUIT_TEMPLATES, kindName, POINT_KIND, pointKind } from './catalog'
 import { legsOf } from './legs'
+import { FEW, isFull } from './fullup'
 import { autoSwitch, isLighting, isSwitch, rewireLighting, setSize, tidySwitching } from './lighting'
 import { headOver } from './place'
-import { addCircuit, addPoint, chainTail, connect, isRingClosed, ringGap, takeOut, uid } from './ops'
+import { addCircuit, addPoint, chainTail, connect, isAsLaid, isRingClosed, nextSlot, ringGap, takeOut, uid } from './ops'
 import { outsideCalled } from './site'
 import type { Board, Cable, Circuit, CircuitKind, ID, Leg, NodeRef, Placed, Point, Project, Vec2 } from './types'
 import { uniqueName } from './ways'
@@ -196,7 +198,11 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
       })
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score || b.n - a.n || byWay(a, b))
-    pick = scored[0] ?? empty()
+    // one with as much on it as there should be is left at that, and the next goes on another like it, or starts one if the board has a way for it. The lights of a room stay together, with their switch
+    const full = (x: (typeof scored)[number]) => !pointKind(kind).control && !(isLighting(x.c) && x.score === 2) && isFull(p, x.c, x.pts, kind, at, level)
+    const [best] = scored
+    pick = scored.find((x) => x.c.kind === best.c.kind && !full(x)) ?? empty()
+    if (!pick && best && (best.pts.length < FEW || nextSlot(p, board.id).way > board.ways)) pick = best
   } else if (family.share === 'building') {
     pick = cands.filter((x) => x.pts.some((o) => o.buildingId === at.buildingId)).sort(byWay)[0] ?? empty()
   } else {
@@ -247,7 +253,7 @@ function joinRing(p: Project, c: Circuit, pt: Point) {
     // carry on from the far end, and bring the return leg back to the board
     const tail = chainTail(p, c.id) ?? board
     connect(p, c.id, tail, me, 'feed')
-    connect(p, c.id, me, board, 'feed')
+    connect(p, c.id, me, board, 'feed', true)
     return
   }
   const at = worldPos(p, pt)
@@ -257,7 +263,8 @@ function joinRing(p: Project, c: Circuit, pt: Point) {
   }
   // the legs of the ring itself, with spurs left out
   const legs = new Set([...ring.ringEdges].map((i) => g.edges[i].cable))
-  const loop = feeds.filter((k) => legs.has(k))
+  // of two that come to the same, as those to the only socket there is do, it is not the one that somebody has drawn that is cut
+  const loop = feeds.filter((k) => legs.has(k)).sort((a, b) => Number(isAsLaid(b)) - Number(isAsLaid(a)))
   let best = loop[0]
   let bestCost = Infinity
   for (const x of loop) {

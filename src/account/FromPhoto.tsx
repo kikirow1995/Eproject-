@@ -62,7 +62,7 @@ function SwitchOn({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="col gap12">
-        <p>You take a photo of the board, and Claude reads it and fills in the circuit details for you to check. It needs a key of your own from Anthropic, who charge you for each board that is read.</p>
+        <p>You take a photo of the board, and the AI reads it and fills in the circuit details for you to check. It needs a key of your own from Anthropic, who charge you for each board that is read.</p>
         <AiSteps />
       </div>
     </Modal>
@@ -138,7 +138,7 @@ function Take({ cert, data, can, onRead, onClose }: Props) {
       }
     >
       <div className="col gap12 bp-take">
-        <p className="small muted">Claude reads the board and fills in the circuits for you to check. Open the cover, get the whole board in, straight on and in good light. Then add its circuit chart, and a close-up of anything small. Up to {PHOTOS} photos of the one board.</p>
+        <p className="small muted">The AI reads the board and fills in the circuits for you to check. Open the cover, get the whole board in, straight on and in good light. Then add its circuit chart, and a close-up of anything small. Up to {PHOTOS} photos of the one board.</p>
         <div className="bp-shots">
           {shots.map((x, i) => (
             <figure key={x.url}>
@@ -263,7 +263,7 @@ function Reading({ read, onClose }: { read: BoardRow; onClose: () => void }) {
           )}
         </div>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <b>Claude is reading it</b>
+          <b>The AI is reading it</b>
           <span className="mono muted">{clock(Math.max(0, now - from.current))}</span>
         </div>
         <p className="small muted">A careful reading can take a few minutes. You can close this: it carries on by itself, and it will be here and on Home when it is ready, on any of your devices.</p>
@@ -300,7 +300,7 @@ function NotRead({ read, onClose, onAgain }: { read: BoardRow; onClose: () => vo
             </span>
           </div>
         )}
-        <p>{read.why || 'It could not be read. Please try again.'}</p>
+        <p>{read.why || 'It could not be read. Try again.'}</p>
       </div>
     </Modal>
   )
@@ -351,7 +351,7 @@ function inShort(r: Row): string {
 
 function Through({ read, data, set, form, onClose, onDone, onRead }: Props & { read: BoardRow }) {
   const got = useMemo(() => tidyRead(read.found, read.about.photos), [read.found, read.about.photos])
-  if (!got) return <NotRead read={{ ...read, why: 'What came back could not be used. Please try again.' }} onClose={onClose} onAgain={() => onRead('new')} />
+  if (!got) return <NotRead read={{ ...read, why: 'What came back could not be used. Try again.' }} onClose={onClose} onAgain={() => onRead('new')} />
   return <Check1 key={read.id} read={read} got={got} data={data} set={set} form={form} onClose={onClose} onDone={onDone} />
 }
 

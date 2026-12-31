@@ -1095,7 +1095,10 @@ export class Viewer {
         if (room && !loc.b.grounds) return on.some((s) => s.buildingId === loc.b.id && s.levelId === loc.l.id && Math.abs(s.y - floorY) < 0.02 && !(upright && s.head))
         return on.length > 0
       }
+      // not right up against a flight of stairs, which is then all that can be seen or tapped
+      const off = (c: THREE.Vector3) => ![0, 1, 2, 3, 4, 5, 6, 7].some((k) => this.standing(c.x + Math.cos((k * Math.PI) / 4) * 0.35, c.z + Math.sin((k * Math.PI) / 4) * 0.35).some((s) => s.rise && s.y > floorY + 0.1))
       const pick =
+        candidates.find((c) => inRoom(c) && stands(c, true) && sight(c) && clear(c) && off(c)) ??
         candidates.find((c) => inRoom(c) && stands(c, true) && sight(c) && clear(c)) ??
         candidates.find((c) => inRoom(c) && stands(c) && sight(c) && clear(c)) ??
         candidates.find((c) => inRoom(c) && stands(c) && sight(c)) ??
@@ -1294,14 +1297,14 @@ export class Viewer {
     this.put(c.x, c.y, l.elevation, b.id, l.id)
   }
 
-  /** Go to another storey, or to another building: straight up or down where there is a floor there, else to the biggest room. */
+  /** Go to another storey, or to another building: straight up or down where there is a floor there to stand up on, else to the biggest room. */
   setLevel(buildingId: ID, levelId: ID) {
     const loc = this.p ? findLevel(this.p, buildingId, levelId) : undefined
     if (!loc || this.opts?.mode !== 'walk') return
     this.dropAim()
     if (this.tween) this.pos.copy(this.tween.to)
     const { x, z } = this.pos
-    const over = !loc.b.grounds && this.standing(x, z).some((c) => !c.out && c.buildingId === buildingId && c.levelId === levelId && Math.abs(c.y - loc.l.elevation) < 0.02)
+    const over = !loc.b.grounds && this.standing(x, z).some((c) => !c.out && !c.head && c.buildingId === buildingId && c.levelId === levelId && Math.abs(c.y - loc.l.elevation) < 0.02)
     if (over && onFloor(loc.l, fromSite(loc.b, v(x, z)))) this.put(x, z, loc.l.elevation, buildingId, levelId)
     else this.start(loc.b, loc.l)
     this.applyWalkCamera()

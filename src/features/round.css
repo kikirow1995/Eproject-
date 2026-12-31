@@ -159,8 +159,12 @@ body:has(.look-bar) .back-bar {
     min-width: 40px;
     padding-inline: 9px;
   }
+  /* two lines of it is all that there is room for, with no picture beside them */
   .look-do .look-fix {
-    max-width: 124px;
+    max-width: 138px;
+  }
+  .look-do .look-fix > svg {
+    display: none;
   }
   .look-do .look-wide {
     display: none;

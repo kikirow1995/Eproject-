@@ -8,7 +8,7 @@ import { readOff } from '../model/assets'
 import { FAILED_SO, PUT_RIGHT, type PatDraft } from '../model/patround'
 import { useStore } from '../model/store'
 import type { Elec } from '../model/types'
-import { testersKnown } from '../certs/testers'
+import { carries, testersToPick } from '../certs/testers'
 import { fmtDate, Field, Fold, Num, NumInput, Seg, Select, Text } from '../ui/kit'
 import { quickFor, ReadingInput } from './Reading'
 import './pat.css'
@@ -124,7 +124,7 @@ export function PatBoxes({ rec, set, plate, setPlate, onEnter }: Plate & { rec: 
           </div>
         )}
       </div>
-      <div className="pat-looks" role="group" aria-label="The look over it">
+      <div className="pat-looks" role="group" aria-label="Visual inspection">
         {looks.map(([k, label]) => (
           <Look key={k} label={label} v={rec[k]} set={(v) => set({ [k]: v })} />
         ))}
@@ -166,7 +166,13 @@ export function PatBoxes({ rec, set, plate, setPlate, onEnter }: Plate & { rec: 
 /** The rest of what can be put down about a test, folded away with how it stands said on it. */
 export function PatMore({ rec, set, plate, setPlate, again, setAgain, start }: Plate & { rec: PatDraft; set: (x: Partial<PatDraft>) => void; again: number; setAgain: (n: number) => void; start?: boolean }) {
   const settings = useStore((s) => s.settings)
-  const testers = testersKnown(settings)
+  // appliances have a tester of their own, and the next round starts with the one that is picked here
+  const testers = [...(rec.with ? [rec.with] : []), ...testersToPick(settings, rec.with, true)]
+  const several = testers.length > (rec.with ? 1 : 0)
+  const pick = (x: string) => {
+    set({ with: x || undefined })
+    if (x) carries(x, true)
+  }
   const say = [fmtDate(rec.date), rec.by, again ? `again in ${YEARS[again] ?? `${again} months`}` : '', rec.did?.toLowerCase(), rec.label && `label ${rec.label}`, rec.leakMa !== undefined && `${rec.leakMa} mA`, rec.note].filter(Boolean).join(' · ')
   return (
     <Fold title="More about this test" say={say} start={start}>
@@ -183,8 +189,8 @@ export function PatMore({ rec, set, plate, setPlate, again, setAgain, start }: P
           <LeadBoxes plate={plate} setPlate={setPlate} />
         </Field>
         <Text label="Number on its label, if not its own" value={rec.label} onChange={(label) => set({ label })} />
-        {testers.length > 1 && <Select label="Tester" value={rec.with ?? ''} onChange={(x) => set({ with: x || undefined })} options={[{ value: '', label: 'Not noted' }, ...testers.map((x) => ({ value: x, label: x }))]} />}
-        <Text label="Note" className={testers.length > 1 ? 'span2' : ''} value={rec.note} onChange={(note) => set({ note })} />
+        {several && <Select label="Tester" value={rec.with ?? ''} onChange={pick} options={[{ value: '', label: 'Not noted' }, ...testers.map((x) => ({ value: x, label: x }))]} />}
+        <Text label="Note" className={several ? 'span2' : ''} value={rec.note} onChange={(note) => set({ note })} />
       </div>
     </Fold>
   )

@@ -9,14 +9,15 @@ import { readOnly, useProject, useStore, useUi } from '../model/store'
 import { boardSaid } from '../model/supply'
 import type { Board, ID } from '../model/types'
 import { mainWords, wayRef, waysOf, type Way } from '../model/ways'
-import { Empty, fmtOhm, StatusChip, useIsPhone } from '../ui/kit'
+import { Empty, fmtOhm, useIsPhone } from '../ui/kit'
 import { BoardSheet } from './BoardEditor'
 import { CircuitEditor } from './CircuitEditor'
 import { NewCircuitModal } from './NewCircuit'
+import { useSeen } from './faultList'
 import { limitOhm } from './Reading'
 import { SupplyCard, SupplyModal } from './Supply'
 import { CompanyStrip } from '../ui/Company'
-import { Heed } from '../ui/Heed'
+import { allFine, CircuitChip, Heed } from '../ui/Heed'
 import { FuseBoard } from './FuseBoard'
 import { UndoRedo } from '../ui/Undo'
 import './circuits.css'
@@ -81,7 +82,7 @@ export function CircuitsTab() {
   return copy && !figures ? <FuseBoard onFigures={() => setFigures(true)} /> : <Circuits onPlain={copy ? () => setFigures(false) : undefined} />
 }
 
-function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ onPlain?: () => void }) {
+export function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ onPlain?: () => void }) {
   const p = useProject()
   const ui = useUi()
   const { setUi } = useStore.getState()
@@ -90,9 +91,10 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
   const res = calcAll(p)
   const [adding, setAdding] = useState<{ boardId?: ID; at?: Way } | null>(null)
   const [board, setBoard] = useState<ID>()
-  const fails = [...res.values()].filter((r) => r.status === 'fail').length
-  const warns = [...res.values()].filter((r) => r.status === 'warn').length
-  const bare = [...res.values()].filter((r) => r.status === 'open').length
+  const lots = useSeen((s) => s.lots)
+  // what has been looked at and is right as it is does not go on being held against the job
+  const fine = new Set([...res.values()].filter((r) => allFine(p, r, lots)))
+  const [fails, warns, bare] = (['fail', 'warn', 'open'] as const).map((is) => [...res.values()].filter((r) => r.status === is && !fine.has(r)).length)
 
   return (
     <>
@@ -102,8 +104,9 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
           <span className="row desk-only" style={{ gap: 6 }}>
             {fails > 0 && <span className="chip bad">{fails} failing</span>}
             {warns > 0 && <span className="chip warn">{warns} to check</span>}
+            {fine.size > 0 && <span className="chip">{fine.size} checked</span>}
             {bare > 0 && <span className="chip">{bare} not wired yet</span>}
-            {fails + warns + bare === 0 && <span className="chip ok">All checks pass</span>}
+            {fails + warns + bare + fine.size === 0 && <span className="chip ok">All checks pass</span>}
           </span>
         )}
         <UndoRedo />
@@ -148,7 +151,7 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
             const facts = [
               holds ? `${ways.used} of ${ways.of} ways used` : '',
               // straight off the supply it is the Ze on the card above, unless it has been measured
-              z.missing ? 'its sub-main is not wired yet' : z.source === 'origin' ? '' : `Zdb ${fmtOhm(z.z)} Ω ${z.source === 'measured' ? 'measured' : 'worked out'}`,
+              z.missing ? !onPlain && 'its sub-main is not wired yet' : z.source === 'origin' ? '' : `Zdb ${fmtOhm(z.z)} Ω ${z.source === 'measured' ? 'measured' : 'worked out'}`,
               // the main switch a new board starts with is nobody's word yet
               boardSaid(b) ? mainWords(b) : '',
               boardSaid(b) && b.spd ? `surge protection ${b.spdType}` : '',
@@ -204,7 +207,7 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
                             <b className="grow ellipsis">
                               {circuitRef(p, c)}. {c.name}
                             </b>
-                            {!onPlain && <StatusChip status={r.status} />}
+                            {!onPlain && <CircuitChip p={p} r={r} />}
                           </div>
                           <div className="small muted">
                             {deviceShort(c.ocpd)} · {CABLE_TYPE[c.cable].short} {c.csa}/{c.cpc} mm² · {c.method} · {r.lengthSource === 'none' ? 'no length' : `${r.totalLength.toFixed(0)} m`}
@@ -237,6 +240,7 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
                       <tbody>
                         {cs.map((c) => {
                           const r = res.get(c.id)!
+                          const said = onPlain || fine.has(r)
                           return (
                             <tr key={c.id} className="click" onClick={() => setUi({ circuitDetail: c.id })}>
                               <td className="mono">{circuitRef(p, c)}</td>
@@ -260,15 +264,15 @@ function Circuits({ onPlain }: { /** Back to the board as a customer has it. */ 
                               <td className="num">
                                 {r.Ib.toFixed(0)} / {r.In} / {r.Iz?.toFixed(0) ?? '—'}
                               </td>
-                              <td className="num" title={r.vdUpPct > 0.005 ? `${r.vdUpPct.toFixed(2)} % of this is lost before the board` : undefined} style={{ color: !onPlain && r.vdPct !== undefined && r.vdPct > r.vdLimit ? 'var(--bad)' : undefined }}>
+                              <td className="num" title={r.vdUpPct > 0.005 ? `${r.vdUpPct.toFixed(2)} % of this is lost before the board` : undefined} style={{ color: !said && r.vdPct !== undefined && r.vdPct > r.vdLimit ? 'var(--bad)' : undefined }}>
                                 {r.vdPct !== undefined ? `${r.vdPct.toFixed(2)} %` : '—'}
                               </td>
-                              <td className="num" title={r.zsMax === undefined ? 'Not checked: the maximum comes from the maker' : undefined} style={{ color: !onPlain && r.checks.zs === 'fail' ? 'var(--bad)' : undefined }}>
+                              <td className="num" title={r.zsMax === undefined ? 'Not checked: the maximum comes from the maker' : undefined} style={{ color: !said && r.checks.zs === 'fail' ? 'var(--bad)' : undefined }}>
                                 {r.lengthSource === 'none' ? '—' : fmtOhm(r.zsDesign)} / {limitOhm(r.zsMax)}
                               </td>
                               {!onPlain && (
                                 <td>
-                                  <StatusChip status={r.status} />
+                                  <CircuitChip p={p} r={r} />
                                 </td>
                               )}
                             </tr>

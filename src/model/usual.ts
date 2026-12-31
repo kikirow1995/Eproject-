@@ -304,6 +304,14 @@ const least = <T>(xs: readonly T[], cost: (x: T) => number): T | undefined => {
   return best?.x
 }
 
+/** The nearest of these to where the `want`th would be that will do, looking outwards from there: round a big hall there are thousands. */
+const nearest = <T>(xs: readonly T[], want: number, will: (x: T) => boolean): T | undefined => {
+  for (let back = Math.floor(want), on = back + 1; back >= 0 || on < xs.length; ) {
+    const x = back >= 0 && (on >= xs.length || want - back <= on - want + 1e-9) ? xs[back--] : xs[on++]
+    if (will(x)) return x
+  }
+}
+
 /** The walls of a room as somebody standing in it turns from the door, with what is in them and in front of them. */
 function lookRound(b: Building, l: Level, r: Room) {
   const runs = roomSides(r).map(frame)
@@ -397,12 +405,12 @@ export function spread(spots: readonly Spot[], n: number, there: readonly number
   gaps.forEach((g, i) => {
     for (let j = 0; j < share[i]; j++) {
       const want = (cuts.length ? (j + 1) / (share[i] + 1) : (j + 0.5) / share[i]) * (g.length - 1)
-      const at = least(g.map((_, k) => k).filter((k) => clear(g[k])), (k) => Math.abs(k - want))
-      if (at !== undefined) out.push(g[at])
+      const at = nearest(g, want, clear)
+      if (at) out.push(at)
     }
   })
   // where a stretch was too short for its share, anywhere there is still room
-  for (let x = spots.find(clear); x && out.length < n; x = spots.find(clear)) out.push(x)
+  for (const x of spots) if (out.length < n && clear(x)) out.push(x)
   return out
 }
 

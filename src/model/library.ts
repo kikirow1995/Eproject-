@@ -19,7 +19,7 @@ export const SHELVES: { id: LibKind; label: string }[] = [
   { id: 'item', label: 'Items' },
   { id: 'asset', label: 'Assets' },
   { id: 'texture', label: 'Finishes' },
-  { id: 'part', label: 'Building' },
+  { id: 'part', label: 'Building parts' },
 ]
 
 export interface LibThing {
@@ -243,7 +243,8 @@ export function usesOf(p: Using): Set<ID> {
     for (const l of b.levels ?? []) {
       for (const r of l.rooms ?? []) used.add(r.floor).add(r.walls).add(r.ceiling).add(r.built).add(r.roof?.cover)
       for (const w of [...(l.walls ?? []), ...(l.facings ?? [])]) used.add(w.clad)
-      for (const o of l.openings ?? []) used.add(o.lib)
+      // and those that a room had before it was made of glass, which are put back once its walls are solid again
+      for (const o of [...(l.openings ?? []), ...(l.rooms ?? []).flatMap((r) => r.had?.windows ?? [])]) used.add(o?.lib)
     }
   }
   for (const x of [...(p.assets ?? []), ...(p.points ?? [])]) used.add(x.lib)

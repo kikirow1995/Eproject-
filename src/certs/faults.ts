@@ -17,12 +17,14 @@ import { formOf } from './forms'
 import { plainly } from './looked'
 import { isSheet, nameAndNo } from './names'
 import { keepInStep } from './quickOffers'
-import { boards, type FormDef } from './schema'
+import { boards, boxesFollow, type FormDef } from './schema'
 
 /** What a card of many of a kind is called, for what is only ever said of a certificate: what a job says of a circuit too has the name that it has there. */
 export const CALLED: Record<string, string> = {
   gaps: 'Certificates to finish',
   'number-twice': 'Certificate numbers used twice',
+  whose: 'For another client than the job',
+  calibration: 'Testers out of calibration',
   'said-no': 'Recorded as not right',
   'na-rcd': 'Tests down as N/A that are needed',
   'na-ring': 'Tests down as N/A that are needed',
@@ -90,6 +92,7 @@ export const CALLED: Record<string, string> = {
   'low-ir': 'Insulation below the minimum',
   // what was found, and what the result makes of it
   lim: 'Limitations with nothing said about them',
+  hidden: 'Hidden cables ticked as looked at',
   crossed: 'Crossed, and nothing said about it',
   'none-left': 'Crossed, and nothing said about it',
   'nothing-else': 'Down as needing nothing else',
@@ -169,12 +172,15 @@ const press = (id: ID, key: string) => (d: Project) => {
   const now = isDraft(d) ? current(d) : d
   const was = now.certificates.find((x) => x.id === id)!
   const form = formOf(was)
-  const values = form && rowsOf(checkOf(onThisJob(form, now), was, now, undefined)).find((r) => r.key === key)?.fix?.values
-  if (!values) return
+  const row = form && rowsOf(checkOf(onThisJob(form, now), was, now, undefined)).find((r) => r.key === key)
+  if (!form || !row?.fix?.values) return
   const before = { ...was.data }
-  writeIn(c, structuredClone(values))
+  writeIn(c, structuredClone(row.fix.values), row.code)
   // as it is where it is typed: what follows from another box goes on with it, and what the job has nothing for goes there
-  if (c.status !== 'issued') keepInStep(form, before, c.data)
+  if (c.status !== 'issued') {
+    keepInStep(form, before, c.data)
+    boxesFollow(form, before, c)
+  }
   followCert(d, before, c)
   c.updated = new Date().toISOString()
 }
@@ -186,7 +192,7 @@ function faultsOn(p: Project, c: Certificate, company: Settings['company'], toda
   const own = formOf(c)
   if (!own) return []
   const form = onThisJob(own, p)
-  const name = nameAndNo(c)
+  const name = c.from ? `${nameAndNo(c)}, copied from ${c.from.app}` : nameAndNo(c)
   const all = checkOf(form, c, p, today, c.from ? undefined : company)
   const out = rowsOf(all).flatMap((r): Fault[] => {
     // two with one number is a thing to put right, and not one of those that are still to be done
@@ -207,7 +213,8 @@ function faultsOn(p: Project, c: Certificate, company: Settings['company'], toda
         ...(r.can ? {} : { must: true }),
         ...onJob(p, c, r),
         cert: { id: c.id, ...(r.field ? { at: r.field } : {}), ...(r.job ? { job: true } : {}) },
-        ...(r.fix ? { fix: { label: r.fix.label, ...(r.fix.alone ? { alone: true } : {}), do: press(c.id, r.key) } } : {}),
+        // what is on a copy is held to the original first, and that is where it is
+        ...(r.fix && !c.from ? { fix: { label: r.fix.label, ...(r.fix.alone ? { alone: true } : {}), do: press(c.id, r.key) } } : {}),
       },
     ]
   })

@@ -213,7 +213,7 @@ function Sheet({ a, round, due, last, onSaved }: { a: Asset; round: Round; /** O
   const { setUi, mutate, goTo } = act()
   const begin = (fresh: boolean): { rec: PatDraft; months: number; fix?: number } => {
     const done = testedNow(a)
-    if (fresh || (done !== 'pass' && done !== 'fail')) return startPat(p, a, whoIsHere(settings)?.name, testerHere(settings), last?.rec)
+    if (fresh || (done !== 'pass' && done !== 'fail')) return startPat(p, a, whoIsHere(settings)?.name, testerHere(settings, true), last?.rec)
     const { was: _was, before: _before, months: _months, ...rec } = a.pat[0]
     return { rec, months: monthsOf(a, 0), fix: 0 }
   }
@@ -328,8 +328,9 @@ function Sheet({ a, round, due, last, onSaved }: { a: Asset; round: Round; /** O
           <button className="icon-btn" aria-label="The one before" title="The one before" onClick={() => void to(-1)}>
             <ChevronLeft size={18} />
           </button>
-          <span className="grow ellipsis">
-            <b>{roomOf(p, a)}</b> <span className="muted">{at < 0 ? '' : `${at + 1} of ${round.list.length}`}</span>
+          <span className="grow pat-far">
+            <b className="ellipsis">{roomOf(p, a)}</b>
+            <span className="muted">{`${round.done} of ${round.list.length} done`}</span>
           </span>
           <button className="icon-btn" aria-label="Show it on the plan" title="Show it on the plan" onClick={() => void go()}>
             <MapPin size={18} />

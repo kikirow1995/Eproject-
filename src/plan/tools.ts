@@ -517,7 +517,7 @@ export function usePlanTools(surface: Surface) {
         // the panel is not opened for it: a tap on the stairs does that
         setUi({ tool: 'select', selection: null })
         if (added) return useStore.getState().toastUndo(`Stairs placed, and an empty ${name.toLowerCase()} added for them to lead to`)
-        toast(loft === 'main' ? 'Stairs placed, up to the attic. For another full storey instead, use Add level in the list of levels' : loft ? `Stairs placed, up to the ${name.toLowerCase()}` : 'Stairs placed — tap them to set the steps and turns', loft ? 5000 : undefined)
+        toast(loft === 'main' ? 'Stairs placed, up to the attic. For another full storey instead, use Add storey in the list of storeys' : loft ? `Stairs placed, up to the ${name.toLowerCase()}` : 'Stairs placed — tap them to set the steps and turns', loft ? 5000 : undefined)
       })
     })
   }
@@ -914,7 +914,7 @@ export function usePlanTools(surface: Surface) {
     mutate((d) => void addGround(d, kind, pts, level === undefined ? {} : { level, ...(kind === 'steps' ? { to: level + 0.5 } : {}) }))
     if (ui.selection) select(null)
     setRoadPts([])
-    toast(`${GROUND_KIND[kind].label} laid — tap it with Select to set its height`)
+    toast(`${GROUND_KIND[kind].label} drawn — tap it with Select to set its height`)
   }
 
   /** Mark out an area with no walls of its own, and ask what it is called. */

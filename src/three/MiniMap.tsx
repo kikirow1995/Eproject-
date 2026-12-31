@@ -1,8 +1,9 @@
 // The map in the corner while walking round: where you are, which way you are looking, and a way to go somewhere else.
 
 import { useFloating } from '../ui/floating'
+import { useOver } from '../ui/kit'
 import { Maximize2, X } from 'lucide-react'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { bbox, fromSite, levelPoints, roomsAt, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
 import { roomFloor, roomMiddle } from '../geom/regions'
 import { roomColor } from '../model/catalog'
@@ -183,16 +184,7 @@ export function MiniMap({ p, b, l, target, low, onGo }: { p: Project; b: Buildin
   const span = Math.max(shown.w, shown.h)
   const room = useWalking(({ pose }) => (pose ? roomsAt(l, fromSite(b, v(pose.x, pose.z))).find((r) => !r.open)?.name : undefined))
 
-  useEffect(() => {
-    if (!big) return
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      setBig(false)
-    }
-    window.addEventListener('keydown', esc, true)
-    return () => window.removeEventListener('keydown', esc, true)
-  }, [big])
+  useOver(big ? () => setBig(false) : undefined)
 
   return (
     <div className={`float minimap ${big ? 'big' : low ? 'low' : ''}`} ref={f.ref} {...f.head}>

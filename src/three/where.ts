@@ -230,7 +230,7 @@ export function targetName(p: Project, t: Target): string {
     case 'road':
       return named(p.roads, 'Road')
     case 'level':
-      return named(p.buildings.flatMap((b) => b.levels), 'Level')
+      return named(p.buildings.flatMap((b) => b.levels), 'Storey')
     case 'stair':
       return named(p.buildings.flatMap((b) => b.levels.flatMap((l) => l.stairs ?? [])), 'Stairs')
     default:

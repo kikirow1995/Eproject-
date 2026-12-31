@@ -267,10 +267,10 @@ function BoardTests({ b, cs, done: allDone, onGuide, onAcross, onOpen }: { b: Bo
   )
 }
 
-/** Expected figures that are standing in for readings, and the one press that says they were measured. */
+/** Expected figures that are standing in for readings, and the one press that says they were measured. A customer has nothing to type over them, and each one says beside it that it is expected. */
 function Carried({ n, ids }: { n: number; ids: ID[] }) {
-  const { mutate, toastUndo } = useStore.getState()
-  if (!n) return null
+  const { mutate, toastUndo, project } = useStore.getState()
+  if (!n || project?.shared) return null
   return (
     <div className="issue warn lead-on">
       <div className="lead-say">
@@ -618,7 +618,7 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
                     <div className="bold two-lines">{pt.label || pointKind(pt.kind).label}</div>
                     <div className="tiny muted two-lines">
                       {roomNameOf(p, pt)}
-                      {e.connected ? ` · ${e.routeLength.toFixed(1)} m from the board` : ' · not wired'}
+                      {e.connected ? ` · ${e.routeLength.toFixed(1)} m from the board` : p.shared ? '' : ' · not wired'}
                     </div>
                   </div>
                   <Tick label="Polarity" value={pt.test.polarity} onChange={(v) => setPointTest(pt.id, (x) => void (x.polarity = v), 'p')} />
@@ -694,7 +694,7 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
                       </span>
                     </td>
                     <td className="num">{e.connected ? `${e.routeLength.toFixed(1)} m` : '—'}</td>
-                    <td className="num">{e.connected ? fmtOhm(e.r1r2) : 'not wired'}</td>
+                    <td className="num">{e.connected ? fmtOhm(e.r1r2) : p.shared ? '—' : 'not wired'}</td>
                     <td className="num">{box(pt, e, 'r1r2')}</td>
                     <td className="num">{e.connected ? fmtOhm(e.zs) : '—'}</td>
                     <td className="num">{box(pt, e, 'zs')}</td>
@@ -820,7 +820,7 @@ function P2P({ circuitId }: { circuitId: ID }) {
         {sel(nodeKey(nb), setB, 'To')}
       </div>
       {!x.connected ? (
-        <div className="issue warn">These two are not joined by cable in the model.</div>
+        <div className={`issue ${p.shared ? 'info' : 'warn'}`}>{p.shared ? 'There is nothing to read from one of these to the other.' : 'These two are not joined by cable on the drawing.'}</div>
       ) : (
         <>
           <div className="read-between">

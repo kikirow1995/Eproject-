@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { carry, type Op, type Who } from '../data/rules'
-import { asItStood, certMatches, certName, dueAgain, goesOn, howMany, inOneLine, inOneList, jobMatches, onlyChanged, scansOf, whoIs } from './jobs'
+import { asItStood, certMatches, certName, dueAgain, goesAhead, goesOn, howMany, inOneLine, inOneList, jobMatches, onlyChanged, scansOf, whoIs } from './jobs'
 import { measure } from './measure'
 import { type All, type Cert, type Client, type Job, nothing, type Status, type Visit } from './types'
 import { at } from './when'
@@ -45,6 +45,25 @@ describe('whether there is more of a job to come', () => {
     expect(more('2027-01-18 16:00', v('2027-01-18 08:00', '2027-01-20 16:30'))).toBe(true)
     expect(more('2027-01-18 23:30', night, v('2027-01-21 08:00', '2027-01-21 12:00'))).toBe(true)
     expect(more('2027-01-18 23:30', night, v('2027-01-21 08:00', '2027-01-21 12:00', 'another'))).toBe(false)
+  })
+})
+
+describe('whether something in the calendar is going ahead', () => {
+  const visit = (starts: string, updated_at = '2027-01-01T09:00:00.000Z') => ({ job_id: 'j', starts, updated_at }) as Visit
+  const on = (v: Visit, job: Partial<Job>) => goesAhead(v, { j: { id: 'j', finished_at: null, ...job } as Job })
+  const done = { status: 'finished' as Status, finished_at: '2027-01-04T15:00:00.000Z' }
+  it('is not so of a job that was cancelled, nor of what was still to come of one that was completed early', () => {
+    expect(on(visit('2027-01-05T08:00:00Z'), { status: 'booked' })).toBe(true)
+    expect(on(visit('2027-01-05T08:00:00Z'), { status: 'cancelled' })).toBe(false)
+    expect([visit('2027-01-04T08:00:00Z'), visit('2027-01-05T08:00:00Z')].map((v) => on(v, done))).toEqual([true, false])
+    expect(on(visit('2027-01-05T08:00:00Z'), { ...done, status: 'closed' })).toBe(false)
+  })
+  it('is so of one that was put in, or moved, once the job had been completed', () => {
+    expect(on(visit('2027-01-12T08:00:00Z', '2027-01-06T10:00:00.000Z'), done)).toBe(true)
+  })
+  it('is so of what is on no job, or on one that is not here', () => {
+    expect(goesAhead({ ...visit('2027-01-05T08:00:00Z'), job_id: null }, {})).toBe(true)
+    expect(goesAhead(visit('2027-01-05T08:00:00Z'), {})).toBe(true)
   })
 })
 

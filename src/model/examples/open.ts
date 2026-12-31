@@ -75,12 +75,18 @@ function nameFor(p: Project): string {
   return `${name} (${n})`
 }
 
-/** One for somebody to keep and change. Whoever is on it is made up and is not to be reached from it, by a slip or otherwise: they keep their name and lose their phone and email. */
+/** Whoever is on a copy that is kept is made up and is not to be reached from it, by a slip or otherwise: they keep their name and lose their phone and email, on the job and on what was made out to them. */
+const outOfReach = (p: Project): Project => ({
+  ...p,
+  client: { ...p.client, phone: '', email: '' },
+  certificates: p.certificates.map((c) => ({ ...c, data: Object.fromEntries(Object.entries(c.data).filter(([k]) => !/^(client|owner)(Phone|Mobile|Email)$/.test(k))) })),
+})
+
+/** One for somebody to keep and change. */
 export async function freshExample(id: Example['id']): Promise<Project> {
   const made = await exampleOf(id).make()
   await soon(photosOf(made))
-  const p = made.p
-  return { ...p, name: nameFor(p), client: { ...p.client, phone: '', email: '' } }
+  return { ...outOfReach(made.p), name: nameFor(made.p) }
 }
 
 /** A copy of the one that is being looked at, kept among the person's own jobs and opened. It is marked for what it is (see `isExample`), so it stays on this device and counts for nothing. */
@@ -89,7 +95,7 @@ export async function keepCopy(): Promise<ID | undefined> {
   const at = s.own ?? s.project
   if (!at?.example) return undefined
   const now = nowIso()
-  const p: Project = { ...structuredClone(at), id: uid(), name: nameFor(at), client: { ...at.client, phone: '', email: '' }, created: now, updated: now }
+  const p: Project = { ...outOfReach(structuredClone(at)), id: uid(), name: nameFor(at), created: now, updated: now }
   await s.importProject(p)
   // the strip over it has room for all of this only on a large screen
   s.toast('This copy is among your own jobs, to try things on. It stays on this device, and nothing on it counts as yours.', 7000)

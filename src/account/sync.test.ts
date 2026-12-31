@@ -231,6 +231,33 @@ describe('stopping for a moment', () => {
   })
 })
 
+describe('how much there is to look at on a job', () => {
+  it('is what it came to where the job was last worked on, on every device', async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const laptop = await page()
+    await laptop.st().createProject('House')
+    const id = laptop.st().project!.id
+    await laptop.store.setLooks(id, 8)
+    await laptop.sync.syncNow()
+    await laptop.st().closeProject()
+    signIn(s, A, newDevice())
+    const phone = await page()
+    await phone.sync.syncNow()
+    const on = (p: Page) => p.st().index.map((m) => m.look)
+    // never opened on this one
+    expect(on(phone)).toEqual([8])
+    await phone.st().openProject(id)
+    for (const n of [1, 0]) {
+      phone.st().mutate((p) => void (p.notes = `${n} to go`))
+      await phone.store.setLooks(id, n)
+      await phone.sync.syncNow()
+      await laptop.sync.syncNow()
+      expect(on(laptop)).toEqual([n || undefined])
+    }
+  })
+})
+
 describe('work that got there, with nothing heard back', () => {
   /** The next job that is sent is taken by the account, and nothing is heard of it. `gone`: nor does anything after it get through, as when the phone has been put away. */
   const cutOff = (gone: boolean) => {

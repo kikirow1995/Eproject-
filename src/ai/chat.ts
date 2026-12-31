@@ -3,6 +3,7 @@
 // until there is an answer. All of it carries on through a lost signal, the app being put away and brought back, and the app being
 // closed: it asks again for what it missed, and nothing that has been done is ever done twice.
 
+import { MOST_WORDS } from '../../supabase/functions/_shared/chatSay'
 import type { Effort } from '../../supabase/functions/_shared/models'
 import { ask, askLive, db, Refused, sorry, whichAccount } from '../account/api'
 import { useAccount } from '../account/state'
@@ -21,7 +22,7 @@ import { lookForAi } from './ask'
 import { clearDraft, handOver, keepDraft } from './attach'
 import { appSays } from './say'
 import { besidePage, type ChatLine, openAi, type Said, stripAi, useAi } from './state'
-import { DOING, runTool, type Told } from './tools'
+import { DOING, notHere, runTool, type Told } from './tools'
 
 const ai = () => useAi.getState()
 const set = useAi.setState
@@ -63,11 +64,12 @@ export async function lookForChats(): Promise<void> {
   set({ list: data as unknown as ChatLine[] })
 }
 
-/** Everything that has been said in one of them, from the start or after a line of it. */
+/** What has been said in one of them: the last of it, as far back as anybody goes, or all that came after a line of it. */
 async function linesOf(chat: string, after = 0): Promise<Said[]> {
-  const { data, error } = await db.from('ai_said').select('id,at,who,words,more').eq('chat_id', chat).gt('id', after).order('id').limit(1000)
+  const { data, error } = await db.from('ai_said').select('id,at,who,words,more').eq('chat_id', chat).gt('id', after).order('id', { ascending: after > 0 }).limit(1000)
   if (error) throw new Error(error.message)
-  return data as unknown as Said[]
+  const lines = data as unknown as Said[]
+  return after ? lines : lines.reverse()
 }
 
 /** Go back to a chat. If it is still at something it is gone on with, or watched where it is another device's. */
@@ -314,6 +316,7 @@ function giveUp(r: Run, words: string, again = false): void {
   if (!still(r)) return
   run = undefined
   set({ busy: undefined, doing: undefined, coming: undefined, gone: undefined, trouble: words || undefined, again })
+  void putBack(r, !!ai().turn?.made)
 }
 
 /** Only one window of the app does things at a time: another that is open on the same device looks on. */
@@ -333,6 +336,8 @@ export async function send(): Promise<void> {
   const { draft, chat, model, effort, spent } = ai()
   const words = draft.words.trim()
   if (run || (!words && !draft.pics.length)) return
+  // the rest of it would be left behind, and nobody would know
+  if (words.length > MOST_WORDS) return set({ trouble: `That is ${words.length.toLocaleString('en-GB')} letters, and ${MOST_WORDS.toLocaleString('en-GB')} is the most that can go at once. Send it in parts, or add it as a PDF.`, again: false })
   const p = app().project
   const r: Run = { chat, of: whichAccount(), line: new AbortController(), at: Date.now() }
   run = r
@@ -445,16 +450,16 @@ async function putBack(r: Run, made: boolean): Promise<void> {
   const { place, from, back, layers } = r.was
   // a look from above has the roof on or off and one floor or all of them, which is for them to choose
   app().setLayers(layers)
-  if (r.took) return
+  // whoever has opened another job since is where they want to be on it
+  if (r.took || place.project !== p?.id) return
   // something was put up on the job they have open: that is what they want to see next
-  if (made && p && (r.built || place.project !== p.id || place.ui.screen !== 'project' || place.ui.tab !== 'model')) {
+  if (made && p && (r.built || place.ui.screen !== 'project' || place.ui.tab !== 'model')) {
     const { ui, setUi } = app()
     const b = p.buildings.find((x) => x.id === ui.buildingId)
     // two sockets in a bedroom are upstairs, and a house is looked at from the ground up
     const l = b?.levels.find((x) => x.id === r.floor) ?? (b && groundLevel(b))
     return setUi({ screen: 'project', tab: 'model', mode: '2d', face: 'plan', selection: null, ...(l ? { levelId: l.id } : {}), fitNonce: (ui.fitNonce ?? 0) + 1, from: undefined })
   }
-  if (place.project !== p?.id) return
   await goToPlace(place)
   if (p && place.ui.tab === 'model') lookFrom(p, from)
   app().setUi({ from: back as never })
@@ -468,6 +473,8 @@ const ANY = new Set(['job', 'find', 'how', 'work_out', 'make', 'lesson', 'open_p
 const SEEN = new Set(['look', 'show', 'build', 'open_page', 'suggest', 'ask_for_job', 'feedback'])
 /** What takes somebody somewhere on purpose. */
 const TAKES = new Set(['show', 'open_page', 'ask_for_job', 'feedback'])
+/** A certificate or a quote that is begun comes up on the screen, and is where they are from then on. */
+const begins = (c: Call): boolean => (c.name === 'certificate' || c.name === 'quote') && (c.input as { do?: unknown } | null)?.do === 'start'
 
 interface Done {
   id: string
@@ -509,19 +516,11 @@ async function oneCall(r: Run, c: Call): Promise<Done> {
 
 async function doIt(r: Run, c: Call): Promise<Told> {
   const turn = ai().turn
-  const p = app().project
-  if (!ANY.has(c.name) && turn && turn.job !== p?.id)
-    return {
-      wrong: true,
-      text: p
-        ? 'NOT done: they have opened another job since they asked for this, and this was about the one that was open before. Do nothing to the one that is open now. Stop here, and tell them to open the job again and say "carry on" if they still want it.'
-        : turn.job
-          ? 'NOT done: they have closed the job that this was about. Stop here, and tell them to open it again and say "carry on" if they still want it.'
-          : 'There is no job open. Start one with job { do: "new", name }, or open one with job { do: "open", id }.',
-    }
-  if (SEEN.has(c.name)) {
+  const elsewhere = () => !ANY.has(c.name) && !!turn && turn.job !== app().project?.id
+  if (elsewhere()) return notHere(turn?.job)
+  if (SEEN.has(c.name) || begins(c)) {
     await inSight()
-    if (c.name === 'look' || c.name === 'build') {
+    if (c.name === 'look' || c.name === 'build' || begins(c)) {
       if (!(await quiet(r)))
         return {
           wrong: true,
@@ -530,17 +529,23 @@ async function doIt(r: Run, c: Call): Promise<Told> {
               ? 'They are in the middle of something else on the screen, so nothing could be looked at. Go by the words (read_job) instead.'
               : 'NOT done: they are in the middle of something else on the screen. Tell them what you have ready, and to say "carry on" when they are.',
         }
+      if (elsewhere()) return notHere(turn?.job)
       const s = app()
-      r.was ??= { place: placeOf(s), from: s.ui.screen === 'project' && s.ui.tab === 'model' ? lookingFrom() : undefined, back: s.ui.from, layers: { allLevels: s.ui.layers.allLevels, roof: s.ui.layers.roof } }
+      // wherever they were taken to on purpose, as to a certificate that was begun, is where they are from then on
+      if (!begins(c) && (!r.was || r.took)) {
+        r.was = { place: placeOf(s), from: s.ui.screen === 'project' && s.ui.tab === 'model' ? lookingFrom() : undefined, back: s.ui.from, layers: r.was?.layers ?? { allLevels: s.ui.layers.allLevels, roof: s.ui.layers.roof } }
+        r.built = false
+      }
     }
     // there is not the room for both of them, and what is about to be done is to be seen
     if (c.name !== 'look' && !besidePage()) stripAi()
   }
-  // it was waited for, and it may be somebody else who is there by now, with a job of their own open
+  // it was waited for, and it may be somebody else who is there by now, or another job that is open
   if (!still(r)) return { wrong: true, text: 'NOT done: whoever asked for it has gone.' }
+  if (elsewhere()) return notHere(turn?.job)
   const before = app().project
   const told = await runTool(c.name, c.input)
-  if (TAKES.has(c.name)) r.took = !told.wrong || r.took
+  if (TAKES.has(c.name) || (begins(c) && told.changed)) r.took = !told.wrong || r.took
   if (c.name === 'build' && told.changed) {
     r.built = true
     r.floor = oneFloor(before, app().project)

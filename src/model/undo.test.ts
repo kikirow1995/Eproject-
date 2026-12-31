@@ -46,6 +46,19 @@ describe('a message with a button that undoes', () => {
     S().mutate((d) => void (d.name = 'Something else'))
     expect(S().said).toBeUndefined()
   })
+
+  it('goes with what it speaks of where its button is for something else, and one with none stays its time', () => {
+    const id = S().project!.circuits[0].id
+    S().mutate((d) => removeCircuit(d, id))
+    S().toastWith('Conservatory added', { label: 'Change it', run: () => {} })
+    S().undo()
+    expect(S().said).toBeUndefined()
+
+    S().mutate((d) => removeCircuit(d, id))
+    S().toast('Nothing to press')
+    S().undo()
+    expect(S().said?.text).toBe('Nothing to press')
+  })
 })
 
 describe('Undo in the middle of a run', () => {

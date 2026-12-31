@@ -263,8 +263,8 @@ export async function deleteJobs(list: readonly ProjectMeta[]): Promise<boolean>
   const text = one?.sharedBy
     ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.'
     : one
-      ? `The model, test results and certificates in this job will be removed from ${from}. You can bring it back from Recently deleted for ${BIN_DAYS} days.${theirs}`
-      : `The models, test results and certificates in them will be removed from ${mine.length ? from : 'this device'}. You can bring any of them back from Recently deleted for ${BIN_DAYS} days.${theirs}`
+      ? `The drawing, test results and certificates in this job will be removed from ${from}. You can bring it back from Recently deleted for ${BIN_DAYS} days.${theirs}`
+      : `The drawings, test results and certificates in them will be removed from ${mine.length ? from : 'this device'}. You can bring any of them back from Recently deleted for ${BIN_DAYS} days.${theirs}`
   if (!(await confirmDialog(one ? `Delete “${one.name}”?` : `Delete ${count(list.length)}?`, text))) return false
   for (const m of list) await st().binProject(m.id)
   const keys = list.flatMap((m) => st().bin.find((x) => x.meta.id === m.id)?.key ?? [])

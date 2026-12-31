@@ -83,6 +83,28 @@ describe('certificate templates', () => {
     expect(boards(c.data).map((b) => b.f.name)).toEqual(boards(plain.data).map((b) => b.f.name))
   })
 
+  it('leaves it to the job to say what the premises are, whose network they are on and what it was tested with', () => {
+    const office: Project = { ...newProject('Offices'), premises: 'commercial', supply: { ...newProject('').supply, dno: 'Northern Powergrid' } }
+    const mine = { ...settings(), instruments: { ...settings().instruments, mft: 'Seaward 1735 101' } }
+    const house = { premises: 'Domestic', extent: 'From the template', instMft: 'Megger 1741 202' }
+    const c = newCertificate('eicr', office, mine, { template: newTemplate('eicr', 'x', house) })
+    expect(c.data).toMatchObject({ premises: 'Commercial', extent: 'From the template', instMft: 'Seaward 1735 101' })
+    // a box that goes by another is left with the answer that it goes by
+    const mill = newCertificate('eicr', office, mine, { template: newTemplate('eicr', 'x', { premises: 'Other', premisesOther: 'A converted mill' }) })
+    expect([mill.data.premises, mill.data.premisesOther]).toEqual(['Commercial', undefined])
+    const d: Record<string, unknown> = { premises: 'Domestic' }
+    putTemplate(form, d, newTemplate('eicr', 'x', { premises: 'Other', premisesOther: 'A converted mill' }))
+    expect(d).toEqual({ premises: 'Domestic' })
+    putTemplate(form, d, newTemplate('eicr', 'x', { premises: 'Other', premisesOther: 'A converted mill' }), { over: true })
+    expect(d).toEqual({ premises: 'Other', premisesOther: 'A converted mill' })
+    const pv = (p: Project) => newCertificate('pv', p, mine, { template: newTemplate('pv', 'x', { dno: 'UK Power Networks' }) }).data.dno
+    expect(pv(office)).toBe('Northern Powergrid')
+    // where nothing here says, the template does: a job that is only a certificate starts as a home, which nobody said
+    expect(pv({ ...office, supply: { ...office.supply, dno: '' } })).toBe('UK Power Networks')
+    const alone = newCertificate('eicr', bare(), settings(), { template: newTemplate('eicr', 'x', { ...house, premises: 'Commercial' }) })
+    expect(alone.data).toMatchObject({ premises: 'Commercial', instMft: 'Megger 1741 202' })
+  })
+
   it('on a certificate part-filled goes only in the blanks, unless told to write over', () => {
     const t = newTemplate('eicr', 'x', { extent: 'From the template', limitations: 'None agreed' })
     const d: Record<string, unknown> = { extent: 'Typed here' }

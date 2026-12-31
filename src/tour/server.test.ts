@@ -345,6 +345,38 @@ describe('who can write what', () => {
     for (const x of [{ role: 'creator' }, { free: true }, { status: 'active' }, { firm_id: firmOf('Carter Electrical') }, { email: 'boss@reed.example' }]) expect([x, await no(db.from('profiles').update(x).eq('id', idOf('Sam R Reed')))]).toEqual([x, '42501'])
   })
 
+  it('has what somebody is changed with the AI credit that they have, and not where something of theirs would go with their company', async () => {
+    const { ask } = be('Alex Carter')
+    const [jo, credit] = [idOf('Jo Marsh'), (id: ID) => t.ai_credit.filter((x) => (x.customer_id ?? t.firms.find((f) => f.id === x.firm_id)?.owner_id) === id).reduce((n, x) => n + x.pence, 0)]
+    const into = (id: ID, role: string) => ask('people', { do: 'change', id, name: 'Somebody', phone: '', email: t.profiles.find((p) => p.id === id)!.email, company: '', role })
+    // the ones who are free and have nothing: made a company, and a customer again
+    const dee = t.profiles.find((p) => p.role === 'customer' && !t.memberships.some((m) => m.customer_id === p.id))!.id
+    t.ai_credit.push({ id: 900, at: '2026-12-01T09:00:00Z', firm_id: null, customer_id: dee, what: 'paid', pence: 1000, by_id: null, said: '', chat_id: null, board_id: null, cents: 0 })
+    const had = credit(dee)
+    await into(dee, 'engineer')
+    expect(t.ai_credit.find((x) => x.id === 900)).toMatchObject({ firm_id: t.profiles.find((p) => p.id === dee)!.firm_id, customer_id: null })
+    await into(dee, 'customer')
+    expect([t.ai_credit.find((x) => x.id === 900)!.customer_id, credit(dee)]).toEqual([dee, had])
+    // what they have shown another engineer, or made for the library, would be gone
+    const firm = t.profiles.find((p) => p.id === jo)!.firm_id
+    for (const x of ['jobs', 'requests', 'copies', 'papers', 'shown', 'library'] as const) t[x] = t[x].filter((r) => (r.firm_id ?? r.from_firm) !== firm)
+    t.handed = t.handed.filter((r) => r.from_firm !== firm)
+    for (const [list, line, why] of [['shown', { id: 'x', from_firm: firm }, 'shared notes'], ['library', { id: 'x', firm_id: firm, by_id: jo }, 'things for the library']] as const) {
+      t[list].push(line)
+      expect(await refused(into(jo, 'customer'))).toContain(why)
+      t[list].pop()
+    }
+    expect(await refused(into(jo, 'customer'))).toBe('It was done.')
+  })
+
+  it('has nobody asked again as the other kind where credit has been put in for them since', async () => {
+    const { ask, db } = be('Alex Carter')
+    await ask('people', { do: 'invite', email: 'new@tess.example', role: 'engineer', free: true, name: 'Tess', company: 'Tess Electrical' })
+    await db.rpc('give_ai_credit', { firm: firmOf('Tess Electrical'), customer: null, pence: 500, how: 'given', note: '' })
+    expect(await refused(ask('people', { do: 'invite', email: 'new@tess.example', role: 'customer', free: true, name: 'Tess' }))).toContain('they keep it')
+    expect(t.firms.some((f) => f.name === 'Tess Electrical')).toBe(true)
+  })
+
   it('has a customer who has not paid answer a quote and ask for work, but not have the work of others put on a build', async () => {
     const pat = t.profiles.find((p) => p.name === 'Pat Lowe')!
     pat.free = false

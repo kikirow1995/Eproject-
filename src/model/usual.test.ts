@@ -291,6 +291,13 @@ describe('spreading things out', () => {
     for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThan(0.29)
   })
 
+  it('asks about no more of the places round a big hall than it has to', () => {
+    let asked = 0
+    const places = wall(1000).map((q) => Object.defineProperty({ ...q }, 'x', { get: () => (asked++, q.x) }))
+    expect(spread(places, 60)).toHaveLength(60)
+    expect(asked).toBeLessThan(20000)
+  })
+
   it('sets lights out in even rows', () => {
     const at = evenly(rectPoly(v(0, 0), v(4, 3)), 6)
     expect(at.map((q) => [q.x, q.y].map((n) => Math.round(n * 100) / 100))).toEqual([[0.67, 0.75], [2, 0.75], [3.33, 0.75], [3.33, 2.25], [2, 2.25], [0.67, 2.25]])

@@ -2,6 +2,7 @@
 
 import { rectPoly, v } from '../geom/geom'
 import { placeAuto } from '../model/auto'
+import { putFinish, type FinishOn } from '../model/finishing'
 import { assetFrom, libOf } from '../model/library'
 import { addAsset, addOpening, addRoom } from '../model/ops'
 import { numbersFor } from '../model/site'
@@ -43,6 +44,12 @@ export function win(p: Project, c: Ctx, k: 'g' | 'f', key: string, x: number, y:
 }
 export const G = (c: Ctx, x: number, y: number, h: number, angle = 0): Placed => ({ buildingId: c.id.house, levelId: c.id.g, x, y, h, angle })
 export const F = (c: Ctx, x: number, y: number, h: number, angle = 0): Placed => ({ buildingId: c.id.house, levelId: c.id.f, x, y, h, angle })
+
+/** Do a floor, a wall or a ceiling in something. It comes out of the library, as the furniture does: with no signal it stays as it is. */
+export function finish(p: Project, on: FinishOn, id: ID) {
+  const t = libOf(p, id)
+  if (t?.spec.t === 'texture') putFinish(p, on, { ...t, spec: t.spec })
+}
 
 /** Put an item down and let it wire itself, as a tap with the Electrics tool does. */
 export function put(p: Project, c: Ctx, key: string, kind: string, at: Placed, label: string) {

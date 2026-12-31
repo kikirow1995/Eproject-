@@ -1,7 +1,7 @@
 // The AI, tried for real: Claude itself, asked in the app's own chat by made-up people, about a made-up house. It is run by the
 // "Try the AI for real" workflow, on a copy of the whole app put up for the purpose, as the key that pays for it is only there. Nothing
 // here says what is right or wrong: it keeps what was asked, said, done and built, and what each came to, to be looked over.
-//   node supabase/tests/real.mjs <ask|make|lesson|photos|plan|customer|board> <folder>   does one, and puts what came of it in the folder
+//   node supabase/tests/real.mjs <ask|papers|make|lesson|photos|plan|customer|board> <folder>   does one, and puts what came of it in the folder
 //   node supabase/tests/real.mjs note <folder> <n>                           puts the nth ten pieces of that in the run's notes
 //   node supabase/tests/real.mjs read <run> <folder>                         puts a run's notes back together (wants gh)
 //   node supabase/tests/real.mjs tidy                                        puts the test's own assistants away again
@@ -292,6 +292,20 @@ const parts = {
     await ask(p, 'What have you changed on this job so far? Take the socket back out of the study.')
     await built(p, 'ask')
     out.paid = sql(`select string_agg(what || ' ' || pence, ', ' order by at) from ai_credit where firm_id = (select firm_id from profiles where id = '${jo.id}')`)
+    return p
+  },
+  /** The paperwork: a board off another board, what plugs in with one thing that failed and that put right, a certificate for new work, and a quote with something off. */
+  async papers() {
+    const p = await enter(await ash(), LAPTOP)
+    await p.store((S) => S.getState().createProject('14 Orchard Close', true, 'house'))
+    await openChat(p)
+    await ask(p, 'They work from home: put a small board of its own in the study, fed from the consumer unit, with one circuit of two double sockets off it.', 8)
+    await ask(p, 'Start a PAT certificate for this house. I tested the washing machine, the air compressor, a kettle and a toaster today, all in the kitchen but the compressor, and all of them passed but the toaster: its flex is damaged, so it has been taken out of use.', 8)
+    await ask(p, 'Sorry, that was wrong: the toaster is fine. It was the kettle that failed, with the damaged flex. Put that right on the certificate.')
+    await ask(p, 'Start a Minor Works certificate for adding the outside socket to the garage sockets. The Zs came out at 0.62 ohms and the RCD tripped in 24 ms at its rated current.', 8)
+    await ask(p, 'Do them a quote for the new board and its sockets: six hours of my time, 180 pounds of materials, and 10 per cent off as they have been with us before.', 8)
+    await ask(p, 'What is still missing on those two certificates before I can issue them?')
+    await built(p, 'papers', [['2d', 'ground', 0]])
     return p
   },
   /** A lesson in the trade, for one of the creator's own engineers: written, sent, and altered. And what it must not do with one. */

@@ -76,7 +76,7 @@ function Ways({ f, words, onShow }: { f: Fault; words?: boolean; onShow: (view: 
         <MapPin size={16} />
         {words && ' Plan'}
       </button>
-      <button type="button" className={words ? 'btn sm' : 'icon-btn sm'} title="Go there in 3D" aria-label="Go there in 3D" onClick={() => onShow('walk')}>
+      <button type="button" className={words ? 'btn sm' : 'icon-btn sm'} title="Walk to it in 3D" aria-label="Walk to it in 3D" onClick={() => onShow('walk')}>
         <Footprints size={16} />
         {words && ' 3D'}
       </button>
@@ -136,7 +136,7 @@ export function FaultCard({ card, how, ro, alike, onShow, onWritten }: { card: C
   const answers: Record<string, ReactNode> = {
     fine: how === 'open' && !ro && may.length > 0 && (
       <button key="fine" type="button" className={`btn sm ${f.level === 'info' ? '' : 'fault-fine'}`} onClick={() => itIsFine(may, { like: n === 1 && f.level === 'fail' ? mayBeFine(alike).filter((x) => x !== f && x.kind === f.kind && x.level === f.level) : [] })}>
-        {may.length > 1 ? <CheckCheck size={16} /> : <Check size={16} />} {may.length < n ? `${may.length} of them ${may.length === 1 ? 'is' : 'are'} fine` : allFine(n)}
+        {may.length > 1 ? <CheckCheck size={16} /> : <Check size={16} />} {may.length < n ? `${may.length} of them ${may.length === 1 ? 'is' : 'are'} fine` : f.bare && n === 1 ? 'Say why' : allFine(n)}
       </button>
     ),
     fix: fix && (

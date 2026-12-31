@@ -6,7 +6,7 @@ import { today as localToday, uid } from '../model/ops'
 import type { Certificate, CertSnapshot, ID, Photo, Project, Settings } from '../model/types'
 import { settingsOn } from '../model/company'
 import { photosOn } from '../model/photos'
-import { dropFound, sharedOn, tellJob } from './both'
+import { dropFound, sharedOn, takeFromJob, tellJob, WHOSE } from './both'
 import { differences } from './changes'
 import { forWhole, settleCovers, takesCircuits } from './covers'
 import { circuitAcross, itemsAcross, sameZe, workAcross } from './cuts'
@@ -14,7 +14,7 @@ import { inspectedBefore } from './follow'
 import { LAID } from './names'
 import { nextNumber } from './numbering'
 import { shortList } from './schedules'
-import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, ITEM_KEYS, listKey, notHere, numbered, observations, partsOn, RESULT_COLS, rows, sigKey, str, tblKey, WHO_PARTS, type BoardSched, type CheckItem, type FormDef, type Row, type SectionDef } from './schema'
+import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, ITEM_KEYS, keepCode, listKey, notHere, numbered, observations, partsOn, RESULT_COLS, rows, sigKey, str, tblKey, WHO_PARTS, type BoardSched, type CheckItem, type FormDef, type Row, type SectionDef } from './schema'
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -89,6 +89,7 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
   delete c.gave
   delete c.apart
   delete c.usual
+  delete c.putBy
   const photos = certPhotos(d, c)
   if (photos.length) c.photos = photos
   else delete c.photos
@@ -449,11 +450,38 @@ export function changeForm(d: Project, id: ID, fresh: Certificate, was: FormDef,
   d.certificates[at] = { ...next, id: old.id, created: old.created, ...(old.gave ? { gave: kept(old.gave) } : {}), ...(old.apart ? { apart: kept(old.apart) } : {}), ...(fine.length ? { checked: clone(Object.fromEntries(fine)) } : {}) }
 }
 
-/** For a job duplicated as the start of another: no issued certificates go with it, and the drafts get numbers of their own and lose their signatures. */
-export function draftsForCopy(certs: readonly Certificate[], seq: number): { certs: Certificate[]; seq: number } {
+/**
+ * Boxes about one client, one house, somebody who was spoken to there, or a thing or a paper with a number of its own. The
+ * readings may be as good for the next place, where somebody says so: these never are. Who and where it is for is in WHOSE.
+ */
+const OF_THE_FIRST = new Set([
+  ...['clientMobile', 'ownerIs', 'ownerName', 'ownerPhone', 'ownerMobile', 'ownerAddress', 'agreedWith', 'resultsTo', 'drawingsTo', 'isoHandedTo', 'dangerTold', 'raHospital'],
+  ...['jobComments', 'jobExtra', 'dangerWhyOn', 'raContact'],
+  ...['mpan', 'exportMpan', 'evDno', 'evDnoDate', 'evDnoRef', 'dnoRef', 'mcsNo', 'ofgemNo', 'evSerial', 'meterSerial', 'meterReading', 'isoLock', 'isoKey'],
+  ...['reportNo', 'reportInspected', 'reportDate', 'reportBy', 'lastInspection', 'related', 'workCert', 'evCert', 'refInspection', 'refTest', 'refArrayInspection', 'refArrayTest', 'belongsTo', 'jobCerts'],
+])
+/** A draft as it starts on the copy of its job for another place: who and where as that job says, and nothing that was only so of the first. */
+function startOver(c: Certificate, p: Project): void {
+  for (const on of [c.data, c.pulled?.got]) for (const k of Object.keys(on ?? {})) if (OF_THE_FIRST.has(k) || k.startsWith('sig:customer:')) delete on![k]
+  takeFromJob(p, c, sharedOn(c.formId).filter((id) => WHOSE.has(id)))
+  // what was found at the first is on it only where that was brought along too
+  const there = new Set(p.observations.map((o) => o.id))
+  const gone = observations(c.data).filter((o) => o.oid && !there.has(o.oid))
+  if (!gone.length) return
+  c.data.obs = observations(c.data).filter((o) => !gone.includes(o))
+  for (const o of gone) keepCode(c.data, o.item)
+}
+
+/**
+ * For a job duplicated as the start of another: no issued certificates go with it, and the drafts get numbers of their own and
+ * lose their signatures. `to`: the job they are on from now on, where that is for somebody else or at another place. The photos
+ * and the notes there that were put with one of them are put with the copy of it.
+ */
+export function draftsForCopy(certs: readonly Certificate[], seq: number, to?: Project): { certs: Certificate[]; seq: number } {
   const now = new Date().toISOString()
   let next = Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : 1
   const out: Certificate[] = []
+  const ids = new Map<ID, ID>()
   // oldest first, so the numbers run in the order the certificates were started
   for (const c of [...certs].reverse()) {
     if (c.status === 'issued') continue
@@ -462,7 +490,14 @@ export function draftsForCopy(certs: readonly Certificate[], seq: number): { cer
     const m = /^(.*?)(\d+)\s*$/.exec(c.number.trim())
     const number = m ? `${m[1]}${String(next).padStart(Math.max(4, m[2].length), '0')}` : `${c.number}-${String(next).padStart(4, '0')}`
     next += 1
-    out.unshift({ id: uid(), formId: c.formId, number, status: 'draft', created: now, updated: now, data, ...(c.covers ? { covers: [...c.covers] } : {}), ...(c.pulled ? { pulled: { ...c.pulled } } : {}) })
+    const made: Certificate = { id: uid(), formId: c.formId, number, status: 'draft', created: now, updated: now, data, ...(c.covers ? { covers: [...c.covers] } : {}), ...(c.pulled ? { pulled: clone(c.pulled) } : {}) }
+    if (to) startOver(made, to)
+    ids.set(c.id, made.id)
+    out.unshift(made)
+  }
+  for (const x of to ? [...(to.photos ?? []), ...(to.notebook ?? [])] : []) {
+    const id = x.on?.t === 'cert' && x.on.id ? ids.get(x.on.id) : undefined
+    if (id) x.on = { ...x.on!, id }
   }
   return { certs: out, seq: next }
 }

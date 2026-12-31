@@ -1,6 +1,6 @@
 import { CalendarClock, CalendarPlus, CirclePlay, Footprints, FileText, HandHelping, House as HouseIcon, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { dueState } from '../certs/due'
+import { useEffect, useMemo, useState } from 'react'
+import { dueState, runsFrom } from '../certs/due'
 import { nextWord } from '../certs/names'
 import { kindOfForm, lineShort, SIDE, sideOf } from '../certs/kinds'
 import { inOneLine } from '../model/address'
@@ -8,7 +8,7 @@ import { hasWords } from '../model/arrange'
 import { byName } from '../model/filing'
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
-import type { CertLine, ProjectMeta } from '../model/types'
+import type { CertLine, ID, ProjectMeta } from '../model/types'
 import { OnThisDevice } from '../features/OnThisDevice'
 import { keep, kept, useKept } from '../platform/kept'
 import { openTour } from '../tour/state'
@@ -21,8 +21,10 @@ import { Choose, OtherDays, useWho } from './DaySheets'
 import { YourElectrician } from './Electrician'
 import MyPapers from './MyPapers'
 import { propose } from './proposing'
+import { inForce, testedSince, usePack } from './packs'
 import { askFor, inOrder, KIND, lookForRequests, type Request, stands, useRequests } from './requests'
 import { useAccount } from './state'
+import { useTested } from './tested'
 
 /** The first page a customer sees: what is waiting for them, their own buildings, and who looks after them. Nothing to do with running a business. */
 export default function CustomerHome() {
@@ -35,12 +37,16 @@ export default function CustomerHome() {
   const first = me?.name.trim().split(' ')[0]
   // somewhere to look round is one thing, and certificates by themselves are another
   const builds = index.filter((m) => sideOf(m) === 'build').length
+  const pack = usePack()
+  const since = useMemo(() => testedSince(pack, index.map(inForce)), [index, pack])
+  // the certificates of the place say it as well
+  useEffect(() => useTested.setState(since, true), [since])
   const cards = (rows: ProjectMeta[]) => (
     <Some rows={rows} every={`${order}:${typed}`}>
       {(some) => (
         <div className="grid cards">
           {some.map((m) => (
-            <Build key={m.id} m={m} />
+            <Build key={m.id} m={m} since={since} />
           ))}
         </div>
       )}
@@ -200,12 +206,12 @@ function news(m: ProjectMeta): string | undefined {
   return Date.now() - Date.parse(m.sharedAt ?? '') < 30 * 86400000 ? 'New' : undefined
 }
 
-function Build({ m }: { m: ProjectMeta }) {
+function Build({ m, since }: { m: ProjectMeta; /** What has been tested since, and when the next is due. */ since: Record<ID, string> }) {
   const now = today()
-  const certs = (m.certs ?? []).filter((c) => c.status === 'issued' && !c.old)
+  const certs = inForce(m)
   const last = certs.filter((c) => c.issued).sort((a, b) => b.issued!.localeCompare(a.issued!))[0]
-  const next = certs.filter((c) => c.due).sort((a, b) => a.due!.localeCompare(b.due!))[0]
-  const when = dueState(next?.due, now)
+  const next = certs.flatMap((c) => (c.due ? [{ ...c, due: since[c.id] ?? c.due }] : [])).sort((a, b) => a.due.localeCompare(b.due))[0]
+  const when = dueState(next?.due, now, next && runsFrom(next))
   const fresh = news(m)
   // most are called after where they are, which is said once
   const at = inOneLine(m.siteAddress, m.postcode)
@@ -245,9 +251,9 @@ function Build({ m }: { m: ProjectMeta }) {
       )}
       {next && (
         <div className="row small" style={{ gap: 8 }}>
-          <CalendarClock size={16} color="var(--muted)" />
+          <CalendarClock size={16} color="var(--muted)" style={{ flex: 'none' }} />
           <span className={`grow ${when === 'overdue' ? 'due-late' : ''}`}>
-            Next {nextWord(next.formId)} {when === 'overdue' ? 'was due' : 'due'} {fmtDate(next.due)}
+            Next {nextWord(next.formId)} {when === 'overdue' ? 'was due' : 'due'} {fmtDate(next.due)}{since[next.id] && '. The new report has not been shared with you yet'}
           </span>
           {(when === 'overdue' || when === 'soon') && (
             <button className="btn sm" onClick={() => askFor({ kind: 'test', copy: m.id, title: `The next ${nextWord(next.formId)}, due ${fmtDate(next.due)}` })}>

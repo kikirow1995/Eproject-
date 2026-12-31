@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { lookOver } from '../certs/check'
+import { formOf } from '../certs/forms'
 import { calcCircuit } from '../elec/calc'
 import { routeOf } from '../elec/routes'
 import { pointInPoly, roomForItem } from '../geom/geom'
@@ -9,6 +11,7 @@ import { loadShelf } from '../model/library'
 import { isRingClosed } from '../model/ops'
 import { defaultSettings } from '../model/store'
 import { familyOf } from '../model/auto'
+import { placesOn } from '../features/things/onJob'
 import { DOWNSTAIRS, TABLE, UPSTAIRS } from './furniture'
 import { DEMO_ID } from './house'
 import { JOB } from './script'
@@ -45,7 +48,7 @@ describe('the guided demo', () => {
     expect(house.levels.map((l) => !!l.attic)).toEqual([false, false, true])
     expect(house.levels[2].roofWindows?.map((w) => w.kind).sort()).toEqual(['dormer', 'window'])
     const [g, f] = house.levels
-    expect(g.rooms.filter((r) => r.source !== 'zone').map((r) => r.name).sort()).toEqual(['Cloakroom', 'Garage', 'Garage cupboard', 'Hall', 'Kitchen / diner', 'Living room', 'Utility'])
+    expect(g.rooms.filter((r) => r.source !== 'zone').map((r) => r.name).sort()).toEqual(['Cloakroom', 'Conservatory', 'Garage', 'Garage cupboard', 'Hall', 'Kitchen / diner', 'Living room', 'Utility'])
     // and one part of the garage marked out, with no walls
     expect(g.rooms.filter((r) => r.source === 'zone').map((r) => r.name)).toEqual(['Workbench'])
     expect(g.rooms.find((r) => r.name === 'Garage')?.type).toBe('garage')
@@ -148,6 +151,22 @@ describe('the guided demo', () => {
     expect(p.observations).toHaveLength(1)
     expect(p.progress?.days).toHaveLength(4)
   })
+
+  it('has a reading on the certificate with its point in the wrong place, which the check finds, and puts it right again', () => {
+    const found = (q: typeof p) => lookOver(formOf(q.certificates[0])!, q.certificates[0], q)
+    const check = STEPS.findIndex((s) => s.title === 'Check it')
+    expect(found(replay(check, defaultSettings()).p).open.map((r) => r.code)).toContain('r1r2-long')
+    expect(found(p).open.map((r) => r.code)).not.toContain('r1r2-long')
+    // and somebody has said of one thing that it is right as it is
+    expect(found(p).fine.map((r) => [r.code, r.was?.by, r.was?.why])).toEqual([['bonding', 'J. Carter', 'The pipes come in as plastic']])
+  })
+
+  it('does one floor and one outside wall in something out of the library', async () => {
+    await loadShelf()
+    const { p: q } = replay(STEPS.length, defaultSettings())
+    expect(placesOn(q, 'floor-oak-dark').map((x) => x.label)).toEqual([expect.stringMatching(/^Living room/)])
+    expect(placesOn(q, 'timber-cedar')).toHaveLength(1)
+  }, 30000)
 
   it('furnishes every room, with a number on each thing, and stands none of it in the rest', async () => {
     // with nothing fetched the house is empty, and all the rest of it is as it was

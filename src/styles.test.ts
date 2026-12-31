@@ -31,6 +31,18 @@ function byThemselves(css: string) {
   return names
 }
 
+/** Everything that a sheet says of whatever these words are in the name of, with the names that it is said of. */
+const about = (css: string, name: RegExp) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, list, says]) => ({ list: list.trim(), says })).filter((x) => name.test(x.list))
+
+it('keeps what the app says clear of the strip along the top, whichever of the two is there', () => {
+  // the sheets of the two themselves each speak of their own
+  const lost = sheets.filter((f) => !/^(tour|try)\//.test(f)).flatMap((f) => about(readFileSync(join('src', f), 'utf8'), /\.toast(?![\w-])/).filter(({ says }) => /--tour-h/.test(says) !== /--try-h/.test(says)).map(({ list }) => `${f}: ${list}`))
+  expect(lost).toEqual([])
+  // and where Quick fill has it at the top, and where a phone lies on its side, it asks after them
+  const asks = ['certs/quickcert.css', 'styles.css'].map((f) => about(readFileSync(join('src', f), 'utf8'), /\.toast$/).filter(({ says }) => /--try-h/.test(says)).length)
+  expect(asks).toEqual([4, 1])
+})
+
 it('gives no name a look in two stylesheets, but for those that add to the one thing there is of it', () => {
   const where = new Map<string, string[]>()
   for (const f of sheets) for (const n of byThemselves(readFileSync(join('src', f), 'utf8'))) where.set(n, [...(where.get(n) ?? []), f])

@@ -98,7 +98,7 @@ export function RoundBar() {
               <Route size={16} /> Round again
             </button>
           )}
-          <button type="button" className="btn sm primary" {...press('notes', () => leaveRound({ tab: 'notes', noteShow: 'fault', from: undefined }))}>
+          <button type="button" className="btn sm primary" {...press('notes', () => leaveRound({ tab: 'notes', noteShow: 'fault' }))}>
             <ListChecks size={16} /> Back to Notes
           </button>
         </div>
@@ -119,7 +119,7 @@ export function RoundBar() {
   )
   const isFine = !ro && may.length > 0 && may.length === n && (
     <button type="button" className={`btn sm ${fix && f.level === 'fail' ? '' : 'primary'}`} {...press('fine', () => itIsFine(may, { then: next }))}>
-      {n > 1 ? <CheckCheck size={16} /> : <Check size={16} />} {n === 1 ? 'It is fine' : n === 2 ? 'Both are fine' : `All ${n} are fine`}
+      {n > 1 ? <CheckCheck size={16} /> : <Check size={16} />} {n === 1 ? (f.bare ? 'Say why' : 'It is fine') : n === 2 ? 'Both are fine' : `All ${n} are fine`}
     </button>
   )
   return (

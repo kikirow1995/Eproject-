@@ -145,7 +145,7 @@ export function makeAttic(b: Building, levelId: ID): boolean {
   return true
 }
 
-/** Nothing has been put in it, drawn in it or written about it: it can come and go with the roof. */
+/** Nothing has been put in it, drawn in it or written about it: there is nothing of it to put on paper. */
 export function untouched(p: Project, l: Level): boolean {
   if (l.walls.length || l.openings.length || l.stairs.length || l.underlay || l.roofWindows?.length) return false
   if (l.rooms.some((r) => r.notes || !AS_LAID.test(r.name))) return false
@@ -153,6 +153,14 @@ export function untouched(p: Project, l: Level): boolean {
   if (on(p.points) || on(p.boards) || on(p.assets) || on(p.observations)) return false
   const ids = new Set<ID>([l.id, ...l.rooms.map((r) => r.id)])
   return !(p.notebook ?? []).some((n) => 'id' in n.on && ids.has(n.on.id as ID))
+}
+
+/** Nor has anybody chosen what it is finished in, or what it is, taken a photo of it or asked for anything up there: it can come and go with the roof. */
+function spare(p: Project, l: Level): boolean {
+  if (!untouched(p, l) || l.facings?.length || l.rooms.some((r) => r.floor || r.walls || r.ceiling || r.type !== 'loft')) return false
+  if ((p.wishes ?? []).some((w) => w.levelId === l.id)) return false
+  const ids = new Set<ID | undefined>([l.id, ...l.rooms.map((r) => r.id)])
+  return !(p.photos ?? []).some((x) => ids.has(x.on.id))
 }
 
 /** Bring one building's attics into line with its roofs. `was` is the building before whatever has just been done to it. */
@@ -168,12 +176,12 @@ function settle(p: Project, b: Building, was: Building | undefined) {
     if (under && under.id !== top?.id) continue
     // what was a lower roof is the main one now: whatever is up there is in the attic under that
     const main = atticOf(b)
-    if (untouched(p, x) || !main) {
-      if (main || untouched(p, x)) b.levels = b.levels.filter((q) => q.id !== x.id)
+    if (spare(p, x) || !main) {
+      if (main || spare(p, x)) b.levels = b.levels.filter((q) => q.id !== x.id)
       else delete x.attic!.over
       continue
     }
-    for (const list of [p.points, p.boards, p.assets, p.observations] as { levelId?: ID }[][]) for (const it of list) if (it.levelId === x.id) it.levelId = main.id
+    for (const list of [p.points, p.boards, p.assets, p.observations, p.wishes ?? []] as { levelId?: ID }[][]) for (const it of list) if (it.levelId === x.id) it.levelId = main.id
     b.levels = b.levels.filter((q) => q.id !== x.id)
   }
   for (const under of b.levels.filter((q) => !q.attic && q.id !== top?.id)) {
@@ -203,8 +211,9 @@ function hang(p: Project, b: Building, was: Building | undefined) {
 /** Put one attic back in step with the space there is for it, or take it out where there is none and nothing in it. */
 function fit(p: Project, b: Building, was: Building | undefined, l: Level, space: RoofSpace | null, short = false) {
   if (!space || short) {
-    if (untouched(p, l)) b.levels = b.levels.filter((x) => x.id !== l.id)
-    if (!space || untouched(p, l)) return
+    const goes = spare(p, l)
+    if (goes) b.levels = b.levels.filter((x) => x.id !== l.id)
+    if (!space || goes) return
   }
   const over = l.attic!.over
   if (l.elevation !== space.elevation) l.elevation = space.elevation

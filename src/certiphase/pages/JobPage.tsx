@@ -15,6 +15,7 @@ import type { Filed, ID, Job, Status } from '../model/types'
 import { ago, dated, dayOf, full, long, near, short, span, timeOf, timesSaid, today } from '../model/when'
 import { Tag } from '../ui/brand'
 import { Btn, Card, Choose, cls, Empty, Face, Faces, Field, Item, LinkBtn, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Tick, useNow, useSome } from '../ui/kit'
+import { useDropped } from '../ui/dropped'
 import { Dotted, Place, useClientOf, Ways } from '../ui/jobbits'
 import { LiveDay } from '../ui/liveday'
 import { close, go, oops, open, say, turn, useNav } from '../ui/nav'
@@ -253,7 +254,7 @@ function Visits({ job }: { job: Job }) {
   const [shown, more] = useSome(visits.slice(past), 12)
   return (
     <Card className="none" title="Visits" more={me.boss && !isPutAway(job) && <Btn small onClick={() => open(<BookIn job={job.id} />)}><CalendarPlus size={16} />Schedule</Btn>}>
-      {job.due_on && <p className={cls('cp-sm', job.due_on < today() && isLive(job) ? 'cp-late' : 'cp-2')} style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>Due by {long(job.due_on)}</p>}
+      {job.due_on && job.status !== 'cancelled' && <p className={cls('cp-sm', job.due_on < today() && isLive(job) ? 'cp-late' : 'cp-2')} style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>Due by {long(job.due_on)}</p>}
       {past > 0 && <button type="button" className="cp-show-more" style={{ borderTop: 0, borderBottom: '1px solid var(--line)', borderRadius: 0 }} onClick={() => setEvery(true)}>Show {past} earlier {past === 1 ? 'visit' : 'visits'}</button>}
       {shown.length ? (
         <div className="cp-list">
@@ -507,7 +508,8 @@ function Times({ job }: { job: Job }) {
 
 function Certs({ job }: { job: Job }) {
   const me = useMe()
-  const list = useRows('certs').filter((x) => x.job_id === job.id).sort(byNewest)
+  const gone = useDropped()
+  const list = useRows('certs').filter((x) => x.job_id === job.id && !gone.has(x.id)).sort(byNewest)
   const fresh = useIssued(job)
   const locked = useLocked(job)
   const [busy, setBusy] = useState('')

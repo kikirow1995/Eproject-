@@ -3,7 +3,7 @@ import { calendarFile } from '../platform/calendar'
 import { onlyPaper } from './arrange'
 import { bookedDates, bookedWord, daysOf, dayWord } from './dates'
 import { noParty } from './party'
-import { alsoOn, nextStep, putAwayToo, toDo } from './today'
+import { alsoOn, doneSince, nextStep, putAwayToo, toDo } from './today'
 import type { CertLine, Filing, PaperLine, ProjectMeta } from './types'
 
 // a Thursday
@@ -98,6 +98,77 @@ describe('what there is to do', () => {
     expect(toDo([a], f, T)[0].next.does).toBe('tell')
     expect(toDo([{ ...a, client: noParty() }], f, T)[0].next.does).toBe('cert')
     expect(abouts([job('a', { certs: [cert({ status: 'issued', due: '2027-04-20' })] })])).toEqual([])
+  })
+  it('has nothing coming due that another job for the same people has done since', () => {
+    const was = cert({ id: 'was', status: 'issued', issued: '2021-03-20', due: '2026-03-20', covers: 'Whole installation' })
+    const now = (more: Partial<CertLine> = {}) => cert({ id: 'now', status: 'issued', issued: '2026-03-24', due: '2031-03-24', covers: 'Whole installation (9 circuits)', ...more })
+    const left = (line: CertLine, more: Partial<ProjectMeta> = {}, first = was) => toDo([job('a', { certs: [first] }), job('b', { certs: [line], ...more })], NONE, T).filter((x) => x.about === 'test').map((x) => x.next.cert)
+    expect(left(now())).toEqual([])
+    // as it is typed on the certificate, where that is not where the job is
+    expect(left(now({ address: '8 Orchard Road, LS1 1AA' }), { siteAddress: '1 High Street', postcode: 'BB2 2BB' })).toEqual([])
+    // one for some of the circuits, for more of them put in, at another place, for somebody else, or that says of no next one, has not done it
+    for (const [line, more] of [
+      [now({ covers: '2 circuits: 7 Garage sockets, 8 Car charger' })],
+      [now({ formId: 'eic' })],
+      [now({ formId: 'pat' })],
+      [now(), { siteAddress: '9 Orchard Road' }],
+      [now(), { clientName: 'Rowan Bell' }],
+      [now({ due: undefined })],
+      [now({ status: 'draft', issued: undefined, due: undefined })],
+    ] as [CertLine, Partial<ProjectMeta>?][]) expect(left(line, more), JSON.stringify([line, more])).toEqual(['was'])
+    // a monthly test is not the yearly one, and the yearly one does for it
+    const lights = (id: string, formId: string, issued: string, due: string) => cert({ id, formId, status: 'issued', issued, due })
+    const [year, month] = [lights('year', 'el-periodic', '2025-03-20', '2026-03-20'), lights('month', 'el-monthly', '2026-02-20', '2026-03-20')]
+    expect(left(lights('m', 'el-monthly', '2026-03-22', '2026-04-22'), {}, year)).toEqual(['year'])
+    expect(left(lights('y', 'el-periodic', '2026-03-22', '2027-03-22'), {}, month)).toEqual([])
+    // two of one job are told apart there, where it is known what each of them is for
+    expect(doneSince([job('a', { certs: [was, now()] })]).size).toBe(0)
+    expect([...doneSince([job('a', { certs: [was] }), job('b', { certs: [now()] })])]).toEqual(['was'])
+  })
+  it('still has what is due of appliances, a charger or a system, where all that is known of the other job is that it was of that sort', () => {
+    const line = (formId: string, issued: string, due: string): CertLine => cert({ id: `${formId} ${issued}`, formId, status: 'issued', issued, due })
+    const left = (was: string, now: string) => toDo([job('a', { certs: [line(was, '2025-04-10', '2026-04-10')] }), job('b', { certs: [line(now, '2026-03-20', '2027-03-20')] })], NONE, T).flatMap((x) => (x.about === 'test' ? [x.next.cert] : []))
+    // the other floor, the other charger, or one more that was put in: whoever is told that nothing is due forgets the first
+    for (const [was, now] of [['pat', 'pat'], ['ev', 'ev'], ['extinguishers', 'extinguishers'], ['other', 'other'], ['fire-service', 'fire-commission'], ['fire-domestic-service', 'fire-domestic'], ['el-periodic', 'el-completion'], ['el-periodic', 'el-small'], ['pv-inspect', 'pv']])
+      expect(left(was, now), `${was}, then ${now}`).toEqual([`${was} 2025-04-10`])
+    // whoever services or inspects a system goes over all of it, whatever it was put in under
+    for (const [was, now] of [['fire-service', 'fire-service'], ['fire-commission', 'fire-service'], ['fire-domestic', 'fire-domestic-service'], ['el-completion', 'el-periodic'], ['el-periodic', 'el-existing'], ['pv', 'pv-inspect'], ['visual', 'visual'], ['visual', 'eicr'], ['eic', 'eicr']])
+      expect(left(was, now), `${was}, then ${now}`).toEqual([])
+  })
+  it('still has what is due at a job with no address, whatever was done since at another that has none either', () => {
+    const was = cert({ id: 'was', status: 'issued', issued: '2021-03-20', due: '2026-03-20', covers: 'Whole installation' })
+    const now = cert({ id: 'now', status: 'issued', issued: '2026-03-24', due: '2031-03-24', covers: 'Whole installation' })
+    for (const at of [{ siteAddress: '' }, { siteAddress: ' - ' }, { siteAddress: '', postcode: 'LS1 1AA' }]) {
+      const index = [job('a', { certs: [was], ...at }), job('b', { certs: [now], ...at })]
+      expect(doneSince(index).size, JSON.stringify(at)).toBe(0)
+      expect(toDo(index, NONE, T).map((x) => x.next.cert)).toEqual(['was'])
+    }
+  })
+  it('has a test that is done every month only in the last week before it, and a yearly one two months before', () => {
+    const on = (formId: string, issued: string, due: string) => abouts([job('a', { certs: [cert({ formId, status: 'issued', issued, due })] })])
+    expect(on('el-monthly', '2026-03-26', '2026-04-26')).toEqual([])
+    expect(on('el-monthly', '2026-03-02', '2026-04-02')).toEqual(['test'])
+    expect(on('fire-service', '2025-11-20', '2026-05-20')).toEqual([])
+    expect(on('fire-service', '2025-10-20', '2026-04-20')).toEqual(['test'])
+    expect(on('el-periodic', '2025-05-20', '2026-05-20')).toEqual(['test'])
+    expect(on('el-monthly', '2026-02-20', '2026-03-20')).toEqual(['test'])
+  })
+  it('says that a test is coming up on the same day as before, where its certificate was amended since', () => {
+    const on = (more: Partial<CertLine>) => abouts([job('a', { certs: [cert({ formId: 'el-periodic', status: 'issued', due: '2026-05-20', ...more })] })])
+    expect(on({ issued: '2025-05-20' })).toEqual(['test'])
+    expect(on({ issued: '2026-03-20', no: 'EL-0004 Rev B', first: '2025-05-20' })).toEqual(['test'])
+    // one that was listed before the first day was kept with it
+    expect(on({ issued: '2026-03-20', no: 'EL-0004 Rev B' })).toEqual(['test'])
+    // one that did go out for the first time on that day is due in two months, and is not said yet
+    expect(on({ issued: '2026-03-20' })).toEqual([])
+    // nor is the one for this month, which had its spelling put right on the day after
+    expect(on({ formId: 'el-monthly', issued: '2026-03-24', due: '2026-04-23', no: 'EM-0009 Rev B', first: '2026-03-23' })).toEqual([])
+    expect(on({ formId: 'el-monthly', issued: '2026-03-23', due: '2026-04-23', no: 'EM-0009 Rev B' })).toEqual([])
+    // and what was amended is still the yearly one that does for the one before it
+    const [was, now] = [cert({ id: 'was', formId: 'el-periodic', status: 'issued', issued: '2024-05-20', due: '2025-05-20' }), cert({ id: 'now', formId: 'el-periodic', status: 'issued', no: 'EL-0004 Rev B', issued: '2026-03-20', first: '2025-05-19', due: '2026-05-19' })]
+    expect([...doneSince([job('a', { certs: [was] }), job('b', { certs: [now] })])]).toEqual(['was'])
+    // as it is where the one before it is put right after that
+    expect([...doneSince([job('a', { certs: [{ ...was, no: 'EL-0002 Rev B', issued: '2026-03-25', first: '2024-05-20' }] }), job('b', { certs: [now] })])]).toEqual(['was'])
   })
   it('has a finished job with no invoice only for somebody who makes them here', () => {
     expect(abouts([job('a', { status: 'finished' })])).toEqual([])

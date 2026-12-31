@@ -119,6 +119,8 @@ export function frontOf(c: Certificate, p?: Pick<Project, 'siteAddress' | 'siteP
   }
 }
 
+/** "10 years or change of occupancy": the date is only the last day for it. */
+const CHANGES_HANDS = /occup|tenan/i
 const again = (c: Judged): string => (nextIs(c) === 'inspection' ? 'It should next be inspected' : `The next ${nextIs(c) ?? 'one'} is due`)
 
 /** How it came out, as it is said to the customer. */
@@ -164,7 +166,7 @@ export function coverText(c: Certificate, p: Pick<Project, 'siteAddress' | 'site
   const place = address.split(',')[0].trim()
   const issued = c.status === 'issued'
   const next = issued ? nextDue(c) : undefined
-  const said = [`${issued ? 'Here is' : 'This is a draft of'} the ${what}${place ? ` for ${place}` : ''}.`, who && who === noticeTo(c) && noticeSays(c.data), issued && cameOut(c), next && `${again(c)} by ${dayInFull(next)}.`]
+  const said = [`${issued ? 'Here is' : 'This is a draft of'} the ${what}${place ? ` for ${place}` : ''}.`, who && who === noticeTo(c) && noticeSays(c.data), issued && cameOut(c), next && `${again(c)} by ${dayInFull(next)}${CHANGES_HANDS.test(str(c.data.nextInspection ?? c.data.nextInterval ?? c.data.nextInspectionDate)) ? ', or when the occupier changes if that is sooner' : ''}.`]
   return [who && `Hello ${who},`, said.filter(Boolean).join(' '), company.trim()].filter(Boolean).join('\n\n')
 }
 

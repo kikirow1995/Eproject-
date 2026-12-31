@@ -118,7 +118,7 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
             : good
               ? `${unsure ? 'If they have no account yet, they' : `${called || 'This customer'} has not joined yet. They`} are ${creator ? 'sent a link' : 'asked to join'}, and there is nothing to pay to see the ${word}.`
               : list.length
-                ? 'Pick a customer, or put their email in above.'
+                ? 'Choose a customer, or put their email in above.'
                 : 'Put their email in above. There is nothing to pay to see it.'}
         </div>
       </div>
@@ -150,7 +150,7 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
               </button>
             ) : (
               <button className="btn" onClick={() => setOpen(true)}>
-                <Search size={16} /> Pick a customer
+                <Search size={16} /> Choose a customer
               </button>
             ))}
         </div>

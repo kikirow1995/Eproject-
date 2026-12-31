@@ -1,6 +1,6 @@
 # How the four films were made
 
-Each film on the creator's Films page is in `public/films/<film>/` twice: `best.mp4`, which the app and the film's own page play, and `film.mp4`, smaller, which is the one that is sent and what any phone or browser too old for the other is given. Everything in them was made by the code in this folder: the buildings come out of the app itself, the takes are the app really being used, and the rooms and streets, the music, the sounds and the voice are all made by code. Nobody real is in them, and neither is any real company, address or number.
+Each film under **Films and builds** is in `public/films/<film>/` twice: `best.mp4`, which the app and the film's own page play, and `film.mp4`, smaller, which is the one that is sent and what any phone or browser too old for the other is given. Everything in them was made by the code in this folder: the buildings come out of the app itself, the takes are the app really being used, and the rooms and streets, the music, the sounds and the voice are all made by code. Nobody real is in them, and neither is any real company, address or number.
 
 | Film | For | Says |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ You only need any of this to change a film. The app doesn't use it.
 - **The words**: `make/words.py`. A `|` in a line is where a breath is taken. When each part of a line is said: `make/<film>_said.py`; `python make/spoken.py <film>` lists them, with the pause after each.
 - **What is on the screen, and when**: `make/<film>_film.py`.
 - **The music and sounds**: `make/<film>_sound.py`, played by `make/snd.py`. The first three films take their effects from `make/soft.py`, which has no noise in it: what goes with the light in the cables is played, not hissed. The fourth keeps the ones in `snd.py`.
-- **What the app is shown doing**: `takes/`. The made-up house, site and offices it is shown doing it in: `world/`.
+- **What the app is shown doing**: `takes/`. The made-up house, site and offices it is shown doing it in: `world/`. The finished build under each film in the app is not one of those: it is in `src/model/examples/`.
 - **The rooms and streets**: `scenes/`.
 - **How fast a film goes**: `make/clock.py`. The scenes are written in seconds of their own, and each film is run about a quarter slower than that, so that what is said has room. Everything follows from there: the picture, the music and the voice.
 - **The pictures, captions and link picture beside a film**: `make/web.py`.
@@ -42,7 +42,7 @@ VIRTUAL_ENV=$FILMS/blender uv pip install bpy==5.3.1 scipy pillow
 
 ## The order
 
-1. **The app to film.** `bash films/up.sh` starts a copy of the app with the films' buildings in place of its two examples, on port 5194. The takes with people signed in also need a copy with accounts, on port 5197: give it `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` of a **test** copy of the account system (never the live one), and in `$FILMS/people.json` the sign-ins of its made-up people. `bash films/up.sh stop` ends both.
+1. **The app to film.** `bash films/up.sh` starts a copy of the app with the films' buildings in place of its example house and site, on port 5194. The takes with people signed in also need a copy with accounts, on port 5197: give it `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` of a **test** copy of the account system (never the live one), and in `$FILMS/people.json` the sign-ins of its made-up people. `bash films/up.sh stop` ends both.
 2. **The buildings.** `node films/takes/buildings.mjs house`, then `site` and `office`. `python films/world/drawing.py` draws the plan that is traced over.
 3. **Surfaces.** `python films/make/tex.py` and `tex2.py`.
 4. **The paperwork and the board.** `node films/takes/papers.mjs`, `bash films/takes/pictures.sh board`, `scenes/board.py`, then `pictures.sh photo`.

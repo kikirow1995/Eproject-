@@ -3,7 +3,7 @@
 
 import { levelWalls, v } from '../geom/geom'
 import { standing, type Drawn } from '../geom/standing'
-import { addConservatory, builtOver, CONSERVATORIES, conservatoryOf, coverRoof, DOORS_OUT, endsOf, GLASS_ROOFS, LOW_WALLS, makeGlass, makeSolid, reshape, restyle, setDoors, USUAL, type Conservatory } from '../model/conservatory'
+import { addConservatory, builtOver, CONSERVATORIES, conservatoryOf, coverRoof, DOORS_OUT, endsOf, GLASS_ROOFS, LOW_WALLS, makeSolid, reshape, restyle, setDoors, turnToGlass, USUAL, type Conservatory } from '../model/conservatory'
 import { colour } from '../model/fields'
 import { addLevel, addRoom, findRoom, newProject } from '../model/ops'
 import { wanted } from '../model/putup'
@@ -157,7 +157,7 @@ export function ConservatoryPanel({ id }: { id: ID }) {
       <div className="cons-offer">
         <ConservatoryPicture of={USUAL} size={[74, 52]} />
         <span className="tiny muted">Its walls are solid.</span>
-        <button className="btn sm" onClick={() => change((_, b, l, r) => makeGlass(b, l, r))}>
+        <button className="btn sm" onClick={() => change((d, b, l, r) => turnToGlass(d, b, l, r))}>
           Make it glass
         </button>
       </div>

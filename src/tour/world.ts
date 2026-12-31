@@ -4,6 +4,7 @@
 import type { StoreApi } from 'zustand'
 import { accountsOn } from '../account/config'
 import { type Prices, type Standing, useAccount } from '../account/state'
+import { useTested } from '../account/tested'
 import { useImporting } from '../certs/importing'
 import { useAsking } from '../certs/looked'
 import { useSendingCert } from '../certs/sending'
@@ -18,6 +19,7 @@ import { useMenu } from '../features/things'
 import { useToSee } from '../features/Today'
 import { useJustPut } from '../model/putting'
 import { addQuietly, useStore } from '../model/store'
+import { useListed } from '../model/testerlist'
 import type { ID } from '../model/types'
 import { useConfirm } from '../ui/kit'
 import { usePdf } from '../ui/pdf'
@@ -101,7 +103,7 @@ export async function makeStand(): Promise<Stand | undefined> {
   if (!parts) return undefined
   const [, { openServer, shutServer }, api, sync, papers, requests, people, packs, feedback, lessons, shown, boardPhoto, library, { useMaking }, { useTheirs }, { useAi }, { signedInAs }, { setWho, who }] = await parts
   /** All that is known of the account of whoever is signed in. One that is not here would show them their own things in a demo. */
-  const theirs: AnyStore[] = [useAccount, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, lessons.useLessons, shown.useShown, boardPhoto.useBoards, library.useLibrary, useMaking, useAi]
+  const theirs: AnyStore[] = [useAccount, useListed, useTested, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, lessons.useLessons, shown.useShown, boardPhoto.useBoards, library.useLibrary, useMaking, useAi]
   const asItIs = () => ({ of: theirs.map((s) => s.getState()), who: who(), name: useAccount.getState().me?.name })
   let had = asItIs()
   /** Somebody else has been put in their place. */
@@ -169,7 +171,7 @@ export async function makeWorld(): Promise<World> {
       gone: nothingOver,
     }
 
-  const { madeAccount } = await import('./account')
+  const { madeAccount, sentIn } = await import('./account')
   const { me } = useAccount.getState()
   return {
     canKeep: me?.role !== 'customer' && !!me?.may,
@@ -177,6 +179,7 @@ export async function makeWorld(): Promise<World> {
     settled: stand.settled,
     async reset(as = hereAs(me) ?? 'engineer', bare) {
       const { me: id, tables, files } = madeAccount(as)
+      if (as === 'creator') tables.library.push(sentIn())
       nothingOver()
       await stand.signIn(tables, files, id)
       if (as !== 'customer' && !bare) await jobsOut()

@@ -112,11 +112,20 @@ const FALSE_ALARM: Partial<Record<RoomType, string>> = {
 /** What stands down from a ceiling far enough to keep smoke off what is beside it. One let into the ceiling does not. */
 const HANGS = new Set(['light', 'batten', 'high-bay', 'ceiling-fan', 'ceiling-fan-light', 'emergency-light'])
 
+/** Half of how wide one that is let into a ceiling is. Smoke goes past it, and there is still no room for anything else in it. */
+const LET_IN: Record<string, number> = { 'panel-light': 0.3 }
+const isIn = (x: Vec2, y: Point): boolean => {
+  const [half, d, a] = [LET_IN[y.kind] ?? 0, v(x.x - y.x, x.y - y.y), y.angle]
+  // what is put up is itself some 100 mm across
+  return Math.max(Math.abs(d.x * Math.cos(a) + d.y * Math.sin(a)), Math.abs(d.y * Math.cos(a) - d.x * Math.sin(a))) < half + (half && 0.04)
+}
+
 function detectors(t: Things, s: Storey, lives: boolean): Look[] {
   const all = s.points.filter((x) => x.kind === 'smoke' || x.kind === 'heat')
   if (!all.length) return []
   const out: Look[] = []
   const [reg, off] = lives ? [HOMES, 0.3] : [OTHERS, 0.5]
+  const letIn = s.points.filter((x) => x.kind in LET_IN)
   const lights = s.points.filter((x) => (lives ? isLuminaire(x.kind) && x.kind !== 'exit-sign' && x.kind !== 'strip-light' && x.kind !== 'wall-light' : HANGS.has(x.kind)))
   for (const x of all) {
     const room = t.room(x)
@@ -129,7 +138,9 @@ function detectors(t: Things, s: Storey, lives: boolean): Look[] {
       if (wall !== undefined) out.push(look('fw', x.id, { level: 'warn', ...ofItem(t, x), text: `This is ${wall < 0.02 ? 'right against' : `about ${mm(wall)} from`} the wall. ${lives ? `A ${what} alarm on a ceiling goes 300 mm or more` : 'A detector on a ceiling goes 500 mm or more'} from any wall.`, reg, measured: true }))
     }
     const lamp = lights.find((y) => near(x, y, 0.28) && Math.abs(x.h - y.h) < 0.5)
-    if (lamp)
+    const panel = letIn.find((y) => isIn(x, y) && Math.abs(x.h - y.h) < 0.5)
+    if (panel) out.push(look('fl', x.id, { level: 'warn', ...ofItem(t, x), text: `This is drawn in ${the(called(panel))}. ${lives ? 'An alarm goes on the ceiling, 300 mm or more from a light.' : 'A detector goes on the ceiling beside it.'}`, reg, mark: { of: [panel.id] } }))
+    else if (lamp)
       out.push(look('fl', x.id, { level: 'warn', ...ofItem(t, x), text: `This is right beside ${the(called(lamp))}. ${lives ? 'An alarm goes 300 mm or more from a light.' : 'A detector goes at least twice as far from a light as the light hangs down.'}`, reg, measured: true, mark: { of: [lamp.id] } }))
   }
   for (const r of s.l.attic ? [] : s.rooms) out.push(...outOfReach(t, s, r, reg))

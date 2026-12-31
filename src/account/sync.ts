@@ -57,11 +57,11 @@ export async function everything<T>(page: (from: number, to: number) => PromiseL
 const openId = () => (useStore.getState().own ?? useStore.getState().project)?.id
 
 /** One job, from the account. */
-async function fetchJob(firm: ID, id: ID): Promise<{ data: Project; rev: number; updated: string; deleted: boolean } | undefined> {
-  const { data, error } = await db.from('jobs').select('data,rev,updated,deleted_at').eq('firm_id', firm).eq('id', id).maybeSingle()
+async function fetchJob(firm: ID, id: ID): Promise<{ data: Project; look?: number; rev: number; updated: string; deleted: boolean } | undefined> {
+  const { data, error } = await db.from('jobs').select('data,meta,rev,updated,deleted_at').eq('firm_id', firm).eq('id', id).maybeSingle()
   if (error) throw new Error(error.message)
-  const got = data as { data: Project; rev: number; updated: string; deleted_at: string | null } | null
-  return got ? { data: got.data, rev: got.rev, updated: got.updated, deleted: !!got.deleted_at } : undefined
+  const got = data as { data: Project; meta: Partial<ProjectMeta> | null; rev: number; updated: string; deleted_at: string | null } | null
+  return got ? { data: got.data, look: got.meta?.look, rev: got.rev, updated: got.updated, deleted: !!got.deleted_at } : undefined
 }
 
 /** Another company's job is open in some window for as long as that window has hold of this. */
@@ -209,7 +209,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
       await kv.del(BASE + id)
     } else if (step === 'pull') {
       const got = await fetchJob(at.firm, at.id)
-      if (got && (await takeFromAccount({ ...got.data, id, ...(m?.from ? { from: (await kv.get<Project>(`project:${id}`))?.from ?? m.from } : {}) }))) await note(got.rev, got.data.updated ?? got.updated)
+      if (got && (await takeFromAccount({ ...got.data, id, ...(m?.from ? { from: (await kv.get<Project>(`project:${id}`))?.from ?? m.from } : {}) }, got.look))) await note(got.rev, got.data.updated ?? got.updated)
     } else if (!may) return
     else if (step === 'delete') {
       const { data, error } = await db.from('jobs').update({ deleted_at: nowIso() }).eq('firm_id', firm).eq('id', id).eq('rev', base!.rev).select('rev')
@@ -746,7 +746,7 @@ export async function openTheirs(firm: { id: ID; name: string }, id: ID): Promis
     const have = useStore.getState().index.find((m) => m.id === local)
     // opened before, and something typed in it has not been sent back yet
     if (!have || (await kv.get<Base>(BASE + local))?.updated === have.updated) {
-      await takeFromAccount({ ...got.data, id: local, from: { firm: firm.id, id, name: firm.name, company } })
+      await takeFromAccount({ ...got.data, id: local, from: { firm: firm.id, id, name: firm.name, company } }, got.look)
       await kv.set(BASE + local, { rev: got.rev, updated: got.data.updated } satisfies Base)
     }
     await useStore.getState().openProject(local)

@@ -17,8 +17,15 @@ export const STATUSES = Object.keys(STATUS) as Status[]
 /** Still to be done. */
 export const isLive = (j: Pick<Job, 'status'>): boolean => j.status === 'new' || j.status === 'booked' || j.status === 'going' || j.status === 'unfinished'
 export const isDone = (j: Pick<Job, 'status'>): boolean => j.status === 'finished' || j.status === 'closed'
-/** Whether something in the calendar is going ahead. A visit that had begun when its job was cancelled stays there, and so does any that was still to come where that was done on a device with an older version of the app. */
-export const goesAhead = (v: Pick<Visit, 'job_id'>, jobs: Record<ID, Job>): boolean => !v.job_id || jobs[v.job_id]?.status !== 'cancelled'
+/**
+ * Whether something in the calendar is going ahead. A visit that had begun when its job was cancelled stays there, and so does any that was still to
+ * come where that was done on a device with an older version of the app. One that was still to come when the job was completed stays as well, and is not
+ * wanted any more, unless it has been put in or moved since.
+ */
+export function goesAhead(v: Pick<Visit, 'job_id' | 'starts' | 'updated_at'>, jobs: Record<ID, Job>): boolean {
+  const j = jobs[v.job_id ?? '']
+  return !j || (isDone(j) ? !j.finished_at || v.starts <= j.finished_at || v.updated_at > j.finished_at : j.status !== 'cancelled')
+}
 
 /** A job's number, as the company writes them. */
 export const numberAt = (s: Settings, n: number, year = new Date().getFullYear()): string => `${s.job_prefix}${s.job_year ? `${String(year % 100).padStart(2, '0')}-` : ''}${String(n).padStart(s.job_digits, '0')}`

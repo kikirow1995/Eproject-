@@ -442,6 +442,8 @@ export async function buildQuotePdf(p: Project, as: Quote, s: Settings, kind: 'q
     font(7.6, false, MUTED)
     doc.text([co.name.trim() && clip(doc, T(co.name.trim()), WIDE - 26 - doc.getTextWidth(T(no)), T('…')), T(no)].filter(Boolean).join(T('  ·  ')), M, H - 8.4)
     doc.text(`Page ${i} of ${pages}`, W - M, H - 8.4, { align: 'right' })
+    // it has a number, a sum and somewhere to pay it, like any other
+    if (p.example) doc.text('Example: made up, not a real job', W / 2, H - 8.4, { align: 'center' })
   }
   doc.setProperties({ title: `${inv ? `Invoice ${inv.number}` : `Quote ${q.number}`} — ${workOf(p, q)}`, creator: 'EProject' })
   return doc

@@ -36,7 +36,23 @@ interface Words {
 const OUTDOORS = new Set(['outside-light', 'socket-out', 'floodlight', 'bell-box'])
 
 export const boardNamed = (p: Project, name?: string): Board | undefined => (name ? (p.boards.find((x) => nameKey(x.name) === nameKey(name)) ?? p.boards.find((x) => nameKey(x.name).includes(nameKey(name)))) : p.boards[0])
-export const circuitNamed = (p: Project, name: string): Circuit | undefined => p.circuits.find((c) => nameKey(c.name) === nameKey(name)) ?? (p.circuits.filter((c) => nameKey(c.name).includes(nameKey(name))).length === 1 ? p.circuits.find((c) => nameKey(c.name).includes(nameKey(name))) : undefined)
+/**
+ * A circuit by its name, or by a part of it that no other has. Two boards can each have their lighting: for something in a place it is that of
+ * the board in the same building, and on the same storey before another.
+ */
+export function circuitNamed(p: Project, name: string, at?: Pick<Placed, 'buildingId' | 'levelId'>): Circuit | undefined {
+  const same = p.circuits.filter((c) => nameKey(c.name) === nameKey(name))
+  const part = same.length ? [] : p.circuits.filter((c) => nameKey(c.name).includes(nameKey(name)))
+  if (!same.length) return part.length === 1 ? part[0] : undefined
+  const far = (c: Circuit) => {
+    const b = at && p.boards.find((q) => q.id === c.boardId)
+    return !b ? 0 : b.buildingId !== at.buildingId ? 2 : b.levelId !== at.levelId ? 1 : 0
+  }
+  return same.reduce((m, c) => (far(c) < far(m) ? c : m))
+}
+/** What a circuit is called, and on which board where another has the same name. */
+export const circuitSaid = (p: Project, c: Circuit): string =>
+  p.circuits.some((q) => q.id !== c.id && nameKey(q.name) === nameKey(c.name)) ? `${c.name} on ${p.boards.find((b) => b.id === c.boardId)?.name ?? 'its board'}` : c.name
 
 const TEMPLATE_WORDS: [RegExp, string][] = [
   [/\bring\b/, 'ring'],
@@ -190,16 +206,16 @@ const turn = (kind: string): number => {
   return /cooker-switch|pull-cord-45|isolator|dp-switch/.test(kind) ? 3 : 2
 }
 
-/** Puts one thing in, wired to its circuit or not. */
-export function putItem(p: Project, at: Placed, x: Pick<PlanItem, 'kind' | 'label' | 'kw' | 'notes' | 'circuit'>, wired: boolean): { point: Point; circuit?: string; lost?: string } {
+/** Puts one thing in, wired to its circuit or not. `lost`: the name of a circuit that there is none of. `two`: that of one that another board has as well. */
+export function putItem(p: Project, at: Placed, x: Pick<PlanItem, 'kind' | 'label' | 'kw' | 'notes' | 'circuit'>, wired: boolean): { point: Point; circuit?: string; lost?: string; two?: string } {
   const opts: Partial<Point> = { ...(x.label ? { label: x.label } : {}), ...(x.kw ? { kw: x.kw } : {}), ...(x.notes ? { notes: x.notes } : {}) }
-  const named = x.circuit ? circuitNamed(p, x.circuit) : undefined
+  const named = x.circuit ? circuitNamed(p, x.circuit, at) : undefined
   const lost = x.circuit && !named && wired ? x.circuit : undefined
   if (named && wired) {
     const pt = addPoint(p, x.kind, at, undefined, undefined, opts)
     const live = p.points.find((o) => o.id === pt.id) ?? pt
     joinCircuit(p, live, named)
-    return { point: live, circuit: named.name }
+    return { point: live, circuit: named.name, ...(circuitSaid(p, named) !== named.name ? { two: named.name } : {}) }
   }
   if (!wired) return { point: addPoint(p, x.kind, at, undefined, undefined, opts) }
   const r = placeAuto(p, x.kind, at, opts)
@@ -209,11 +225,38 @@ export function putItem(p: Project, at: Placed, x: Pick<PlanItem, 'kind' | 'labe
 /** Where a consumer unit is put when nobody has said: the sort of place one is found in. */
 const BOARD_ROOMS = ['utility', 'garage', 'plant', 'cupboard', 'store', 'hall', 'porch', 'corridor', 'kitchen']
 
+/** What a board that hangs on no other is said to be fed from. */
+export const isSupply = (by: string): boolean => /^((the )?(supply|origin|meter|mains|tails|incomer|none|off))?$/i.test(by.trim())
+
+/** The board that another is fed from: by its whole name, or by a part of it where that is no circuit's whole name. Main is the main board, before it is the sub-main that goes to the garage. */
+export function boardBefore(p: Project, b: Board, by: string, circuits: readonly { name: string }[] = p.circuits): Board | undefined {
+  const others = p.boards.filter((q) => q.id !== b.id)
+  const called = (x: { name: string }) => nameKey(x.name) === nameKey(by)
+  return others.find(called) ?? (isSupply(by) || circuits.some(called) ? undefined : boardNamed({ ...p, boards: others }, by))
+}
+/** The circuit that feeds a board, where it is on no board called that. One that goes to another board is meant by its whole name alone. */
+export function feederNamed(p: Project, b: Board, by: string): Circuit | undefined {
+  const c = circuitNamed(p, by)
+  return c && nameKey(c.name) !== nameKey(by) && p.boards.some((q) => q.id !== b.id && q.fedBy === c.id) ? undefined : c
+}
+
+/** A board fed from another one, on a circuit of that made for it. Not where that one is fed from it. */
+export function subMain(p: Project, b: Board, from: Board, wired: boolean): boolean {
+  const c = addCircuit(p, from.id, 'submain', { name: `Sub-main to ${b.name}` })
+  if (!feedBoard(p, b.id, c.id)) {
+    p.circuits = p.circuits.filter((x) => x.id !== c.id)
+    return false
+  }
+  if (wired) connect(p, c.id, { t: 'b', id: from.id }, { t: 'b', id: b.id }, 'feed')
+  return true
+}
+
 export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own?: Settings['usual']) {
   const wired = plan.wiring === 'wired'
   const before = { points: p.points.length, circuits: new Set(p.circuits.map((c) => c.id)) }
   const wanted = sites.some((s) => s.floor.items.length || s.floor.usual.length)
   const boards: string[] = []
+  const fed: { b: Board; by: string }[] = []
 
   for (const { b, l, floor } of sites)
     for (const x of floor.boards) {
@@ -233,13 +276,13 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
       if (there) Object.assign(there, at, about)
       const made = there ?? addBoard(p, at, { ...(x.name ? { name: x.name } : {}), ...about })
       boards.push(made.name)
-      const from = x.from ? boardNamed({ ...p, boards: p.boards.filter((q) => q.id !== made.id) } as Project, x.from) : undefined
-      if (from && made.fedBy === 'origin') {
-        const c = addCircuit(p, from.id, 'submain', { name: `Sub-main to ${made.name}` })
-        feedBoard(p, made.id, c.id)
-        if (wired) connect(p, c.id, { t: 'b', id: from.id }, { t: 'b', id: made.id }, 'feed')
-      }
+      if (x.from && made.fedBy === 'origin') fed.push({ b: made, by: x.from })
     }
+  // it may be said by the name of the circuit that goes there, and that may be one of those that are still to be made
+  const byCircuit = fed.filter(({ b, by }) => {
+    const from = boardBefore(p, b, by, [...plan.circuits, ...p.circuits])
+    return from ? !subMain(p, b, from, wired) : !isSupply(by)
+  })
 
   const carry = plan.circuits.length > 0 || (wired && wanted)
   if (carry && !p.boards.length) {
@@ -265,8 +308,14 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
       if (c.way > board.ways) board.ways = c.way
     }
   }
+  for (const { b, by } of byCircuit) {
+    const c = feederNamed(p, b, by)
+    if (!c || !feedBoard(p, b.id, c.id)) out.look.push(`${b.name} is straight off the supply: ${c ? `${c.name} is on that board itself, or on one that it feeds` : `there is no circuit or board called "${by}"`}. What is on it is worked out as if it were at the meter.`)
+    else if (wired) connect(p, c.id, { t: 'b', id: c.boardId }, { t: 'b', id: b.id }, 'feed')
+  }
 
   const lost = new Set<string>()
+  const two = new Set<string>()
   for (const { b, l, floor } of sites) {
     const from = p.points.length
     for (const x of [...floor.items].map((x, i) => ({ x, i })).sort((p1, q) => turn(p1.x.kind) - turn(q.x.kind) || p1.i - q.i).map((q) => q.x)) {
@@ -279,6 +328,7 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
       at.forEach((q, i) => {
         const r = putItem(p, q, { ...x, label: x.label && at.length > 1 ? `${x.label} ${i + 1}` : x.label }, wired)
         if (r.lost) lost.add(r.lost)
+        if (r.two) two.add(r.two)
       })
     }
     const usual = floor.usual === 'all' ? l.rooms.filter(hasUsual) : floor.usual.flatMap((name) => roomNamed(l, name) ?? (out.look.push(`There is no room called "${name}" on the ${l.name} to put the usual items in.`), []))
@@ -293,6 +343,7 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
     }
   }
   if (lost.size) out.look.push(`There is no circuit called ${inWords([...lost].map((n) => `"${n}"`))}: what was to go on it was wired to the circuit it would usually be on.`)
+  for (const name of two) out.look.push(`More than one board has a circuit called "${name}": each thing went on that of the board in its own building.`)
 
   const added = p.points.slice(before.points)
   if (added.length) {

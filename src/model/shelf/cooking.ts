@@ -676,7 +676,7 @@ export const COOKING: LibThing[] = [
   ])),
   ...[0.9, 1.1].map((w) => {
     const [half, side] = [w / 2 - 0.014, mm(w * 0.344)]
-    return app(w === 0.9 ? 'range-cooker' : 'range-cooker-wide', w === 0.9 ? 'Range cooker, gas' : 'Range cooker, gas, wide', 'stove oven hob five burners double kitchen farmhouse', [w, 0.64, 0.95], { solid: true, tints: [{ name: 'Colour', tone: w === 0.9 ? CREAM : '#3d4f46' }], ...plug('I', 3, 60, 'stationary') }, [
+    return app(w === 0.9 ? 'range-cooker' : 'range-cooker-wide', w === 0.9 ? 'Range cooker, gas' : 'Range cooker, gas, wide', 'stove oven hob five burners double kitchen farmhouse aga', [w, 0.64, 0.95], { solid: true, tints: [{ name: 'Colour', tone: w === 0.9 ? CREAM : '#3d4f46' }], ...plug('I', 3, 60, 'stationary') }, [
       ...put([0, 0, -0.012], carcass(w, 0.616, 0.89, 't1', 0.04, 0.08)),
       box([w, 0.022, 0.61], [0, 0.9, -0.015], STAINLESS, { r: 0.006 }),
       box([w, 0.05, 0.02], [0, 0.925, -0.31], STAINLESS, { r: 0.004 }),

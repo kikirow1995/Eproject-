@@ -396,6 +396,25 @@ describe('a garage door', () => {
     ])
   })
 
+  it('that goes up in sections has to have a garage as long as its tracks are, and one that rolls up does not mind', () => {
+    const { p, room, door } = garage('sectional')
+    const long = (y: number) => void (room.poly = rectPoly(v(7, 0), v(10, y)))
+    for (const y of [2.8, 4]) {
+      long(y)
+      expect(says(p, 'gs'), `${y}`).toEqual([])
+    }
+    long(2)
+    const said = [{ key: `gs:${door.id}`, level: 'warn', text: 'There is only about 1.80 m behind this door to the next wall, and its tracks need about 2.45 m. It would not open all the way: a roller door needs next to no room behind it.' }]
+    expect(says(p)).toMatchObject(said)
+    // whichever way it was drawn
+    door.angle = Math.PI
+    expect(says(p)).toMatchObject(said)
+    for (const style of ['roller', 'upover'] as const) {
+      door.style = style
+      expect(says(p), style).toEqual([])
+    }
+  })
+
   it('cannot shut on what stands under it', () => {
     const { p, door, at } = garage('sectional')
     const x = put(p, CAR, at(8.5, 1.6))
@@ -433,6 +452,19 @@ describe('on the open ground', () => {
     expect(says(p)).toEqual([])
     put(p, make('GDN', 'Canopy over a door', [1.6, 0.9, 2.4], { solid: true }, 'Garden'), { ...on(9.4), angle: 0 })
     expect(says(p)).toEqual([])
+  })
+
+  it('goes by the trunk of a tree at a door, and not by the branches over everybody’s heads', () => {
+    const { p, b, l } = home()
+    p.kind = 'site'
+    Object.assign(b, { origin: v(20, 10), rotation: 90 })
+    const front = addOpening(p, b.id, l.id, { ...DOOR, x: 0, y: 2, angle: N })!
+    const g = ensureGrounds(p)
+    // the door is at 18 across and 10 down. Beside the path to it, with the branches over that
+    const x = put(p, make('TRE', 'Tree', [4.17, 4.17, 5.4], {}, 'Plants and trees'), { buildingId: g.id, levelId: g.levels[0].id, x: 19, y: 9, h: 0, angle: 0 })
+    expect(says(p, 'fd')).toEqual([])
+    Object.assign(x, { x: 18.1, y: 9.6 })
+    expect(says(p, 'fd')).toMatchObject([{ key: `fd:${front.id}:${x.id}`, level: 'warn', text: 'Tree stands right in front of this doorway, with about 250 mm left to get through.' }])
   })
 })
 

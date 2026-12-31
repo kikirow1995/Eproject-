@@ -11,7 +11,7 @@ import { looksAlong, stoodOn } from './stand'
 
 /** Something that is on a wall, or a corner of a cable run in one. */
 interface Fixed {
-  t: 'opening' | 'point' | 'board' | 'asset' | 'via' | 'bend'
+  t: 'opening' | 'kept' | 'point' | 'board' | 'asset' | 'via' | 'bend'
   id: ID
   /** Which corner, of a cable ('via') or of a loose end ('bend'). */
   n?: number
@@ -90,6 +90,13 @@ function backedOn(p: Project, l: Level, walls: { a: Vec2; b: Vec2 }[], within?: 
   return out.filter((x) => !stood.has(x.id))
 }
 
+/** What is as often as not on the outside of a house, and may have been there before a porch or a conservatory was put up over it. */
+const OUTSIDE = new Set(['socket-out', 'outside-light', 'bulkhead', 'floodlight', 'photocell', 'cctv', 'doorbell', 'bell-box', 'keypad', 'alarm-pir', 'ev', 'air-con', 'isolator', 'commando', 'bond', 'earth-bar', 'inverter', 'pv-isolator', 'battery', 'satellite', 'meter', 'feeder-pillar'])
+/** A room that has been put up against the house, with walls or a roof that are its own: a conservatory, a porch, a garage built on. */
+const builtOn = (r: Room) => !!(r.make || r.roof)
+/** What is put by with a room of glass for when its walls are solid again: it goes where it would if it were in them. */
+const keptOf = (r: Room) => [...(r.had?.windows ?? []), ...(r.had?.door ? [r.had.door] : [])]
+
 /** Work out what belongs to a room, before it is moved. */
 export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carried {
   const poly = room.poly
@@ -99,8 +106,12 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   /** Another room has a wall of its own at the same place: what faces that room stays with it. */
   const shared = (q: Vec2) => others.some((r) => r.poly.some((a, i) => closestOnSeg(q, a, r.poly[(i + 1) % r.poly.length]).d < 0.06)) || (l.walls ?? []).some((w) => closestOnSeg(q, w.a, w.b).d < 0.06)
 
-  /** A conservatory or a porch is put up against a wall that was there before it: what is in that wall, or fixed to it, is the house's, and stays where it is. */
-  const house = (q: Vec2) => !!(room.make || room.roof) && shared(q)
+  /** A conservatory or a porch is put up against a wall that was there before it: what is in that wall is the house's, and stays where it is. */
+  const house = (q: Vec2) => builtOn(room) && shared(q)
+  /** So is what may have been fixed to it out of doors. A socket or a switch has only been there since, and goes with the room that it faces. */
+  const houses = (it: { kind: string; x: number; y: number }) => OUTSIDE.has(it.kind) && house(it)
+  /** The same from inside of the house: what is on the other side of the wall and is left to it. */
+  const left = (it: { kind: string }, faces: Vec2) => OUTSIDE.has(it.kind) && others.some((r) => builtOn(r) && pointInPoly(faces, r.poly))
 
   const onEdge = (q: Vec2, angle: number, tol: number, faces: boolean): number => {
     let best = -1
@@ -123,19 +134,20 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   const bends = bendsOf(p, b, l)
   const held = new Set<ID>()
   if (hasOwnWalls(room)) {
-    for (const o of l.openings) {
-      const i = onEdge(v(o.x, o.y), o.angle, 0.15, false)
-      if (i < 0 || house(o)) continue
-      out.edges.push({ t: 'opening', id: o.id, i, at: v(o.x, o.y), angle: o.angle, half: o.width / 2 })
-      held.add(o.id)
-    }
-    const fixed = (t: 'point' | 'board', it: { id: ID; levelId: ID; x: number; y: number; angle: number }) => {
+    for (const [t, list] of [['opening', l.openings], ['kept', keptOf(room)]] as const)
+      for (const o of list) {
+        const i = onEdge(v(o.x, o.y), o.angle, 0.15, false)
+        if (i < 0 || house(o)) continue
+        out.edges.push({ t, id: o.id, i, at: v(o.x, o.y), angle: o.angle, half: o.width / 2 })
+        held.add(o.id)
+      }
+    const fixed = (t: 'point' | 'board', it: { id: ID; kind: string; levelId: ID; x: number; y: number; angle: number }) => {
       if (it.levelId !== l.id) return
       const q = v(it.x, it.y)
       const i = onEdge(q, it.angle, 0.06, true)
       if (i < 0) return
-      const inward = pointInPoly(v(q.x + Math.cos(it.angle) * 0.12, q.y + Math.sin(it.angle) * 0.12), poly)
-      if ((!inward && shared(q)) || house(q)) return
+      const faces = v(q.x + Math.cos(it.angle) * 0.12, q.y + Math.sin(it.angle) * 0.12)
+      if (pointInPoly(faces, poly) ? houses(it) : shared(q) && !left(it, faces)) return
       out.edges.push({ t, id: it.id, i, at: q, angle: it.angle, half: 0.05 })
       held.add(it.id)
     }
@@ -172,10 +184,10 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   }
   for (const pt of p.points) {
     // one fixed to the far side of a wall it shares belongs to the room it faces
-    if (pointKind(pt.kind).mount === 'wall' && (house(pt) || !within(v(pt.x + Math.cos(pt.angle) * 0.12, pt.y + Math.sin(pt.angle) * 0.12)))) continue
+    if (pointKind(pt.kind).mount === 'wall' && (houses(pt) || !within(v(pt.x + Math.cos(pt.angle) * 0.12, pt.y + Math.sin(pt.angle) * 0.12)))) continue
     stand('point', pt.id, pt.levelId, pt.x, pt.y)
   }
-  for (const bd of p.boards) if (!house(bd)) stand('board', bd.id, bd.levelId, bd.x, bd.y)
+  for (const bd of p.boards) if (!houses(bd)) stand('board', bd.id, bd.levelId, bd.x, bd.y)
   for (const a of p.assets) stand('asset', a.id, a.levelId, a.x, a.y)
   for (const o of p.observations) stand('obs', o.id, o.levelId, o.x, o.y)
   for (const n of p.notebook ?? []) if (n.at) stand('note', n.id, n.at.levelId, n.at.x, n.at.y)
@@ -210,7 +222,7 @@ const itemOf = (p: Project, l: Level, t: string, id: ID, n = 0): { x?: number; y
   if (t === 'via') return p.cables.find((x) => x.id === id)?.via[n]
   if (t === 'bend') return p.tails?.find((x) => x.id === id)?.pts[n]?.at
   if (t === 'note') return p.notebook?.find((x) => x.id === id)?.at
-  const list: { id: ID }[] = t === 'opening' ? l.openings : t === 'point' ? p.points : t === 'board' ? p.boards : t === 'asset' ? p.assets : t === 'obs' ? p.observations : (l.stairs ?? [])
+  const list: { id: ID }[] = t === 'opening' ? l.openings : t === 'kept' ? l.rooms.flatMap(keptOf) : t === 'point' ? p.points : t === 'board' ? p.boards : t === 'asset' ? p.assets : t === 'obs' ? p.observations : (l.stairs ?? [])
   return list.find((x) => x.id === id) as { x?: number; y?: number; angle?: number } | undefined
 }
 
@@ -611,13 +623,13 @@ function hold(p: Project, b: Building, l: Level, from: (Line & Made)[], at: Vec2
   const fixed: Held['fixed'] = []
   // what is on the side of a room is looked after with the room
   const real = all.filter((w) => !w.id.startsWith('side '))
-  const find = (t: 'opening' | 'point' | 'board', id: ID, q: Vec2, angle: number, tol: number, half: number) => {
+  const find = (t: 'opening' | 'kept' | 'point' | 'board', id: ID, q: Vec2, angle: number, tol: number, half: number) => {
     let best: ID | undefined
     let square = 0.5
     for (const w of real) {
       if (dist(w.a, w.b) < 0.05 || closestOnSeg(q, w.a, w.b).d > tol) continue
       const d = norm(sub(w.b, w.a))
-      const s = Math.abs(t === 'opening' ? Math.cos(angle) * d.x + Math.sin(angle) * d.y : Math.cos(angle) * -d.y + Math.sin(angle) * d.x)
+      const s = Math.abs(t === 'opening' || t === 'kept' ? Math.cos(angle) * d.x + Math.sin(angle) * d.y : Math.cos(angle) * -d.y + Math.sin(angle) * d.x)
       if (s > square + 1e-6) {
         square = s
         best = w.id
@@ -626,6 +638,7 @@ function hold(p: Project, b: Building, l: Level, from: (Line & Made)[], at: Vec2
     if (best && goes.has(best)) fixed.push({ t, id, at: { ...q }, angle, half, wall: best })
   }
   for (const o of l.openings) find('opening', o.id, v(o.x, o.y), o.angle, 0.15, o.width / 2)
+  for (const o of l.rooms.flatMap(keptOf)) find('kept', o.id, v(o.x, o.y), o.angle, 0.15, o.width / 2)
   for (const pt of p.points) if (pt.levelId === l.id && pointKind(pt.kind).mount === 'wall') find('point', pt.id, v(pt.x, pt.y), pt.angle, 0.06, 0.05)
   for (const bd of p.boards) if (bd.levelId === l.id) find('board', bd.id, v(bd.x, bd.y), bd.angle, 0.06, 0.05)
   for (const { i, ...x } of backedOn(p, l, real)) if (goes.has(real[i].id)) fixed.push({ ...x, wall: real[i].id })

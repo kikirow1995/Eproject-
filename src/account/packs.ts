@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
-import { addMonths } from '../certs/due'
+import { addMonths, runsFrom } from '../certs/due'
 import { OTHER } from '../certs/names'
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
@@ -76,6 +76,37 @@ export function lastTest(jobs: readonly JobLine[], every?: number | null): Test 
 
 /** Whether that is the test the package has been waiting for, and not the one before it: it was done nearer to this one than to that. */
 export const isNewTest = (p: Pick<Pack, 'next_test' | 'test_every_months'>, test: Test | undefined): test is Test => !!test && !!p.next_test && test.on > addMonths(p.next_test, -Math.ceil((p.test_every_months ?? 12) / 2))
+
+/** The certificates on a job that stand. */
+export const inForce = (m: Partial<ProjectMeta>): CertLine[] => (m.certs ?? []).filter((c) => c.status === 'issued' && !c.old)
+type Dated = Pick<CertLine, 'id' | 'formId' | 'no' | 'issued' | 'first' | 'due'>
+/** The day that one first went out: it is no newer for having been amended. */
+export const wentOut = (c: Dated): string => runsFrom(c) ?? c.issued ?? ''
+/** What a full test does over again. One from outside that is none of the forms here may be about the gas, and is due when it says. */
+const TESTED = new Set(['eicr', 'eic', 'visual'])
+/**
+ * What has been tested since the certificates that a customer has went out, going by what was agreed with them: when the next test is due, by the
+ * certificate. They are asked for no test that has been done, though the report of it is still to come. Once they have that report there is nothing
+ * here, and each certificate says itself when it is due. So does one that went out after the test, and one that is not about the wiring. `places`:
+ * what they have of each. What was agreed does not say which of them it is about, and only with one is there no doubt.
+ */
+export function testedSince(p: Pick<Pack, 'status' | 'next_test' | 'test_every_months'> | undefined, places: readonly (readonly Dated[])[]): Record<ID, string> {
+  const every = p?.test_every_months ?? 60
+  const [certs, another] = places.filter((x) => x.some((c) => c.due))
+  // where it is not years from one to the next, it is something else that is seen to
+  const next = p?.status === 'active' && every > 24 ? p.next_test : undefined
+  if (!next || !certs || another) return {}
+  // only the day of the next one is kept, and somebody may have put that a little out
+  const about = addMonths(next, -every - 3)
+  const after = (c: Dated) => wentOut(c) >= about
+  if (certs.some((c) => c.formId === 'eicr' && after(c))) return {}
+  return Object.fromEntries(certs.filter((c) => c.due && TESTED.has(c.formId) && !after(c) && next > addMonths(c.due, Math.ceil(every / 2))).map((c) => [c.id, next]))
+}
+/** What is said to the creator, beside the day that a place was tested, of what the customer sees of it. */
+export const theySee = (p: Pack, next: string, places: readonly (readonly Dated[])[]): string =>
+  Object.keys(testedSince({ ...p, next_test: next }, places)).length
+    ? 'They see the new day at once, and that the new report has not been shared with them yet. Share it once it is issued.'
+    : 'What they see of their place goes by the last report shared with them. Share the new one once it is issued.'
 
 /** When the next test is due, after one done on a day: when its certificate says, or so long after it as the package has it, or else the five years of a home that is let. */
 export const nextTest = (p: Pick<Pack, 'test_every_months'>, on: string, due?: string): string => (due && due > on ? due : addMonths(on, p.test_every_months ?? 60))

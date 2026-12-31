@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { tryTo } from '../account/Account'
 import { answerLessons, doneLesson, dropLesson, lookForLessons, seenAnswers, sendLesson, turnLesson, useLessons } from '../account/lessons'
 import { useAccount } from '../account/state'
+import { useAsk } from '../ai/state'
 import { LEVEL_NAME, minutesOf, type Slide, SORT_NAME, type Sort, SORTS, typedIn } from '../model/lessons'
 import { inWords, plural } from '../model/ops'
 import { useStore } from '../model/store'
@@ -195,6 +196,7 @@ const MANY = 12
 function List({ all, here, creator }: { all: Shelves; here: boolean; creator: boolean }) {
   const { done, wrong } = useLessons()
   const offline = useAccount((s) => s.offline)
+  const ask = useAsk()
   const [picked, pick] = useState<Shelf | undefined>(at.shelf)
   const [sort, setSort] = useState<Sort | 'all'>(at.sort ?? 'all')
   const [q, setQ] = useState('')
@@ -278,7 +280,7 @@ function List({ all, here, creator }: { all: Shelves; here: boolean; creator: bo
     return row ? `${changed ? 'Changed by' : 'By'} ${row.by_id === me ? 'you' : row.by_name || 'somebody'}, with AI` : changed ? 'Changed' : ''
   }
   const NONE: Record<Shelf, [string, string]> = {
-    wait: ['Nothing is waiting for you', 'One that somebody writes, or that comes with a new version of the app, waits here for you to say yes to.'],
+    wait: ['Nothing is waiting for you', `One that somebody writes, or that comes with a new version of the app, waits here for you to say yes to.${ask ? ' So does one that you ask the AI for.' : ''}`],
     used: creator ? ['None of them are in use yet', 'Say yes to one, and everybody who works with you can learn from it.'] : ['There are no lessons yet', 'They are here as soon as there are any.'],
     yours: ['You have not written any', ''],
     away: ['There are none', ''],
@@ -308,7 +310,11 @@ function List({ all, here, creator }: { all: Shelves; here: boolean; creator: bo
             <>
               {list.length > MANY && <FindBox value={q} onChange={setQ} placeholder="Ring, isolate, consumer unit…" label="Find a lesson" mark="learning-search" />}
               <Chips label="Which sort" value={only ?? 'all'} onChange={(v) => setSort((at.sort = v))} all={[{ id: 'all' as const, label: 'All', n: list.length }, ...sorts.map((s) => ({ id: s, label: SORT_NAME[s], n: list.filter((x) => x.lesson.sort === s).length }))]} />
-              {!found.length && <div className="card muted">None of them say “{q.trim()}”.</div>}
+              {!found.length && (
+                <div className="card muted">
+                  None of them say “{q.trim()}”.{ask && ` Ask the AI to write one: nobody else has it until ${creator ? 'you have said yes' : 'it has been looked over'}.`}
+                </div>
+              )}
               {SORTS.filter((s) => found.some((x) => x.lesson.sort === s)).map((s) => {
                 const of = found.filter((x) => x.lesson.sort === s)
                 const did = of.filter((x) => done[x.id]).length

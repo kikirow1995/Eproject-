@@ -207,7 +207,7 @@ describe('the supply', () => {
 
   it('is judged by the same rules as that of a job', () => {
     expect(says('ze-high', 'eicr', { earthing: 'TN-C-S (PME)', ze: '0.62' })).toMatch(/^warn: Ze 0\.62 Ω is more than the 0\.35 Ω/)
-    expect(says('demand', 'eicr', { maxDemand: '120', supplyRating: '100' })).toBe('warn: The maximum demand is down as 120 A, and the supply fuse is 100 A.')
+    expect(says('demand', 'eicr', { maxDemand: '120', supplyRating: '100' })).toBe('warn: The maximum demand is down as 120 A, and the main fuse is 100 A.')
     expect(says('ra-high', 'eicr', { earthing: 'TT', electrodeRa: '260' })).toMatch(/260 Ω\. Over 200 Ω/)
     expect(says('ra-high', 'eicr', { earthing: 'TT', electrodeRa: '80' })).toBeUndefined()
   })
@@ -283,6 +283,22 @@ describe('what could not be tested, and what was not right', () => {
     expect(says('lim', 'eic', { [chkKey('insp', '1.0')]: 'LIM' })).toBeUndefined()
   })
 
+  it('says so where cables that are hidden are ticked, and nothing is down as having been in the way', () => {
+    const [a, b] = [chkKey('insp', '5.10'), chkKey('insp', '5.11')]
+    const said = (more: Record<string, unknown>) => found('eicr', { [a]: '✓', [b]: '✓', ...more }).find((x) => x.code === 'hidden')
+    // the limitations are still to be filled in
+    expect(said({})).toBeUndefined()
+    const r = said({ agreedLimitations: 'None', operationalLimitations: 'None' })!
+    expect(r).toMatchObject({ level: 'info', field: 'agreedLimitations', text: 'Items 5.10 and 5.11 are ticked for cables that are hidden, and the limitations say “None”. LIM is usual for what could not be seen.' })
+    // it marks them and no more: what was agreed, and with whom, is for whoever was there to say, and is asked for from then on
+    expect(r.fix).toEqual({ label: 'Mark them LIM', alone: true, values: { [a]: 'LIM', [b]: 'LIM' } })
+    expect(said({ agreedLimitations: 'None', operationalLimitations: 'None', ...r.fix!.values })).toBeUndefined()
+    expect(says('lim', 'eicr', { agreedLimitations: 'None', operationalLimitations: 'None', ...r.fix!.values })).toBe('warn: 2 boxes are marked LIM, and the limitations say “None”. Say what could not be done, and who agreed to it.')
+    expect(said({ agreedLimitations: 'None', operationalLimitations: 'No floor was lifted' })).toBeUndefined()
+    // the full one has them under other numbers
+    expect(found('eicr:full', { agreedLimitations: 'None', operationalLimitations: 'None', [chkKey('inspFull', '5.10')]: '✓' }).find((x) => x.code === 'hidden')?.text).toMatch(/^Item 7\.11\.1 is ticked/)
+  })
+
   it('stops a certificate for new work that has something crossed on it, until somebody says why', () => {
     const r = found('eic', { [chkKey('insp', '5.0')]: '✗' }).find((x) => x.code === 'crossed')!
     expect(r).toMatchObject({ level: 'error', can: true, key: 'q:c1:insp:crossed', field: 'chk:insp:5.0' })
@@ -345,7 +361,7 @@ describe('the lines of a table', () => {
 
   it('has no appliance that passed with a figure that fails', () => {
     expect(pat({})).toBeUndefined()
-    expect(pat({ ir: '0.01', earth: '9.9', visual: '✗' })).toBe('warn: Item A1, Kettle: it is down as a pass with insulation of 0.01 MΩ (the least is 1 MΩ), an earth of 9.9 Ω (the most is 0.1 Ω and its lead) and a look over that it failed.')
+    expect(pat({ ir: '0.01', earth: '9.9', visual: '✗' })).toBe('warn: Item A1, Kettle: it is down as a pass with insulation of 0.01 MΩ (the least is 1 MΩ), an earth of 9.9 Ω (the most is 0.1 Ω and its lead) and a visual inspection that it failed.')
     expect(pat({ ir: '0.5' })).toMatch(/the least is 1 MΩ, but for a heater of 3 kW or more/)
     expect(pat({ cls: 'II', ir: '1.5', earth: 'N/A' })).toMatch(/the least is 2 MΩ/)
     expect(pat({ sort: 'Portable', leak: '6.2' })).toMatch(/6\.2 mA of leakage \(the most is 5 mA\)/)
@@ -423,6 +439,19 @@ describe('the lines of a table', () => {
     expect(says('row-good', 'el-periodic', { overall: 'SATISFACTORY', [tblKey('luminaires')]: lights, [tblKey('faults')]: [{ ref: '2', repaired: '2027-03-02' }] })).toBeUndefined()
     expect(says('row-good', 'el-periodic', { overall: 'UNSATISFACTORY', [tblKey('luminaires')]: lights })).toBeUndefined()
     expect(says('before', 'el-periodic', { [tblKey('faults')]: [{ ref: '2', failed: '2027-03-02', repaired: '2027-03-01' }] })).toMatch(/put right before the day that it failed/)
+  })
+
+  it('does not take a light that has failed again for one that was put right the last time', () => {
+    const data = (faults: Row[], more: Row = {}) => ({ overall: 'SATISFACTORY', [tblKey('luminaires')]: [{ ref: '1', func: '✓' }, { ref: '2', func: '✗', ...more }], [tblKey('faults')]: faults })
+    const before = { ref: '2', failed: '2026-03-02', repaired: '2026-03-09' }
+    // it is in the log for the last time, and for this one it is still to be put right
+    expect(says('row-good', 'el-periodic', data([before, { ref: '2', failed: '2027-03-02' }]))).toMatch(/: luminaire 2 is down as failed, and the result says SATISFACTORY\.$/)
+    expect(says('row-good', 'el-periodic', data([before, { ref: '2', failed: '2027-03-02', repaired: '2027-03-03' }]))).toBeUndefined()
+    // only the last time is in it, and that was before the day that it was tried
+    expect(says('row-good', 'el-periodic', data([before], { date: '2027-03-02' }))).toMatch(/luminaire 2 is down as failed/)
+    expect(says('row-good', 'el-periodic', data([{ ref: '2', failed: '2027-03-02', repaired: '2027-03-02' }], { date: '2027-03-02' }))).toBeUndefined()
+    // and the same light twice in the log is no slip
+    expect(says('twice', 'el-periodic', data([before, { ref: '2', failed: '2027-03-02' }]))).toBeUndefined()
   })
 
   it('has nothing put right before the report that found it', () => {

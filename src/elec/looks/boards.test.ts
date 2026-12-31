@@ -142,7 +142,7 @@ describe('a board and what feeds it', () => {
     // the 100 A that a new job starts with is nobody's
     expect(says(s.p, 'ms')).toEqual([])
     supply(s.p, { fuseRating: 80 })
-    expect(says(s.p, 'ms')).toMatchObject([{ key: `ms:${s.cu.id}`, level: 'warn', reg: '536.4.202', text: 'The main RCD is 63 A, and the supply fuse of 80 A would not protect it from overload. It is usually rated at no less than the fuse or breaker before it.' }])
+    expect(says(s.p, 'ms')).toMatchObject([{ key: `ms:${s.cu.id}`, level: 'warn', reg: '536.4.202', text: 'The main RCD is 63 A, and the main fuse of 80 A would not protect it from overload. It is usually rated at no less than the fuse or breaker before it.' }])
     s.cu.mainRating = 80
     expect(says(s.p, 'ms')).toEqual([])
     s.cu.mainRating = 63
@@ -321,10 +321,10 @@ describe('a test of an appliance', () => {
     expect(says(s.p, 'pi')).toEqual([])
     Object.assign(a.pat[0], { irMOhm: 200, visual: false, polarity: false, fuse: '13' })
     a.elec = { cls: 'I', fuse: 3 }
-    expect(texts(s.p, 'pi')).toEqual(['This is down as a pass with a look over that it failed, and its polarity crossed.'])
+    expect(texts(s.p, 'pi')).toEqual(['This is down as a pass with a visual inspection that it failed, and its polarity crossed.'])
     // once it has been read off its plate
     a.elec.read = { fuse: true }
-    expect(texts(s.p, 'pi')).toEqual(['This is down as a pass with a 13 A fuse, where it needs 3 A, and a look over that it failed.'])
+    expect(texts(s.p, 'pi')).toEqual(['This is down as a pass with a 13 A fuse, where it needs 3 A, and a visual inspection that it failed.'])
     a.pat[0].result = 'fail'
     expect(says(s.p, 'pi')).toEqual([])
   })

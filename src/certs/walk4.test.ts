@@ -20,7 +20,7 @@ import { backTo, gapsOn, quickSteps } from './quickSteps'
 import { chkKey, tblKey, type Row } from './schema'
 import { endsThin, rowsOnPages } from './tablePdf'
 import { headsOver, isResult, tableOn, type Table } from './tables'
-import { aboutTester, patTesterUsed, pickTester, testersToPick } from './testers'
+import { aboutTester, patTesterUsed, pickTester, testerHere, testersToPick } from './testers'
 
 const S = defaultSettings()
 const place = () => Object.assign(newProject('A made-up job'), { siteAddress: '14 Example Street, Sampletown', sitePostcode: 'SA1 1AA' })
@@ -149,6 +149,24 @@ describe('appliances, one after another', () => {
     expect(d).toEqual({ instMft: 'PAT 42', instMake: '', instCal: '' })
     pickTester(s, d, 'PAT 41', true)
     expect(d).toEqual({ instMft: 'PAT 41', instMake: 'Example PAT 4', instCal: '2026-03-02' })
+    pretendSmall(false)
+  })
+
+  it('goes on with it after one has gone out for what somebody else tested with theirs', () => {
+    pretendSmall(true)
+    const s = defaultSettings()
+    patTesterUsed(s, { instMft: 'PAT 41', instMake: 'Example PAT 4', instCal: '2026-03-02' })
+    // the records of their round named it, and it is in their van
+    patTesterUsed(s, { instMft: 'SN 90210', instMake: 'Seacroft Prime' }, { instMft: 'SN 90210' })
+    patTesterUsed(s, { instMft: 'PAT 41, SN 90210' }, { instMft: 'PAT 41, SN 90210' })
+    // or somebody wrote the second one beside the first
+    patTesterUsed(s, { instMft: 'PAT 41, SN 90210' }, { instMft: 'PAT 41' })
+    expect([testerHere(s, true), testersToPick(s, '', true)]).toEqual(['PAT 41', ['PAT 41']])
+    // what was written of theirs is there the next time that they have been round
+    expect(aboutTester(s, 'SN 90210')).toEqual({ instMake: 'Seacroft Prime', instCal: undefined })
+    // one that somebody put there themselves is what this device goes on with
+    patTesterUsed(s, { instMft: 'PAT 88' }, { instMft: 'PAT 41' })
+    expect(testerHere(s, true)).toBe('PAT 88')
     pretendSmall(false)
   })
 

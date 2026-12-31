@@ -202,7 +202,7 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
 }
 
 const firstName = (d: Draft, id: ID | null) => d.all.staff[id ?? '']?.name.trim().split(' ')[0] || 'An employee'
-const jobCalled = (j: Job | undefined) => (j ? `${j.number} ${j.title}`.trim() : 'a job')
+export const jobCalled = (j: Job | undefined) => (j ? `${j.number} ${j.title}`.trim() : 'a job')
 const when = (v: Pick<Visit, 'starts' | 'all_day'>) => (v.all_day ? short(dayOf(v.starts)) : `${short(dayOf(v.starts))}, ${timeOf(v.starts)}`)
 const same = (a: ID[], b: ID[]) => a.length === b.length && a.every((x) => b.includes(x))
 
@@ -481,6 +481,16 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     const x = d.all.certs[op.key]
     const f = d.all.files[x?.file_id ?? '']
     if (x && f && !f.staff_id && (f.job_id !== x.job_id || (!x.job_id && !f.hidden))) d.change('files', f.id, { job_id: x.job_id, hidden: !x.job_id })
+  }
+  // the scans of an invoice go where it goes: to another job, or, where it is on none, to whoever put it in. The database does the same: private.cp_bill_moved
+  if (t === 'bills' && op.do === 'set') {
+    const [b, was] = [d.all.bills[op.key], (old as Tables['bills']).job_id]
+    const theirs = !!b.by_id && !d.all.staff[b.by_id]?.boss
+    if (b.job_id !== was)
+      for (const id of [b.file_id, ...b.pages]) {
+        const f = d.all.files[id ?? '']
+        if (f && (f.kind === 'invoice' || f.kind === 'receipt') && f.job_id === was && (was || f.hidden || f.staff_id === b.by_id)) d.change('files', f.id, { job_id: b.job_id, staff_id: b.job_id || !theirs ? null : b.by_id, hidden: b.job_id ? !!was && f.hidden : !theirs })
+      }
   }
   // what the company's card has paid for is not waiting to be paid
   if (t === 'bills' && d.all.bills[op.key]?.card && d.all.bills[op.key].state === 'checked') d.change('bills', op.key, { state: 'paid' })

@@ -11,7 +11,7 @@ import { safeName } from '../model/actions'
 import { companyFile, type Company as Co } from '../model/company'
 import { uid } from '../model/ops'
 import { money, numberFor, saysHow, tradeOf } from '../model/quote'
-import { useHints, useStore } from '../model/store'
+import { useStore } from '../model/store'
 import type { Engineer, ID } from '../model/types'
 import { readLogo } from '../platform/logo'
 import { iAm, knownHere, whoIsHere } from '../platform/me'
@@ -35,7 +35,7 @@ async function giveCompany(co: Co) {
   try {
     await sendFile(new Blob([JSON.stringify(companyFile(co))], { type: 'application/json' }), `${safeName(co.name || 'company')}-details.eproject.json`, `${co.name || 'Company'} details for EProject`)
   } catch {
-    st().toast('The file could not be made. Please try again.')
+    st().toast('The file could not be made. Try again.')
   }
 }
 
@@ -338,7 +338,7 @@ function Wording() {
 /** Dark or light, and whether what the app has to point out is marked on the drawing too. */
 function Looks() {
   const theme = useStore((x) => x.settings.theme)
-  const hints = useHints()
+  const hints = useStore((x) => !!x.settings.hints)
   return (
     <Part id="looks" icon={<SunMoon size={19} />} title="How it looks, and what it tells you" say={said([theme === 'light' ? 'Light' : 'Dark', hints ? 'points things out on the drawing' : 'points things out in Notes only'], '')}>
       <Seg
@@ -364,7 +364,7 @@ function Looks() {
         ]}
       />
       <Toggle label="Point things out on the drawing" checked={hints} onChange={(v) => st().setSettings((s) => void (s.hints = v))} />
-      <div className="tiny muted">Off: the drawing stays clean, and whatever looks out of place is only listed in Notes, under Faults. On: it is marked on the plan and in the panels as well.</div>
+      <div className="tiny muted">Off: the drawing stays clean, and whatever looks wrong is only listed in Notes, under Faults. On: it is marked on the plan and in the panels as well.</div>
     </Part>
   )
 }

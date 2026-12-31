@@ -1,10 +1,16 @@
+import { produce } from 'immer'
 import { describe, expect, it } from 'vitest'
-import { bbox, dist, rectPoly, v } from '../geom/geom'
+import { add, bbox, dist, rectPoly, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { startAgain } from './again'
 import { placeAuto } from './auto'
+import { carryAll, goesWith } from './carry'
 import { copyBuilding, copyFloor, copyRoom } from './copying'
+import { facedOn, followFacings } from './facings'
+import { assetFrom, loadShelf, shelfNow, type LibThing, type ModelSpec } from './library'
 import { groupLetter, groupOfLight } from './lighting'
+import { faceStretch } from './refacing'
+import { putOnRegister } from './site'
 import { addAsset, addBoard, addBuilding, addCircuit, addLevel, addOpening, addPoint, addRoom, addStair, addWall, closeRing, connect, isRingClosed, newProject, syncSpaces } from './ops'
 import type { Building, Level, Project } from './types'
 
@@ -260,6 +266,140 @@ describe('what comes with a room that is copied', () => {
   })
 })
 
+describe('a room that is copied, and dragged to where it goes', () => {
+  /** A living room with a kitchen behind it, doors in every outside wall of the first, and built on to the end of them a garage with a door for the car in its far end and one at the side. */
+  function house() {
+    const p = newProject('House')
+    const b = p.buildings[0]
+    const l = b.levels[0]
+    l.rooms = []
+    const at = (kind: 'door' | 'window', x: number, y: number, angle: number, style?: 'upover' | 'bifold') => addOpening(p, b.id, l.id, { kind, x, y, angle, width: style === 'upover' ? 2.1 : 0.9, height: 2, sill: kind === 'window' ? 0.9 : 0, ...(style && { style }) })!.id
+    const living = addRoom(p, b.id, l.id, rectPoly(v(0, 0), v(5, 4)), 'living')!
+    const kitchen = addRoom(p, b.id, l.id, rectPoly(v(0, 4), v(5, 7)), 'kitchen')!
+    const garage = addRoom(p, b.id, l.id, rectPoly(v(-5.5, 0), v(0, 3.2)), 'garage')!
+    garage.roof = { kind: 'flat', pitch: 5, overhang: 0.2 }
+    at('door', 5, 2, S, 'bifold')
+    at('window', 2, 0, 0)
+    at('door', 2, 4, 0)
+    at('window', 5, 5, S)
+    at('door', -5.5, 1.6, S, 'upover')
+    at('door', -3, 3.2, 0)
+    syncSpaces(l)
+    return { p, b, l, living, kitchen, garage }
+  }
+  /** The storey once a room of it has been dragged right away from the others, as it is on the plan. */
+  const off = (p: Project, id: string) =>
+    produce(p, (d) => {
+      const l = d.buildings[0].levels[0]
+      const r = roomOf(l, id)
+      const by = v(30, 30)
+      const c = goesWith(d, d.buildings[0], l, r)
+      r.poly = r.poly.map((q) => add(q, by))
+      carryAll(d, l, c, by)
+      syncSpaces(l)
+      followFacings(d, p)
+    }).buildings[0].levels[0]
+  const inIt = (l: Level) => l.openings.filter((o) => o.x > 15).map((o) => o.style ?? o.kind).sort()
+
+  it('has every door and window that the first one has, and the first keeps its own', () => {
+    for (const mirror of [false, true])
+      for (const [which, doors] of [['living', ['bifold', 'door', 'window']], ['kitchen', ['door', 'window']], ['garage', ['door', 'upover']]] as const) {
+        const { p, l, ...rooms } = house()
+        const was = JSON.stringify(l.openings)
+        const n = l.openings.length
+        const now = off(p, copyRoom(p, rooms[which].id, { mirror, wiring: 'none' })!)
+        expect(inIt(now), `${which} ${mirror}`).toEqual(doors)
+        expect(JSON.stringify(now.openings.slice(0, n)), `${which} ${mirror}`).toBe(was)
+      }
+  })
+
+  it('has a window of its own in each side of a porch, and leaves the door of the house where it is', () => {
+    for (const mirror of [false, true]) {
+      const { p, b, l } = house()
+      const porch = addRoom(p, b.id, l.id, rectPoly(v(1.2, -1.5), v(3, 0)), 'porch')!
+      porch.roof = { kind: 'gable', pitch: 30, overhang: 0.2 }
+      addOpening(p, b.id, l.id, { kind: 'window', x: 1.2, y: -0.7, angle: S, width: 0.6, height: 1, sill: 0.9 })
+      addOpening(p, b.id, l.id, { kind: 'window', x: 3, y: -0.7, angle: S, width: 0.6, height: 1, sill: 0.9 })
+      const was = JSON.stringify(l.openings)
+      const n = l.openings.length
+      const now = off(p, copyRoom(p, porch.id, { mirror, wiring: 'none' })!)
+      expect(inIt(now)).toEqual(['window', 'window'])
+      expect(JSON.stringify(now.openings.slice(0, n))).toBe(was)
+    }
+  })
+
+  it('does not leave its stone on the first one, or take any from it', () => {
+    for (const mirror of [false, true])
+      for (const x of [0, 5]) {
+        const { p, l, kitchen } = house()
+        l.openings = []
+        faceStretch(l, { a: v(x, 4), b: v(x, 7) }, 'stone-cotswold')
+        const was = JSON.stringify(facedOn(l))
+        const now = facedOn(off(p, copyRoom(p, kitchen.id, { mirror, wiring: 'none' })!))
+        expect(JSON.stringify(now.filter((f) => f.a.x < 15))).toBe(was)
+        expect(now.filter((f) => f.a.x > 15)).toHaveLength(1)
+      }
+  })
+
+  it('is not put in front of a garage door', () => {
+    for (const mirror of [false, true])
+      for (const which of ['living', 'garage'] as const) {
+        const { p, l, ...rooms } = house()
+        const [car, r] = [l.openings.find((o) => o.style === 'upover')!, bbox(roomOf(l, copyRoom(p, rooms[which].id, { mirror, wiring: 'none' })).poly)]
+        expect(r.maxX < car.x - 1 || r.minX > car.x || r.maxY < car.y || r.minY > car.y, `${which} ${mirror}`).toBe(true)
+      }
+  })
+})
+
+describe('what stands in a copy', () => {
+  it('is the other hand of itself in a mirror image, where it comes in two', async () => {
+    await loadShelf()
+    const { p, b, l, bed } = flat()
+    const put = (id: string, x: number, more = {}) => p.assets.push({ id, tag: `T-${id}`, ...assetFrom(shelfNow().get(id) as LibThing & { spec: ModelSpec }), pat: [], buildingId: b.id, levelId: l.id, x, y: 1, h: 0, angle: 0, ...more } as unknown as Project['assets'][number])
+    put('corner-sofa-left', 1)
+    put('bath-right', 2, { name: 'The old bath' })
+    put('coffee-table', 3)
+    const made = (o: { mirror?: boolean }) => {
+      const n = p.assets.length
+      copyRoom(p, bed.id, { ...o, wiring: 'none' })
+      return p.assets.slice(n).map((a) => [a.lib, a.name])
+    }
+    expect(made({ mirror: true })).toEqual([['corner-sofa-right', 'Corner sofa, right'], ['bath', 'The old bath'], ['coffee-table', 'Coffee table']])
+    expect(made({})).toEqual([['corner-sofa-left', 'Corner sofa, left'], ['bath-right', 'The old bath'], ['coffee-table', 'Coffee table']])
+  })
+
+  it('is not said to be worn because the first one is', () => {
+    const { p, b, l, bed } = flat()
+    const at = { buildingId: b.id, levelId: l.id, x: 1, y: 1, h: 0, angle: 0 }
+    Object.assign(addAsset(p, at, 'Table lamp', 'appliance'), { make: 'Acme', condition: 'poor', notes: 'Flex is worn' })
+    copyRoom(p, bed.id, { wiring: 'none' })
+    expect(p.assets.map((a) => [a.make, a.condition, a.notes])).toEqual([['Acme', 'poor', 'Flex is worn'], ['Acme', 'good', '']])
+  })
+
+  it('is on the register as the first one is where that is wired in, by a number of its own', () => {
+    for (const copy of ['room', 'floor'] as const) {
+      const { p, b, l, bed } = flat()
+      const pt = addPoint(p, 'boiler', { buildingId: b.id, levelId: l.id, x: 1, y: 0.2, h: 1.4, angle: S })
+      const a = putOnRegister(p, { pointId: pt.id })!
+      Object.assign(a, { make: 'Acme', model: 'Combi 30', serial: 'B1', notes: 'Flue is loose', condition: 'poor' })
+      pt.label = a.tag
+      p.boards[0].notes = 'The lid is cracked'
+      if (copy === 'room') copyRoom(p, bed.id, { wiring: 'same' })
+      else copyFloor(p, b.id, l.id, { wiring: 'new' })
+      const made = p.points.filter((x) => x.kind === 'boiler')[1]
+      expect(p.assets.map((x) => [x.pointId, x.name, x.make, x.model, x.serial, x.notes, x.condition])).toEqual([
+        [pt.id, 'Boiler', 'Acme', 'Combi 30', 'B1', 'Flue is loose', 'poor'],
+        [made.id, copy === 'room' ? 'Boiler 2' : 'Boiler', 'Acme', 'Combi 30', '', '', 'good'],
+      ])
+      // each goes by the number that is on its own record
+      expect([pt.label, made.label]).toEqual(p.assets.map((x) => x.tag))
+      expect(made.label).not.toBe(pt.label)
+      // and what was written about the one board is not said of the other
+      expect(p.boards.map((x) => x.notes)).toEqual(copy === 'room' ? ['The lid is cracked'] : ['The lid is cracked', ''])
+    }
+  })
+})
+
 describe('copying a floor', () => {
   it('adds one on top with circuits of its own from a board of its own', () => {
     const { p, b, l, ids } = flat()
@@ -334,6 +474,20 @@ describe('what a copy is called', () => {
     p.points.find((q) => q.id === ids.c)!.label = 'Ground floor cleaner'
     const up = floorOf(b, copyFloor(p, b.id, l.id, { wiring: 'new' }))
     expect(p.points.filter((x) => x.levelId === up.id).map((x) => x.label)).toEqual(['By the desk', 'First floor cleaner', '', ''])
+  })
+
+  it('says of a circuit which floor it is for, whether the board has been copied with it or not', () => {
+    const { p, b, l } = flat()
+    p.circuits.forEach((c, i) => (c.name = i ? 'Lighting, ground floor' : 'Sockets, ground floor'))
+    const up = copyFloor(p, b.id, l.id, { wiring: 'new' })!
+    expect(p.circuits.map((c) => c.name)).toEqual(['Sockets, ground floor', 'Lighting, ground floor', 'Sockets, first floor', 'Lighting, first floor'])
+    // off the one board, for the storey over that
+    for (const x of p.points) if (x.levelId === up) x.circuitId = p.circuits[x.kind.startsWith('socket') ? 0 : 1].id
+    p.circuits.splice(2)
+    p.boards.splice(1)
+    p.circuits[0].name = 'Sockets, first floor'
+    copyFloor(p, b.id, up, { wiring: 'new' })
+    expect(p.circuits.map((c) => c.name)).toEqual(['Sockets, first floor', 'Lighting, ground floor', 'Sockets, second floor', 'Lighting, ground floor, Second floor'])
   })
 })
 

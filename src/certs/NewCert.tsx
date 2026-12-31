@@ -294,7 +294,7 @@ function ForWhom({ form, tpl, onForm, onForms, onBack, onClose, who: v, setWho: 
             <button type="button" className={`card click kind-card ${way === 'job' ? 'sel' : ''}`} aria-pressed={way === 'job'} onClick={() => setWay('job')}>
               <Building2 size={20} />
               <span className="bold">For a job</span>
-              <span className="small muted">Pick one of yours.</span>
+              <span className="small muted">Choose one of yours.</span>
             </button>
           </div>
         )}

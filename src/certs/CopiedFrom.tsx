@@ -8,7 +8,7 @@ import { useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { getPdf, getPicture } from '../platform/pictures'
 import { confirmDialog, fmtDate, Fold, Modal, Toggle } from '../ui/kit'
-import { showPdf } from '../ui/pdf'
+import { showPdfSoon } from '../ui/pdf'
 import { CheckRest, CheckRows } from './CheckRows'
 import { onlyThePdf } from './convert'
 import { asItWas, fixedWords } from './device'
@@ -42,9 +42,10 @@ export function CopiedFrom({ cert, form, viewer, fixing, onFix, onAmend, going, 
   const { toast, toastUndo } = useStore.getState()
   const [big, setBig] = useState<{ src: string; caption: string }>()
   const look = async () => {
+    const show = showPdfSoon()
     const blob = await getPdf(from.pdf.id).catch(() => undefined)
     if (!blob) return toast('The original is not on this device, and could not be fetched. Try again with a connection.', 6000)
-    showPdf({ blob, name: /\.pdf$/i.test(from.pdf.name) ? from.pdf.name : `${from.pdf.name}.pdf`, title: `${called(cert)}: the original` })
+    show({ blob, name: /\.pdf$/i.test(from.pdf.name) ? from.pdf.name : `${from.pdf.name}.pdf`, title: `${called(cert)}: the original` })
   }
   const back = async () => {
     if (!(await confirmDialog('Keep only the original PDF?', 'It goes back to being the PDF it was made from. Anything put right on it here is taken off. You can undo this.'))) return
@@ -102,7 +103,7 @@ export function CopiedFrom({ cert, form, viewer, fixing, onFix, onAmend, going, 
         {(others.length > 0 || looked.know.length > 0 || looked.fine.length > 0) && (
           <div className="cx-rests">
             {others.length > 0 && (
-              <Fold title={`Looks out of place: ${others.length}`} say="Read wrong, perhaps, or so on the original too">
+              <Fold title={`Looks wrong: ${others.length}`} say="Misread, perhaps, or so on the original too">
                 <CheckRows list={others} cert={cert} setCert={set} onGo={onGo} />
               </Fold>
             )}

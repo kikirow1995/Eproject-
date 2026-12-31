@@ -3,7 +3,7 @@
 // of the tools in supabase/ai/tools.mjs, and the app of whoever is asking does it on their own job and says how it went. Nothing it can
 // ask for reaches the app's own code, this server, or anybody else's work.
 import Claude from './claude.js'
-import { contentOf, endOf, filesIn, type Line, NO_MONEY, type Pic, recapOf, resultContent, tidyResults, tidySent, titleOf } from './chatSay.ts'
+import { clean, contentOf, endOf, filesIn, type Line, NO_MONEY, type Pic, recapOf, resultContent, tidyResults, tidySent, titleOf } from './chatSay.ts'
 import { Fail, isId, type Kit, needId, type Person } from './kit.ts'
 import { choices, isEffort, USUAL } from './models.ts'
 
@@ -95,7 +95,7 @@ function inWords(e: unknown): string {
   if (kind === 'billing_error' || /credit balance|spend limit|billing/i.test(said)) return NO_MONEY
   if (e instanceof Claude.RateLimitError) return 'Too many people are asking at once. Try again in a minute.'
   if (e instanceof Claude.InternalServerError || e instanceof Claude.APIConnectionError) return 'Claude is busy just now. Try again in a minute.'
-  return 'That did not go through. Please try again.'
+  return 'That did not go through. Try again.'
 }
 
 const allowed = (k: Kit, who: Person) => k.db<Allowed>('rpc/ai_allowed', { method: 'POST', body: { person: who.id } })
@@ -125,7 +125,7 @@ async function put(k: Kit, chat: string, who: string, words: string, event: stri
     if (was) return was
   }
   try {
-    return (await k.db<Line[]>('ai_said', { method: 'POST', body: { chat_id: chat, who, words: words.slice(0, 200000), more, event } }))[0]
+    return (await k.db<Line[]>('ai_said', { method: 'POST', body: { chat_id: chat, who, words: clean(words.slice(0, 200000)), more, event } }))[0]
   } catch (e) {
     // another of their devices was listening too, and got there first
     if (event && /23505/.test(String(e))) return there()
@@ -421,8 +421,15 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
   } else {
     c = (await k.db<Chat[]>('ai_chats', { method: 'POST', body: { owner_id: who.id, title: titleOf(s), model, effort, ...working } }))[0]
   }
-  if (s.files.length) await k.db(`ai_files?owner_id=eq.${who.id}&id=in.(${s.files.map((f) => `"${f.id}"`).join(',')})`, { method: 'PATCH', body: { chat_id: c.id } })
-  const line = await put(k, c.id, 'you', s.words, null, s.files.length ? { files: s.files } : {})
+  let line: Line | undefined
+  try {
+    line = await put(k, c.id, 'you', s.words, null, s.files.length ? { files: s.files } : {})
+    if (s.files.length) await k.db(`ai_files?owner_id=eq.${who.id}&id=in.(${s.files.map((f) => `"${f.id}"`).join(',')})`, { method: 'PATCH', body: { chat_id: c.id } })
+  } catch (e) {
+    // it was never asked: nothing is held for it, something else can be said, and one that was begun for this is not left behind with nothing in it
+    await (isId(body.chat) ? patch(k, c.id, { status: 'idle', held_cents: 0 }) : k.db(`ai_chats?id=eq.${c.id}`, { method: 'DELETE' })).catch((x) => console.error(x))
+    throw e
+  }
 
   return live(async (write, gone) => {
     write({ t: 'chat', chat: { id: c.id, title: c.title, model, effort } })

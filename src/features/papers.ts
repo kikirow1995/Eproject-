@@ -44,7 +44,7 @@ export async function makePaper(p: Project, q: Quote, kind: PaperKind): Promise<
     return { blob: doc.output('blob'), name: m.quoteFile(p, q, kind) }
   } catch (e) {
     console.error(e)
-    st().toast('The PDF could not be made. Please try again.')
+    st().toast('The PDF could not be made. Try again.')
     return undefined
   }
 }

@@ -70,12 +70,15 @@ export interface Closure {
 export function closures(shut: Choices['shut']): Closure[] {
   const out: Closure[] = []
   for (const { on, name, counts } of [...shut].sort((a, b) => (a.on < b.on ? -1 : 1))) {
-    const last = out.at(-1)
-    if (last && last.name === name && last.counts === counts && addDays(last.to, 1) === on) last.to = on
+    const last = out.findLast((x) => x.name === name && x.counts === counts)
+    if (last && addDays(last.to, 1) === on) last.to = on
     else out.push({ from: on, to: on, name, counts })
   }
   return out
 }
+
+/** Which of their days are of one of them. Two can be on the same day, and taking one of them out leaves the other. */
+export const ofClosure = (x: Closure) => (y: Choices['shut'][number]): boolean => y.on >= x.from && y.on <= x.to && y.name === x.name && y.counts === x.counts
 
 /** The days nobody works: bank holidays, and the company's own days off. */
 export function daysOff(from: Day, to: Day, choices: Pick<Choices, 'leave' | 'shut'>): Map<Day, { name: string; bank: boolean; counts: boolean }> {

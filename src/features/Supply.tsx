@@ -8,7 +8,7 @@ import { intakeIssues } from '../elec/intake'
 import { reworkZs } from '../elec/readings'
 import { setBoardPhases } from '../model/ops'
 import { readOnly, useHints, useProject, useStore } from '../model/store'
-import { saidOf, say, startOf, SUPPLY_BOXES, unsaid, unsay } from '../model/supply'
+import { isRead, saidOf, say, startOf, SUPPLY_BOXES, unsaid, unsay } from '../model/supply'
 import type { Earthing, Project, Supply, SupplyBox } from '../model/types'
 import { Heed } from '../ui/Heed'
 import { fmtOhm, Modal, Num, Select, Text, Toggle } from '../ui/kit'
@@ -207,9 +207,14 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
             </>
           )}
         </div>
-        <div className="section-title">Read where it comes in</div>
-        <SupplyReadings />
-        {s.earthing === 'TT' && (
+        {/* somebody with a copy to look at may not have been sent the readings: so many empty boxes and switches that are off would say that none of it had been done */}
+        {(!ro || isRead(s)) && (
+          <>
+            <div className="section-title">Read where it comes in</div>
+            <SupplyReadings />
+          </>
+        )}
+        {s.earthing === 'TT' && (!ro || isRead(s)) && (
           <Heed k="s:tt" level={zeOf(p).from === 'none' || (s.electrodeRa ?? 0) > 200 ? 'warn' : 'info'} title="Supply" text="What the Zs figures on a TT supply rest on.">
             {zeOf(p).from === 'none'
               ? 'On a TT supply the earth is your own electrode. Enter RA, or a measured Ze: until then the Zs figures are not to be relied on.'
@@ -219,7 +224,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
             {(s.electrodeRa ?? 0) > 200 ? ' Over 200 Ω an electrode may not stay steady as the ground dries out: test it again, or add to it (411.5.3).' : ''}
           </Heed>
         )}
-        <div className="section-title">Supplier’s fuse</div>
+        <div className="section-title">Main fuse</div>
         <div className="grid c3 threes">
           {words('fuseBs', 'BS (EN)')}
           {words('fuseType', 'Type')}

@@ -299,7 +299,7 @@ const ALEXS: Said[] = [
   },
   {
     id: 'scheme', part: 'Tasks and bonuses', name: 'Set up a bonus', at: { page: 'bonus' },
-    say: 'Press New bonus scheme and pick one to begin with. What everybody has earned is worked out from the jobs.',
+    say: 'Press New bonus scheme and choose one to begin with. What everybody has earned is worked out from the jobs.',
     worked: () => all([any('bonuses', (_, was) => !was), 'There is no new bonus.']),
   },
   {
@@ -314,7 +314,7 @@ const ALEXS: Said[] = [
   },
   {
     id: 'review', part: 'Tasks and bonuses', name: 'Put down what a customer said', at: { page: 'bonus', tab: 'reviews' },
-    say: 'Press Add review, pick the job and how many stars. It counts towards the bonus of whoever did the work, and they are told.',
+    say: 'Press Add review, choose the job and how many stars. It counts towards the bonus of whoever did the work, and they are told.',
     worked: () => all([any('reviews', (_, was) => !was), 'There is no new review.'], [any('reviews', (r, was) => !was && (!r.staff.length || any('alerts', (a) => a.kind === 'review' && a.ref === r.id))), NOT_TOLD]),
   },
   {

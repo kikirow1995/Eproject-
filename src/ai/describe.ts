@@ -4,7 +4,7 @@
 
 import { deviceShort } from '../elec/bs7671'
 import { boardDemand, calcAll } from '../elec/calc'
-import type { Fault } from '../elec/faults'
+import type { Fault, Lots } from '../elec/faults'
 import { bbox, dist, stairCount, stairLayout, stairRise, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { roomForItem, roomNameAt } from '../geom/geom'
@@ -31,7 +31,7 @@ import { madeOf } from './readymade'
 import { refsOf } from './refs'
 import { isThing, thingsLine } from './things'
 import { sideOfRoom, wallsOf } from './where'
-import { isWrong, lotsOn, whoLooked, wrongLines } from './wrong'
+import { LEVEL, dealtWith, isWrong, lotsOn, whoLooked, wrongLines } from './wrong'
 
 const m = (n: number) => (Math.round(n * 100) / 100).toString()
 const at = (q: Vec2) => `[${m(q.x)}, ${m(q.y)}]`
@@ -59,7 +59,8 @@ export function describeJob(p: Project, s: Settings, readOnly = false): string {
   if (p.ground?.length || p.roads?.length) out.push(`OUTSIDE: ${[...(p.ground ?? []).map((g) => g.name || GROUND_KIND[g.kind].label), ...(p.roads ?? []).map((r) => r.name || ROAD_KIND[r.kind].label)].join(', ')}`)
   out.push(...boardLines(p))
   const loose = loosePoints(p)
-  if (loose.length) out.push(`NOT WIRED: ${plural(loose.length, 'item')}`)
+  // what is still to be done to it is not for a customer to hear of
+  if (loose.length && !p.shared) out.push(`NOT WIRED: ${plural(loose.length, 'item')}`)
   if (equipmentOf(p).length) out.push(`REGISTER: ${plural(equipmentOf(p).length, 'asset')}`)
   if (furnitureOf(p).length) out.push(`FURNITURE: ${plural(furnitureOf(p).length, 'piece')}`)
   const notes = allNotes(p).filter((n) => !n.done)
@@ -79,23 +80,29 @@ export function describeJob(p: Project, s: Settings, readOnly = false): string {
 /** What there is to say of the wiring: the design checks, the readings, the boards, the cables and the supply. */
 const ofWiring = (f: Fault) => (f.group === 'design' || f.group === 'test' || f.group === 'wiring') && !f.cert
 
-/** `full`: with what each circuit comes to in the design checks, so that none of them has to be asked about by itself. A customer has the figures, and nothing of what the checks make of them. */
+/** A check that is not met, by what has been done about it: written up, or said to be fine, it is still not met. */
+const NOT_MET: [keyof Lots, string][] = [['on', ''], ['written', ' that somebody has written up'], ['checked', ' that somebody has said is fine'], ['away', ' that somebody has put away']]
+
+/**
+ * `full`: with what each circuit comes to in the design checks, so that none of them has to be asked about by itself. A customer has what
+ * there is, and none of that: a figure beside its limit says by itself whether it is met, and it is put into words for whoever asks.
+ */
 function boardLines(p: Project, full = false): string[] {
   const ref = refsOf(p)
   const res = calcAll(p)
-  const { on, checked } = lotsOn(p)
+  const lots = lotsOn(p)
   return p.boards.flatMap((b) => {
     const l = levelIn(p, b.buildingId, b.levelId)
     const mine = p.circuits.filter((c) => c.boardId === b.id).sort((x, y) => x.way - y.way || x.phase.localeCompare(y.phase))
     const from = b.fedBy === 'origin' ? '' : `, fed by ${p.circuits.find((c) => c.id === b.fedBy)?.name ?? '?'}`
     return [
-      `BOARD ${ref('board', b.id)} ${b.name} in ${roomNameAt(l, b) ?? 'the grounds'}: ${b.phases === 3 ? 'three-phase, ' : ''}${b.ways} ways, main ${b.mainType} ${b.mainRating} A${b.spd ? ', SPD' : ''}${from}, ${b.kind === 'meter' ? '' : `about ${Math.round(boardDemand(p, b.id).diversified)} A after diversity`}`,
+      `BOARD ${ref('board', b.id)} ${b.name} in ${roomNameAt(l, b) ?? 'the grounds'}: ${b.phases === 3 ? 'three-phase, ' : ''}${b.ways} ways, main ${b.mainType} ${b.mainRating} A${b.spd ? ', SPD' : ''}${from}${b.kind === 'meter' || p.shared ? '' : `, about ${Math.round(boardDemand(p, b.id).diversified)} A after diversity`}`,
       ...mine.map((c) => {
         const r = res.get(c.id)
         const n = p.points.filter((x) => x.circuitId === c.id).length
         const its = (list: readonly Fault[]) => list.filter((f) => f.level === 'fail' && f.circuitId === c.id && ofWiring(f)).length
-        const [bad, fine] = [its(on), its(checked)]
-        return `  ${ref('circuit', c.id)} way ${c.way}${c.phase === 'L1' && b.phases === 1 ? '' : c.phase} ${c.name}: ${deviceShort(c.ocpd)}${c.rcd ? ` RCD ${c.rcdIdn} mA` : ''}, ${c.csa}/${c.cpc} mm², ${plural(n, 'item')}, ${r && r.lengthSource !== 'none' ? `${m(r.designLength)} m` : 'no length'}${full && r && r.lengthSource !== 'none' ? `, volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(1)}% of ${r.vdLimit}%, Zs ${ohm(r.zsDesign)} of ${ohm(r.zsMax)} Ω` : ''}${p.shared ? '' : bad ? `, ${plural(bad, 'check')} not met` : fine ? `, ${plural(fine, 'check')} not met that somebody has said is fine` : full && r ? ', checks met' : ''}`
+        const not = NOT_MET.flatMap(([lot, how]) => (its(lots[lot]) ? [`${plural(its(lots[lot]), 'check')} not met${how}`] : []))
+        return `  ${ref('circuit', c.id)} way ${c.way}${c.phase === 'L1' && b.phases === 1 ? '' : c.phase} ${c.name}: ${deviceShort(c.ocpd)}${c.rcd ? ` RCD ${c.rcdIdn} mA` : ''}, ${c.csa}/${c.cpc} mm², ${plural(n, 'item')}, ${r && r.lengthSource !== 'none' ? `${m(r.designLength)} m` : 'no length'}${full && !p.shared && r && r.lengthSource !== 'none' ? `, volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(1)}% of ${r.vdLimit}%, Zs ${ohm(r.zsDesign)} of ${ohm(r.zsMax)} Ω` : ''}${p.shared ? '' : not.length ? `, ${not.join(', ')}` : full && r ? ', checks met' : ''}`
       }),
     ]
   })
@@ -117,7 +124,7 @@ export function describeFloor(p: Project, b: Building, l: Level): string {
     const groups = groupsOfSwitch(p, x.id)
     // each switch on a plate by itself, and the others that work the same
     const works = groups.length ? `, works ${groups.map((g) => `${worked(g).map((id) => ref('item', id)).join(' ')}${g.switches.length > 1 ? ` two-way with ${g.switches.filter((q) => q !== x.id).map((id) => ref('item', id)).join(' ')}` : ''}`).join(' and separately ')}` : ''
-    return `${ref('item', x.id)} ${kindName(x.kind)}${x.label && x.label !== kindName(x.kind) ? ` "${x.label}"` : ''} ${at(x)} h ${m(x.h)}${c ? ` on ${circuitRef(p, c)} ${c.name}` : unwired(x.kind)}${works}${x.notes ? ` (${x.notes})` : ''}`
+    return `${ref('item', x.id)} ${kindName(x.kind)}${x.label && x.label !== kindName(x.kind) ? ` "${x.label}"` : ''} ${at(x)} h ${m(x.h)}${c ? ` on ${circuitRef(p, c)} ${c.name}` : unwired(p, x.kind)}${works}${x.notes ? ` (${x.notes})` : ''}`
   }
   const standing = (list: typeof assets) => (list.length ? [`FURNITURE AND APPLIANCES ${thingsLine(list, (id) => ref('asset', id))}`] : [])
   const here = (id: string | undefined) => [
@@ -156,7 +163,7 @@ export function describeOutside(p: Project): string {
   for (const g of p.ground ?? []) out.push(`${ref('ground', g.id)} ${g.name || GROUND_KIND[g.kind].label} (${g.kind})${g.level ? ` ${m(g.level)} m up` : ''}${madeIn(p, g.look)} ${g.pts.map(at).join(' ')}`)
   for (const r of p.roads ?? []) out.push(`${ref('road', r.id)} ${r.name || ROAD_KIND[r.kind].label} (${r.kind}) ${m(r.width)} m wide${madeIn(p, r.look)} ${r.pts.map(at).join(' ')}`)
   const yard = p.buildings.find((b) => b.grounds)
-  for (const x of p.points.filter((q) => q.buildingId === yard?.id)) out.push(`${ref('item', x.id)} ${kindName(x.kind)}${x.label ? ` "${x.label}"` : ''} ${at(x)}${x.circuitId ? ` on ${p.circuits.find((c) => c.id === x.circuitId)?.name}` : unwired(x.kind)}`)
+  for (const x of p.points.filter((q) => q.buildingId === yard?.id)) out.push(`${ref('item', x.id)} ${kindName(x.kind)}${x.label ? ` "${x.label}"` : ''} ${at(x)}${x.circuitId ? ` on ${p.circuits.find((c) => c.id === x.circuitId)?.name}` : unwired(p, x.kind)}`)
   const stood = p.assets.filter((q) => q.buildingId === yard?.id && !q.pointId && !q.boardId)
   for (const x of stood.filter((q) => !isThing(q))) out.push(`${ref('asset', x.id)} ASSET ${x.name} (${typeName(x)}) ${at(x)}`)
   if (stood.some(isThing)) out.push(`FURNITURE AND APPLIANCES ${thingsLine(stood.filter(isThing), (id) => ref('asset', id))}`)
@@ -164,7 +171,7 @@ export function describeOutside(p: Project): string {
 }
 
 /** What is said of an item with no circuit: a television point or an earth rod is drawn and counted, and goes on none. */
-const unwired = (kind: string) => (familyOf(kind) ? ' NOT WIRED' : ' (goes on no circuit)')
+const unwired = (p: Project, kind: string) => (!familyOf(kind) ? ' (goes on no circuit)' : p.shared ? '' : ' NOT WIRED')
 
 /** One circuit in full: what it is, what the sums make of it, what has been read on it, and what is on it. */
 export function describeCircuit(p: Project, c: Circuit): string {
@@ -174,15 +181,16 @@ export function describeCircuit(p: Project, c: Circuit): string {
   const lots = lotsOn(p)
   const out = [`CIRCUIT ${ref('circuit', c.id)} ${circuitRef(p, c)} ${c.name} (${CIRCUIT_KIND_LABEL[c.kind]}) on ${b?.name ?? '?'} way ${c.way} ${c.phase}`]
   out.push(`Device: ${deviceShort(c.ocpd)}, ${c.ocpd.ka || '?'} kA${c.rcd ? `, RCD type ${c.rcdType} ${c.rcdIdn} mA` : ''}${c.afdd ? ', AFDD' : ''}. Cable: ${c.csa}/${c.cpc} mm² ${c.cable}, method ${c.method}, ${c.ambient} °C, grouped ${c.grouped}${c.insulationMm ? `, ${c.insulationMm} mm in insulation` : ''}${c.lengthOverride ? `, length typed in ${c.lengthOverride} m` : ''}`)
-  if (r) {
+  if (r && !p.shared) {
     out.push(`Sums: Ib ${m(r.Ib)} A, In ${r.In} A, Iz ${r.Iz === undefined ? '?' : m(r.Iz)} A; length ${m(r.designLength)} m (${r.lengthSource}${r.loose ? ', drawing not to scale' : ''}); volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(2)}% of ${r.vdLimit}% allowed; expected R1+R2 ${ohm(r.r1r2)} Ω, Zs ${ohm(r.zsExpected)} Ω; Zs at working temperature ${ohm(r.zsDesign)} Ω, maximum ${ohm(r.zsMax)} Ω (${ohm(r.zsMaxMeasured)} Ω when measured cold); result ${r.status}`)
     if (r.ring) out.push(`Ring: ${m(r.ring.loop)} m round, r1 ${ohm(r.ring.r1)} rn ${ohm(r.ring.rn)} r2 ${ohm(r.ring.r2)}, crossed L-N ${ohm(r.ring.crossLN)} L-E ${ohm(r.ring.crossLE)}`)
   }
   const its = (list: readonly Fault[]) => list.filter((f) => f.circuitId === c.id && ofWiring(f))
   const words = (f: Fault) => `${f.text}${f.reg ? ` (${f.reg})` : ''}${whoLooked(f, lots.on.includes(f))}`
-  for (const f of its(lots.on)) out.push(`${f.level === 'fail' ? 'NOT MET' : f.level === 'warn' ? 'Look at' : 'Note'}: ${words(f)}`)
-  for (const f of its(lots.checked)) out.push(`Fine as it is: ${words(f)}`)
+  for (const f of its(lots.on)) out.push(`${LEVEL[f.level]}: ${words(f)}`)
+  for (const f of its(lots.checked)) out.push(`Checked, and fine as it is: ${words(f)}`)
   for (const f of its(lots.written)) out.push(`Written up as ${ref(f.written!.t === 'obs' ? 'observation' : 'note', f.written!.id)}: ${words(f)}`)
+  for (const f of its(lots.away)) out.push(`Put away on Notes, and still so: ${words(f)}`)
   const t = Object.entries(c.test).filter(([k, x]) => x !== undefined && x !== '' && k !== 'expected' && k !== 'marks')
   out.push(t.length ? `Read on test: ${t.map(([k, x]) => `${k} ${String(x)}${c.test.expected?.includes(k as never) ? ' (expected, not measured)' : ''}`).join(', ')}` : 'Nothing read on test yet')
   if (c.notes) out.push(`Notes: ${c.notes}`)
@@ -194,30 +202,39 @@ export function describeCircuit(p: Project, c: Circuit): string {
 export const describeElectrics = (p: Project): string => {
   const loose = loosePoints(p)
   const ref = refsOf(p)
-  const { on, checked } = lotsOn(p)
-  const [found, fine] = [on.filter((f) => isWrong(f) && ofWiring(f)), checked.filter(ofWiring)]
+  const lots = lotsOn(p)
+  const of = (list: readonly Fault[]) => list.filter((f) => isWrong(f) && ofWiring(f))
+  const part = (title: string, list: readonly Fault[]) => (list.length ? [title, ...wrongLines(p, list, { open: list === found }).map((x) => `  ${x}`)] : [])
+  const found = of(lots.on)
   const says = [
-    ...(found.length ? ['LOOKS WRONG, the worst first:', ...wrongLines(p, found).map((x) => `  ${x}`)] : p.circuits.length && !fine.length ? ['Every design check is met, and no reading looks wrong.'] : []),
-    ...(fine.length ? ['SAID TO BE RIGHT AS IT IS, by those who looked:', ...wrongLines(p, fine, { open: false }).map((x) => `  ${x}`)] : []),
+    ...(p.circuits.length && !found.length && !of(dealtWith(lots)).length ? ['Every design check is met, and no reading looks wrong.'] : []),
+    ...part('LOOKS WRONG, the worst first:', found),
+    ...part('WRITTEN UP, and still so:', of(lots.written)),
+    ...part('SAID TO BE RIGHT AS IT IS, by those who looked:', of(lots.checked)),
+    ...part('PUT AWAY ON NOTES by somebody, and still so:', of(lots.away)),
   ]
-  return [...boardLines(p, true), ...(p.shared ? [] : says), ...(loose.length ? [`NOT WIRED: ${loose.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`).join('; ')}`] : [])].join('\n') || 'There are no boards or circuits on this job yet.'
+  return [...boardLines(p, true), ...(p.shared ? [] : says), ...(loose.length && !p.shared ? [`NOT WIRED: ${loose.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`).join('; ')}`] : [])].join('\n') || 'There are no boards or circuits on this job yet.'
 }
 
+const MOST_NOTES = 200
 /** What has been written down, and what looks out of place on the job and its certificates: what the Notes page has. */
 export function describeNotes(p: Project, s?: Settings): string {
   const ref = refsOf(p)
-  const all = allNotes(p)
-  const { on, checked } = lotsOn(p, s)
-  const part = (title: string, list: readonly Fault[], open = true) => (list.length ? [title, ...wrongLines(p, list, { open }).map((x) => `  ${x}`)] : [])
+  // what is still to be dealt with comes first, and there is an end to how many are sent at once
+  const all = allNotes(p).sort((a, b) => Number(!!a.done) - Number(!!b.done))
+  const { on, checked, away } = lotsOn(p, s)
+  const part = (title: string, list: readonly Fault[], open = true) => (list.length ? [title, ...wrongLines(p, list, { open, most: Infinity }).map((x) => `  ${x}`)] : [])
   const out = [
-    ...all.slice(0, 200).map((n) => {
+    ...(all.length > MOST_NOTES ? [`${all.length} notes and observations, ${all.filter((n) => !n.done).length} of them still open. These are ${MOST_NOTES}, the open ones first: find { words } looks through the rest.`] : []),
+    ...all.slice(0, MOST_NOTES).map((n) => {
       const obs = p.observations.some((o) => o.id === n.id)
       const [title, where] = [n.text, n.where].map((x) => (x ?? '').trim())
       return `${ref(obs ? 'observation' : 'note', n.id)} ${n.code ? `${n.code} ` : ''}${n.done ? '(done) ' : ''}${title}${where ? `, ${where}` : ''}`
     }),
     ...part('LOOKS WRONG, the worst first:', on.filter(isWrong)),
     ...part('GOOD TO KNOW:', on.filter((f) => f.level === 'info' && f.group !== 'observation')),
-    ...part('SAID TO BE RIGHT AS IT IS, by those who looked:', checked),
+    ...part('SAID TO BE RIGHT AS IT IS, by those who looked:', checked, false),
+    ...part('PUT AWAY by somebody, and still so:', away.filter(isWrong), false),
   ]
   return out.join('\n') || (p.shared ? 'There are no notes or observations on this job.' : 'There are no notes or observations on this job, and nothing on it looks wrong.')
 }

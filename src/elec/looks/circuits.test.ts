@@ -2,7 +2,7 @@ import { freeze } from 'immer'
 import { describe, expect, it } from 'vitest'
 import { rectPoly, v } from '../../geom/geom'
 import { copyFloor } from '../../model/copying'
-import { addBoard, addCircuit, addLevel, addPoint, addRoom, closeRing, connect, newProject } from '../../model/ops'
+import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, closeRing, connect, newProject } from '../../model/ops'
 import type { Circuit, NodeRef, Point, Project } from '../../model/types'
 import { calcAll } from '../calc'
 import { circuitLooks } from './circuits'
@@ -32,6 +32,39 @@ function ring({ p, at, cu }: ReturnType<typeof place>, n: number, patch: Partial
   closeRing(p, c.id)
   return { c, on }
 }
+
+describe('a cable in the ground', () => {
+  it('is told where its circuit is down by another method, with one press that says which it is', () => {
+    const p = newProject('s')
+    const a = p.buildings[0]
+    addRoom(p, a.id, a.levels[0].id, rectPoly(v(0, 0), v(8, 6)), 'commercial', 'A')
+    const b = addBuilding(p, 'Block B')
+    b.origin = v(20, 0)
+    addRoom(p, b.id, b.levels[0].id, rectPoly(v(0, 0), v(8, 6)), 'commercial', 'B')
+    const on = (bd: typeof a, x: number) => ({ buildingId: bd.id, levelId: bd.levels[0].id, x, y: 3, h: 0.6, angle: 0 })
+    const cu = addBoard(p, on(a, 8))
+    const c = addCircuit(p, cu.id, 'submain', { csa: 16, cpc: 16, ib: 40, ocpd: { type: 'BS88-2', curve: 'B', rating: 63, ka: 80 } })
+    const k = connect(p, c.id, { t: 'b', id: cu.id }, { t: 'b', id: addBoard(p, on(b, 0), { fedBy: c.id }).id })!
+    // how it goes has not been said, or it goes along a wall
+    expect(says(p, 'km')).toEqual([])
+    k.outside = 'surface'
+    expect(says(p, 'km')).toEqual([])
+    k.outside = 'duct'
+    const [x] = says(p, 'km')
+    expect(x).toMatchObject({ key: `km:${c.id}`, level: 'warn', reg: 'Appendix 4', text: 'A good part of this is drawn in a duct in the ground, and the circuit is down as method C. In a duct in the ground is D1, and a certificate says which it is.' })
+    x.fix!.do(p)
+    expect(c.method).toBe('D1')
+    expect(says(p, 'km')).toEqual([])
+    // straight in the soil is another again
+    k.outside = 'buried'
+    expect(texts(p, 'km')).toEqual([expect.stringMatching(/^A good part of this is drawn straight in the ground, and the circuit is down as method D1\. Straight in the ground is D2,/)])
+    c.method = 'D2'
+    expect(says(p, 'km')).toEqual([])
+    // too small for the ground is the thing to say of it then, and its own checks say that
+    Object.assign(c, { method: 'C', ocpd: { ...c.ocpd, rating: 100 } })
+    expect(says(p, 'km')).toEqual([])
+  })
+})
 
 describe('what is on a circuit', () => {
   it('a ring with more spurs than points on it is told so, and one with as many is not', () => {

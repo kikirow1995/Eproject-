@@ -227,7 +227,7 @@ export function BoardSheet({ id, onClose }: { id: ID; onClose: () => void }) {
               onClose()
             }}
           >
-            <Eye size={16} /> Show on the plan
+            <Eye size={16} /> Show it on the plan
           </button>
           <button
             className="btn"

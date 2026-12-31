@@ -1,4 +1,5 @@
 import { readFileSync, rmSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type ViteDevServer } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -44,6 +45,31 @@ const films = (mode: string) => {
   }
 }
 
+/** The most that may be fetched before the first page is up, in kB as it is sent: a little more than it comes to. */
+const MOST = { accounts: 335, without: 230 }
+type Made = { type: string; fileName: string; code?: string; isEntry?: boolean; facadeModuleId?: string | null; imports?: string[] }
+
+// How the app is cut into files is up to the builder, and one line about that can put far more in front of everybody than the first page has any use
+// for: it once took all the lessons along. The source does not show that (src/startup.test.ts goes by the source), so the files are weighed as they come out.
+const firstPage = (mode: string) => ({
+  name: 'first-page',
+  apply: 'build' as const,
+  writeBundle(this: { error(says: string): never }, _: unknown, made: Record<string, Made>) {
+    const front = new Map<string, number>()
+    const add = (name: string) => {
+      const f = made[name]
+      if (front.has(name) || f?.type !== 'chunk') return
+      front.set(name, gzipSync(f.code ?? '').length / 1024)
+      f.imports?.forEach(add)
+    }
+    for (const f of Object.values(made)) if (f.isEntry || /\/src\/(App|account\/Gate)\.tsx$/.test(f.facadeModuleId ?? '')) add(f.fileName)
+    const kb = Math.round([...front.values()].reduce((a, b) => a + b, 0))
+    const most = accounts(mode) ? MOST.accounts : MOST.without
+    const big = [...front].sort((a, b) => b[1] - a[1]).slice(0, 5)
+    if (!front.size || kb > most) this.error(`${kb} kB is fetched before the first page is up, and ${most} is the most that may be. The biggest files: ${big.map(([name, n]) => `${name} ${Math.round(n)}`).join(', ')}.`)
+  },
+})
+
 // Asked for by the website that serves the copy with accounts: no other site may show it inside its own
 // page, and the address of a page is not passed on to anybody else.
 const headers = {
@@ -64,6 +90,7 @@ export default defineConfig((({ mode }: { mode: string }) => ({
     react(),
     accounts(mode) && headers,
     films(mode),
+    firstPage(mode),
     mode !== 'embed' && VitePWA({
       // a newer version takes over once it is on the device, so that loading the app again always gives the newest. The files
       // of the one that is open are kept for it by public/older.js, and it says that there is a newer one: src/platform/newer.ts
@@ -128,6 +155,8 @@ export default defineConfig((({ mode }: { mode: string }) => ({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // what the server speaks to Claude with is made when the server's part is put out (supabase/board/kit.mjs), and is not there on every machine that runs the tests
+    alias: [{ find: /^\.\/claude\.js$/, replacement: new URL('./src/ai/noClaude.ts', import.meta.url).pathname }],
     // the styles are read as they are written by the tests that go over them: left out, they would be read as empty
     css: { include: [/\?raw$/] },
     // a slow machine with everything running at once is not a fault

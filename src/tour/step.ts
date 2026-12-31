@@ -41,6 +41,8 @@ export interface Step {
   act?: (h: Hand, c: Ctx) => Promise<void>
   /** How the screen is set after the change. */
   after?: UiPatch
+  /** The page is drawn afresh with that: a window that it has open by itself goes. */
+  anew?: boolean
   /** Fit the plan to the screen once the change is made. */
   fit?: boolean
   /** Where to put the 3D camera, in scene metres (x across, y up, z down the plan); when walking, where to stand and what to look at. */
@@ -121,7 +123,10 @@ export const CLEAR: Partial<UI> = {
   tool: 'select',
   placeLib: undefined,
   placeTints: undefined,
+  placePart: undefined,
+  conservatory: undefined,
   panel: 'none',
+  finishing: undefined,
   explorer: false,
   diagram: false,
   selection: null,
@@ -129,6 +134,11 @@ export const CLEAR: Partial<UI> = {
   certId: undefined,
   // what is pointed at is on the form itself
   certQuick: undefined,
+  certAt: undefined,
+  certStart: undefined,
+  thingId: undefined,
+  lesson: undefined,
+  slide: undefined,
   circuitDetail: undefined,
   supplySheet: undefined,
   assetId: undefined,

@@ -100,7 +100,7 @@ export function fakeServer() {
     const theirs = mayWork(who) ? seen(mine.filter((r) => r.firm_id === firm && (r.state !== 'shared' || boss)), q) : []
     if (method === 'DELETE') {
       const out = theirs.filter((r) => r.from_v === null)
-      s.library = s.library.filter((r) => !out.includes(r)).map((r) => (out.some((x) => x.id === r.from_id) ? { ...r, from_id: null, changed_at: stamp() } : r))
+      s.library = s.library.filter((r) => !out.includes(r))
       return new Response(null, { status: 204 })
     }
     for (const r of theirs) {
@@ -143,8 +143,8 @@ export function fakeServer() {
       if (r.from_v === null) set(r, { state: 'mine' })
       else {
         s.library = s.library.filter((x) => x !== r)
-        const from = s.library.find((x) => x.id === r.from_id && x.state === 'taken')
-        if (from) set(from, { state: 'no', answer: b.said, new_to_them: from.by_id !== who })
+        const from = s.library.find((x) => x.id === r.from_id && ['taken', 'mine', 'no'].includes(x.state))
+        if (from) set(from, { state: 'no', answer: b.said || (from.state === 'no' ? from.answer : ''), new_to_them: from.by_id !== who })
       }
     }
     return json(null, 204)

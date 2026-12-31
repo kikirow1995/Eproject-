@@ -6,6 +6,7 @@ import { roofForm } from '../geom/roof'
 import { WALL_FINISH, WALL_FINISHES } from '../model/catalog'
 import { finishAt, finishesFor, isFor, isThere, outsideOf, partsOf, putFinish, usedFor, type Finish, type FinishOn, type RoomPart } from '../model/finishing'
 import { libOf, thingsIn } from '../model/library'
+import { alongWith } from '../model/newer'
 import { inWords } from '../model/ops'
 import type { SurfaceUse } from '../model/surfaces'
 import { findThings } from '../model/thingsearch'
@@ -127,8 +128,9 @@ function put(p: Project, places: FinishOn[], said: string, mine: unknown): { nam
   if (!there.length) return { no: 'there is nothing there to put a finish on' }
   const got = named(p, there[0], said, mine)
   if ('no' in got) return got
+  const along = typeof got.x === 'object' ? alongWith(p, got.x) : undefined
   for (const on of there) putFinish(p, on, got.x, thingsIn(mine))
-  return { name: got.name }
+  return { name: along ? `${got.name} (${along})` : got.name }
 }
 
 /** One thing in a finish: what is said of it, or why not. */

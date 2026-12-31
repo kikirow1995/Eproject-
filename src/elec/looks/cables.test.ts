@@ -494,7 +494,7 @@ describe('what a cable would carry with insulation round it', () => {
     const c = s.on('ring')
     s.run(c, s.cu, s.item('light', 6, 3, 2.4, c))
     expect(says(s.p, 'kl')).toMatchObject([
-      { key: `kl:${s.b.id}`, level: 'warn', measured: true, reg: '523.9', title: '1. Sockets', text: 'About 8 m of its cable is over the top ceiling. Under more than 100 mm of insulation (method 101) it carries 17 A, less than the 20 A a ring needs. Lay it on top of that.' },
+      { key: `kl:${s.b.id}`, level: 'info', measured: true, reg: '523.9', title: '1. Sockets', text: 'About 8 m of its cable is over the top ceiling. Under more than 100 mm of insulation (method 101) it carries 17 A, less than the 20 A a ring needs. Lay it on top of that.' },
     ])
     const up = addLevel(s.p, s.b.id)!
     addRoom(s.p, s.b.id, up.id, rectPoly(v(0, 0), v(8, 6)), 'bedroom')
@@ -535,6 +535,8 @@ describe('what a cable would carry with insulation round it', () => {
     s.run(c, s.cu, s.item('light', 6.7, 5.5, 2.4, c), byHand([v(0, 1), v(0, 6), v(8, 6), v(8, 5.5)], s.in.over, s.in.over, s.in.over, s.in.over, s.in.over))
     const was = texts(s.p, 'kl')
     expect(was).toEqual([expect.stringMatching(/^About 15 m of its cable is over the top ceiling\. /)])
+    // somebody has drawn it up there, and it is not only where the app lays it by itself
+    expect(says(s.p, 'kl')).toMatchObject([{ level: 'warn' }])
     for (const turn of [30, 45, 90, 137, 217, 300]) {
       s.b.rotation = turn
       expect(texts(s.p, 'kl'), `${turn}`).toEqual(was)

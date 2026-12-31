@@ -162,8 +162,9 @@ interface Reading {
   photos: Copied['photos']
   also: string[]
   see: string[]
-  /** How many boxes have something in them, how many of those have a place here, and how many were put with what has none. */
+  /** How many boxes have something in them, how many of those have no more than the number of their line, how many have a place here, and how many were put with what has none. */
   full: number
+  lined: number
   known: number
   odd: number
   /** Whether it is of the same edition as the forms here, so that the numbers on its list are ours. */
@@ -410,6 +411,8 @@ function tabled(r: Reading, g: Grid, t: Table, about: string): void {
       const col = cols.get(c.col)
       const s = g.paper?.test(plain(textOf(c.words))) ? '' : textOf(c.words)
       if (s) r.full++
+      // the number of a line is printed there, on a sheet that nobody has written on as well
+      if (s && col && col.id === own.numbered) r.lined++
       if (!col) {
         if (!nothing(s)) keep(r, c.heads.join(', '), s)
         continue
@@ -996,8 +999,9 @@ export async function readTheirs(pages: readonly Page[]): Promise<Copied> {
   if (!kind || !form) throw new StaysPdf('kind')
   const [front, all] = [pages.slice(0, 1), pages].map((ps) => ps.flatMap((p) => p.words.map((w) => w.s)).join(' ').replace(/\s+/g, ' ').replace(/(\d) :(?=\d{4})/g, '$1:'))
   const standard = editionOf(form, front, all)
+  const printed = PRINTED[form.id]?.(front) ?? {}
   const r: Reading = {
-    kind, form, data: { ...(form.variant ? { variant: form.variant } : {}), ...PRINTED[form.id]?.(front) }, number: '', company: { name: '', address: '', postcode: '', phone: '', registration: '' }, firms: new Map(), questions: new Map(), boards: [], counts: [], kit: new Map(), obs: [], came: new Map(), numbers: new Map(), across: new Map(), byNumber: new Map(), seen: new Set(), says: Object.fromEntries((UNSAID[form.id] ?? []).map((id) => [id, ''])), photos: [], also: [], see: [], full: 0, known: 0, odd: 0,
+    kind, form, data: { ...(form.variant ? { variant: form.variant } : {}), ...printed }, number: '', company: { name: '', address: '', postcode: '', phone: '', registration: '' }, firms: new Map(), questions: new Map(), boards: [], counts: [], kit: new Map(), obs: [], came: new Map(), numbers: new Map(), across: new Map(), byNumber: new Map(), seen: new Set(), says: Object.fromEntries((UNSAID[form.id] ?? []).map((id) => [id, ''])), photos: [], also: [], see: [], full: 0, lined: 0, known: 0, odd: 0,
     same: standard === STANDARD,
   }
   for (const [n, s] of sheets.entries()) {
@@ -1022,6 +1026,9 @@ export async function readTheirs(pages: readonly Page[]): Promise<Copied> {
   if (written.some((s) => UNKNOWN.test(s) && !/[a-z\d]/i.test(s))) throw new StaysPdf('laid')
   if (written.some((s) => UNKNOWN.test(s))) r.see.push('There is a letter or a sign on it that could not be read. Look for it in what is written.')
   const { right, fixed } = letters(r)
+  // what is printed on every one of them is an answer where somebody wrote on it, and none on an empty one
+  const empty = r.full <= r.lined
+  if (empty) for (const [k, v] of Object.entries(printed)) if (r.data[k] === v) delete r.data[k]
   if (r.also.length) r.data.also = r.also.join('\n')
   if (r.odd) r.see.push(`${r.odd === 1 ? 'One thing on it has' : `${r.odd} things on it have`} no place on the form here. What ${r.odd === 1 ? 'it says is' : 'they say is'} at the end, under “Also on the original”.`)
 
@@ -1051,6 +1058,6 @@ export async function readTheirs(pages: readonly Page[]): Promise<Copied> {
     by: { name: main ? str(r.data[sigKey(main, 'name')]) : '', position: main ? str(r.data[sigKey(main, 'position')]) : '' },
     right,
     // one that nobody has written on has nothing to be looked at but that
-    see: r.full ? r.see : ['Nothing has been filled in on it.'],
+    see: empty ? ['Nothing has been filled in on it.'] : r.see,
   }
 }

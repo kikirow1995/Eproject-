@@ -5,18 +5,14 @@ import { isSamePlace } from '../model/address'
 import type { Certificate, Project } from '../model/types'
 import { coveredBy } from './covers'
 import { nextDue } from './due'
-import { OTHER } from './names'
+import { familyOf } from './names'
 import { str } from './schema'
 
-/** Forms that keep the same date going: a report takes over from the certificate the work was done under, a service visit from the one before. */
-const FAMILY: Record<string, string> = {
-  eic: 'circuits', eicr: 'circuits', visual: 'circuits',
-  'fire-install': 'fire', 'fire-commission': 'fire', 'fire-service': 'fire', 'fire-domestic': 'home', 'fire-domestic-service': 'home',
-  'el-completion': 'emergency', 'el-small': 'emergency', 'el-existing': 'emergency', 'el-periodic': 'emergency', 'el-monthly': 'emergency',
-  pv: 'solar', 'pv-inspect': 'solar',
-}
-const plain = (v: unknown) => str(v).toLowerCase().replace(/[^a-z0-9]/g, '')
-const family = (c: Certificate) => FAMILY[c.formId] ?? (c.formId === OTHER ? `other:${plain(c.file?.kind)}` : c.formId)
+const family = (c: Certificate) => familyOf(c.formId, c.file?.kind)
+/** The day that it went out first: one that is amended after the next one has gone out is no later for it. */
+const out = (c: Certificate) => c.firstIssued ?? c.issued ?? ''
+/** It went out after that one. Of two on one day the report is the later: it is on what the other one certifies as well. */
+const isLater = (n: Certificate, c: Certificate) => out(n) > out(c) || (out(n) === out(c) && n.formId === 'eicr' && c.formId !== 'eicr')
 
 /**
  * The later certificate that did what this one said was next due. It has to be
@@ -29,7 +25,7 @@ export function followedBy(p: Project, c: Certificate): Certificate | undefined 
   const mine = coveredBy(p, c)
   return p.certificates
     .filter((n) => {
-      if (n.id === c.id || n.status !== 'issued' || n.replacedBy || family(n) !== family(c) || (n.issued ?? '') <= (c.issued ?? '')) return false
+      if (n.id === c.id || n.status !== 'issued' || n.replacedBy || family(n) !== family(c) || !isLater(n, c)) return false
       const [a, b] = [c, n].map((x) => ({ address: str(x.data.siteAddress) }))
       if (a.address.trim() && b.address.trim() && !isSamePlace(a, b)) return false
       // what was only looked at has not been inspected, and a monthly test does for nothing but the monthly test before it
@@ -45,7 +41,7 @@ export function followedBy(p: Project, c: Certificate): Certificate | undefined 
       if (/annual/i.test(str(c.data.testType)) && !/annual/i.test(str(n.data.testType))) return false
       return !/call-out/i.test(str(n.data.visitType)) || !!nextDue(n)
     })
-    .sort((a, b) => (b.issued ?? '').localeCompare(a.issued ?? ''))[0]
+    .sort((a, b) => out(b).localeCompare(out(a)))[0]
 }
 
 /** When a certificate says the next inspection is due, unless a later one has done it. */

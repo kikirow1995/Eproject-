@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { faceAt } from './faces'
 import { rectPoly, v } from '../geom/geom'
 import { addBoard, addOpening, addPoint, addRoom, newProject } from './ops'
-import { nudge, placeAsset, placeItem } from './placing'
+import { finishCable, nudge, placeAsset, placeItem } from './placing'
 import { useStore } from './store'
 import type { Project, Selection } from './types'
 
@@ -131,5 +131,47 @@ describe('what is said when something is put in', () => {
     expect(S().said?.text).toContain('new circuit')
     placeItem('socket2', { ...at, x: 4.5, y: 0, h: 0.6, angle: N }, 'Double socket at 600 mm up')
     expect(S().said?.text).toBe('Double socket at 600 mm up')
+  })
+})
+
+describe('a ring with one socket on it, gone on with by hand', () => {
+  const ring = () => {
+    const { at } = open()
+    const far = { ...at, x: 4, y: 0, h: 0.45, angle: N }
+    const one = { t: 'p' as const, id: placeItem('socket2', far)! }
+    return { at, one, cu: { t: 'b' as const, id: 'cu' } }
+  }
+  type End = ReturnType<typeof ring>['one' | 'cu']
+  const draw = (from: End, to: End, ...by: [number, number][]) => {
+    S().setUi({ tool: 'connect', cableDraft: { from, pts: by.map(([x, y]) => ({ at: v(x, y), leg: null })) } })
+    finishCable(to)
+  }
+  const cables = () => S().project!.cables.map((k) => [k.a.id, k.b.id, k.via.map((q) => [q.x, q.y])])
+
+  it('has each of its two cables where it was drawn', () => {
+    const { one, cu } = ring()
+    draw(cu, one, [4.8, 0.2])
+    draw(one, cu, [4, 3.8], [4.8, 3.8])
+    expect(cables()).toEqual([['cu', one.id, [[4.8, 0.2]]], [one.id, 'cu', [[4, 3.8], [4.8, 3.8]]]])
+    // the third time it is the first of them that is drawn again
+    draw(cu, one)
+    expect(cables()).toHaveLength(2)
+  })
+
+  it('has the next one put by the app into the other of them, and not into the one that was drawn', () => {
+    const { at, one, cu } = ring()
+    draw(cu, one, [4.8, 0.2])
+    const two = placeItem('socket2', { ...at, x: 0, y: 2, h: 0.45, angle: 0 })!
+    expect(cables()).toEqual([['cu', one.id, [[4.8, 0.2]]], [one.id, two, []], [two, 'cu', []]])
+  })
+
+  it('goes out to the next one that a cable is drawn to, and comes back from the last', () => {
+    const { at, one, cu } = ring()
+    S().setUi({ autoWire: false, activeCircuitId: undefined })
+    const two = { t: 'p' as const, id: placeItem('socket2', { ...at, x: 0, y: 2, h: 0.45, angle: 0 })! }
+    draw(one, two)
+    expect(cables()).toEqual([['cu', one.id, []], [one.id, two.id, []]])
+    draw(two, cu)
+    expect(cables()).toEqual([['cu', one.id, []], [one.id, two.id, []], [two.id, 'cu', []]])
   })
 })

@@ -6,6 +6,7 @@ import { useEffect, useMemo } from 'react'
 import { Certiphase, getReady, type Host, leaveFor, type Rates, useCp, wake } from '../certiphase'
 import { live } from '../certiphase/data/live'
 import type { Drawn } from '../certiphase/host'
+import { testersOf } from '../certiphase/model/testers'
 import { linesOf } from '../model/papers'
 import { addQuietly, putIn, useStore } from '../model/store'
 import { tradeOf } from '../model/quote'
@@ -24,7 +25,7 @@ import { lookNow, setLook, useSkin } from './skin'
 import { inEProject, onTeam, type Standing, useAccount } from './state'
 import { useFeedback } from './feedback'
 import { countNews, syncNow } from './sync'
-import { setTheirJobs, setTheirs } from './theirs'
+import { setTheirJobs, setTheirs, setTheirTesters } from './theirs'
 import { keepLearning, trainingFor } from './training'
 
 const now = useStore.getState
@@ -175,7 +176,14 @@ let telling = false
 function tellOfJobs(): void {
   if (telling) return
   telling = true
-  const tell = ({ me, all, phase }: ReturnType<typeof useCp.getState>) => void (phase === 'ready' && me.id === useAccount.getState().me?.id && setTheirJobs(jobsThere(Object.values(all.jobs), Object.values(all.visits))))
+  type There = ReturnType<typeof useCp.getState>
+  const theirs = ({ me, phase }: There) => phase === 'ready' && me.id === useAccount.getState().me?.id
+  const tell = (s: There) => void (theirs(s) && setTheirJobs(jobsThere(Object.values(s.all.jobs), Object.values(s.all.visits))))
+  // and the testers there, for a certificate here to name. Somebody else who signs in on this device has others, or none
+  const list = (s: There) => setTheirTesters(theirs(s) ? testersOf(Object.values(s.all.kit), s.me.id) : [])
+  list(useCp.getState())
+  useCp.subscribe((s, was) => void ((s.all.kit !== was.all.kit || s.phase !== was.phase || s.me !== was.me) && list(s)))
+  useAccount.subscribe((s, was) => void (s.me?.id !== was.me?.id && list(useCp.getState())))
   tell(useCp.getState())
   useCp.subscribe((s, was) => void ((s.all.jobs !== was.all.jobs || s.all.visits !== was.all.visits || s.phase !== was.phase) && tell(s)))
 }

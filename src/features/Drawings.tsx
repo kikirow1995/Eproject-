@@ -97,7 +97,7 @@ export function DrawingsView() {
       const doc = await twice(() => import('../print/planPdf')).then((m) => m.buildPlanPdf(p, printAs(p, settings), { ...plan, levels, by }))
       show({ blob: doc.output('blob'), name: `${safeName(p.name)}-drawings.pdf`, title: `Drawings — ${p.name}` })
     } catch {
-      toast('The PDF could not be made. Please try again.')
+      toast('The PDF could not be made. Try again.')
     } finally {
       setBusy(undefined)
     }

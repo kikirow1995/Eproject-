@@ -513,7 +513,7 @@
     display: none;
   }
 }
-@media (max-width: 1239.9px) {
+@media (max-width: 1399.9px) {
   .cp-bar:has(.cp-bar-on) :is(.cp-bar-me > span:not(.cp-face), .cp-bar-say > span:not(.cp-count), kbd) {
     display: none;
   }
@@ -3467,6 +3467,11 @@ button.cp-shot:hover img {
   font-size: 12px;
   color: var(--ink-2);
 }
+/* no taller for what is in it, as a cell of a week is */
+.cp-day-ev .cp-ev-who {
+  flex: none;
+  -webkit-line-clamp: 1;
+}
 .cp-ev.done {
   background: color-mix(in oklab, var(--who) 5%, var(--well));
   color: var(--ink-2);
@@ -5644,6 +5649,19 @@ button.cp-shot:hover img {
   }
   .cp-strip > .cp-btn {
     padding-inline: 9px;
+  }
+  /* what the job is called has the two lines that there is height for */
+  .cp-strip .cp-b {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 12.5px;
+    line-height: 1.15;
+    white-space: normal;
+  }
+  .cp-strip .cp-xs {
+    font-size: 11px;
+    line-height: 1.2;
   }
   .cp-frame:has(> .cp-strip) .cp-tab {
     flex: 1 1 0;

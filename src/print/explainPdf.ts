@@ -118,6 +118,6 @@ export async function showExplainPdf(id: string): Promise<void> {
     show({ blob: doc.output('blob'), name: `${safeName(title).slice(0, 60)}.pdf`, title })
   } catch (err) {
     console.warn('The PDF could not be made:', err)
-    toast('The PDF could not be made. Please try again.')
+    toast('The PDF could not be made. Try again.')
   }
 }

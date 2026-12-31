@@ -255,7 +255,7 @@ function against(r: Row): { says: string[]; in: { col: string; why: string }[]; 
   if (trip !== undefined && /^\s*[>≥]/.test(r.rcdMs)) say('rcdMs', 'an RCD that did not trip', `the most is ${RCD_MAX_MS} ms`)
   else if (trip !== undefined && trip > RCD_MAX_MS) say('rcdMs', `an RCD that took ${n(trip)} ms`, `the most is ${RCD_MAX_MS} ms`, trip)
   if (fuse !== undefined && needs !== undefined && fuse > needs) say('fuse', `a ${n(fuse)} A fuse`, `it needs ${n(needs)} A`, fuse)
-  for (const [k, text] of [['visual', 'a look over that it failed'], ['polarity', 'its polarity crossed'], ['works', 'a cross for how it works']]) if (isCrossed(r[k])) say(k, text)
+  for (const [k, text] of [['visual', 'a visual inspection that it failed'], ['polarity', 'its polarity crossed'], ['works', 'a cross for how it works']]) if (isCrossed(r[k])) say(k, text)
   return { says, in: boxes, mark }
 }
 /** The boxes of a line that speak against a pass, each with what it should have been: what was read on an appliance or crossed on it, and an extinguisher that was condemned. */
@@ -351,7 +351,7 @@ export function looks(form: FormDef, cert: Certificate, p: Project, today: strin
             about,
             alike: { many: `${name}, circuits`, no: no(k) },
             key,
-            ...(job ? { job: true } : {}),
+            ...(job ? { job: true, ...(o.level === 'fail' && !certifies ? { over: true } : {}) } : {}),
             mark: placed(key, o.mark, r.desc),
             ...(o.reg ? { reg: o.reg } : {}),
             ...(o.fix ? { boxes: Object.entries(o.fix.to).map(([col, now]) => ({ at: at(`r${k}:${col}`), now })), fix: { label: o.fix.label, values: withBoxes(data, Object.entries(o.fix.to).map(([col, now]) => ({ at: at(`r${k}:${col}`), now }))), alone: true } } : {}),
@@ -404,7 +404,7 @@ export function looks(form: FormDef, cert: Certificate, p: Project, today: strin
     else if (/^TN/.test(word('earthing')) && !theirs) box('means', 'warn', 'meansEarthing', `A ${word('earthing')} supply brings the distributor’s earth with it, and only an electrode is given.`, { mark: { of: [word('earthing')] } })
   }
   const [fuse, main] = [num('supplyRating'), num('mainRating')]
-  if (fuse !== undefined && main !== undefined && main > 0 && main < fuse) box('main-small', 'info', 'mainRating', `The main switch is rated at ${n(main)} A, and the supply fuse at ${n(fuse)} A. The fuse alone does not keep the switch from being overloaded.`, { mark: { n: [main, fuse] } })
+  if (fuse !== undefined && main !== undefined && main > 0 && main < fuse) box('main-small', 'info', 'mainRating', `The main switch is rated at ${n(main)} A, and the main fuse at ${n(fuse)} A. The fuse alone does not keep the switch from being overloaded.`, { mark: { n: [main, fuse] } })
   if (num('freq') !== undefined && num('freq') !== 50 && word('acdc') !== 'DC') box('freq', 'warn', 'freq', `The frequency is down as ${n(num('freq')!)} Hz. A public supply is 50 Hz.`, { mark: { n: [num('freq')!] } })
   if (where.has('mainIdn')) {
     const MAIN: Record<string, string> = { rcdType: 'mainRcdType', rcdIdn: 'mainIdn', rcdMs: 'mainTime' }
@@ -489,6 +489,18 @@ export function looks(form: FormDef, cert: Certificate, p: Project, today: strin
     const marks = [lim && 'LIM', nv && 'N/V'].filter(Boolean).join(' or ')
     const at = limits.find(([id]) => (lim ? /agreed/i : /operational/i).test(id))?.[0] ?? limits[0][0]
     if (marks) box('lim', 'warn', at, `${lim + nv === 1 ? 'One box is' : `${lim + nv} boxes are`} marked ${marks}, and ${blank(data[at]) ? 'nothing is written under limitations' : `the limitations say “${str(data[at]).trim()}”`}. Say what could not be done${lim ? ', and who agreed to it' : ' and why'}.`, { mark: { of: [...new Set(marked.map((x) => `${x.at} ${x.v}`))] } })
+  }
+
+  // ── hidden cables ticked, by a report that says of itself how far they were looked at, and there it says that nothing was in the way ──
+  if (limits.length && limits.every(([id]) => none(data[id])) && limits.some(([id]) => !blank(data[id]))) {
+    const items = parts.flatMap((s) => (s.kind === 'checklist' ? itemsOf(s, data).filter((it) => /\(see extent and limitations\)/i.test(it.text) && data[chkKey(s.id, it.no)] === '✓').map((it) => ({ s: s.id, it })) : []))
+    const at = limits.find(([id]) => /agreed/i.test(id))?.[0] ?? limits[0][0]
+    if (items.length)
+      box('hidden', 'info', at, `${itemsAre(items.map((x) => x.it.no), items.map((x) => x.it)).replace(/^i/, 'I')} ticked for cables that are hidden, and the limitations say “${str(data[limits.find(([id]) => !blank(data[id]))![0]]).trim()}”. LIM is usual for what could not be seen.`, {
+        mark: { of: items.map((x) => x.it.no) },
+        // what was agreed, and with whom, is for whoever was there to say: once they are marked, that is asked for above
+        fix: { label: 'Mark them LIM', values: Object.fromEntries(items.map((x) => [chkKey(x.s, x.it.no), 'LIM'])), alone: true },
+      })
   }
 
   // ── something crossed on a list ──
@@ -638,16 +650,21 @@ export function looks(form: FormDef, cert: Certificate, p: Project, today: strin
 
     // something on a line that failed, beside a result that says all is well, or with nothing said about it. What has been put right since is not among them
     const ticks = s.columns.filter((c) => c.type === 'tick')
-    const mended = new Set(rows(data, 'faults').flatMap((r) => (!blank(r.ref) && !blank(r.repaired) ? [r.ref.trim()] : [])))
+    const log = rows(data, 'faults').filter((r) => !blank(r.ref))
+    /** One that failed once more is not put right by what was done the last time, nor by anything before the day that it was tried. */
+    const mended = (x: Row) => {
+      const [its, tried] = [log.filter((r) => r.ref.trim() === (x.ref ?? '').trim()), isDate(x.date) ? x.date : day]
+      return its.every((r) => !blank(r.repaired)) && its.some((r) => !(tried && isDate(r.repaired) && r.repaired < tried))
+    }
     const failed = all.flatMap((r, i) => {
       const col = r.result === 'Fail' ? 'result' : ticks.find((c) => isCrossed(r[c.id]))?.id
-      return col && r.result !== 'Pass' && !mended.has((r.ref ?? '').trim()) ? [{ r, i, col }] : []
+      return col && r.result !== 'Pass' && !mended(r) ? [{ r, i, col }] : []
     })
     if (failed.length && verdict?.cls === 'ok') add('row-good', 'warn', `${failed.length === 1 ? `${one.toLowerCase()} ${no(failed[0].i)} is` : `${failed.length} ${many.toLowerCase()} are`} down as failed, and the result says ${verdict.label}.`, s.id, at(failed[0].i, failed[0].col), { about: s.title, key: boxKey(cert, s.id, 'row-good'), mark: { of: failed.map((x) => own(x.i)) } })
     else if (!explained || declared) for (const x of failed) if (NOTES.every((k) => blank(x.r[k]))) line('failed-bare', 'warn', x.i, NOTES.find(has) ?? x.col, x.col === 'result' ? 'It failed, and nothing says what was done about it.' : `“${s.columns.find((c) => c.id === x.col)!.label}” is crossed, and nothing is said about it.`, { mark: { of: [x.col] } })
 
-    // two with one number between them
-    for (const k of ids.slice(0, 1).filter((x) => x !== 'circuit' && !(form.id === 'remedial' && x === 'item'))) {
+    // two with one number between them: in a log of what has failed that is only the same one again
+    for (const k of ids.slice(0, 1).filter((x) => x !== 'circuit' && s.id !== 'faults' && !(form.id === 'remedial' && x === 'item'))) {
       const by = new Map<string, number[]>()
       all.forEach((r, i) => (r[k] ?? '').trim() && by.set(r[k].trim(), [...(by.get(r[k].trim()) ?? []), i]))
       for (const [v, is] of by) if (is.length > 1) add('twice', 'info', `${is.length} ${many.toLowerCase()} are down as number ${v}.`, s.id, at(is[1], k), { about: s.title, key: boxKey(cert, s.id, `twice:${v}`), mark: { of: [`${v} × ${is.length}`] } })

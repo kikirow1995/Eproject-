@@ -1321,7 +1321,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     doc.line(M, h - 9.5, w - M, h - 9.5)
     font(6.6, false, MUTED)
     const page = T(`Page ${part?.at[i - 1] ?? i} of ${part?.of ?? pages}`)
-    const mid = T(part?.state ?? state)
+    // one of the app's own examples, or a copy of one, has a number and a name on it like any other
+    const mid = T([part?.state ?? state, p.example && 'Example: made up, not a real installation'].filter(Boolean).join(' · '))
     doc.text(page, w - M, h - 6, { align: 'right' })
     const foot = T(part?.foot ?? `${[form.short, ...(no || !cert.from ? [no] : [])].join(' · ')}${address ? ` · ${address}` : ''}`)
     const midW = doc.getTextWidth(mid)

@@ -1,7 +1,7 @@
 // Hours worked: adding them up, and spotting what does not look right.
 
 import type { Day, Moment, Person, Time, TimeState } from './types'
-import { addDays, at, dayOf, meets, minutes, weekday, weekOf } from './when'
+import { addDays, at, dayOf, meets, minutes, span, weekday, weekOf } from './when'
 
 export const TIME_STATE: Record<TimeState, string> = { open: 'Not submitted', sent: 'Awaiting approval', queried: 'Query raised', agreed: 'Approved' }
 
@@ -47,6 +47,17 @@ export function weekFor(all: Time[], who: string, day: Day, now = Date.now()): W
   const ended = times.filter((t) => t.ends)
   const has = (s: TimeState) => (ended.length ? ended : times).some((t) => t.state === s)
   return { days, times, hours: total(times, now), state: !times.length ? 'none' : has('queried') ? 'queried' : has('open') ? 'open' : has('sent') ? 'sent' : 'agreed' }
+}
+
+/** What has been sent in is what is approved: the rest of a week that is still being worked is looked at when it has been. `own`: the creator's own hours, which there is nobody to send in to, so it is all of them that are over. */
+export const sentIn = (w: Pick<Week, 'times'>, own = false): Time[] => w.times.filter((t) => (own ? !!t.ends && t.state !== 'agreed' : t.state === 'sent'))
+/** What approving it leaves out, to be said beside it. */
+export function leftOut(w: Pick<Week, 'times'>, own = false): string[] {
+  if (own || !sentIn(w).length) return []
+  return ([['open', 'not submitted yet'], ['queried', 'with a query raised']] as const).flatMap(([state, words]) => {
+    const n = total(w.times.filter((t) => t.ends && t.state === state))
+    return n ? [`${span(n)} ${words}`] : []
+  })
 }
 
 /** Anything about a week that wants a second look. More than 48 hours is the most the law lets most people average. */

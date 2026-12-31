@@ -65,10 +65,10 @@ export const TOOLS: ToolDef[] = [
   { id: 'door', label: 'Door', icon: <DoorOpen size={19} />, hint: 'Tap a wall to fit a door', group: 'build', key: 'd' },
   { id: 'garage', label: 'Garage door', icon: <GarageIcon />, hint: 'Choose one below, then tap the wall that it goes in', group: 'build', key: 'u' },
   { id: 'window', label: 'Window', icon: <RectangleHorizontal size={19} />, hint: 'Tap a wall to fit a window', group: 'build', key: 'n' },
-  { id: 'part', label: 'Ready-made', icon: <PartIcon />, hint: 'Choose one below, then tap where it goes', group: 'build', key: 'y' },
+  { id: 'part', label: 'Ready-made', icon: <PartIcon />, hint: 'Choose a building part below, then tap where it goes', group: 'build', key: 'y' },
   { id: 'rooflight', label: 'Skylight', icon: <RooflightIcon />, hint: 'Tap the slope to let a window into the roof', group: 'build' },
   { id: 'dormer', label: 'Dormer', icon: <DormerIcon />, hint: 'Tap the slope where the front of the dormer is to stand', group: 'build' },
-  { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb', group: 'build', key: 's' },
+  { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Choose a shape, then tap where the bottom step is — or drag from it the way you climb', group: 'build', key: 's' },
   { id: 'area', label: 'Area', icon: <SquareDashed size={19} />, hint: 'No walls needed: drag a box round part of the floor, or tap each corner of it, and name it', group: 'build', key: 'k' },
   { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it', group: 'build', key: 'l' },
   { id: 'trace', label: 'Trace', icon: <ImageIcon size={19} />, hint: '', group: 'build' },
@@ -289,7 +289,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'Explain a job step by step: point at each thing and say what needs doing' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
     return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: inUse === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point') && !(menu && (t.id === 'asset' || t.id === 'select')), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
   }
-  const thingsBtn: Btn = { key: 'things', label: 'Furniture', icon: <Armchair size={19} />, on: menu, title: 'Furniture and equipment: tables, beds, kitchen units, racking, computers  ( F )', tour: 'tool-things', sep: true, act: () => openThings() }
+  const thingsBtn: Btn = { key: 'things', label: 'Furniture', icon: <Armchair size={19} />, on: menu, title: 'Furniture and appliances: tables, beds, kitchen units, racking, computers  ( F )', tour: 'tool-things', sep: true, act: () => openThings() }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }
   const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: lights, title: home ? 'Garden lights' : 'Outside lights', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
   const outBtn: Btn = { key: 'out', label: gardenName, icon: <Trees size={19} />, title: `Go ${gardenName === 'Outside' ? 'outside' : `out to the ${gardenName.toLowerCase()}`}: lawns, patios, decking, fences and outdoor lights`, tour: 'tab-garden', sep: true, act: () => goOutdoors() }

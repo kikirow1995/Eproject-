@@ -467,17 +467,20 @@ export function buildSiteDemo(): Project {
   const fp = addBoard(p, at(gr.id, gr0.id, 14, 9.2, 1, 0), { name: 'Feeder pillar FP1', kind: 'feeder-pillar', ways: 8, fedBy: sFp.id, mainRating: 63, spd: true })
   const k1 = connect(p, sFp.id, { t: 'b', id: msb.id }, { t: 'b', id: fp.id }, 'feed')
   if (k1) Object.assign(k1, { outside: 'duct', outsideAt: 0.6 })
+  Object.assign(sFp, { method: 'D1', ambient: 20 })
   const sUb = sub('Unit B', 100)
   sUb.csa = 35
   const dbB = addBoard(p, at(ub.id, ub0.id, 0, 6, 1.5, E), { name: 'DB-B', kind: 'distribution-board', phases: 3, ways: 12, fedBy: sUb.id, mainRating: 100 })
   const k2 = connect(p, sUb.id, { t: 'b', id: msb.id }, { t: 'b', id: dbB.id }, 'feed')
   if (k2) Object.assign(k2, { outside: 'duct', outsideAt: 0.75 })
+  Object.assign(sUb, { method: 'D1', ambient: 20 })
   const sGh = sub('Gatehouse', 32)
   sGh.csa = 10
   sGh.cpc = 10
   const dbG = addBoard(p, at(gh.id, gh0.id, 0, 1.5, 1.5, E), { name: 'DB-GH', kind: 'consumer-unit', ways: 6, fedBy: sGh.id, mainRating: 63 })
   const k3 = connect(p, sGh.id, { t: 'b', id: fp.id }, { t: 'b', id: dbG.id }, 'feed')
   if (k3) Object.assign(k3, { outside: 'buried', outsideAt: 0.6 })
+  Object.assign(sGh, { method: 'D2', ambient: 20 })
   // the gatehouse sub-main comes off the pillar
   sGh.boardId = fp.id
   sGh.way = 1

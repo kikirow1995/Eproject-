@@ -6,6 +6,7 @@ import { BookOpen, Camera, DatabaseZap, Plus, Trash2 } from 'lucide-react'
 import { createContext, memo, use, useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PhotosOn } from '../features/Photos'
 import { today } from '../model/ops'
+import { useListed } from '../model/testerlist'
 import { photosOn } from '../model/photos'
 import { useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
@@ -27,6 +28,7 @@ import { Presses } from './Presses'
 import { allItems, askedFor, asksOn, blank, boxValue, codedSchedule, counted, isAdded, isAdvice, isExpectedIn, itemLabel, keepCode, manyOf, markExpected, numbered, observations, rows, str, type CheckItem, type FieldDef, type FormDef, type ObsRow, type SectionDef } from './schema'
 import { said } from './said'
 import { useSame } from './same'
+import { dayTested, ranOut } from './listed'
 import { carries, keepTester, pickTester, testersKnown, testersToPick } from './testers'
 
 export type Data = Record<string, unknown>
@@ -160,8 +162,9 @@ export function FieldInput({ f, value, onChange, mark, formId, quick, expected }
 const TESTERS = ['instContinuity', 'instInsulation', 'instLoop', 'instRcd', 'instElectrode']
 
 /** Under the box for the tester: the others there are, keeping one that has just been typed, and the one press for a tester that does everything. */
-export function WhichTester({ value, onPick, all, pat }: { value: string; onPick: (v: string) => void; all?: () => void; pat?: boolean }) {
+export function WhichTester({ value, onPick, all, pat, day }: { value: string; onPick: (v: string) => void; all?: () => void; pat?: boolean; /** The day of the test. */ day: string }) {
   const s = useStore((x) => x.settings)
+  useListed()
   // the one on an example is made up, and is not to be kept for real ones
   const sample = useStore((x) => !!x.project?.example)
   const known = testersKnown(s)
@@ -169,6 +172,11 @@ export function WhichTester({ value, onPick, all, pat }: { value: string; onPick
   const others = testersToPick(s, v, pat).slice(0, 4)
   return (
     <>
+      {ranOut({ instMft: v }, day).map(({ t }) => (
+        <span key={t.ident} className="small cx-warned cx-edit">
+          Its calibration was due on {dayInFull(t.until!)}, before the day of the test.
+        </span>
+      ))}
       <Chips
         options={others}
         onPick={(x) => {
@@ -236,7 +244,7 @@ export function Fields({ fields, data, set, formId, issued, only }: { fields: Fi
   /** What is offered under a box, where the rest of the certificate says what it is likely to be. */
   const quick = (f: FieldDef): ReactNode => {
     const v = str(data[f.id])
-    if (f.id === 'instMft') return <WhichTester value={v} pat={formId === 'pat'} onPick={(x) => set((d) => pickTester(useStore.getState().settings, d, x, formId === 'pat'))} all={fields.some((x) => TESTERS.includes(x.id)) && TESTERS.some((id) => str(data[id]) !== v) ? () => set((d) => void TESTERS.forEach((id) => (d[id] = d.instMft))) : undefined} />
+    if (f.id === 'instMft') return <WhichTester value={v} pat={formId === 'pat'} day={dayTested(data, today())} onPick={(x) => set((d) => pickTester(useStore.getState().settings, d, x, formId === 'pat'))} all={fields.some((x) => TESTERS.includes(x.id)) && TESTERS.some((id) => str(data[id]) !== v) ? () => set((d) => void TESTERS.forEach((id) => (d[id] = d.instMft))) : undefined} />
     if (f.id === 'nextVisit') return <Chips options={months.map(([t]) => t)} on={months.find(([, n]) => addMonths(visit, n) === v)?.[0]} onPick={(o) => set((d) => void (d[f.id] = addMonths(visit, months.find(([t]) => t === o)![1])))} />
     if (f.id === 'nextInspectionDate')
       return <Chips options={years.map((y) => `${y} year${y === 1 ? '' : 's'}`)} on={years.map((y) => (addMonths(base, y * 12) === v ? `${y} year${y === 1 ? '' : 's'}` : '')).find(Boolean)} onPick={(o) => set((d) => void (d[f.id] = addMonths(base, parseInt(o) * 12)))} />

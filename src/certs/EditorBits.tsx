@@ -13,7 +13,7 @@ import './certs.css'
 import { lookOver, type CheckRow, type Looked } from './check'
 import type { SetCert } from './CertDialogs'
 import { SayIt } from './CheckRows'
-import { fineWords, inShort, itIsFine, likeIt, pressFix, unparted } from './looked'
+import { fineWords, inShort, itIsFine, likeIt, pressFix, unparted, wantsWhy } from './looked'
 import { nameAndNo } from './names'
 import { nextOf, whereNow, type At } from './parts'
 import { useOnePress } from './pressed'
@@ -265,7 +265,7 @@ export function CheckBar({ list, at, cert, setCert, onGo, onList, onClose }: { l
       )}
       {r?.say && <SayIt key={`say ${r.key}`} say={r.say} />}
       {r?.can && (
-        <button key={`fine ${r.key}`} type="button" className="btn sm" onClick={() => itIsFine(cert.id, [r], { like: r.level === 'error' ? likeIt(list, r) : [], then: () => next && list.length > 1 && onGo(next) })}>
+        <button key={`fine ${r.key}`} type="button" className="btn sm" onClick={() => itIsFine(cert.id, [r], { like: wantsWhy(r) ? likeIt(list, r) : [], then: () => next && list.length > 1 && onGo(next) })}>
           {fineWords(r)}
         </button>
       )}

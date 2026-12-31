@@ -43,6 +43,27 @@ afterEach(() => vi.unstubAllGlobals())
 
 const EICR = { formId: 'eicr', number: 'T-100', issued: '2024-03-04', due: '2029-03-04', result: 'bad', client: 'A Client', address: '47 Larch Avenue\nSwindon\nSN2 4ZZ', by: 'Another Firm' } as const
 
+describe('saving one to a file', () => {
+  it('is not done where somebody made up asked for it, and is gone by the time that it is ready', async () => {
+    const sent: string[] = []
+    vi.doMock('../platform/send', async (real) => ({ ...(await real<typeof import('../platform/send')>()), sendFile: async (_: Blob, name: string) => (sent.push(name), 'saved') }))
+    const a = await app()
+    const [{ newProject }, { newCertificate }, { useTry }] = await Promise.all([import('../model/ops'), import('./autofill'), import('../try/state')])
+    const p = newProject('A job')
+    p.certificates = [newCertificate('eicr', p, a.S().settings)]
+    await a.S().importProject(p)
+    useTry.setState({ on: 'owner' })
+    const ready = a.saveCertificate(p.certificates[0], p)
+    useTry.setState({ on: undefined })
+    await ready
+    expect(sent).toEqual([])
+    // and what they ask for themselves is
+    await a.saveCertificate(p.certificates[0], p)
+    expect(sent).toHaveLength(1)
+    vi.doUnmock('../platform/send')
+  })
+})
+
 describe('bringing certificates in', () => {
   it('finds the job at the same address, however it is written', async () => {
     const { jobAt } = await app()
@@ -215,6 +236,48 @@ describe('bringing certificates in', () => {
     const p = b.S().project!
     expect(certPhotos(p, p.certificates[0])).toEqual([{ id: 'pic', item: 0, caption: '' }])
     expect(await b.getPicture('pic')).toBe('data:image/jpeg;base64,abcd')
+  })
+
+  it('neither changes what the job that it is brought to says already, though that is the same, nor takes that off with it', async () => {
+    const a = await app()
+    const [{ newProject }, { newCertificate }, { followCert }, { liftOff }] = await Promise.all([import('../model/ops'), import('./autofill'), import('./both'), import('./moving')])
+    // on the first job there was nothing but this, so that job took what was typed on it
+    const first = newProject('Papers only')
+    first.only = 'certs'
+    const c = newCertificate('eicr', first, a.S().settings)
+    first.certificates = [c]
+    const type = (p: typeof first, x: Certificate, said: Record<string, unknown>) => {
+      const was = { ...x.data }
+      Object.assign(x.data, said)
+      followCert(p, was, x)
+    }
+    type(first, c, { clientName: 'Alice Ward', siteAddress: '1 Mill Lane', ze: '0.21' })
+    expect([first.client.name, first.supply.ze]).toEqual(['Alice Ward', 0.21])
+    const parcel = JSON.parse(JSON.stringify(await a.parcelOf(c, first)))
+    // the second is for the same people, and has a drawing and a Ze that was read there
+    const p = newProject('Rewire')
+    p.client.name = 'Alice Ward'
+    p.siteAddress = '1 Mill Lane'
+    Object.assign(p.supply, { ze: 0.21, said: ['ze'] })
+    const says = () => [p.client.name, p.siteAddress, p.supply.ze, p.supply.said]
+    const own = says()
+    a.unpack(p, parcel, 'new')
+    type(p, p.certificates[0], { clientName: 'Bob Hill', ze: '0.9' })
+    expect(says()).toEqual(own)
+    type(p, p.certificates[0], { clientName: 'Alice Ward', ze: '0.21' })
+    liftOff(p, 'new')
+    expect([p.certificates.length, ...says()]).toEqual([0, ...own])
+  })
+
+  it('does not say in a file who has been told of it, or who has had it', async () => {
+    const a = await app()
+    const { newCertificate } = await import('./autofill')
+    await a.S().createProject('The job')
+    const p = a.S().project!
+    const c: Certificate = { ...newCertificate('eic', p, a.S().settings), status: 'issued', issued: '2027-01-10', notice: { needed: true, ref: 'BC/1' }, sent: { at: '2027-01-12', to: 'Lettings Agent', before: [{ at: '2027-01-11', to: 'tenant@example.com' }] } }
+    const { certificate } = await a.parcelOf(c, p)
+    expect(['notice', 'sent'].filter((k) => k in certificate)).toEqual([])
+    expect(c.sent?.to).toBe('Lettings Agent')
   })
 
   it('goes to a file with what was looked at on it for as long as it is a draft, and without that once it is issued', async () => {

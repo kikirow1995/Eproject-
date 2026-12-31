@@ -33,8 +33,8 @@ const seats = (n: number, w: number, arm: number, back: number) => {
 }
 
 export const SEATING: LibThing[] = [
-  sofa('sofa-2', 'Sofa, two seats', 'settee couch 2 seater love seat small living lounge front room soft', [1.6, 0.9, 0.85], { tints: [COVER, CUSHIONS] }, seats(2, 1.6, 0.2, 0.85)),
-  sofa('sofa-3', 'Sofa, three seats', 'settee couch 3 seater large living lounge front room soft', [2.1, 0.9, 0.85], { tints: [COVER, CUSHIONS] }, seats(3, 2.1, 0.2, 0.85)),
+  sofa('sofa-2', 'Sofa, two seats', 'settee couch 2 seater love seat small living lounge front room soft fabric', [1.6, 0.9, 0.85], { tints: [COVER, CUSHIONS] }, seats(2, 1.6, 0.2, 0.85)),
+  sofa('sofa-3', 'Sofa, three seats', 'settee couch 3 seater large living lounge front room soft fabric', [2.1, 0.9, 0.85], { tints: [COVER, CUSHIONS] }, seats(3, 2.1, 0.2, 0.85)),
   armchair('armchair', 'Armchair', 'arm chair easy chair lounge living front room soft one single seat', [0.9, 0.9, 0.95], { tints: [COVER, CUSHIONS] }, seats(1, 0.9, 0.18, 0.95)),
   chair('dining-chair', 'Dining chair', 'kitchen wooden upright table seat', [0.45, 0.5, 0.9], { tints: [{ name: 'Wood', tone: '#8a6238' }, { name: 'Seat', tone: '#cbbd9f' }] }, [
     box([0.036, 0.42, 0.036], [-0.197, 0.21, 0.222], 't1', { r: 0.004, ...row(2, 0.394) }),

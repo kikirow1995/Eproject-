@@ -11,6 +11,7 @@ import { jobCalled, lookCopy, placeOfNote } from '../model/shown'
 import { metaOf } from '../model/store'
 import type { ID, Party, Project, Settings } from '../model/types'
 import { wantOf, wantTitle } from '../model/wishes'
+import { RACK } from './aRack'
 import { ALEX, ALI, CHRIS, day, DEE, madeFirm, madeHouse, madeSite, PAT, ROBIN } from './firm'
 import type { Files, Row, Tables } from './server'
 import type { As } from './step'
@@ -57,6 +58,9 @@ export function linesOf(settings: Settings, files: Files, from = 100) {
   const said = (from: Row, x: Row): Row => line({ user_id: from.id, pictures: 0, device: '', trouble: '', status: 'new', talk: [], new_to_creator: false, new_to_them: false, made_at: x.sent_at, ...x })
   return { line, firm, person, paying, kept, copy, paper, ask, said }
 }
+
+/** What Jo has made for the library, and would have everybody have. Only in the demo for whoever runs the app: where everything is tried out, somebody makes one there. */
+export const sentIn = (): Row => ({ ...RACK, id: id(90), firm_id: MARSH, by_id: id(13), made: 'you', v: 1, state: 'offered', answer: '', new_to_them: false, from_id: null, from_v: null, made_at: ago(3), changed_at: ago(2) })
 
 export function madeAccount(as: As): Account {
   const { settings, jobs } = madeFirm()

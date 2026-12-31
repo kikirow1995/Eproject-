@@ -113,7 +113,7 @@ export const acceptedOf = ({ open, fine }: Pick<Looked, 'open' | 'fine'>): strin
 export const reasonsFor = (rows: readonly CheckRow[], departures: boolean): string[] =>
   rows.every((r) => r.gap)
     ? ['It does not apply here', 'It is not known', 'It is filled in on the printed copy', 'Agreed with the client']
-    : ['Measured again, and it is right', 'It was there before this work', 'The maker’s instructions allow it', ...(departures ? ['It is written down as a departure'] : []), 'Agreed with the client']
+    : [...(rows.some((r) => r.over) ? ['It is written up as an observation'] : []), 'Measured again, and it is right', 'It was there before this work', 'The maker’s instructions allow it', ...(departures ? ['It is written down as a departure'] : []), 'Agreed with the client']
 
 /**
  * Its press, as the certificate stands now. The list may be a moment behind what has just been typed, or pressed, and a press
@@ -128,7 +128,7 @@ export function pressFix(id: ID, r: CheckRow, setCert: (fn: (c: Certificate) => 
   const values = [...now.open, ...now.know].find((x) => x.key === r.key)?.fix?.values
   if (!values) return
   // a copy of its own: what is written in is written on again by whoever types next
-  setCert((c) => writeIn(c, structuredClone(values)))
+  setCert((c) => writeIn(c, structuredClone(values), r.code))
   said(r.fix!.says ?? 'Put right')
 }
 
@@ -171,11 +171,14 @@ export function keepAnswer(id: ID, rows: readonly CheckRow[], why?: string): voi
   window.setTimeout(() => toastUndo(n > 1 ? `${n} checked` : 'Checked', why ? undefined : { label: SAY_WHY, run: () => useAsking.setState({ on: { id, rows, like: [], who: false, why: true } }) }), 0)
 }
 
+/** It is over its limit, so somebody says why it is right. */
+export const wantsWhy = (r: Pick<CheckRow, 'level' | 'over'>): boolean => r.level === 'error' || !!r.over
+
 /** "It is fine": done at once for what is only pointed out. A figure over its limit is asked about first, and so is whose phone it is, where several share the app and nobody has said. */
 export function itIsFine(id: ID, rows: readonly CheckRow[], o: { like?: readonly CheckRow[]; then?: () => void } = {}): void {
   const s = settingsNow()
   const who = !nameless && !writer(s) && s.engineers.some((e) => e.name.trim())
-  const why = rows.some((r) => r.level === 'error')
+  const why = rows.some(wantsWhy)
   if (who || why) {
     // what is still being said of the one before: why that one is fine is not what is asked now
     const told = useStore.getState().said

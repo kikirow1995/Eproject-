@@ -23,12 +23,23 @@ describe('finding one', () => {
     expect(names('router')).toContain('Plunge router')
     expect(names('hair dryer')[0]).toBe('Hair dryer')
   })
+  it('has the thing that was asked for before what it is made of, and a short word only where another begins with it', () => {
+    for (const q of ['leather sofa', 'leather couch', 'fabric sofa']) expect(names(q)[0], q).toMatch(/sofa/i)
+    expect(names('leather')[0]).toMatch(/^Leather/)
+    // not a magazine rack, nor a propagator
+    expect(names('aga')[0]).toMatch(/^Range cooker/)
+    expect(names('aga').join()).not.toMatch(/Magazine|Propagator/)
+    expect(names('server rack')[0]).toBe('Network switch, 24 ports')
+    for (const q of ['xbox', 'playstation', 'nintendo']) expect(names(q)[0], q).toMatch(/^Games console/)
+  })
   it('has the plain one before one for a game, though that has the word in it twice', () => {
     expect(names('table')[0]).toBe('Dining table')
     expect(names('swing')[0]).toBe('Swing')
   })
   it('makes nothing of whether it is written as one word or as two', () => {
     for (const [q, is] of [['foot stool', 'Footstool'], ['dart board', 'Dartboard'], ['glasswasher', 'Glass washer'], ['sandpit', 'Sand pit'], ['tool box', 'Tool box'], ['toolbox', 'Tool box']]) expect(names(q)[0], q).toBe(is)
+    // the half of it may be a word of three letters
+    for (const [q, is] of [['lap top', /^Laptop/], ['drive way', /driveway/i], ['jig saw', /^Jigsaw/], ['mini bus', /^Minibus/], ['sun bed', /^Sunbed/]] as const) expect(names(q)[0], q).toMatch(is)
   })
   it('has all of them for no words, in the order that they come', () => {
     expect(names('')).toEqual([...shelfNow().values()].map((t) => t.name))

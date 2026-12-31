@@ -19,6 +19,9 @@ export function lookCopy(p: Project, what: What, by: SharedCopy['by']): Omit<Pro
   delete d.shared!.o
   for (const k of ['progress', 'schematics', 'drawings', 'away', 'asked', 'wishes', 'extras', 'quote', 'quotes', 'booked', 'status', 'explains', 'notebook', 'photos'] as const) delete d[k]
   Object.assign(d, { ref: '', siteAddress: '', sitePostcode: '', occupier: '', notes: '', observations: [] })
+  // a supply number says where it is as well as an address does, and what the equipment is and when it was seen to is on the firm's own register
+  Object.assign(d.supply, { mpan: '', dno: '' })
+  for (const a of d.assets) Object.assign(a, { make: '', model: '', serial: '', installed: '', lastService: '', nextDue: '' })
   if (note) {
     // that the app itself had pointed it out first is for the firm
     const { client: _seen, place: _place, from: _from, ...rest } = structuredClone(note)

@@ -343,7 +343,7 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
       if (await startPaper(kind, way === 'job' ? { job: picked, title, ...(forShown ? { shown } : {}) } : { who, title })) return onClose()
     } catch (e) {
       console.error(e)
-      useStore.getState().toast('That did not work. Please try again.')
+      useStore.getState().toast('That did not work. Try again.')
     }
     setBusy(false)
   }
@@ -377,7 +377,7 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
             <button className={`card click kind-card ${way === 'job' ? 'sel' : ''}`} aria-pressed={way === 'job'} onClick={() => setWay('job')}>
               <Building2 size={20} />
               <span className="bold">For a job</span>
-              <span className="small muted">Pick one of yours.</span>
+              <span className="small muted">Choose one of yours.</span>
             </button>
             <button className={`card click kind-card ${way === 'client' ? 'sel' : ''}`} aria-pressed={way === 'client'} onClick={() => setWay('client')}>
               <UserRound size={20} />
@@ -391,7 +391,7 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
             {the && !looking ? (
               <>
                 <div className="pick-jobs">
-                  <button className="pick-job on" onClick={() => setLooking(true)} title="Pick another job">
+                  <button className="pick-job on" onClick={() => setLooking(true)} title="Choose another job">
                     <JobWords m={the} />
                     <span className="chip accent">Change</span>
                   </button>

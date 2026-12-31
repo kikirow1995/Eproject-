@@ -119,7 +119,7 @@ export function MoreTab() {
                 {!none.includes('photos') && <Tile icon={<Images size={20} />} title="Photos" text={p.photos?.length ? 'Each with what it is of' : 'Boards, cable runs and faults, kept with what they are of'} badge={p.photos?.length} onClick={() => setView('photos')} tone="#38bdf8" tour="tile-photos" />}
                 {!none.includes('assets') && (!bare || p.assets.length > 0) && <Tile phone={!bare} icon={<Package size={20} />} title="Assets" text={p.assets.length && !kit ? 'Each piece of furniture, its number and where it is' : 'Every piece of equipment, its number, service dates and where it is'} onClick={() => jump({ tab: 'assets' })} badge={kit} tone="var(--blue)" tour="tile-assets" />}
                 {!bare && <Tile icon={<Printer size={20} />} title="Drawings to print" text="A plan of each floor, and the chart for the board door" onClick={() => setView('drawings')} tour="tile-drawings" />}
-                {!ro && <Tile icon={<Send size={20} />} title={VIEW_TITLE.share} text={accountsOn ? 'Pick them from your list, and see who has it' : 'A read-only copy they can walk round and search'} onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
+                {!ro && <Tile icon={<Send size={20} />} title={VIEW_TITLE.share} text={accountsOn ? 'Choose them from your list, and see who has it' : 'A read-only copy they can walk round and search'} onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
                 {bare && !ro && (
                   <Tile
                     icon={<DraftingCompass size={20} />}
@@ -136,7 +136,7 @@ export function MoreTab() {
                 {!ro && <Tile icon={<FolderInput size={20} />} title="Copy it, back it up, file it away" text="And its folder, its stage, or deleting it" onClick={() => jobMenu([p.id])} tour="tile-job" />}
               </Tiles>
               <Tiles title={ro ? 'And' : 'Tools and settings'}>
-                {!customer && <Tile icon={<Armchair size={20} />} title="Library" text="Furniture, equipment, finishes and pieces of a building, and your own" onClick={() => jump({ screen: 'things', thingId: undefined })} />}
+                {!customer && <Tile icon={<Armchair size={20} />} title="Library" text="Furniture, appliances, finishes and building parts, and your own" onClick={() => jump({ screen: 'things', thingId: undefined })} />}
                 {!customer && <Tile icon={<Calculator size={20} />} title="Calculators" text="Cable size, volt drop, highest Zs, maximum demand and more" onClick={() => jump({ screen: 'tools' })} />}
                 <Tile icon={<Workflow size={20} />} title="Working diagrams" text="Lighting and control circuits you can switch on and watch" onClick={() => jump({ tab: 'circuits', labId: 'home' })} tone="#f472b6" tour="tile-lab" />
                 {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Settings" text="Your company, engineers, instruments and prices. Light or dark" onClick={() => openSettings()} tour="tile-settings" />}
@@ -231,7 +231,7 @@ function Details({ p }: { p: Project }) {
                 hint="Nothing drawn is lost either way"
               />
             )}
-            {!bare && <Num label="Cable slack allowance" unit="%" value={p.slackPct} min={0} required hint="Added to modelled cable lengths for terminations and routing" onChange={(v) => mutate((d) => void (d.slackPct = v!), 'ps')} />}
+            {!bare && <Num label="Cable slack allowance" unit="%" value={p.slackPct} min={0} required hint="Added to the lengths drawn, for terminations and routing" onChange={(v) => mutate((d) => void (d.slackPct = v!), 'ps')} />}
           </div>
         </Fold>
       </div>

@@ -8,7 +8,7 @@ describe('which page somebody means', () => {
     expect(placeName(at({}), true)).toBe('Plan')
     expect(placeName(at({ mode: 'walk' }), true)).toBe('Walk')
     expect(placeName(at({ tab: 'circuits' }), true)).toBe('Circuits')
-    expect(placeName(at({ tab: 'circuits', labId: 'c1' }), true)).toBe('Circuit lab')
+    expect(placeName(at({ tab: 'circuits', labId: 'c1' }), true)).toBe('Working diagrams')
     expect(placeName(at({ tab: 'more', moreView: 'prices' }), true)).toBe('Materials and prices')
     expect(placeName(at({ screen: 'library' }), false)).toBe('Certificates')
     expect(placeName(at({}), false)).toBe('Home')
@@ -23,7 +23,7 @@ describe('which page somebody means', () => {
       ...(['2d', '3d', 'walk'] as const).map((mode) => placeName(at({ mode }), true)),
       ...(['circuits', 'test', 'certs', 'assets', 'progress', 'notes'] as const).map((tab) => placeName(at({ tab }), true)),
       ...(['project', 'photos', 'prices', 'materials', 'drawings', 'files', 'share'] as const).map((moreView) => placeName(at({ tab: 'more', moreView }), true)),
-      ...(['home', 'settings', 'tools', 'library', 'papers', 'people', 'requests', 'account'] as const).map((screen) => placeName(at({ screen }), false)),
+      ...(['home', 'settings', 'tools', 'library', 'things', 'papers', 'people', 'requests', 'shared', 'learning', 'films', 'try', 'account'] as const).map((screen) => placeName(at({ screen }), false)),
     ]
     for (const x of all) expect(names.has(x!), `${x}`).toBe(true)
   })

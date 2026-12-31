@@ -6,7 +6,7 @@ import { uid } from '../model/ops'
 import type { Project } from '../model/types'
 import { storage, type KV } from '../platform/storage'
 import { useAccount } from '../account/state'
-import { PHONE } from '../ui/kit'
+import { PHONE, SIDEWAYS } from '../ui/kit'
 import { hush, makeHand, pointTo, pressDown, seen, speak, Stopped } from './hand'
 import { keptName } from './house'
 import { readMark, writeMark, type Mark } from './mark'
@@ -50,6 +50,11 @@ export const current = (): Show | undefined => show
 
 /** A phone, upright or on its side: the tools, the tray and the panels lie over a good part of the drawing. */
 const small = () => typeof window !== 'undefined' && !!window.matchMedia && (window.matchMedia(PHONE).matches || window.matchMedia('(max-height: 520px)').matches)
+
+/** On its side a phone has not the height for the tools and the drawing: with the tools of a tab out they lie over most of what is being drawn. */
+const sideways = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(SIDEWAYS).matches
+/** Those tools were put away for what one of them has done to be seen. They are back for the next step. */
+let putAway = false
 
 /** On a phone what lies over the drawing changes from step to step, so the drawing is fitted again into what is left clear. */
 function refit() {
@@ -169,7 +174,7 @@ async function enter(i: number, how: 'forward' | 'jump') {
     left = undefined
     ctx = undefined
     set({ busy: false, playing: false })
-    useStore.getState().toast('That step could not be shown. Try the next one, or pick a part.')
+    useStore.getState().toast('That step could not be shown. Try the next one, or choose a part.')
   }
 }
 
@@ -200,7 +205,8 @@ async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number
   // what the step before said is not left lying over what this one is about
   if (how === 'forward') useStore.setState({ said: undefined })
   // on to another page: nothing of the one before is left lying over it
-  const to = resolve(step.ui, c, p0!)
+  const to: Partial<UI> = { ...(putAway ? { dockGroup: undefined } : {}), ...resolve(step.ui, c, p0!) }
+  putAway = false
   if (to.screen || to.tab) world?.away()
   st().setUi(to)
   refit()
@@ -229,8 +235,17 @@ async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number
   }
   const p1 = st().project
   const after: Partial<UI> = { ...resolve(step.after, c, p1!) }
+  if (p1 && step.run && sideways()) {
+    const now = { ...st().ui, ...after }
+    putAway = now.screen === 'project' && now.tab === 'model' && (now.tool !== 'select' || !!now.dockGroup)
+    if (putAway) {
+      after.dockGroup = 'none'
+      pointTo(undefined)
+    }
+  }
   if (p1 && (step.fit || (small() && Object.keys(after).length))) after.fitNonce = Date.now()
   if (step.shot) after.shot = { ...step.shot, nonce: Date.now() }
+  if (step.anew) set({ pages: get().pages + 1 })
   if (Object.keys(after).length) st().setUi(after)
   if (step.go) {
     st().goTo(step.go(c), true)
@@ -238,7 +253,7 @@ async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number
   }
   const then = sel(step.then ?? step.at, c)
   set({ busy: false, ring: then })
-  if (step.then) void follow(then, my)
+  if (step.then || putAway) void follow(then, my)
   note(i === show!.steps.length - 1)
   // the view has to settle (a 3D view to open, a level to change) before what it reports is taken as the demo's own doing
   await wait(60)

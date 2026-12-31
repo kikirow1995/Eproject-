@@ -135,7 +135,7 @@ const inside = held(
 
       // ── its main switch or breaker against what comes before it
       const before = from ? from.ocpd.rating : b.kind !== 'meter' && saidOf(s, 'fuse') && !(between && b.kind !== 'switch-fuse' && b.kind !== 'isolator') ? s.fuseRating : undefined
-      const feeds = from ? `the ${before} A that feeds this board` : `the supply fuse of ${before} A`
+      const feeds = from ? `the ${before} A that feeds this board` : `the main fuse of ${before} A`
       if (before && b.mainRating && boardSaid(b)) {
         if (b.mainType === 'switch' || b.mainType === 'rcd') {
           // what is typed in for a switch-fuse is the fuse in it
@@ -285,7 +285,7 @@ function against(a: Asset): { says: string[]; mark: { n: number[]; of: string[] 
   const fuse = Number(r.fuse)
   // what is only usual for one of its kind is asked about when it is tested, and is nothing against it
   if (a.elec?.read?.fuse && a.elec.fuse && fuse > a.elec.fuse) say(`a ${n(fuse)} A fuse, where it needs ${a.elec.fuse} A`, fuse)
-  if (!r.visual) say('a look over that it failed')
+  if (!r.visual) say('a visual inspection that it failed')
   if (r.plug === false) say('a plug that is not right')
   if (r.lead === false) say('a lead that is not right')
   if (r.polarity === false) say('its polarity crossed')

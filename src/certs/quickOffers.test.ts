@@ -179,6 +179,13 @@ describe('what is offered beside a box', () => {
     expect(roomNames(bare, formOf('eicr'))[0]).toBe('Hall')
     for (const pick of ['fire-service', 'el-monthly', 'extinguishers', 'pat']) expect(roomNames(bare, formOf(pick))[0], pick).toBe('Office')
     expect(roomNames(bare, formOf('fire-domestic'))[0]).toBe('Hall')
+    // both kinds of place only until somebody says which it is, on the certificate or on the job
+    const has = (list: string[]) => [list.includes('Bedroom 1'), list.includes('Reception')]
+    expect(has(roomNames(bare, formOf('eicr')))).toEqual([true, true])
+    expect(has(roomNames(bare, formOf('eicr'), 'Domestic'))).toEqual([true, false])
+    expect(has(roomNames(bare, formOf('eicr'), 'Commercial'))).toEqual([false, true])
+    expect(has(roomNames({ ...bare, premises: 'industrial' }, formOf('eicr')))).toEqual([false, true])
+    expect(has(roomNames({ ...bare, premises: 'industrial' }, formOf('eicr'), 'Domestic'))).toEqual([true, false])
     // the board has its own few, where nothing is drawn
     expect(says(offered('eicr', 'mainLocation'))[0]).toBe('Meter cupboard')
     expect(says(offered('eicr', 'mainLocation', {}, demo))[0]).toBe(own[0])

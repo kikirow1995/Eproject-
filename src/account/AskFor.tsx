@@ -16,7 +16,7 @@ import './account.css'
 import { db, toPay } from './api'
 import { tidy } from './contacts'
 import { propose } from './proposing'
-import { type AskKind, type Asking, lookForElectricians, lookForRequests, type SentFile, useElectricians } from './requests'
+import { type AskKind, type Asking, fillAgain, lookForElectricians, lookForRequests, type SentFile, useElectricians } from './requests'
 import { WishIcon } from '../features/Wishes'
 import { doneAsking, pounds, useAccount } from './state'
 import { Steps } from './Steps'
@@ -55,6 +55,12 @@ function AskFor({ start }: { start: Asking }) {
   // pointed at and explained on their build: it can be something they want or something gone wrong, by what they have said of it, and is theirs to change
   const pointed = !was && !start.wants?.length ? start.explain : undefined
   const [kind, setKind] = useState<AskKind | undefined>(was?.kind ?? (pointed && soundsWrong(pointed) ? 'fault' : start.kind))
+  const [from, setFrom] = useState(start)
+  if (from !== start) {
+    setFrom(start)
+    // what they have chosen here themselves stays, unless it is said to be something else
+    if (!was) setKind(start.kind && start.kind !== from.kind ? start.kind : (kind ?? 'work'))
+  }
   const may = useAccount((s) => !!s.me?.may)
   const price = useAccount((s) => s.prices?.request)
   const builds = useStore((s) => s.index.filter((m) => m.sharedBy).length)
@@ -66,7 +72,8 @@ function AskFor({ start }: { start: Asking }) {
   }
   const onBuild = (how: 'show' | 'explain') => (start.copy ? show(start.copy, how) : drawn.length === 1 ? show(drawn[0].id, how) : setWhich(how))
   useEffect(() => void lookForElectricians(), [])
-  if (kind) return <TheRest key={pointed ? 'pointed' : kind} kind={kind} start={start} onBack={was || start.kind ? undefined : () => setKind(undefined)} onKind={pointed && setKind} />
+  // the same form whichever kind it is said to be by then: what they have typed on it, their photos and their days stay
+  if (kind) return <TheRest kind={kind} start={start} onBack={was || start.kind ? undefined : () => setKind(undefined)} onKind={pointed && setKind} />
   if (which)
     return (
       <Modal title="On which build?" onClose={doneAsking}>
@@ -153,6 +160,14 @@ function TheRest({ kind, start, onBack, onKind }: { kind: AskKind; start: Asking
   const [by, setBy] = useState(was?.done_by ?? '')
   const [on, setOn] = useState(was?.done_on ?? '')
   const [details, setDetails] = useState(was?.details ?? start.details ?? '')
+  // asked for again while it is up, as the assistant does with other words. One that has been sent before keeps what is not spoken of
+  const [from, setFrom] = useState(start)
+  if (from !== start) {
+    setFrom(start)
+    setTitle(fillAgain(typed, from.title ?? was?.title, start.title ?? was?.title, '. '))
+    setPlace(fillAgain(place, from.place ?? was?.place, start.place ?? was?.place, ', '))
+    setDetails(fillAgain(details, from.details, start.details))
+  }
   const [had, setHad] = useState<SentFile[]>(was?.files ?? [])
   const [files, setFiles] = useState<File[]>([])
   const [days, setDays] = useState<Suit[]>(() => stillToCome(readSuits(was?.days), today()))
@@ -179,7 +194,7 @@ function TheRest({ kind, start, onBack, onKind }: { kind: AskKind; start: Asking
     if (others && none && !gone && !(await confirmDialog('Send it with no certificate?', 'It cannot go on your build until an electrician has been to check it, which you pay them for. If you can get the certificate from whoever did the work, add it first.', 'Send it anyway', false))) return
     setBusy(true)
     const ok = await tryTo(async () => {
-      const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: by.trim(), done_on: on || null, ...(shown || readWants(was?.wants).length ? { wants } : {}), ...(told || wasTold ? { explain: told ? asSent(told) : null } : {}), ...(days.length || was?.days ? { days } : {}), ...(first || was?.priority ? { priority: first } : {}) }
+      const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: others ? by.trim() : '', done_on: (others && on) || null, ...(shown || readWants(was?.wants).length ? { wants } : {}), ...(told || wasTold ? { explain: told ? asSent(told) : null } : {}), ...(days.length || was?.days ? { days } : {}), ...(first || was?.priority ? { priority: first } : {}) }
       if (id.current) {
         // the pictures first, so that nobody is ever shown a step without its own
         if (told) await sendPictures(id.current, told, wasTold)
@@ -326,7 +341,7 @@ function TheRest({ kind, start, onBack, onKind }: { kind: AskKind; start: Asking
         {shown || onBuild ? null : !build && !others && (!was || !was.copy_id) ? (
           <Text label="The address" placeholder="e.g. 3 Market Row, Westbury, BA13 3BN" value={place} onChange={setPlace} />
         ) : (
-          says.where && <Text label="Where" placeholder={says.where} value={place} onChange={setPlace} />
+          (says.where || place) && <Text label="Where" placeholder={says.where} value={place} onChange={setPlace} />
         )}
         {others && (
           <div className="grid c2">

@@ -108,6 +108,44 @@ describe('a conservatory in 3D', () => {
     for (const off of [-0.112, -0.05, 0.05, 0.112]) expect(new THREE.Raycaster(new THREE.Vector3(door.x, 1.9, door.y + off), new THREE.Vector3(0, -1, 0), 0, 1.7).intersectObject(made, true), `${off}`).toEqual([])
   })
 
+  it('has lead only where there is a wall behind that, and not standing up over the roof of a low house', () => {
+    /** How high the lead goes on a house of one storey or two, and how high the frame of the glass roof does. */
+    const highest = (storeys: number, roof: Building['roof'], style: Conservatory['style']) => {
+      const p = newProject('Test')
+      const b = p.buildings[0]
+      if (storeys > 1) addLevel(p, b.id, 'First')
+      for (const x of b.levels) addRoom(p, b.id, x.id, rectPoly(v(0, 0), v(8, 6)), 'living')
+      b.roof = roof
+      const r = addConservatory(p, { buildingId: b.id, levelId: b.levels[0].id, at: v(4, 6.2) }, { ...USUAL, style, width: 4 })
+      if (typeof r === 'string') throw new Error(r)
+      const lead = new THREE.Color(0x8b9095)
+      const top = { lead: 0, frame: 0 }
+      const made = build(b, new Paint()).group
+      made.updateMatrixWorld(true)
+      for (const m of meshes(made)) {
+        const [at, col] = [m.geometry.attributes.position, m.geometry.attributes.color]
+        if (m.userData.t !== 'joinery' || !col) continue
+        for (let i = 0; i < at.count; i++) {
+          const q = new THREE.Vector3().fromBufferAttribute(at, i).applyMatrix4(m.matrixWorld)
+          if (q.z < 5.9) continue
+          const k = Math.abs(col.getX(i) - lead.r) + Math.abs(col.getY(i) - lead.g) + Math.abs(col.getZ(i) - lead.b) < 0.02 ? 'lead' : 'frame'
+          top[k] = Math.max(top[k], q.y)
+        }
+      }
+      return top
+    }
+    const flat = { kind: 'flat', pitch: 0, overhang: 0.15 } as const
+    const [low, bare, tall] = [highest(1, flat, 'gable'), highest(1, undefined, 'gable'), highest(2, flat, 'gable')]
+    expect(low.frame).toBeCloseTo(tall.frame, 1)
+    expect(low.frame).toBeGreaterThan(3)
+    // all the way up the wall of a tall one, and no higher than the roof of a low one or the top of its walls
+    expect(tall.lead).toBeGreaterThan(tall.frame)
+    for (const x of [low, bare]) {
+      expect(x.lead).toBeGreaterThan(2.3)
+      expect(x.lead).toBeLessThan(2.7)
+    }
+  })
+
   it('leaves the wall of the house behind it as it was out of doors', () => {
     const { l } = house({})
     const [w, ...more] = levelWalls(l).filter((x) => x.faced)

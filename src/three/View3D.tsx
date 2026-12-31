@@ -19,7 +19,7 @@ import { withFurniture } from '../model/site'
 import { menuUp, useMenu } from '../features/things'
 import { whatIsOver, whenSettled } from '../plan/clear'
 import { useDrawing } from '../plan/Tracing'
-import { SIDEWAYS, useIsPhone, useScreen } from '../ui/kit'
+import { SIDEWAYS, useIsPhone, useOver, useScreen } from '../ui/kit'
 import { openWall } from './BackToWalk'
 import { watchOver } from './beside'
 import { Editing } from './Editing'
@@ -66,6 +66,7 @@ export function View3D() {
   /** The surface that was tapped, where on it, and what came to be selected with it. */
   const [surface, setSurface] = useState<{ on: FinishOn; at?: Found['at']; sel?: Selection }>()
   const [more, setMore] = useState(false)
+  useOver(more ? () => setMore(false) : undefined)
   const [picture, setPicture] = useState<{ blob: Blob; where: string }>()
   const [measured, setMeasured] = useState<Measured | null>(null)
   const [hint, setHint] = useState(!walked)
@@ -504,10 +505,10 @@ export function View3D() {
         )}
         {(walk || !layers.allLevels) && levels.length > 1 && (
           <>
-            <button className="icon-btn" disabled={li >= levels.length - 1} onClick={() => goLevel(1)} title="Go up a level" aria-label="Go up a level">
+            <button className="icon-btn" disabled={li >= levels.length - 1} onClick={() => goLevel(1)} title="Go up a storey" aria-label="Go up a storey">
               <ArrowUp size={18} />
             </button>
-            <button className="icon-btn" disabled={li <= 0} onClick={() => goLevel(-1)} title="Go down a level" aria-label="Go down a level">
+            <button className="icon-btn" disabled={li <= 0} onClick={() => goLevel(-1)} title="Go down a storey" aria-label="Go down a storey">
               <ArrowDown size={18} />
             </button>
           </>
@@ -521,7 +522,7 @@ export function View3D() {
           <button
             className={`icon-btn ${ui.layers.allLevels ? 'on' : ''}`}
             onClick={() => chooseLayers({ allLevels: !ui.layers.allLevels })}
-            title={ui.layers.allLevels ? 'Cut away to the level being worked on' : 'Show the whole building, roof and all'}
+            title={ui.layers.allLevels ? 'Cut away to the storey being worked on' : 'Show the whole building, roof and all'}
             aria-label="Whole building"
             aria-pressed={ui.layers.allLevels}
           >

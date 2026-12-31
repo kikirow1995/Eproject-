@@ -509,7 +509,9 @@ export function makeGlass(b: Building, l: Level, r: Room, o: Pick<Conservatory, 
   const glass = levelWalls(l).filter((w) => w.make)
   const round = r.poly.map((a, i) => ({ a, b: r.poly[(i + 1) % r.poly.length] }) as WallSeg)
   const own = (q: Opening) => glass.some((w) => isIn(q, w)) && round.some((e) => isIn(q, e))
-  l.openings = l.openings.filter((q) => q.kind !== 'window' || !own(q))
+  const windows = l.openings.filter((q) => q.kind === 'window' && own(q))
+  if (windows.length) r.had = { ...r.had, windows: [...(r.had?.windows ?? []), ...windows] }
+  l.openings = l.openings.filter((q) => !windows.includes(q))
   for (const q of l.openings) if (own(q)) q.height = Math.max(0.3, Math.min(q.height, (make.tall ?? l.height) - q.sill - 0.03))
 }
 
@@ -519,9 +521,31 @@ export function glassRoom(p: Project, b: Building, l: Level, r: Room) {
   setDoors(p, b, l, r, USUAL.doors)
 }
 
-/** And back to a room of brick, under the roof that the rest of the house has. */
+/** A room that has been there for a while made into one: with the doors out that it has, or some that are put in for it. */
+export function turnToGlass(p: Project, b: Building, l: Level, r: Room, o?: Parameters<typeof makeGlass>[3]) {
+  makeGlass(b, l, r, o)
+  if (doorsIn(l, r).length) return
+  const before = new Set(l.openings.map((x) => x.id))
+  setDoors(p, b, l, r, USUAL.doors)
+  const door = l.openings.find((x) => !before.has(x.id))
+  if (door) r.had = { windows: [], ...r.had, door: { ...door } }
+}
+
+/** And back to a room of brick, under the roof that the rest of the house has. What was glass for a while is as it was before that, but for what has been altered since. */
 export function makeSolid(l: Level, r: Room) {
+  const { had } = r
   setMake(l, r, undefined)
   delete r.roof
+  delete r.had
   syncSpaces(l)
+  if (!had) return
+  l.openings = l.openings.filter((o) => o.id !== had.door?.id || (['style', 'x', 'y', 'width', 'colour'] as const).some((k) => o[k] !== had.door![k]))
+  const round = r.poly.map((a, i) => ({ a, b: r.poly[(i + 1) % r.poly.length] }))
+  const walls = levelWalls(l).filter((w) => w.out && !w.make)
+  for (const o of had.windows) {
+    // a wall of brick may go on past the room as that of the next one, so it is the place of the window itself that is to be on a side of this
+    const wall = round.some((e) => isIn(o, e)) && walls.find((w) => isIn(o, w))
+    // the wall may have been moved, or have something else in it now
+    if (wall && !l.openings.some((q) => q.id === o.id || (isIn(q, wall) && dist(q, o) < (q.width + o.width) / 2))) l.openings.push(o)
+  }
 }

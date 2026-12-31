@@ -3,20 +3,21 @@
 // server, or anybody else's work. What each is for, and how it is asked for, is told to the AI in supabase/ai/tools.mjs.
 
 import type { Fault } from '../elec/faults'
+import { spotOf } from '../features/answer'
 import { startJob } from '../features/jobs'
 import { pageCalled, pagesFound } from '../features/pages'
-import { MOST_PICS, useTelling, type FeedbackKind, KINDS } from '../features/feedback'
+import { pageNow, troubleLately, useTelling, type FeedbackKind, KINDS } from '../features/feedback'
 import { learns, useAccount } from '../account/state'
-import { askFor } from '../account/requests'
+import { askFor, type Asking } from '../account/requests'
 import { kindName } from '../model/catalog'
 import { noJob } from '../model/jobstart'
 import { loadShelf, onRegister, usesOf } from '../model/library'
-import { addNote, writer } from '../model/notes'
+import { addNote, inWords as inOneLine, subjectOf, writer } from '../model/notes'
 import { madeBy, madeNow } from '../model/made'
 import { isOlder, isPutUp } from '../model/newer'
 import { addObservation, inWords, plural, uid } from '../model/ops'
 import { buildIndex, find, terms, type Found } from '../model/search'
-import { lookedAt, readOnly, useStore } from '../model/store'
+import { lookedAt, readOnly, useStore, type Target } from '../model/store'
 import { realBuildings } from '../model/site'
 import type { About, ObsCode, Placed, Project } from '../model/types'
 import { addWish, wishesOf } from '../model/wishes'
@@ -31,11 +32,11 @@ import { refOf as libRef, toLatest } from './latest'
 import { certificate, quote } from './papers'
 import { kindOf, placeSaid, type Plan, readPlan, text } from './plan'
 import { partsFound } from './readymade'
-import { refTo, refsOf, type RefKind } from './refs'
-import { floorOf, look, show } from './seeing'
+import { refTo, refsOf, type Ref, type RefKind } from './refs'
+import { TARGET, floorOf, look, show } from './seeing'
 import { workSum } from './sums'
 import { layOut, onShelf, thingsFound } from './things'
-import { isWrong, lotsOn, newSince, wrongLines } from './wrong'
+import { dealtWith, isWrong, lotsOn, newSince, wrongLines } from './wrong'
 
 type Bag = Record<string, unknown>
 /** What comes back from one: words for the AI, a picture where it asked to look, and a line for whoever is watching. */
@@ -56,6 +57,17 @@ const NO_JOB = 'There is no job open. Start one with job { do: "new", name }, or
 /** Why nothing can be changed on the job that is open. */
 const locked = () => no(lookedAt(st()) ? 'This is one of the app’s own examples, and it is only being looked at, so nothing on it can be changed. They can press “Keep a copy” in the strip over it, and then it can be.' : 'This job can be looked at but not changed: it is a copy they were sent.')
 const no = (words: string): Told => ({ text: words, wrong: true })
+/** What was asked for was about one job, and that is not the one that is open: nothing is done to the other. `of`: the job that it was about, where there was one. */
+export const notHere = (of: string | undefined): Told =>
+  no(
+    st().project
+      ? 'NOT done: they have opened another job since they asked for this, and this was about the one that was open before. Do nothing to the one that is open now. Stop here, and tell them to open the job again and say "carry on" if they still want it.'
+      : of
+        ? 'NOT done: they have closed the job that this was about. Stop here, and tell them to open it again and say "carry on" if they still want it.'
+        : NO_JOB,
+  )
+/** They have gone to another job while something was waited for. */
+const left = (p: Project) => st().project?.id !== p.id
 
 const lines = (s: string) => s.split('\n')
 /** The most of anything that is sent back at once, in letters: a big site is asked for a floor at a time. */
@@ -105,7 +117,7 @@ const read_job: Run = async (x, p) => {
   }
 }
 
-const REF_OF: Partial<Record<Found['type'], RefKind>> = { building: 'building', level: 'floor', room: 'room', stair: 'stairs', board: 'board', circuit: 'circuit', point: 'item', asset: 'asset', ground: 'ground', road: 'road', note: 'note', issue: 'observation', cert: 'certificate', quote: 'quote', invoice: 'quote' }
+const REF_OF: Partial<Record<Found['type'], RefKind>> = { building: 'building', level: 'floor', room: 'room', opening: 'opening', stair: 'stairs', board: 'board', circuit: 'circuit', point: 'item', asset: 'asset', ground: 'ground', road: 'road', note: 'note', issue: 'observation', cert: 'certificate', quote: 'quote', invoice: 'quote' }
 
 const seek: Run = async (x, p) => {
   const words = text(x.words)
@@ -139,11 +151,17 @@ const see: Run = async (x, p) => {
   if (!p) return no(NO_JOB)
   if (p.only) return no('Nothing is drawn on this job: there is nothing to look at.')
   const got = await look(p, x)
+  // what came up may be of the job that they have opened since
+  if (left(p)) return notHere(p.id)
   const at = text(x.view)
   return got.pic ? { text: got.text, pics: [got.pic], did: at === '3d' ? 'Looked at it in 3D' : at === 'room' ? `Looked round ${text(x.room) ?? 'a room'}` : 'Looked at the plan' } : no(got.text)
 }
 
-const display: Run = (x, p) => (p ? { text: show(p, x), did: 'Showed you' } : no(NO_JOB))
+const display: Run = (x, p) => {
+  if (!p) return no(NO_JOB)
+  const { text: words, there } = show(p, x)
+  return there ? { text: words, did: 'Showed you' } : no(words)
+}
 
 // ───────────────────────── Building and changing ─────────────────────────
 
@@ -178,8 +196,9 @@ function builtWords(plan: Plan, was: Project, now: Project): string {
 async function furnishIt(made: Built, mine: unknown, step: string) {
   const job = st().project!
   let laid = await layOut(job, made.wants!, mine, () => new Promise((done) => setTimeout(done)))
-  // somebody has changed the job meanwhile, or opened another: worked out again on what there is now, with no pause for that to happen in
-  if (st().project !== job) laid = await layOut(st().project!, made.wants!, mine)
+  // somebody has changed the job meanwhile: worked out again on what there is now, with no pause for that to happen in. Another job gets none of it
+  if (st().project !== job && !left(job)) laid = await layOut(st().project!, made.wants!, mine)
+  if (left(job)) return
   made.look.push(...laid.look)
   if (!laid.n) return
   if (st().coalesceKey === step) useStore.setState({ coalesceAt: Date.now() })
@@ -198,6 +217,7 @@ const build: Run = async (x, p) => {
   const mine = madeNow()
   // nobody waits for the library who has asked for nothing out of it
   if (outOfLibrary(x) || /"(assets|furnish|parts)"/.test(JSON.stringify(x))) await loadShelf()
+  if (left(p)) return notHere(p.id)
   const { plan, wrong } = readPlan(x, onShelf(p, mine))
   if (!plan.buildings.length && !plan.outside.length && !plan.circuits.length) return no(wrong.join('\n'))
   let made: Built | undefined
@@ -209,15 +229,22 @@ const build: Run = async (x, p) => {
     made = buildPlan(d, plan, usual, mine)
   }, step)
   if (!made) return no('It could not be built.')
+  const up = st().project!
   // the building is up by then, whatever comes of this
   if (made.wants) await furnishIt(made, mine, step).catch((e) => void (console.error(e), made!.look.push('The furniture did not go in. The rest of it is there.')))
+  if (left(p)) return { text: 'The building went up on the job that it was asked for, as one step that they can undo there. They have opened another job since, so the furniture did not go in and nothing has been looked at. Do nothing to the one that is open now. Stop here, and tell them to open the job again and say "carry on".', did: builtWords(plan, was, up), changed: true }
   const at = made.at
   const after = st().project!
   const had = new Set(was.buildings.flatMap((b) => b.levels.map((l) => l.id)))
   const lofts = realBuildings(after).flatMap((b) => b.levels).filter((l) => l.attic && !had.has(l.id) && !plan.buildings.some((b) => b.floors.some((f) => /attic|loft|roof/i.test(f.name))))
   if (lofts.length) made.made.push(`${inWords(lofts.map((l) => l.name))}: the empty space under the roof, which any pitched roof with the height for it has. It is not one of the rooms`)
   const found = wrongOn(after)
-  if (after.circuits.length && !found.some((f) => f.group === 'design')) made.made.push(`The design checks are met on ${after.circuits.length === 1 ? 'the circuit' : `all ${after.circuits.length} circuits`}`)
+  const ofDesign = (list: readonly Fault[]) => list.filter((f) => f.group === 'design' && isWrong(f))
+  if (after.circuits.length && !ofDesign(found).length) {
+    const dealt = ofDesign(dealtWith(lotsOn(after)))
+    const on = [...new Set(dealt.flatMap((f) => (f.circuitId ? [refsOf(after)('circuit', f.circuitId)] : [])))]
+    made.made.push(`The design checks are met on ${after.circuits.length === 1 ? 'the circuit' : `all ${after.circuits.length} circuits`}${dealt.length ? `, but for what somebody has written up, put away or said is fine${on.length ? `: that is on ${inWords(on.length > MOST_WRONG ? [...on.slice(0, MOST_WRONG), `${on.length - MOST_WRONG} more`] : on)}` : ''}` : ''}`)
+  }
   // what was there before it was theirs, and is not brought up now
   made.look.push(...wrongLines(after, newSince(wrongOn(was), found), { most: MOST_WRONG }))
   const out: Told = {
@@ -230,8 +257,10 @@ const build: Run = async (x, p) => {
   const now = st().project!
   const floors = plan.buildings.flatMap((b) => b.floors.map((f) => ({ building: b.name, floor: f.name })))
   for (const f of floors.slice(0, 3)) {
+    // no picture of another job is taken for one of this
+    if (left(p)) break
     const got = await look(now, { ...f, building: f.building ?? now.buildings.find((q) => q.id === at?.buildingId)?.name }).catch(() => undefined)
-    if (got?.pic) pics.push(got.pic)
+    if (got?.pic && !left(p)) pics.push(got.pic)
   }
   if (pics.length) Object.assign(out, { pics, text: `${out.text}\nThe plan of ${pics.length === 1 ? 'that floor' : 'each floor, in the order you gave them,'} as it is now comes with this. Compare it with what they sent.` })
   return out
@@ -243,6 +272,7 @@ const change: Run = async (x, was0) => {
   let got: Changed | undefined
   // what a chair is, and how much room it takes up, is known when the furniture has come
   if (outOfLibrary(x) || was0.assets.some((a) => a.lib) || /"type"|"latest"/.test(JSON.stringify(x))) await loadShelf()
+  if (left(was0)) return notHere(was0.id)
   const p = st().project!
   const was = wrongOn(p)
   st().mutate((d) => {
@@ -270,7 +300,11 @@ const change: Run = async (x, was0) => {
   }
 }
 
-const ABOUT: Partial<Record<RefKind, About['t']>> = { item: 'point', board: 'board', asset: 'asset', circuit: 'circuit', room: 'room', building: 'building', floor: 'level' }
+/** What a note can be on. A certificate is no place, so an observation that is given one says nowhere. */
+const onOf = (ref: Ref | undefined): (About & Target) | undefined => {
+  const t = ref && TARGET[ref.t]
+  return t && t !== 'obs' && t !== 'note' && t !== 'wish' ? { t, id: ref.id } : undefined
+}
 const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x)
 const CODES: readonly string[] = ['C1', 'C2', 'C3', 'FI'] satisfies ObsCode[]
 
@@ -280,29 +314,32 @@ const note: Run = (x, p) => {
   const words = text(x.text)
   if (!words) return no('Say what the note is to say.')
   const ref = refTo(p, x.id)
+  if (text(x.id) && !ref) return no(`There is nothing on the job with the reference ${text(x.id)}, so nothing was put down. find gives the references. With no id the note is on the job as a whole.`)
   const code = text(x.code)?.toUpperCase()
-  const thing = ref && (p.points.find((q) => q.id === ref.id) ?? p.boards.find((q) => q.id === ref.id) ?? p.assets.find((q) => q.id === ref.id))
-  const t = ref && ABOUT[ref.t]
+  if (code && !CODES.includes(code)) return no(`${code} is not a code: it is one of ${CODES.join(', ')}. Nothing was put down. With no code it is a note.`)
+  const on = ref?.t === 'certificate' && !code ? { t: 'cert' as const, id: ref.id } : onOf(ref)
+  const about = on && subjectOf(p, on)
+  // a mark on the drawing, for all but what has a place of its own that it goes by
+  const item = on?.t === 'point' || on?.t === 'board' || on?.t === 'asset' ? { t: on.t, id: on.id! } : undefined
+  const at = on && on.t !== 'cert' ? spotOf(p, on) : undefined
   let bad = ''
+  let where = ''
   st().mutate((d) => {
-    if (code && CODES.includes(code)) {
-      addObservation(d, {
-        code: code as ObsCode,
-        text: words,
-        ...(text(x.where) ? { where: text(x.where)! } : {}),
-        ...(thing ? { buildingId: thing.buildingId, levelId: thing.levelId, x: thing.x, y: thing.y } : {}),
-        ...(ref?.t === 'circuit' ? { circuitId: ref.id } : {}),
-        ...(t === 'point' || t === 'board' || t === 'asset' ? { on: { t, id: ref!.id } } : {}),
-      })
+    if (code) {
+      // the plan says where an item is: of anything else it is said in words, as the report has it
+      where = text(x.where) ?? (about && !item ? inOneLine(about) : '')
+      addObservation(d, { code: code as ObsCode, text: words, where, ...at, ...(on?.t === 'circuit' ? { circuitId: on.id } : {}), ...(item ? { on: item } : {}) })
       return
     }
     const kind = text(x.kind)
     const due = text(x.due)
     const by = writer(st().settings)
     if (due && !isDay(due)) bad = `, but not when it is due: ${due} is not a date. Dates are yyyy-mm-dd`
-    addNote(d, { text: words, kind: kind === 'todo' || kind === 'waiting' || kind === 'snag' ? kind : 'note', on: t && ref ? ({ t, id: ref.id } as About) : { t: 'job' }, ...(due && isDay(due) ? { due } : {}), ...(text(x.who) ? { who: text(x.who) } : {}), ...(by ? { by } : {}) })
+    addNote(d, { text: words, kind: kind === 'todo' || kind === 'waiting' || kind === 'snag' ? kind : 'note', on: on ?? { t: 'job' }, ...(at && !item ? { at } : {}), ...(due && isDay(due) ? { due } : {}), ...(text(x.who) ? { who: text(x.who) } : {}), ...(by ? { by } : {}) })
   })
-  return { text: `Put down${bad}.`, did: code && CODES.includes(code) ? `Put down ${code === 'FI' ? 'an FI' : `a ${code}`}` : 'Made a note', changed: true }
+  if (ref && !on) bad += `, on the job as a whole: that is not a thing that ${code ? 'an observation' : 'a note'} can be on`
+  const nowhere = code && !where && !item ? ` It does not say where yet: change { changes: [{ id: "${refsOf(st().project!)('observation', st().project!.observations.at(-1)?.id)}", set: { where } }] } puts that in.` : ''
+  return { text: `Put down${about ? ` on ${inOneLine(about)}` : ''}${bad}.${nowhere}`, did: code ? `Put down ${code === 'FI' ? 'an FI' : `a ${code}`}` : 'Made a note', changed: true }
 }
 
 const undo: Run = (_x, p) => {
@@ -316,17 +353,11 @@ const undo: Run = (_x, p) => {
 
 const cert: Run = (x, p) => {
   if (!p) return no(NO_JOB)
-  const said = certificate(p, x, readOnly(st()))
-  const what = text(x.do)
-  return { text: cut(said), ...(what === 'start' ? { did: 'Started a certificate', changed: true } : what === 'set' ? { did: 'Filled in the certificate', changed: true } : {}) }
+  const said = certificate(p, x, readOnly(st()) ? locked().text : undefined)
+  return { ...said, text: cut(said.text) }
 }
 
-const price: Run = async (x, p) => {
-  if (!p) return no(NO_JOB)
-  const said = await quote(p, x, readOnly(st()))
-  const what = text(x.do)
-  return { text: said, ...(what === 'start' ? { did: 'Started a quote', changed: true } : what === 'set' ? { did: 'Changed the quote', changed: true } : {}) }
-}
+const price: Run = (x, p) => (p ? quote(p, x, readOnly(st()) ? locked().text : undefined) : no(NO_JOB))
 
 // ───────────────────────── Jobs and pages ─────────────────────────
 
@@ -371,19 +402,28 @@ const open_page: Run = async (x, p) => {
     st().jump({ screen: 'learning', lesson: one.id, slide: 0 })
     return { text: `“${one.lesson.title}” is on their screen now, at its first slide.`, did: `Opened “${one.lesson.title}”` }
   }
-  const f = pageCalled(text(x.page)!, role, p ?? undefined) ?? find(pagesFound(role, p ?? undefined), text(x.page)!, { limit: 1 })[0]
-  if (!f?.run) return no(`There is no page called "${text(x.page)}" that they can open${p ? '' : ' with no job open'}.`)
+  const page = text(x.page)!.slice(0, 80)
+  const near = find(pagesFound(role, p ?? undefined), page, { limit: 4 })
+  // the words that it was asked for by are in its name, and in that of no other: "volt drop"
+  const has = near.filter((q) => ` ${q.title.toLowerCase()} `.includes(` ${page.toLowerCase()} `))
+  const f = pageCalled(page, role, p ?? undefined) ?? (has.length === 1 ? has[0] : undefined)
+  if (!f?.run) return no(`There is no page called "${page}" that they can open${p ? '' : ' with no job open'}, so none was opened.${near.length ? ` The nearest: ${near.map((q) => `${q.id}: ${q.title}, ${q.sub}`).join('; ')}. Open one of those only if it is what they meant.` : ''}`)
   f.run()
   return { text: `${f.title} is on their screen now.`, did: `Opened ${f.title}` }
 }
 
+/** What was last written on the sheet from here. */
+let wrote = ''
 const feedback: Run = (x) => {
   const words = text(x.words)
   if (!words) return no('Say what it is to say.')
   const kind = (Object.keys(KINDS) as FeedbackKind[]).find((k) => k === text(x.kind)) ?? 'problem'
-  const was = useTelling.getState().draft
-  useTelling.setState({ up: true, draft: { kind, words, place: was?.place ?? 'Somewhere else', pics: was?.pics.slice(0, MOST_PICS) ?? [] } })
-  return { text: 'It is written on the feedback sheet for them to look over. It is not sent until they press Send.', did: 'Wrote it on the feedback sheet' }
+  const { draft } = useTelling.getState()
+  // said again in other words it goes in the place of what it was. What they have begun themselves, and not sent, is above it
+  const own = draft ? (wrote && draft.words.endsWith(wrote) ? draft.words.slice(0, -wrote.length) : draft.words).trim() : ''
+  useTelling.setState({ up: true, trouble: troubleLately(), draft: draft && (own || draft.pics.length) ? { ...draft, words: [own, words].filter(Boolean).join('\n\n') } : { kind, words, place: pageNow(), pics: [] } })
+  wrote = words
+  return { text: `It is written on the feedback sheet for them to look over${own ? ', under what they had begun to write there themselves and not sent: tell them that it is there, as it goes with this' : ''}. It is not sent until they press Send.`, did: 'Wrote it on the feedback sheet' }
 }
 
 // ───────────────────────── What only a customer has ─────────────────────────
@@ -422,11 +462,14 @@ const suggest: Run = (x, p) => {
 }
 
 const ask_for_job: Run = (x) => {
-  const kind = text(x.kind)
+  const kind = (['work', 'fault', 'test'] as const).find((k) => k === text(x.kind))
   const title = text(x.what)
   if (!title) return no('Say what they would like done.')
-  askFor({ kind: kind === 'fault' || kind === 'test' ? kind : 'work', title, ...(text(x.where) ? { place: text(x.where) } : {}), ...(text(x.details) ? { details: text(x.details) } : {}), ...(st().project?.shared ? { copy: st().project!.id } : {}) })
-  return { text: 'The form for asking their electrician is on their screen, filled in with that. They can put days on it that suit them, and it is not sent until they press Send.', did: 'Filled in the form for you to send' }
+  // where one is up it is that one that is filled in again: what it is about besides, and one that has been sent and is being put right, stay as they are. What they have typed on it does too (fillAgain)
+  const before = useAccount.getState().asking
+  const { title: _title, place: _place, details: _details, ...up }: Asking = before ?? { kind: 'work' }
+  askFor({ ...up, ...(kind ? { kind } : {}), title, ...(text(x.where) ? { place: text(x.where) } : {}), ...(text(x.details) ? { details: text(x.details) } : {}), ...(st().project?.shared ? { copy: st().project!.id } : {}) })
+  return { text: `The form for asking their electrician is on their screen, filled in with that. They can put days on it that suit them, and it is not sent until they press Send.${up.was ? ' It was up already, to change what they have asked for before, and that is what it changes: for something else they close it first.' : before ? ' It was up already: what was put on it for them before has given way to this, and where you say no place or no details now there are none of yours on it.' : ''}${before ? ' What they have typed on it themselves is still there.' : ''}`, did: 'Filled in the form for you to send' }
 }
 
 // ───────────────────────── Lessons in the trade ─────────────────────────
@@ -491,10 +534,16 @@ export async function runTool(name: string, input: unknown): Promise<Told> {
   if (!run) return no('This copy of the app is older than that. Ask them to close the app and open it again, which brings it up to date, and then to ask once more.')
   const me = useAccount.getState().me
   if (me?.role === 'customer' && OWNERS.has(name)) return no('A customer cannot do that: use suggest, or ask_for_job.')
+  const was = st().project
   try {
-    return await run(input && typeof input === 'object' && !Array.isArray(input) ? (input as Bag) : {}, st().project)
+    return await run(input && typeof input === 'object' && !Array.isArray(input) ? (input as Bag) : {}, was)
   } catch (e) {
     console.error(e)
-    return no(`That did not work: ${lines(e instanceof Error ? e.message : String(e))[0].slice(0, 300)}. Nothing was changed by it.`)
+    // it may have gone wrong after the building was up, and that is found out by looking
+    const some = !!was && st().project?.id === was.id && st().project !== was
+    return {
+      ...no(`That did not work: ${lines(e instanceof Error ? e.message : String(e))[0].slice(0, 300)}. ${some ? 'But the job was changed before that, as a step that they can undo: read what is there now before you do any of it again.' : 'Nothing was changed by it.'}`),
+      ...(some ? { changed: true } : {}),
+    }
   }
 }

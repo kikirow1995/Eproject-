@@ -363,7 +363,7 @@ export const COMPUTERS: LibThing[] = [
     box([0.036, 0.028, 0.004], [0.045, 0.1, -0.228], '#c3c8cc'),
     box([0.05, 0.034, 0.004], [-0.045, 0.1, -0.228], '#2b2d31'),
   ])),
-  office('network-switch-24', 'Network switch, 24 ports', 'ethernet data hub rack cabinet comms ways', [0.44, 0.259, 0.052], { stands: 'top', elec: { cls: 'I', fuse: 5, watts: 40, sort: 'IT', lead: { detachable: true } } }, moved([0, 0, 0.003], [
+  office('network-switch-24', 'Network switch, 24 ports', 'ethernet data hub server rack cabinet comms ways', [0.44, 0.259, 0.052], { stands: 'top', elec: { cls: 'I', fuse: 5, watts: 40, sort: 'IT', lead: { detachable: true } } }, moved([0, 0, 0.003], [
     box([0.36, 0.008, 0.18], [0, 0.004, 0], BLACK),
     box([0.44, 0.044, 0.25], [0, 0.03, -0.005], '#5b6670', { r: 0.003 }),
     box([0.43, 0.036, 0.008], [0, 0.03, 0.12], DARK),

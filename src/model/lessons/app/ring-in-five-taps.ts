@@ -66,9 +66,9 @@ export default {
       show: { t: 'draw', rooms: ROOMS, fit: [BOARD, ...SOCKETS, { what: 'socket', room: 'Hall', wall: 'top', at: 0.5 }, BOARD], finger: 'cable' },
       ask: {
         q: 'What do you have to do to the cables?',
-        answers: ['Take out the last one, and draw two', 'Press Ring back to board', 'Nothing'],
+        answers: ['Take out the last one, and draw two', 'Press Close the ring', 'Nothing'],
         right: 3,
-        why: 'A ring that the app wires is never left open. Ring back to board is for one that you wire yourself, from one to the next.',
+        why: 'A ring that the app wires is never left open. Close the ring is for one that you wire yourself, from one to the next.',
       },
     },
     {

@@ -31,7 +31,7 @@ import { acceptedOf, beforeIssue } from './looked'
 import { keepInStep } from './quickOffers'
 import { backTo, beenTo, inWords, nextStep, putUsual, quickSteps, stepAt, type Step } from './quickSteps'
 import { layoutOf, pickName } from './forms'
-import { hasSigned, mayBeUnsigned, rolesOn, type FormDef } from './schema'
+import { boxesFollow, hasSigned, mayBeUnsigned, rolesOn, type FormDef } from './schema'
 import { openThisWay } from './way'
 import { keepStep, stepLeft } from './whereLeft'
 
@@ -143,6 +143,8 @@ export default function QuickCert({ cert, form, first, setCert: change, onClose,
         const { form } = live.current
         const was = { ...c.data }
         fn(c)
+        // what was written before in a box that is asked for again comes before what it nearly always says
+        boxesFollow(form, was, c)
         if (c.usual && !c.usual.off) putUsual(form, c)
         keepInStep(form, was, c.data)
       }, key),

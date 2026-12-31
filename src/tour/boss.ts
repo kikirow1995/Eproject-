@@ -143,8 +143,8 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'films',
-    title: 'Films to send',
-    blurb: 'One for each sort of customer, to play or to send',
+    title: 'Films and builds',
+    blurb: 'A film to send to each sort of customer, and the job that is in it',
     pages: ['screen:films'],
     set: async () => ({ screen: 'films' }),
     steps: [
@@ -157,6 +157,78 @@ const SECTIONS: Section[] = [
         act: (h) => h.tap('.modal [aria-label="Close"]'),
         then: T('film-card'),
       },
+      {
+        title: 'And the build in each',
+        say: 'Under each film is the job that is in it, finished: a home, a street of new houses, a block of offices, and one half way for engineers. Open the build to walk round it. Nothing that you change there is saved.',
+        at: '[data-build="home"]',
+        act: async (h) => {
+          await h.tap('[data-build="home"] button{Open the build}')
+          await h.find(T('example'))
+        },
+        then: T('example'),
+      },
+      {
+        title: 'As they see it',
+        say: 'This is what that customer would have in front of them, to show on your own screen. Keep a copy puts one with your own jobs, to try things on.',
+        at: `${T('example')} button{As they see it}`,
+        act: async (h) => {
+          await h.tap(`${T('example')} button{As they see it}`)
+          await h.find(`${T('example')} button{Back to the build}`)
+        },
+        then: T('example'),
+      },
+    ],
+  },
+  {
+    id: 'library',
+    title: 'The library',
+    blurb: 'All there is to put in, and what somebody wants everybody to have',
+    pages: ['screen:things'],
+    set: async () => ({ screen: 'things' }),
+    steps: [
+      { title: 'All there is to put in', say: 'Nearly two thousand things, each with a picture: items, assets that plug in, finishes and building parts. Open one to put it in a job, or to make one like it in another size or other colours.', at: '.lib-bar .seg' },
+      { title: 'What waits for you', say: 'What another company makes is only theirs, until they want everybody to have it. Then it comes to you, under To look at. Jo has sent you one.', at: '.lib-which button{To look at}', act: (h) => h.tap('.lib-which button{To look at}'), then: '.lib-ask' },
+      { title: 'Look at it first', say: 'Turn it round, and see how big it is and whose it is. Nobody else has it before you say yes.', at: '.lib-ask', act: (h) => h.tap('.lib-ask'), then: '.lib-see' },
+      {
+        title: 'Then yes or no',
+        say: 'A few words go with the answer, if you like. With a yes everybody has a copy, without the name of whoever made it. You can take it away from them again.',
+        at: '.lib-answer',
+        act: async (h) => {
+          await h.type('.lib-answer textarea', 'Just what a workshop wants.')
+          await h.tap('.lib-answer button{Yes, everybody}')
+        },
+        then: '.lib-asked .empty',
+      },
+    ],
+  },
+  {
+    id: 'learning',
+    title: 'Learning',
+    blurb: 'Lessons for whoever is learning with you, each for you to say yes to',
+    pages: ['screen:learning'],
+    set: async () => ({ screen: 'learning' }),
+    steps: [
+      { title: 'Lessons', say: 'Short lessons for the engineers who work with you. Those under To approve are waiting for you, and nobody else sees one before you say yes.', at: '.learn-page .seg' },
+      {
+        title: 'Go through one',
+        say: 'Each is a few slides on one of the app’s own builds, with figures that the app has worked out and something to answer. Try it opens the build at the same place.',
+        at: '.learn-open',
+        act: async (h) => {
+          await h.tap('.learn-open')
+          await h.tap('.lesson-next')
+        },
+        then: '.lesson-say',
+      },
+      {
+        title: 'Yes or no',
+        say: 'If it is not right, press No and say why. You can ask the AI to write one, and so can whoever works with you: each of those waits here for you as well.',
+        at: '.lesson button{Yes or no}',
+        act: async (h) => {
+          await h.tap('.lesson button{Yes or no}')
+          await h.tap('.lesson-answer button{Yes, use it}')
+        },
+        then: '.learn-page .seg',
+      },
     ],
   },
   {
@@ -167,7 +239,8 @@ const SECTIONS: Section[] = [
     set: async () => ({ screen: 'try' }),
     steps: [
       { title: 'Be anybody', say: 'Every sort of person who uses the app, all of them made up. Be one of them, press everything, then be the next one along. None of it reaches anybody real.', at: T('try-people') },
-      { title: 'Or check the lot', say: 'This goes through all of it by itself, from both sides, and says what went through.', at: T('try-check') },
+      { title: 'What there is to try', say: 'Each has a list of what to do as them, and what works is ticked. If something does not, write it down there: all of it can come to you as feedback once you stop.', at: '[data-person="owner"]', act: (h) => h.tap('[data-person="owner"] button{What there is to try}'), then: '[data-person="owner"] .try-task' },
+      { title: 'Or check them all', say: 'This goes through what can be done without pressing anything, as each person in turn, and says what went through.', at: T('try-check') },
     ],
   },
   {
@@ -186,7 +259,7 @@ const SECTIONS: Section[] = [
 export const BOSS = makeShow({
   id: 'boss',
   title: 'Running the app',
-  blurb: 'Only you see this: who uses it, letting people in free or paying, packages, requests, feedback and prices.',
+  blurb: 'Only you see this: who uses it and what they pay, requests and feedback, films and builds, the library, lessons, and trying it all out.',
   as: 'creator',
   sections: SECTIONS,
 })

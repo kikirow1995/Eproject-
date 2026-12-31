@@ -100,7 +100,7 @@ export function OnThisDevice({ look }: { look?: boolean }) {
               {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <div className="tiny muted">Jobs made in this preview stay in this preview: back them up below and restore the file in the installed app to carry them over.</div>
+          <div className="tiny muted">Jobs made in this preview stay in this preview: back them up below, and bring that file into the installed app to carry them over.</div>
         </div>
       )}
 
@@ -110,7 +110,7 @@ export function OnThisDevice({ look }: { look?: boolean }) {
           <HardDriveDownload size={16} /> {busy ? 'Making…' : `Back up all jobs${count ? ` (${count})` : ''}`}
         </button>
         <button className="btn" onClick={pick} title="A backup, a job, or certificates as PDFs or photos">
-          <Upload size={16} /> Restore or import
+          <Upload size={16} /> Bring in files
         </button>
         {box}
         <span className={`tiny ${stale ? 'warn-text' : 'muted'}`}>

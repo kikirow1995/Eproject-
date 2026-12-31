@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { rectPoly, v } from '../geom/geom'
-import { asItStands, inHand, takesLike, workDoor } from './doorway'
+import { asItStands, inHand, sizesSaid, takesLike, workDoor } from './doorway'
+import { asStyle, sizesOf, STYLES } from './openstyles'
 import { operateAt, setOperate } from './operate'
 import { addLevel, addOpening, addRoom, findOpening, newProject } from './ops'
+import { nextOpening } from './setin'
 import { useStore } from './store'
 import type { Opening, Project } from './types'
 
@@ -96,6 +98,28 @@ describe('what the tool in hand puts in', () => {
     expect(inHand({ tool: 'garage', garageStyle: 'roller', openingSize: { style: 'roller', at: 99 } })?.made).toBeUndefined()
     // from the floor to the ceiling it is as wide as it would have been
     expect(inHand({ tool: 'garage', garageStyle: 'roller', openingSize: { style: 'roller', at: 0 } })?.made).toEqual({ height: Infinity, sill: 0 })
+  })
+  it('is as the last one of its style was made, and the list of sizes says so and has the usual one to choose', () => {
+    const { p } = house()
+    const l = p.buildings[0].levels[0]
+    const next = (at?: number) => {
+      const { kind, style, made, alone } = inHand({ tool: 'door', doorStyle: 'french', openingSize: at === undefined ? undefined : { style: 'french', at } })!
+      return nextOpening(p, l, { x: 2, y: 3, angle: 0 }, kind, style, made, alone)
+    }
+    const { width, height } = asStyle('french')
+    expect(sizesSaid(p, 'door', 'french')).toEqual({ first: 'Usual size', usual: -1 })
+    expect(next()).toMatchObject({ width, height })
+    addOpening(p, p.buildings[0].id, l.id, { ...next(), width: 1.35, height: 2.3, colour: '#8c2f2b' })
+    const said = sizesSaid(p, 'door', 'french')
+    expect(said.first).toBe('The same as the last')
+    expect(next()).toMatchObject({ width: 1.35, height: 2.3, colour: '#8c2f2b' })
+    // the usual one is as big as it always was, and is still painted as the last was
+    expect(next(said.usual)).toMatchObject({ width, height, colour: '#8c2f2b' })
+    // the usual size of each is among those that it is sold in
+    for (const s of STYLES.filter((x) => sizesOf(x.id).length > 1)) {
+      addOpening(p, p.buildings[0].id, l.id, { kind: s.of, x: 1, y: 3, angle: 0, ...asStyle(s.id) })
+      expect(sizesSaid(p, s.of, s.id).usual, s.id).toBeGreaterThanOrEqual(0)
+    }
   })
   it('is the same again as the one that is picked out, and not only the same style', () => {
     const at = { id: 'x', x: 1, y: 0, angle: 0 }

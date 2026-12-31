@@ -39,7 +39,7 @@ function usePlaces(): string[] {
   const { form, p, data } = useQuick()
   return useMemo(() => {
     const own = [...observations(data).map((o) => o.where), ...Object.keys(data).flatMap((k) => (k.startsWith('tbl:') ? rowsIn(data, k.slice(4)).map((r) => r.location ?? r.where ?? '') : []))]
-    return [...new Set([...own, ...roomNames(p, form)].map((x) => x.trim()).filter((x) => x && x.length <= 32))].slice(0, 30)
+    return [...new Set([...own, ...roomNames(p, form, str(data.premises))].map((x) => x.trim()).filter((x) => x && x.length <= 32))].slice(0, 30)
   }, [form, p, data])
 }
 
@@ -851,7 +851,7 @@ export function TableStep({ step }: { step: Step }) {
         {(t.fixed || lines.length > 1) && <span className="small muted">{t.fixed ? w.more : `${lines.findIndex((x) => x.i === at) + 1 || lines.length} of ${lines.length}`}</span>}
       </span>
     )
-    const nexts = fresh && !bare && by ? nextOnes(by, r, by.same ? [...roomNames(p, form), ...places] : [...offers(by.col, rows, saved(s, colKey(by.col.id)), r), ...onALine(t.id, by.col.id, r)]) : []
+    const nexts = fresh && !bare && by ? nextOnes(by, r, by.same ? [...roomNames(p, form, str(data.premises)), ...places] : [...offers(by.col, rows, saved(s, colKey(by.col.id)), r), ...onALine(t.id, by.col.id, r)]) : []
     return (
       <>
         <div ref={card} key={at} className="qk-card qk-cirread">

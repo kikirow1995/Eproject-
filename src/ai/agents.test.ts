@@ -3,6 +3,9 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { useAccount } from '../account/state'
+import { pageCalled } from '../features/pages'
+import { buildDemo } from '../model/demo'
 import { isRingClosed, newProject } from '../model/ops'
 import { buildPlan } from './build'
 import { readPlan } from './plan'
@@ -39,9 +42,23 @@ describe('what Claude is told', () => {
         expect(new RegExp(`[>'"\`]\\s*${as}\\s*[<'"\`]`).test(app), `${who}: ${label}`).toBe(true)
       }
   })
+  it('has the pages that only whoever runs the app has by the names that they go by there', () => {
+    const me = { role: 'creator' } as never
+    useAccount.setState({ me })
+    const only = AGENTS.creator.system.split('What only they have:')[1].split('Apart from')[0]
+    const names = [...only.matchAll(/^- (?:\*\*Library\*\*, )?\*\*([^*]+)\*\*/gm)].map((m) => m[1])
+    expect(names).toEqual(expect.arrayContaining(['Films and builds', 'Try it out', 'To look at']))
+    // that of the company is on the bar along the top, and is no page of this
+    for (const n of names.filter((x) => x !== 'Certiphase')) expect(pageCalled(n, 'creator', buildDemo())?.title, n).toBe(n)
+    useAccount.setState({ me: undefined })
+  })
   it('says nothing to others about the creator’s own company, or how the app is made', () => {
     for (const who of ['engineer', 'customer']) expect(AGENTS[who].system).not.toMatch(/certiphase|claude code|supabase|github/i)
     expect(AGENTS.customer.system).not.toMatch(/work_out|\bbuild\b.*\bchange\b.*\bundo\b/i)
+  })
+  it('leaves it to their electrician to tell a customer whether what is there is as it should be', () => {
+    expect(AGENTS.customer.system).toMatch(/electrics are as they should be is for their electrician to say/)
+    expect(AGENTS.customer.system).not.toMatch(/looks? wrong with|\*\*Faults\*\*/)
   })
   it('is within what Anthropic takes', () => {
     expect(Object.keys(KEYS)).toEqual(Object.keys(AGENTS))

@@ -77,11 +77,11 @@ async function withDemo(fn: (play: typeof import('./tour')) => Promise<void>) {
 
 /** Open the list of demos — from anywhere, whether or not one is running. */
 export const openTourMenu = () => withDemo((play) => play.showMenu())
-/** The same, offered to somebody who has not asked for it. If they have begun on something by the time it is here, it keeps for the next time they are at Home. */
-export async function offerDemos(): Promise<void> {
+/** The same, offered to somebody who has not asked for it. If they have begun on something by the time it is here, or `busy` says that they have pressed something and it is on its way, it keeps for the next time they are at Home. */
+export async function offerDemos(busy: () => boolean): Promise<void> {
   const play = await fetchDemo().catch(() => undefined)
   const { ui, settings } = useStore.getState()
-  if (play && ui.screen === 'home' && !ui.explorer && !settings.welcomed && !dialogOpen()) await play.showMenu()
+  if (play && !busy() && ui.screen === 'home' && !ui.explorer && !settings.welcomed && !dialogOpen()) await play.showMenu()
 }
 /** Straight into one of them. */
 export const openTour = (show: ShowId) => withDemo((play) => play.startTour(show))

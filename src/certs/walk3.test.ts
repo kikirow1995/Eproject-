@@ -209,9 +209,9 @@ describe('a fire alarm service in the lists', () => {
     expect(line({ overall: 'SATISFACTORY', systemOperational: 'Yes', obs: [{ code: 'C2', text: 'A detector is missing' }] })).toEqual({ label: 'UNSATISFACTORY', cls: 'bad' })
   })
   it('says whether it works where that is all that is said, or where it was left not working', () => {
-    expect(line({ systemOperational: 'Yes' })).toEqual({ label: 'WORKING', cls: 'ok' })
-    expect(line({ systemOperational: 'No' })).toEqual({ label: 'NEEDS WORK', cls: 'bad' })
-    expect(line({ overall: 'SATISFACTORY', systemOperational: 'No' })).toEqual({ label: 'NEEDS WORK', cls: 'bad' })
+    expect(line({ systemOperational: 'Yes' })).toEqual({ label: 'FULLY OPERATIONAL', cls: 'ok' })
+    expect(line({ systemOperational: 'No' })).toEqual({ label: 'NOT FULLY OPERATIONAL', cls: 'bad' })
+    expect(line({ overall: 'SATISFACTORY', systemOperational: 'No' })).toEqual({ label: 'NOT FULLY OPERATIONAL', cls: 'bad' })
   })
 })
 

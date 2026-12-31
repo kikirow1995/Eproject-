@@ -33,7 +33,7 @@ import { useAccount } from '../account/state'
 import { idleFor } from '../platform/beside'
 import { readOnly, useStore } from '../model/store'
 import { useTry } from '../try/state'
-import { confirmDialog, dialogOpen, fmtDate, useScreen } from '../ui/kit'
+import { confirmDialog, dialogOpen, fmtDate, useOver, useScreen } from '../ui/kit'
 import { lookForAi } from './ask'
 import { addFiles, addView, drop, findDraft, say } from './attach'
 import { BuildAsk } from './BuildAsk'
@@ -150,6 +150,8 @@ function Panel() {
     void addFiles(files)
   }
   const back = list ? () => setList(false) : undefined
+  // beside the page it is no part of it, and Back is for the page
+  useOver(beside ? undefined : (back ?? putAway))
   return (
     <aside
       ref={box}
@@ -459,7 +461,7 @@ function Start({ onBuild }: { onBuild: () => void }) {
       ? ['Check the circuits on this job against BS 7671', 'Put a double socket each side of the bed in bedroom 1', 'Make a gaming chair for my library', 'What is still to be done on this job?']
       : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', 'Make a gaming chair for my library', 'How do I send a job to another engineer?']
     : job
-      ? ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Is there anything on here that wants putting right?']
+      ? ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Where is the fuse board?']
       : ['What do C1, C2 and C3 mean on a report?', 'How do I ask for some work to be done?', 'What is an RCD, and how do I test mine?']
   return (
     <div className="ai-start">

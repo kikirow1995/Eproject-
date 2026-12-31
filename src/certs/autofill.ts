@@ -17,7 +17,7 @@ import { isDate } from './due'
 import { samePlace } from './life'
 import { certNo, nextNumber } from './numbering'
 import { operatorOf } from './operators'
-import { patDay, patRows } from './patRows'
+import { countsFrom, ofItsVisit, patDay, patRows, testedWith } from './patRows'
 import { putTemplate } from './templates'
 import { testersFor } from './testers'
 import { allItems, blank, BOARD_RESULTS, boards, codedSchedule, itemLabel, keepCode, mayBeUnsigned, notHere, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
@@ -86,6 +86,15 @@ export function boxesAbout(form: FormDef, p: Project, of: ID): string[] {
   return [...(c ? Object.keys(circuitValues(form, p, c.id)) : []), ...(equipmentAt(p, form.id, of) ? EQUIPMENT.filter((id) => ids.has(id)) : [])]
 }
 
+const isTester = (id: string) => /^inst[A-Z]/.test(id)
+/** What the premises are, whose network they are on and what it was tested with: a template that was made at another place, or by somebody else, says so only where nothing here does. */
+function saidHere(p: Project, data: Readonly<Record<string, unknown>>): (id: string) => boolean {
+  // a job that is only a certificate starts as a home, and nobody has said that it is one
+  const premises = !blank(data.premises) && !(p.only && p.premises === 'domestic')
+  const tester = Object.keys(data).some((id) => isTester(id) && !blank(data[id]))
+  return (id) => (id === 'premises' && premises) || (id === 'dno' && !blank(data.dno)) || (tester && isTester(id))
+}
+
 /**
  * A template as it goes on a certificate for one of the job's circuits, or a piece of its equipment: what the job says of that
  * stands, as the template was made from another one. What a circuit has none of is said by an empty box, so those stay empty.
@@ -93,7 +102,8 @@ export function boxesAbout(form: FormDef, p: Project, of: ID): string[] {
 export function templateFor(t: CertTemplate, form: FormDef, p: Project, data: Readonly<Record<string, unknown>>, of: ID | undefined): CertTemplate {
   const c = circuitAt(p, form.id, of)
   const circuit = new Set(c ? Object.keys(circuitValues(form, p, c.id)) : [])
-  const out = (of ? boxesAbout(form, p, of) : []).filter((id) => circuit.has(id) || !blank(data[id]))
+  const said = saidHere(p, data)
+  const out = [...(of ? boxesAbout(form, p, of) : []).filter((id) => circuit.has(id) || !blank(data[id])), ...Object.keys(t.data).filter(said)]
   return out.length ? { ...t, data: Object.fromEntries(Object.entries(t.data).filter(([k]) => !out.includes(k))) } : t
 }
 
@@ -151,12 +161,15 @@ const detectorNamed = (name: string): string => {
   return /smoke/.test(is) ? 'Smoke detector' : is && `${is} detector`
 }
 
-function tableSeeds(form: FormDef, p: Project, self: Self): Record<string, unknown> {
+/** What the job gives the lists of a form, and what goes with them: a line for each appliance, alarm, light or device there is. */
+export function tableSeeds(form: FormDef, p: Project, self: Self): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   /** What is on the register of something drawn. */
   const record = (x: { id: ID }) => p.assets.find((a) => a.pointId === x.id)
   if (form.id === 'pat') {
-    const items = patRows(p, form)
+    const own = p.certificates.find((c) => c.id === self.id)
+    const all = patRows(p, form, undefined, own && countsFrom(own))
+    const items = own?.rev ? ofItsVisit(own, all) : all
     Object.assign(out, { [tblKey('items')]: items, visitDate: patDay(items) })
   }
   if (form.id === 'fire-domestic' || form.id === 'fire-domestic-service') {
@@ -280,6 +293,11 @@ export function autofill(form: FormDef, p: Project, s: Settings, scope?: readonl
   }
   for (const [k, v] of Object.entries(common)) if (ids.has(k) && v !== '' && v !== undefined && v !== false) out[k] = v
   for (const [k, v] of Object.entries(tableSeeds(form, p, self))) if (v !== '' && v !== undefined) out[k] = v
+  // whoever makes it out may not be who went round, nor have that tester with them. What is not known of theirs is asked for: it is not the same as that of the one here
+  if (form.id === 'pat')
+    for (const [k, v] of Object.entries(testersFor(s, true, testedWith(p, rows(out, 'items')))))
+      if (v) out[k] = v
+      else delete out[k]
   Object.assign(out, wording(form, p, part))
   if (form.id === 'meiwc' && part?.length) for (const [k, v] of Object.entries(minorWorksValues(p, part[0]))) if (v !== '' && v !== undefined) out[k] = v
   if (form.id === 'meiwc' || form.id === 'meiwc-many') {

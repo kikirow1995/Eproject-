@@ -213,7 +213,7 @@ export function ObsFields(props: {
       <Area className="input" style={{ height: 'auto', padding: 8 }} rows={2} value={v.text} placeholder="What you found, as it is to read on the report" label={`What was found, ${name}`} phrase={OBS_KEY} start={props.start} onChange={(text) => put({ text }, 'text')} />
       {!v.text.trim() && props.common !== false && (
         <button type="button" className="btn sm cx-edit" onClick={() => setLib(true)}>
-          <BookOpen size={14} /> Pick a common one
+          <BookOpen size={14} /> Choose a common one
         </button>
       )}
       <div className="cx-obs-where">

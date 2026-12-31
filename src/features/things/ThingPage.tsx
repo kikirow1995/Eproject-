@@ -193,7 +193,7 @@ function Standing({ t, x, ways, creator }: { t: LibThing; x: Stand; ways: Ways; 
         </p>
       ) : x.state === 'no' ? (
         <p className="lib-say">
-          <span>Everybody is not having this one. {said}</span>
+          <span>It is not in everybody’s library. {said}</span>
           {give('Offer it again')}
         </p>
       ) : x.everybody === 'this' ? (
@@ -252,7 +252,7 @@ function Answer({ x, t, ways }: { x: Asked; t: LibThing | undefined; ways: Ways 
   const [said, setSaid] = useState('')
   const answer = async (yes: boolean) => {
     // and on to the next of them, if there is one
-    if (await run(() => ways.decide(x, yes, said), yes ? `Everybody has ${x.thing.name} now.` : 'Whoever made it is told that everybody is not having it.')) toLibrary('asked')
+    if (await run(() => ways.decide(x, yes, said), yes ? `Everybody has ${x.thing.name} now.` : 'Whoever made it is told that it was not taken.')) toLibrary('asked')
   }
   return (
     <section className="lib-part lib-answer">

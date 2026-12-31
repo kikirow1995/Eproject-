@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { amount, periodOf, nextPeriod, resultFor, paidBy, worth } from './bonus'
 import { CHOICES, choicesOf } from './choices'
-import { bankHolidays, closures, daysOfWork, easter } from './holidays'
-import { breakFor, expected, lookAt, total, weekFor, worked } from './hours'
+import { bankHolidays, closures, daysOfWork, easter, ofClosure } from './holidays'
+import { breakFor, expected, leftOut, lookAt, sentIn, total, weekFor, worked } from './hours'
 import { inTurn, jobMatches, mapTo, matches, midway, nextNumber, placeOf, toPick, whatsappTo } from './jobs'
 import { balance, comesTo, covers, daysIll, half, holidayLeft, illIn, inTheWay, leaveYear, needsFitNote, takes, within, workingDays } from './leave'
 import { amountIn, atRate, leftAfter, penceOf, pounds, poundsShort, rateOf, vatAt, vatOver } from './money'
@@ -97,6 +97,13 @@ describe('days that the company is closed', () => {
   it('are not where there is a day between them, or one is taken out of the holiday and the next is not', () => {
     expect(closures([day('2026-12-29'), day('2026-12-31')]).map((x) => [x.from, x.to])).toEqual([['2026-12-29', '2026-12-29'], ['2026-12-31', '2026-12-31']])
     expect(closures([day('2026-12-30'), day('2026-12-31', 'Christmas closure', false)])).toHaveLength(2)
+  })
+  it('are two where another falls on one of them, and taking that out leaves the first as it was', () => {
+    const shut = [day('2026-12-24'), day('2026-12-24', 'Van service', false), day('2026-12-25')]
+    const [christmas, service] = closures(shut)
+    expect([christmas, service]).toMatchObject([{ from: '2026-12-24', to: '2026-12-25' }, { from: '2026-12-24', to: '2026-12-24', name: 'Van service' }])
+    expect(shut.filter((y) => !ofClosure(service)(y))).toEqual([shut[0], shut[2]])
+    expect(shut.filter((y) => !ofClosure(christmas)(y))).toEqual([shut[1]])
   })
 })
 
@@ -238,6 +245,20 @@ describe('hours', () => {
     const [sent, now, later] = [time(at('2027-01-04', '08:00'), at('2027-01-04', '16:00'), { state: 'sent' }), time(at('2027-01-05', '08:00'), null, { state: 'open' }), time(at('2027-01-05', '08:00'), at('2027-01-05', '12:00'), { state: 'open' })]
     const state = (...times: Time[]) => weekFor(times, 'a', '2027-01-05', Date.parse(at('2027-01-05', '10:00'))).state
     expect([state(sent, now), state(sent, later), state(now)]).toEqual(['sent', 'open', 'open'])
+  })
+  it('is approved as far as it has been sent in, and says what that leaves out', () => {
+    const [sent, asked, now, rest] = [time(at('2027-01-04', '08:00'), at('2027-01-04', '16:00'), { state: 'sent' }), time(at('2027-01-05', '08:00'), at('2027-01-05', '12:00'), { state: 'queried' }), time(at('2027-01-06', '08:00'), null, { state: 'open' }), time(at('2027-01-06', '05:00'), at('2027-01-06', '07:30'), { state: 'open' })]
+    const w = weekFor([sent, asked, now, rest], 'a', '2027-01-05')
+    expect(sentIn(w)).toEqual([sent])
+    expect(leftOut(w)).toEqual(['2 h 30 not submitted yet', '4 h with a query raised'])
+    // where nothing is to be approved, how it stands is said by itself
+    expect(leftOut(weekFor([asked, rest], 'a', '2027-01-05'))).toEqual([])
+  })
+  it('is approved whole where it is the creator’s own, as there is nobody to send that in to', () => {
+    const [clocked, back, now, agreed] = [time(at('2027-01-04', '08:00'), at('2027-01-04', '10:00')), time(at('2027-01-05', '08:00'), at('2027-01-05', '12:00'), { state: 'sent' }), time(at('2027-01-06', '08:00'), null), time(at('2027-01-04', '12:00'), at('2027-01-04', '16:00'), { state: 'agreed' })]
+    const w = weekFor([clocked, back, now, agreed], 'a', '2027-01-05')
+    expect(sentIn(w, true)).toEqual([clocked, back])
+    expect(leftOut(w, true)).toEqual([])
   })
   it('says what wants a second look', () => {
     const w = weekFor([time(at('2027-01-04', '06:00'), at('2027-01-04', '19:00')), time(at('2027-01-04', '18:00'), at('2027-01-04', '20:00')), time(at('2027-01-09', '08:00'), at('2027-01-09', '10:00'))], 'a', '2027-01-08')

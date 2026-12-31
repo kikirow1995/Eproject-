@@ -4,6 +4,7 @@
 import { bbox, toSite, v } from '../geom/geom'
 import { pictureOf } from '../features/explaining'
 import { groundLevel } from '../three/walk'
+import { paperId, papersOf } from '../model/papers'
 import { useStore, type Target, type UI } from '../model/store'
 import type { Building, Level, Project, Room } from '../model/types'
 import type { Picture } from '../platform/pictures'
@@ -106,31 +107,38 @@ export async function look(p: Project, x: Bag): Promise<{ text: string; pic?: Pi
 }
 const late = { text: 'The view did not come up in time, so there is no picture. Go by the words instead (read_job), or try once more.' }
 
-const TARGET: Partial<Record<RefKind, Target['t']>> = { building: 'building', floor: 'level', room: 'room', opening: 'opening', stairs: 'stair', wall: 'wall', item: 'point', board: 'board', circuit: 'circuit', asset: 'asset', ground: 'ground', road: 'road', note: 'note', observation: 'obs' }
+export const TARGET: Partial<Record<RefKind, Target['t']>> = { building: 'building', floor: 'level', room: 'room', opening: 'opening', stairs: 'stair', wall: 'wall', item: 'point', board: 'board', circuit: 'circuit', asset: 'asset', ground: 'ground', road: 'road', note: 'note', observation: 'obs' }
 
 /** What somebody can be stood in front of. */
 const STANDS = new Set<RefKind>(['room', 'opening', 'stairs', 'wall', 'item', 'board', 'asset', 'ground', 'road'])
 
-/** Take whoever is asking to something: on the plan, in 3D, or stood in front of it. */
-export function show(p: Project, x: Bag): string {
+/** Take whoever is asking to something: on the plan, in 3D, or stood in front of it. `there`: they are. */
+export function show(p: Project, x: Bag): { text: string; there?: boolean } {
   const ref = refTo(p, x.id)
   const view = text(x.view)
   const walk = view === 'walk'
+  // whatever floor they are on is no answer to being asked for a thing that is not there
+  if (text(x.id) && !ref) return { text: `There is nothing on the job with the reference ${text(x.id)}, so nothing was shown.` }
   if (ref) {
     const t = TARGET[ref.t]
     if (ref.t === 'certificate') {
       st().jump({ screen: 'project', tab: 'certs', certId: ref.id })
-      return 'The certificate is open.'
+      return { text: 'The certificate is open.', there: true }
     }
-    if (!t) return 'That has no place on the drawing.'
+    if (ref.t === 'quote' && !p.shared) {
+      const bill = !!papersOf(p).find((q) => paperId(q) === ref.id)?.direct
+      st().jump({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: bill ? 'invoice' : 'quote', paperId: ref.id })
+      return { text: `The ${bill ? 'invoice' : 'quote'} is open.`, there: true }
+    }
+    if (!t) return { text: 'That has no place on the drawing.' }
     st().goTo({ t, id: ref.id } as Target, walk)
     if (view === '3d') st().setUi({ mode: '3d' })
     if (view === 'plan') st().setUi({ mode: '2d' })
-    return 'It is on their screen now.'
+    return { text: 'It is on their screen now.', there: true }
   }
   const at = floorOf(p, x)
-  if (typeof at === 'string') return at
+  if (typeof at === 'string') return { text: at }
   st().goTo({ t: 'level', id: at.l.id } as Target, walk)
   st().setUi({ mode: walk ? 'walk' : view === '3d' ? '3d' : '2d', selection: null })
-  return `The ${at.l.name} of ${at.b.name} is on their screen now.`
+  return { text: `The ${at.l.name} of ${at.b.name} is on their screen now.`, there: true }
 }

@@ -11,9 +11,12 @@ export interface Tester {
   until?: Day
 }
 
+/** One in use that a certificate cannot name yet: two of a kind are told apart by nothing else. */
+export const noNumber = (k: Pick<Kit, 'kind' | 'retired' | 'ident'>): boolean => k.kind === 'tester' && !k.retired && !k.ident.trim()
+
 /** The ones in use. What whoever is asking carries comes first. */
 export const testersOf = (kit: Kit[], me?: ID): Tester[] =>
   kit
-    .filter((k) => k.kind === 'tester' && !k.retired && k.ident.trim())
+    .filter((k) => k.kind === 'tester' && !k.retired && !noNumber(k))
     .sort((a, b) => Number(b.staff_id === me) - Number(a.staff_id === me) || a.name.localeCompare(b.name) || a.ident.localeCompare(b.ident))
     .map((k) => ({ name: k.name.trim(), ident: k.ident.trim(), until: k.dates.filter((d) => d.on && /calib/i.test(d.name)).map((d) => d.on).sort()[0] }))

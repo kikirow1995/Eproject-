@@ -112,7 +112,7 @@ function AssetModal({ id, list, onClose }: { id: ID; list: Asset[]; onClose: () 
   }
   /** Start a test, whatever was being written or put right before it. */
   const begin = (q: Project, x: Asset, after?: PatDraft) => {
-    const t = startPat(q, x, whoIsHere(settings)?.name, toTest(x) ? testerHere(settings) : '', after)
+    const t = startPat(q, x, whoIsHere(settings)?.name, toTest(x) ? testerHere(settings, true) : '', after)
     setFix(undefined)
     open(x, toTest(x) ? t.rec : { ...t.rec, visual: true, irV: undefined }, t.months)
   }
@@ -196,7 +196,7 @@ function AssetModal({ id, list, onClose }: { id: ID; list: Asset[]; onClose: () 
           </button>
           <span className="grow" />
           <button className="btn" onClick={() => void go()}>
-            <Eye size={16} /> Show on plan
+            <Eye size={16} /> Show it on the plan
           </button>
           <button className="btn primary" onClick={() => void go(true)}>
             <Footprints size={16} /> Walk to it
@@ -397,7 +397,7 @@ function MoreOfAssets({ onClose }: { onClose: () => void }) {
             icon={<Hash size={18} />}
             small="Equipment, from 001 again in each building"
             onClick={run(async () => {
-              if (!(await confirmDialog('Renumber the assets?', 'Every code the app made is made again, counting from 001 within each building and type — useful after a building’s code has changed. Codes you typed in yourself are left alone, and appliances and furniture keep the numbers they have. You can undo this.', 'Renumber', false))) return
+              if (!(await confirmDialog('Renumber the assets?', 'Every number the app gave is given again, counting from 001 within each building and type — useful after a building’s code has changed. Numbers you typed in yourself are left alone, and appliances and furniture keep the ones they have. You can undo this.', 'Renumber', false))) return
               mutate((d) => void codeAssets(d, true))
               toastUndo('Assets renumbered')
             })}
@@ -483,14 +483,14 @@ function Register() {
   const place = () => {
     const b = p.buildings.find((x) => x.id === bld)
     useStore.getState().jump({ tab: 'model', mode: '2d', tool: 'asset', ...(b ? { buildingId: b.id, levelId: b.levels[0].id } : {}) })
-    toast(b ? `Tap the plan where the asset is — it will be coded for ${b.name}` : 'Tap the plan where the asset is')
+    toast(b ? `Tap the plan where the asset is — it will be numbered for ${b.name}` : 'Tap the plan where the asset is')
   }
   const groups: { b?: Building; items: Asset[] }[] = byBuilding ? p.buildings.map((b) => ({ b, items: list.filter((a) => a.buildingId === b.id) })).filter((g) => g.items.length) : [{ items: list }]
   // as they are on the page, one building after another
   const inTurn = groups.flatMap((g) => g.items)
   const card = (a: Asset) => {
     const c = p.circuits.find((x) => x.id === a.circuitId)
-    const known = [[a.make, a.model].filter(Boolean).join(' '), c && `Fed by ${c.name}`].filter(Boolean).join(' · ')
+    const known = [[a.make, a.model].filter(Boolean).join(' '), c && `Supplied by ${c.name}`].filter(Boolean).join(' · ')
     return (
       <div key={a.id} className="card click col gap4" onClick={() => setUi({ assetId: a.id })} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setUi({ assetId: a.id })}>
         <div className="row" style={{ alignItems: 'flex-start' }}>
@@ -498,7 +498,7 @@ function Register() {
           <div className="grow">
             <div className="bold two-lines">{a.name}</div>
             <div className="tiny muted">
-              <span className="code-chip">{a.tag || 'No code'}</span> {typeName(a, p) === a.name ? '' : typeName(a, p)}
+              <span className="code-chip">{a.tag || 'No number'}</span> {typeName(a, p) === a.name ? '' : typeName(a, p)}
             </div>
           </div>
           <button
@@ -531,7 +531,7 @@ function Register() {
         </div>
         <div className="grow" style={{ position: 'relative', maxWidth: 360 }}>
           <Search size={15} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--faint)' }} />
-          <input className="input" style={{ paddingLeft: 32 }} placeholder="Search by name, code, type…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search assets" />
+          <input className="input" style={{ paddingLeft: 32 }} placeholder="Search by name, number, type…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search assets" />
         </div>
         <span className="grow desk-only" />
         <UndoRedo />
@@ -583,7 +583,7 @@ function Register() {
                 text={
                   site
                     ? 'Every board and feeder pillar, and every lighting column, charge post and gate you wire, is put on the register for you — numbered under its own building’s code. Place anything else (fire panels, plant, draw pits) on the plan.'
-                    : 'Boilers, fire panels, EV chargers, plant, appliances — place each one on the plan so anyone can find it, see what supplies it and when it is next due.'
+                    : 'Boilers, fire panels, EV chargers, plant — place each one on the plan so anyone can find it, see what supplies it and when it is next due. Anything that plugs in is here by itself once you put it in from Furniture.'
                 }
               >
                 <button className="btn primary" data-edit onClick={place}>
@@ -643,13 +643,13 @@ function Register() {
               className="btn sm primary"
               style={{ alignSelf: 'flex-start' }}
               data-edit
-              title="Give each of them a code of its own, made of its building, what it is and a number: B01-DB-001"
+              title="Each gets a number of its own, made of its building, what it is and how many there are: B01-DB-001"
               onClick={() => {
                 mutate((d) => void codeAssets(d))
-                useStore.getState().toastUndo(`${count(toNumber, 'asset')} coded by building and type`)
+                useStore.getState().toastUndo(`${count(toNumber, 'asset')} numbered by building and type`)
               }}
             >
-              <Hash size={14} /> Give codes to {toNumber}
+              <Hash size={14} /> Give {count(toNumber, 'asset')} a number
             </button>
           )}
           {cat === 'all' && due === 'all' && <Furniture list={furniture} open={!!q.trim() || (ro && !all.length)} every={`${q}:${bld}`} />}

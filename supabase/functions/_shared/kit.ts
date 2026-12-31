@@ -188,9 +188,9 @@ export const firmBy = async (k: Kit, id: string | null) => (id ? ((await k.db<Fi
 /** Who is asking, going by their pass and by what the database says of them now, not by anything the page claims. */
 export async function caller(k: Kit, req: Request): Promise<Person> {
   const token = /^Bearer (.+)$/i.exec(req.headers.get('authorization') ?? '')?.[1]
-  if (!token) throw new Fail('Please sign in again.', 401)
+  if (!token) throw new Fail('Sign in again.', 401)
   const user = await k.auth<{ id?: string }>('user', { token }).catch(() => undefined)
-  if (!user || !isId(user.id)) throw new Fail('Please sign in again.', 401)
+  if (!user || !isId(user.id)) throw new Fail('Sign in again.', 401)
   const p = await personBy(k, user.id)
   if (!p || p.status !== 'active') throw new Fail('This account has been closed.', 403)
   return p
@@ -218,7 +218,7 @@ export function answer(k: Kit, handler: Handler) {
     } catch (e) {
       if (e instanceof Fail) return new Response(JSON.stringify({ error: e.message }), { status: e.status, headers })
       console.error(e)
-      return new Response(JSON.stringify({ error: 'Something went wrong at our end. Please try again in a minute.' }), { status: 500, headers })
+      return new Response(JSON.stringify({ error: 'Something went wrong at our end. Try again in a minute.' }), { status: 500, headers })
     }
   }
 }

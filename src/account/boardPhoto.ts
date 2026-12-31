@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { asSeen, closerLooks } from '../certs/boardPhoto'
 import { run, openCert } from '../features/jobs'
-import { type ID } from '../model/types'
+import type { Certificate, CertLine, ID, ProjectMeta } from '../model/types'
 import { isAside, useStore } from '../model/store'
 import { keep, kept } from '../platform/kept'
 import { readPictures, type Crop, type Picture } from '../platform/pictures'
@@ -184,6 +184,16 @@ async function again(): Promise<void> {
 function tellThem(x: BoardRow): void {
   useStore.getState().toastWith(x.status === 'done' ? 'The circuits have been read from your photos.' : 'The board could not be read from your photos.', { label: x.status === 'done' ? 'Check them' : 'See why', run: () => openBoard(x) })
 }
+
+/** Those for one certificate. What was read for one that had gone out by then can only go on the amendment that takes its place, so it is there for that. */
+export const readsFor = (list: readonly BoardRow[], job: ID | undefined, { id, replaces }: Pick<Certificate, 'id' | 'replaces'>): BoardRow[] => list.filter((x) => x.job_id === job && (x.cert_id === id || (!!replaces && x.cert_id === replaces)))
+/** Those to be gone through from the first page, each with its job and the line of its certificate. One that has gone out has nowhere for them. */
+export const readsToSee = (list: readonly BoardRow[], index: readonly ProjectMeta[]): { x: BoardRow; m: ProjectMeta; c: CertLine }[] =>
+  list.flatMap((x) => {
+    const m = index.find((y) => y.id === x.job_id)
+    const c = m?.certs?.find((y) => y.id === x.cert_id)
+    return m && c && c.status !== 'issued' ? [{ x, m, c }] : []
+  })
 
 /** To the certificate that it is for, with what was read in front of them. */
 export function openBoard(x: Pick<BoardRow, 'id' | 'job_id' | 'cert_id'>): void {

@@ -4,7 +4,7 @@ import { routeOf } from '../elec/routes'
 import { rectPoly, v } from '../geom/geom'
 import { placeAuto } from './auto'
 import { buildSiteDemo } from './demo'
-import { addBoard, addBuilding, addRoom, closeRing, connect, newProject, removePoint, ringTail } from './ops'
+import { addBoard, addBuilding, addRoom, closeRing, connect, newProject, removeBuilding, removePoint, ringTail } from './ops'
 import { forecast, groups, logDay, overall, percent, startProgress } from './progress'
 import { swapKind } from './place'
 import { addAssetOfType, addRoad, answersTo, buildingCode, codeAssets, codeParts, codeWhereItIs, ensureGrounds, keepRegister, nextAssetCode, notOnRegister, numbersFor, numberTyped, putOnRegister, roadsCrossed, setBuildingCode, staysOn, typeCode, uncoded, whoHas } from './site'
@@ -30,6 +30,24 @@ describe('building and asset codes', () => {
     expect(buildingCode(p, b)).toBe('B02')
     expect(buildingCode(p, g)).toBe('EXT')
     expect(ensureGrounds(p)).toBe(g)
+  })
+
+  it('leaves each building the code that is on its labels when another is taken off the site, and gives a new one none that is in use', () => {
+    const { p, a, b, on } = site()
+    const [c, d] = [addBuilding(p, 'Block C'), addBuilding(p, 'Block D')]
+    const tag = (x: typeof a) => addAssetOfType(p, on(x, 1, 1), 'distribution-board').tag
+    expect([a, b, c, d].map(tag)).toEqual(['B01-DB-001', 'B02-DB-001', 'B03-DB-001', 'B04-DB-001'])
+    removeBuilding(p, b.id)
+    const codes = () => p.buildings.map((x) => buildingCode(p, x))
+    expect(codes()).toEqual(['B01', 'B03', 'B04', 'EXT'])
+    const e = addBuilding(p, 'Block E')
+    expect([...codes(), tag(e)]).toEqual(['B01', 'B03', 'B04', 'B05', 'EXT', 'B05-DB-001'])
+    const f = addBuilding(p, 'Block F')
+    expect(buildingCode(p, f)).toBe('B06')
+    // one that is called by the code of another that has none of its own does not have the two the same
+    const q = site()
+    setBuildingCode(q.p, q.a.id, 'B02')
+    expect(q.p.buildings.map((x) => buildingCode(q.p, x))).toEqual(['B02', 'B03', 'EXT'])
   })
 
   it('keeps codes tidy and different from one another', () => {
@@ -154,6 +172,20 @@ describe('the numbers of furniture and of what plugs in', () => {
     expect(['hhoch003', 'HHOCH3', 'hhochr3', 'ho och 3', 'hhoch30', 'hhsof3'].map((q) => how('HH-OCH-003', q))).toEqual([3, 3, 0, 0, 0, 0])
     expect(['PLOT1OCH003', 'plot1och3', 'plot2och3'].map((q) => how('PLOT1-OCH-003', q))).toEqual([3, 3, 0])
     expect(['och-o1o', 'och 1o', 'OCH-O10'].map((q) => how('B01-OCH-010', q))).toEqual([3, 3, 3])
+  })
+
+  it('leaves alone those of a job from when each building had numbers of its own for everything', () => {
+    const { p, b, put } = things('B01-APP-001', 'B01-APP-002')
+    put('B02-APP-001', b)
+    put('B02-APP-002', b)
+    expect(uncoded(p)).toEqual([])
+    expect(codeAssets(p)).toBe(0)
+    expect(p.assets.map((x) => x.tag)).toEqual(['B01-APP-001', 'B01-APP-002', 'B02-APP-001', 'B02-APP-002'])
+    // the next goes on from the highest, wherever that is
+    expect(nextAssetCode(p, b.id, 'APP')).toBe('B02-APP-003')
+    // one that is there twice in the same building is still one too many, however it was typed
+    put('B02-APP-0002', b)
+    expect(uncoded(p).map((x) => x.tag)).toEqual(['B02-APP-0002'])
   })
 
   it('is put right where two have the same one, and stays as it is where the rest are numbered again', () => {

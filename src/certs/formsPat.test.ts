@@ -20,7 +20,7 @@ import { keepInStep } from './quickOffers'
 import { quickSteps } from './quickSteps'
 import { askedFor, counted, rows, sigKey, tblKey, type FieldDef, type FormDef, type Row, type SectionDef } from './schema'
 import { SECOND } from './second'
-import { ALL_PARTS, templateData } from './templates'
+import { ALL_PARTS, newTemplate, templateData } from './templates'
 import { carries, keepAboutTester, keepTester } from './testers'
 
 const S = defaultSettings()
@@ -207,6 +207,133 @@ describe('what it starts with from the register', () => {
     const { data } = newCertificate('pat', p, s)
     expect([data.instMft, data.instCal, newCertificate('eicr', p, s).data.instMft]).toEqual(['PAT 41K', '2026-03-02', 'MFT 111'])
     pretendSmall(false)
+  })
+
+  it('has the tester of a template only where nothing here says which it was, and never half of one with half of another', () => {
+    pretendSmall(true)
+    const { p } = office()
+    const s = defaultSettings()
+    const template = newTemplate('pat', 'Offices', { instMft: 'PAT 90', instMake: 'Seacroft Prime' })
+    const on = () => {
+      const { data } = newCertificate('pat', p, s, { template })
+      return [data.instMft, data.instMake]
+    }
+    expect(on()).toEqual(['PAT 90', 'Seacroft Prime'])
+    keepTester(s, 'PAT 41K', true)
+    carries('PAT 41K', true)
+    expect(on()).toEqual(['PAT 41K', undefined])
+    pretendSmall(false)
+  })
+
+  it('has the tester that its round was done with, whoever makes it out, and not one for the wiring that nobody chose', () => {
+    pretendSmall(true)
+    const { p, kettle, lamp } = office()
+    const s = defaultSettings()
+    s.instruments.mft = 'MFT 111'
+    keepTester(s, 'PAT 41K', true)
+    keepTester(s, 'PAT 77', true)
+    keepAboutTester(s, 'PAT 41K', 'Brightway Apex')
+    keepAboutTester(s, 'PAT 41K', '2026-03-02')
+    // the other one is carried here
+    carries('PAT 77', true)
+    addTest(kettle, tested(TODAY, { with: 'PAT 41K' }), 12)
+    addTest(lamp, tested(TODAY, { with: 'PAT 41K' }), 12)
+    const on = () => {
+      const { data } = newCertificate('pat', p, s)
+      return [data.instMft, data.instMake, data.instCal]
+    }
+    expect(on()).toEqual(['PAT 41K', 'Brightway Apex', '2026-03-02'])
+    // as a certificate puts it on a record, with a make that is not written down here
+    kettle.pat[0].with = lamp.pat[0].with = 'Seacroft Prime PAT 77'
+    expect(on()).toEqual(['PAT 77', 'Seacroft Prime', undefined])
+    // two of them, and the day of neither
+    kettle.pat[0].with = 'PAT 41K'
+    expect(on()).toEqual(['PAT 41K, PAT 77', 'Brightway Apex, Seacroft Prime', undefined])
+    // the one for the wiring went on the records by itself
+    kettle.pat[0].with = lamp.pat[0].with = 'MFT 111'
+    expect(on()).toEqual(['PAT 77', undefined, undefined])
+    carries('MFT 111', true)
+    expect(on()).toEqual(['MFT 111', undefined, undefined])
+    // and one that says nothing is on the certificate that is here already, once it is brought up to date
+    kettle.pat[0].with = lamp.pat[0].with = undefined
+    carries('', true)
+    const c = newCertificate('pat', p, s)
+    p.certificates = [c]
+    expect(on()).toEqual([undefined, undefined, undefined])
+    kettle.pat[0].with = 'PAT 41K'
+    catchUp(planPull(FORM.pat, c, p, s), c, FORM.pat, p, s)
+    expect([c.data.instMft, c.data.instMake]).toEqual(['PAT 41K', 'Brightway Apex'])
+    pretendSmall(false)
+  })
+
+  it('puts nothing that is known of the tester here beside the number of the one that its round was done with', () => {
+    pretendSmall(true)
+    const { p, kettle, lamp } = office()
+    const s = defaultSettings()
+    keepTester(s, 'PAT 77', true)
+    keepAboutTester(s, 'PAT 77', 'Brightway Apex')
+    keepAboutTester(s, 'PAT 77', '2026-03-02')
+    carries('PAT 77', true)
+    const on = ({ data }: Certificate) => [data.instMft ?? '', data.instMake ?? '', data.instCal ?? '']
+    const asked = (c: Certificate) => checkCertificate(FORM.pat, c, p).filter((r) => r.code === 'no-tester').map((r) => r.text)
+    // begun in the office before anybody has been round
+    const [early, typed] = [newCertificate('pat', p, s), newCertificate('pat', p, s)]
+    expect(on(early)).toEqual(['PAT 77', 'Brightway Apex', '2026-03-02'])
+    typed.data = { ...typed.data, instMft: 'PAT 41K', instMake: '', instCal: '' }
+    p.certificates = [early, typed]
+    // then somebody else goes round, with a tester that nothing here is known of
+    for (const a of [kettle, lamp]) addTest(a, tested(TODAY, { with: 'SN 90210' }), 12)
+    const c = newCertificate('pat', p, s)
+    expect(on(c)).toEqual(['SN 90210', '', ''])
+    expect(asked(c)).toEqual(['No make and model is given for the tester, SN 90210.'])
+    // the one that was begun before says the same once it is brought up to date, and one that somebody wrote on theirs stays
+    for (const x of [early, typed]) catchUp(planPull(FORM.pat, x, p, s), x, FORM.pat, p, s)
+    expect([on(early), on(typed)]).toEqual([['SN 90210', '', ''], ['PAT 41K', '', '']])
+    // of two of them the make of one is not the make of both
+    lamp.pat[0].with = 'PAT 77'
+    expect(on(newCertificate('pat', p, s))).toEqual(['SN 90210, PAT 77', '', ''])
+    // and what is known of the one here is not put beside the number of theirs that way either
+    kettle.pat[0].with = 'PAT 77'
+    catchUp(planPull(FORM.pat, typed, p, s), typed, FORM.pat, p, s)
+    expect(on(typed)).toEqual(['PAT 41K', '', ''])
+    pretendSmall(false)
+  })
+
+  it('does not say that appliances were tested with what is carried here for the wiring, where that got on the records by itself', () => {
+    pretendSmall(true)
+    const { p, kettle } = office()
+    const s = defaultSettings()
+    s.instruments.mft = 'MFT 111'
+    // this van has another than the one in Settings
+    keepTester(s, 'MFT 222')
+    carries('MFT 222')
+    keepTester(s, 'PAT 77', true)
+    keepAboutTester(s, 'PAT 77', 'Brightway Apex')
+    carries('PAT 77', true)
+    addTest(kettle, tested(TODAY), 12)
+    const on = (used: string) => {
+      kettle.pat[0].with = used
+      const { data } = newCertificate('pat', p, s)
+      return [data.instMft, data.instMake]
+    }
+    expect(['MFT 111', 'MFT 222'].map(on)).toEqual(Array(2).fill(['PAT 77', 'Brightway Apex']))
+    // one that does both is carried for appliances as well
+    carries('MFT 222', true)
+    expect(on('MFT 222')).toEqual(['MFT 222', undefined])
+    pretendSmall(false)
+  })
+
+  it('asks for a tester where it has none, and for its make or its number where only the other is there', () => {
+    const { p } = office()
+    const c = newCertificate('pat', p, S)
+    const asked = () => checkCertificate(FORM.pat, c, p).filter((r) => r.code === 'no-tester').map((r) => [r.level, r.field, r.text])
+    expect(asked()).toEqual([['warn', 'instMake', 'Nothing says what it was tested with. The make and serial number of the tester go on it.']])
+    c.data.instMft = 'PAT tester 1'
+    expect(asked()).toEqual([['warn', 'instMake', 'No make and model is given for the tester, PAT tester 1.']])
+    c.data.instMake = 'Brightway Apex'
+    expect(asked()).toEqual([])
+    c.data.instMft = ''
+    expect(asked()).toEqual([['warn', 'instMft', 'No serial number is given for the tester, Brightway Apex.']])
   })
 
   it('has the class from the last time, and the results only of a test that has just been done', () => {

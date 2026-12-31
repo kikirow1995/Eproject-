@@ -16,10 +16,14 @@ import { answersInStep, buildFor, seeOffer } from '../account/proposing'
 import { contacts, copiesOf, give, sendTo, stopSharing, takeOffer } from '../account/share'
 import { listFeedback, markFeedback, sendFeedback } from '../account/feedback'
 import { type Standing, useAccount } from '../account/state'
+import { useTested } from '../account/tested'
 import { lookForShown, openEvery, openShown, showTo, stopShowing, useShown, whoHas } from '../account/shown'
 import { countShown, lookForOffers } from '../account/sync'
+import { loadShelf } from '../model/library'
+import { useMade } from '../model/made'
 import { addNote } from '../model/notes'
 import { newProject } from '../model/ops'
+import { readThing } from '../model/readthing'
 import { defaultShare } from '../model/share'
 import { readOnly, useStore, stepAside, type Aside } from '../model/store'
 import { toDo } from '../model/today'
@@ -41,6 +45,7 @@ let world: World
 beforeEach(async () => {
   await S().init()
   useAccount.setState({ me: ME, phase: 'in', sync: 'waiting', asks: 7, told: 3 })
+  useTested.setState({ 'own-cert': '2031-05-01' }, true)
   if (!S().index.length) await S().importProject(newProject('Own job'))
   world = await makeWorld()
   table = await stepAside()
@@ -186,6 +191,17 @@ describe('the electrician’s demo', () => {
     expect(await listFeedback()).toHaveLength(3)
   })
 
+  it('has one thing that another company has made waiting for a yes, and everybody has it once that is said', async () => {
+    await loadShelf()
+    const { asked, ways } = useMade.getState()
+    expect(asked!.map((x) => [x.thing.name, x.name, x.firm])).toEqual([['Rack for cable drums', 'Jo Marsh', 'Marsh & Co']])
+    // there is nothing wrong with it, or it could not be looked at
+    expect(readThing(asked![0].thing)).toMatchObject({ wrong: [], eased: [] })
+    await ways!.decide(asked![0], true, 'Just what a workshop wants.')
+    expect(useMade.getState().asked).toEqual([])
+    expect(useMade.getState().everybody.map((t) => t.name)).toEqual(['Rack for cable drums'])
+  })
+
   it('starts each part afresh', async () => {
     await S().deleteProject('made-church')
     await ask('people', { do: 'invite', role: 'customer', email: 'new@example.com', name: 'New', free: true })
@@ -294,6 +310,7 @@ describe('when it is over', () => {
     const own = S().index.length
     await world.reset('creator', false)
     expect(own).toBe(0)
+    expect(useTested.getState()).toEqual({})
     table.clear()
     world.gone()
     await table.back()
@@ -301,6 +318,7 @@ describe('when it is over', () => {
     expect(S().index.map((m) => m.name)).toEqual(['Own job'])
     expect(S().settings.company.name).not.toBe('Carter Electrical')
     expect(usePapers.getState().list).toBeUndefined()
+    expect(useTested.getState()).toEqual({ 'own-cert': '2031-05-01' })
     expect(who()).not.toContain('0000')
   })
 

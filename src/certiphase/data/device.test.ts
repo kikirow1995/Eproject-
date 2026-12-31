@@ -43,11 +43,14 @@ function phone() {
   return at
 }
 
-/** The account that they are signed in to. `away`: there is no signal. `shut`: they do not work there any more. `from`: since when it was last asked what is new. `deaf`: it takes a file, and never says so. `lacks`: tables that it has not been given yet. `whole`: what is in the ones that are asked for from the beginning, where that is something else. */
+/** The account that they are signed in to. `away`: there is no signal. `shut`: they do not work there any more. `from`: since when it was last asked what is new. `deaf`: it takes a file, and never says so. `off`: they are not on this job any more. `noFiles`: it takes no file, whatever it is for. `lacks`: tables that it has not been given yet. `whole`: what is in the ones that are asked for from the beginning, where that is something else. */
 function account() {
-  const at = { shut: false, from: undefined as string | undefined, lacks: [] as Table[], whole: undefined as Pulled['rows'] | undefined, wholes: [] as string[], ops: [] as Op[], away: false, deaf: false, sent: [] as string[], asked: 0, up: [] as string[], rows: {} as Pulled['rows'], counts: {} as Pulled['counts'], tidied: 0, answer: undefined as ((b: Blob) => void) | undefined }
+  const at = { shut: false, off: '', noFiles: false, from: undefined as string | undefined, lacks: [] as Table[], whole: undefined as Pulled['rows'] | undefined, wholes: [] as string[], ops: [] as Op[], away: false, deaf: false, sent: [] as string[], asked: 0, up: [] as string[], rows: {} as Pulled['rows'], counts: {} as Pulled['counts'], tidied: 0, answer: undefined as ((b: Blob) => void) | undefined }
   const reach = () => {
     if (at.away) throw new Error('No connection')
+  }
+  const not = async (job: string, file = false) => {
+    if ((at.off && job === at.off) || (file && at.noFiles)) throw new (await import('./backend')).Refused('You do not have permission to make that change, so it has been undone.')
   }
   const backend = {
     pull: async (from?: string, only?: Table[]) => {
@@ -59,9 +62,15 @@ function account() {
       // it has everything that this version of the app knows of
       return { at: `2027-02-08T09:00:0${at.asked}Z`, rows: (only && at.whole) ?? at.rows, counts: new Proxy(at.counts, { get: (c, t) => (at.lacks.includes(t as Table) ? undefined : (c[t as keyof typeof c] ?? 0)) }) }
     },
-    send: async (o: Op) => (reach(), at.ops.push(o), void at.sent.push(`${o.do} ${o.t} ${Object.values(o.do === 'del' ? {} : o.row)[0]}`)),
+    send: async (o: Op) => {
+      reach()
+      await not(o.do === 'del' ? '' : String(o.row.job_id ?? ''))
+      at.ops.push(o)
+      at.sent.push(`${o.do} ${o.t} ${Object.values(o.do === 'del' ? {} : o.row)[0]}`)
+    },
     putFile: async (path: string) => {
       reach()
+      await not(path.split('/')[1], true)
       if (at.deaf) return new Promise<void>(() => {})
       at.up.push(path)
     },
@@ -156,6 +165,63 @@ describe('taken off the staff while it is open, and let in again', () => {
     await app.sync()
     expect([acc.at.ops.map((o) => `${o.do} ${o.t}`), said]).toEqual([['add dones'], []])
     app.onTrouble(() => {})
+  })
+})
+
+describe('a note and a photo from a cellar, for a job that they have been taken off since', () => {
+  it('are off the screen and still on the device, until whoever they are from has done with them', async () => {
+    acc.at.rows = { jobs: [{ id: 'j', number: 'CP-27-0004', title: 'New consumer unit', status: 'booked', staff: ['sam'], updated_at: '' }] } as unknown as Pulled['rows']
+    acc.at.counts = { jobs: 1 }
+    const told: [string, true?][] = []
+    app.onTrouble((...x) => void told.push(x))
+    await app.start(acc.host())
+    await soon()
+    acc.at.away = true
+    app.add('notes', { job_id: 'j', text: 'No earth at the shed' })
+    const path = await app.putBlob('jobs/j', new Blob(['a photo'], { type: 'image/jpeg' }))
+    app.add('files', { job_id: 'j', kind: 'photo', path, type: 'image/jpeg' })
+    app.add('notes', { job_id: 'k', text: 'Back on Tuesday' })
+    await soon()
+    Object.assign(acc.at, { away: false, off: 'j' })
+    app.wake()
+    await soon()
+    const at = () => app.useCp.getState()
+    expect([acc.at.sent, at().queue, Object.keys(at().all.notes).length, at().all.files]).toEqual([['add notes k'], [], 0, {}])
+    // told once, whatever else of theirs was for that job
+    expect(told).toEqual([['A note for CP-27-0004 New consumer unit could not be added. It is still on this device.', true]])
+    app = await opened()
+    await app.start(acc.host())
+    const [note, photo] = at().notAdded
+    expect([note, photo]).toMatchObject([{ on: 'CP-27-0004 New consumer unit', text: 'No earth at the shed' }, { on: 'CP-27-0004 New consumer unit', path }])
+    // there is nowhere to fetch that photo from again, however short of room the device is
+    await app.clearOut(true)
+    expect(device.in('sam').has(`file:${path}`)).toBe(true)
+    app.doneWith(note)
+    const undo = app.doneWith(photo)
+    expect(at().notAdded).toEqual([])
+    undo()
+    expect(at().notAdded).toEqual([photo])
+    // signed out in the meantime, it is there when they are next in
+    await app.putAway('sam')
+    app = await opened()
+    await app.start(acc.host())
+    expect(at().notAdded).toEqual([photo])
+    app.doneWith(photo)
+    await app.clearOut(true)
+    expect([device.in('sam').has(`file:${path}`), device.in('sam').get('notAdded')]).toEqual([false, []])
+  })
+  it('are kept as well where it is only the photo itself that is refused, and they are told once', async () => {
+    const told: [string, true?][] = []
+    app.onTrouble((...x) => void told.push(x))
+    await app.start(acc.host())
+    await soon()
+    acc.at.noFiles = true
+    const [path, thumb] = [await app.putBlob('staff/sam', new Blob(['a photo'], { type: 'image/jpeg' })), await app.putBlob('staff/sam', new Blob(['small'], { type: 'image/jpeg' }))]
+    app.add('files', { staff_id: 'sam', kind: 'receipt', path, thumb, type: 'image/jpeg' })
+    await soon()
+    expect(acc.at.sent).toEqual(['add files sam'])
+    expect(told).toEqual([['A photo could not be added. It is still on this device.', true]])
+    expect(app.useCp.getState().notAdded).toMatchObject([{ on: undefined, path, thumb, kind: 'receipt' }])
   })
 })
 

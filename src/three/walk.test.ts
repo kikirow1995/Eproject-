@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
-import { addAsset, addLevel, addOpening, addPoint, addRoom, addStair, newProject } from '../model/ops'
+import { addAsset, addLevel, addOpening, addPoint, addRoom, addStair, addWall, newProject } from '../model/ops'
 import { addGround } from '../model/ground'
 import { asStyle } from '../model/openstyles'
 import { assetFrom, type LibThing, loadShelf, type ModelSpec, shelfNow } from '../model/library'
@@ -90,6 +90,34 @@ describe('what is in the way', () => {
     expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z).toBeLessThan(6)
     addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 6, angle: 0, width: 0.9, height: 2, sill: 0 })
     expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z).toBeCloseTo(9, 1)
+  })
+
+  it('stops so far off the face of a wall that it is still seen, however thick that is, and gets through a narrow door in it', () => {
+    for (const thickness of [0.22, 0.3, 0.45, 0.6]) {
+      const { p, b, g } = house()
+      if (thickness > 0.22) Object.assign(addWall(p, b.id, g.id, v(0, 6), v(8, 6))!, { thickness })
+      const off = thickness / 2 + 0.129
+      expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z, `${thickness}`).toBeLessThan(6 - off)
+      expect(walk(p, outdoors(b, 4, 9), v(4, 3)).z, `${thickness}`).toBeGreaterThan(6 + off)
+      expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z, `${thickness}`).toBeGreaterThan(6 - off - 0.05)
+      const door = addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 6, angle: 0, width: 0.6, height: 2, sill: 0 })!
+      expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z, `${thickness}`).toBeCloseTo(9, 1)
+      expect(walk(p, outdoors(b, 4, 9), v(4, 3)).z, `${thickness}`).toBeCloseTo(3, 1)
+      // along the wall and past the doorway, never put to one side by more than a step
+      const all = barriers(p)
+      let at = outdoors(b, 2, 5.5)
+      for (let i = 0; i < 80; i++) {
+        const next = stepTo(p, at, at.x + 0.05, at.z + 0.03, all)!
+        expect(Math.hypot(next.x - at.x, next.z - at.z), `${thickness} at ${at.x}`).toBeLessThan(0.12)
+        at = next
+      }
+      expect(at.x).toBeGreaterThan(5)
+      // a door in sections is behind the wall when it is shut
+      Object.assign(door, asStyle('sectional'))
+      expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z, `${thickness}`).toBeLessThan(6 - off - 0.1)
+      door.open = 1
+      expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z, `${thickness}`).toBeCloseTo(9, 1)
+    }
   })
 
   it('stops at a door that is shut, and goes through what is open of one', () => {

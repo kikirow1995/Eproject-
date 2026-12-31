@@ -6,7 +6,7 @@ import { book, changeVisit, clashes, removeVisit, setStatus, soonest, unbook, us
 import { choicesNow, listOf, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { VISIT_KIND } from '../model/choices'
 import { daysOfWork } from '../model/holidays'
-import { byNewest, isDone, isLive, jobMatches, clientOf, nextVisit, onlyChanged, STATUS } from '../model/jobs'
+import { byNewest, isDone, isLive, jobMatches, clientOf, nextVisit, onlyChanged, STATUS, goesAhead } from '../model/jobs'
 import type { Day, ID, Job, Status, Visit, VisitKind } from '../model/types'
 import { addDays, at, clock, dayOf, daysBetween, endsAt, long, minutes, nextDay, overnight, short, timeOf } from '../model/when'
 import { Tag } from '../ui/brand'
@@ -115,6 +115,7 @@ export function BookIn({ was, job, day, staff, start, end, scheduled }: { was?: 
           <Text label="Title" value={title} set={setTitle} disabled={fixed} placeholder={own ? 'For example, dental appointment' : VISIT_KIND[kind]} />
         </>
       )}
+      {was && j && isDone(j) && !goesAhead(was, { [j.id]: j }) && <Note>The job was completed before this visit. Remove it if nobody needs to go.</Note>}
       {what === 'job' && j && isDone(j) && !was && !scheduled && (
         <Toggle on={again} set={setAgain} hint={again ? 'It will count as completed on the day that it is completed again.' : 'The job is completed. Employees cannot clock in to it unless it is reopened.'}>Reopen the job</Toggle>
       )}

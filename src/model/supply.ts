@@ -45,6 +45,9 @@ export const anySaid = (s: Supply): boolean =>
 /** A tick on the supply sheet that is somebody's. On an old job that nobody has touched, three of them were on to start with. */
 export const ticked = (s: Supply, k: 'polarityConfirmed' | 'bondWater' | 'bondGas' | 'bondOil' | 'bondSteel' | 'earthChecked' | 'bondChecked'): boolean => !!s[k] && anySaid(s)
 
+/** Whether anything has been read, or looked at, where it comes in. */
+export const isRead = (s: Supply): boolean => saidOf(s, 'ze') || saidOf(s, 'pfc') || s.electrodeRa !== undefined || (['polarityConfirmed', 'earthChecked', 'bondChecked'] as const).some((k) => ticked(s, k))
+
 /** What is still only a starting figure. */
 export const unsaid = (s: Supply): SupplyBox[] => SUPPLY_BOXES.filter((k) => !saidOf(s, k))
 

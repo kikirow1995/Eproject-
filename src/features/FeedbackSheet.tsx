@@ -25,7 +25,7 @@ export default function FeedbackSheet() {
   const shut = () => useTelling.setState({ up: false })
   const all: Feedback = { ...draft, device, trouble }
   const ready = !!draft.words.trim()
-  const places = PLACES.filter((x) => role !== 'customer' || x.theirs).map((x) => x.name)
+  const places = PLACES.filter((x) => (role === 'customer' ? x.theirs : !x.boss || role === 'creator')).map((x) => x.name)
   const text = inWords({ ...all, pics: undefined })
   const canShare = !role && typeof navigator.share === 'function' && window.top === window.self
 

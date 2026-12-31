@@ -59,12 +59,7 @@ export function WishTray({ says }: { says: string }) {
   return (
     <div className="float tray wish-tray" role="toolbar" aria-label={p.shared ? 'What you would like' : 'What you propose'}>
       {ui.mode !== '2d' && <div className="tray-hint">{placeHint(ui.placeKind, true, outside)}</div>}
-      <div
-        className="tray-items"
-        onWheel={(e) => {
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
-        }}
-      >
+      <div className="tray-items">
         <button className={`tray-item ${own ? 'on' : ''}`} aria-pressed={own} onClick={() => hold(OTHER)} title="Anything at all, in your own words" data-tour="wish-own">
           <MessageSquareText size={24} style={{ margin: '3px 0' }} />
           Something else
@@ -99,7 +94,7 @@ function OnQuote({ id }: { id: ID }) {
   if (!q) return null
   return (
     <button className="link small" style={{ alignSelf: 'flex-start', padding: '4px 0' }} onClick={() => seeQuote(paperId(q))}>
-      <ReceiptText size={13} style={{ verticalAlign: -2 }} /> On quote {q.number}, {q.accepted ? 'accepted' : q.declined ? 'turned down' : q.sent ? 'sent' : 'not sent yet'}
+      <ReceiptText size={13} style={{ verticalAlign: -2 }} /> On quote {q.number}, {q.accepted ? 'accepted' : q.declined ? 'they said no' : q.sent ? 'sent' : 'not sent yet'}
     </button>
   )
 }

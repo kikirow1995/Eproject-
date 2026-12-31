@@ -795,8 +795,8 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     // the creator's own is then only the creator's, and whoever made one of the others is told
     if (x.from_v === null) return change('library', x, { state: 'mine' })
     t.library = t.library.filter((y) => y !== x)
-    const from = t.library.find((y) => y.id === x.from_id && y.state === 'taken')
-    if (from) change('library', from, { state: 'no', answer: brief(said, 300), new_to_them: from.by_id !== me.id })
+    const from = t.library.find((y) => y.id === x.from_id && ['taken', 'mine', 'no'].includes(y.state))
+    if (from) change('library', from, { state: 'no', answer: brief(said, 300) || (from.state === 'no' ? from.answer : ''), new_to_them: from.by_id !== me.id })
   },
   seen_library: () => {
     for (const x of t.library) if (x.by_id === me.id && x.new_to_them) change('library', x, { new_to_them: false })
@@ -991,6 +991,7 @@ function otherKind(p: Row, kind: 'engineer' | 'customer'): void {
     if (running(t.memberships.find((m) => m.customer_id === p.id))) no('They are paying as a customer. Choose Free for them first, which stops the payments, then change this.')
     for (const x of t.packages) if (x.customer_email === p.email && x.status === 'offered') x.status = 'ended'
     const f = put('firms', { name: p.name, owner_id: p.id, company: { name: p.name }, free: p.free, created_at: now() })
+    for (const x of t.ai_credit) if (x.customer_id === p.id) Object.assign(x, { firm_id: f.id, customer_id: null })
     return void Object.assign(p, { role: 'engineer', firm_id: f.id, free: false })
   }
   const f = by(t.firms, p.firm_id)
@@ -1000,7 +1001,10 @@ function otherKind(p: Row, kind: 'engineer' | 'customer'): void {
   if (t.requests.some((r) => r.firm_id === f.id)) no('Customers have asked them for work, and that would be lost.')
   if ([...t.copies, ...t.papers].some((x) => x.firm_id === f.id)) no('Customers have builds, quotes or invoices from them, which would be lost.')
   if (t.handed.some((h) => h.from_firm === f.id && h.status === 'waiting')) no('They have sent a job to another engineer, who has not answered yet.')
+  if (t.shown.some((x) => x.from_firm === f.id)) no('They have shared notes with another engineer, which would be lost.')
+  if (t.library.some((x) => x.firm_id === f.id)) no('They have made things for the library, which would be lost. They can throw them away first.')
   if (running(t.memberships.find((m) => m.firm_id === f.id))) no('They are paying as an engineer. Choose Free for them first, which stops the payments, then change this.')
+  for (const x of t.ai_credit) if (x.firm_id === f.id) Object.assign(x, { firm_id: null, customer_id: p.id })
   Object.assign(p, { role: 'customer', firm_id: null, free: f.free })
   t.firms = t.firms.filter((x) => x !== f)
 }
@@ -1028,7 +1032,8 @@ const PEOPLE: Record<string, (b: Row) => unknown> = {
       return b.link ? linkFor(had) : undefined
     }
     if (had && (had.agreed_at || !whole)) no('There is already an account with that address.')
-    // one of the other kind that nobody ever finished: there is nothing in it
+    // one of the other kind that nobody ever finished: there is nothing in it, unless AI credit has been put in for them already
+    if (had && creditOf(had) > 0) no(`They were already asked, as ${f ? 'an engineer' : 'a customer'}, and have AI credit. Change it on their own page, under Change details, and they keep it.`)
     t.profiles = t.profiles.filter((p) => p !== had)
     if (had) t.firms = t.firms.filter((x) => x !== f)
     const p = asked(email, b, b.role)
@@ -1122,7 +1127,7 @@ const ownFirm = (): Row => {
   return f && (f.owner_id === me.id || boss()) ? f : no('Only whoever set up your company’s account can do that.')
 }
 const notTooMany = () => {
-  if (t.invites.filter((i) => i.invited_by === me.id && i.created_at > daysAgo(1)).length >= 40) no('That is a lot of invitations for one day. Please carry on tomorrow.')
+  if (t.invites.filter((i) => i.invited_by === me.id && i.created_at > daysAgo(1)).length >= 40) no('That is a lot of invitations for one day. Carry on tomorrow.')
 }
 /** What the membership is after each thing that can happen on the card company's page. */
 const AFTER: Record<AtTheirPage, () => Row> = {

@@ -76,13 +76,13 @@ const SECTIONS: Section[] = [
     title: 'Show what you would like',
     blurb: 'A socket here, a light there: put it on your home in 3D and send it',
     steps: [
-      { title: 'Propose work', say: 'Would you like another socket, or a light somewhere? Propose work opens your home in 3D, with the things people ask for ready to pick.', at: `${HOUSE} button{Propose work}`, act: async (h) => {
+      { title: 'Propose work', say: 'Would you like another socket, or a light somewhere? Propose work opens your home in 3D, with the things people ask for ready to choose.', at: `${HOUSE} button{Propose work}`, act: async (h) => {
           await h.tap(`${HOUSE} button{Propose work}`)
           await h.find('.wish-tray')
         }, then: '.wish-tray', shot: OVER },
       {
         title: 'A socket here',
-        say: 'Pick what it is, then tap the spot. Put on as many as you like, and tap one to move it. You can do the same walking round, or on the plan.',
+        say: 'Choose what it is, then tap the spot. Put on as many as you like, and tap one to move it. You can do the same walking round, or on the plan.',
         at: '[data-kind="socket2"]',
         act: async (h) => {
           await h.tap('[data-kind="socket2"]')

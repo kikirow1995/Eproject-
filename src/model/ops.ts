@@ -131,6 +131,23 @@ export function addBuilding(p: Project, name?: string): Building {
   return b
 }
 
+/** The code a building's assets are numbered under: its own if it has been given one, else B01, B02… in order, but for those that another goes by already. */
+export function buildingCode(p: Pick<Project, 'buildings'>, b: Building | undefined): string {
+  if (!b) return 'GEN'
+  if (b.code) return b.code
+  if (b.grounds) return 'EXT'
+  const code = (n: number) => `B${String(n).padStart(2, '0')}`
+  const taken = new Set(p.buildings.flatMap((x) => (x.code ? [x.code.toUpperCase()] : [])))
+  let n = 0
+  for (const [i, x] of p.buildings.filter((q) => !q.grounds).entries()) {
+    if (x.code) continue
+    n = Math.max(n, i) + 1
+    while (taken.has(code(n))) n++
+    if (x.id === b.id) return code(n)
+  }
+  return code(1)
+}
+
 export function addLevel(p: Project, buildingId: ID, name?: string): Level | undefined {
   const b = p.buildings.find((x) => x.id === buildingId)
   if (!b) return undefined
@@ -879,6 +896,7 @@ export function duplicateCircuit(p: Project, id: ID): Circuit | undefined {
 export function setCircuitKind(p: Project, id: ID, kind: CircuitKind) {
   const c = p.circuits.find((x) => x.id === id)
   if (!c || c.kind === kind) return
+  takeAway(p, legBack(p, c))
   c.kind = kind
   if (!isLighting(c)) return
   for (const pt of p.points) if (pt.circuitId === id && isSwitch(pt.kind)) autoSwitch(p, pt)
@@ -891,9 +909,27 @@ export const sameNode = (a: NodeRef, b: NodeRef) => a.t === b.t && a.id === b.id
 export function chainTail(p: Project, circuitId: ID): NodeRef | undefined {
   const c = p.circuits.find((x) => x.id === circuitId)
   if (!c) return undefined
-  const feeds = p.cables.filter((x) => x.circuitId === circuitId && x.role === 'feed')
+  const back = legBack(p, c)
+  const feeds = p.cables.filter((x) => x.circuitId === circuitId && x.role === 'feed' && x.id !== back?.id)
   if (feeds.length === 0) return { t: 'b', id: c.boardId }
   return feeds[feeds.length - 1].b
+}
+
+/** Nobody has drawn it, or said or measured anything of it. */
+export const isAsLaid = (k: Cable): boolean => !k.drawn && !k.manual && k.route === 'auto' && !k.spec && !k.test && !k.lengthOverride && k.measured === undefined
+
+/**
+ * The second cable of a ring with one thing on it, from there back to the board, for as long as it is as the app laid it.
+ * What is put on next by hand goes on from that thing, and a circuit that is no longer a ring has no need of it.
+ */
+function legBack(p: Project, c: Circuit): Cable | undefined {
+  const feeds = p.cables.filter((k) => k.circuitId === c.id && k.role === 'feed')
+  const back = feeds.find((k) => sameNode(k.b, { t: 'b', id: c.boardId }))
+  if (c.kind !== 'ring' || feeds.length !== 2 || !back || !feeds.some((k) => sameNode(k.a, back.b) && sameNode(k.b, back.a))) return undefined
+  return isAsLaid(back) ? back : undefined
+}
+function takeAway(p: Project, k: Cable | undefined) {
+  if (k) p.cables = p.cables.filter((x) => x.id !== k.id)
 }
 
 /**
@@ -1062,6 +1098,7 @@ export function addPoint(
     else rewireLighting(p, circuitId)
     return pt
   }
+  takeAway(p, legBack(p, circuit))
   if (from) {
     connect(p, circuitId, from, me, k.control ? 'switch' : 'feed')
     return pt
@@ -1080,8 +1117,10 @@ export function drawCable(p: Project, circuitId: ID, a: NodeRef, b: NodeRef, opt
   const circuit = p.circuits.find((x) => x.id === circuitId)
   if (!circuit) return { cable: undefined }
   const job = roleFor(p, circuitId, a, b)
+  const back = legBack(p, circuit)
   const made = connect(p, circuitId, a, b, job.role, opts.twin)
   if (!made) return { cable: undefined }
+  takeAway(p, back)
   made.drawn = true
   if (job.group) made.group = job.group
   const spec = opts.spec && mergeSpec(circuit, undefined, opts.spec)
@@ -1241,6 +1280,8 @@ export function removeBuilding(p: Project, buildingId: ID, keep = false) {
   // a project keeps at least one building, and a site keeps its grounds
   if (b.grounds ? p.kind === 'site' : p.buildings.filter((x) => !x.grounds).length <= 1) return
   for (const l of b.levels) removeLevelItems(p, l.id, keep)
+  // those after it go on under the code that is on the labels of what is in them, and are not each moved up by one
+  if (!b.grounds) for (const [x, code] of p.buildings.slice(p.buildings.indexOf(b) + 1).filter((q) => !q.grounds && !q.code).map((q) => [q, buildingCode(p, q)] as const)) x.code = code
   p.buildings = p.buildings.filter((x) => x.id !== buildingId)
   if (b.grounds) {
     p.roads = []

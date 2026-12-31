@@ -4,7 +4,12 @@ import { CIRCUIT_KIND_LABEL, CIRCUIT_TEMPLATES, POINT_KIND } from '../model/cata
 import { CONSERVATORIES, DOORS_OUT, GLASS_ROOFS } from '../model/conservatory'
 import { buildDemo } from '../model/demo'
 import { loadShelf, shelfNow } from '../model/library'
+import { pointInPoly, v } from '../geom/geom'
+import { useTelling } from '../features/feedback'
+import { obsWhere } from '../model/notes'
 import { newProject } from '../model/ops'
+import { addPaper, paperId, papersOf } from '../model/papers'
+import { tradeOf } from '../model/quote'
 import { STYLES } from '../model/openstyles'
 import { ASSET_TYPES } from '../model/site'
 import { useStore } from '../model/store'
@@ -12,12 +17,13 @@ import { FORM, pickId, PICKS } from '../certs/forms'
 import { useAccount } from '../account/state'
 import type { Project } from '../model/types'
 import { kindOf, readPlan } from './plan'
+import { refsOf } from './refs'
 import { DOING, TOOLS, runTool } from './tools'
 import { SUMS } from './sums'
 
 // what is seen has to be drawn, and there is nothing to draw on here
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+vi.mock('../features/explaining', async (real) => ({ ...(await real<typeof import('../features/explaining')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
 
 type Schema = { type?: string; enum?: string[]; properties?: Record<string, Schema>; items?: Schema; required?: string[]; description?: string; anyOf?: Schema[] }
 type Tool = { name: string; description: string; input_schema: Schema }
@@ -171,6 +177,118 @@ describe('the tools, on a job', () => {
     expect(now().observations).toHaveLength(o + 1)
     expect(now().observations.at(-1)).toMatchObject({ code: 'C2', text: 'Cracked front plate' })
   })
+  it('put them on whatever they are about, and an observation says where that is', async () => {
+    await runTool('build', { outside: [{ kind: 'road', box: [0, 60, 20, 5] }] })
+    useStore.getState().mutate((d) => void d.buildings[0].levels[0].walls.push({ id: 'wall001', a: v(1, 1), b: v(3, 1) } as never))
+    const p = now()
+    const l = p.buildings[0].levels[0]
+    const ref = refsOf(p)
+    const [door, room] = [l.openings.find((o) => o.kind === 'door')!, l.rooms.find((r) => r.type === 'kitchen')!]
+    const about = [
+      [ref('opening', door.id), { t: 'opening', id: door.id }], [ref('room', room.id), { t: 'room', id: room.id }], [ref('stairs', l.stairs[0].id), { t: 'stair', id: l.stairs[0].id }], [ref('wall', l.walls[0].id), { t: 'wall', id: l.walls[0].id }],
+      [ref('ground', p.ground![0].id), { t: 'ground', id: p.ground![0].id }], [ref('road', p.roads!.at(-1)!.id), { t: 'road', id: p.roads!.at(-1)!.id }],
+    ] as const
+    for (const [id, on] of about) {
+      const said = (await runTool('note', { text: 'Sticks', id })).text
+      const n = now().notebook!.find((x) => x.on.id === on.id)!
+      expect([n.on, n.at?.x !== undefined], id).toEqual([on, true])
+      expect(said).toMatch(/^Put down on \S/)
+      await runTool('note', { text: 'No bonding', id, code: 'C2' })
+      const o = now().observations.at(-1)!
+      expect([obsWhere(now(), o).length > 3, !!o.buildingId, !!o.levelId, o.x !== undefined, o.y !== undefined], id).toEqual([true, true, true, true, true])
+    }
+    await runTool('note', { text: 'No bonding', id: ref('room', room.id), code: 'C2' })
+    const o = now().observations.at(-1)!
+    expect(o).toMatchObject({ levelId: l.id, where: expect.stringContaining(room.name) })
+    expect(pointInPoly(o as { x: number; y: number }, room.poly)).toBe(true)
+    // an item is where the plan says, and what they say themselves goes before what the plan says
+    const c = p.circuits[0]
+    await runTool('note', { text: 'Loose', id: ref('item', p.points[0].id), code: 'C3' })
+    expect(now().observations.at(-1)).toMatchObject({ on: { t: 'point', id: p.points[0].id }, where: '' })
+    await runTool('note', { text: 'Loose', id: ref('circuit', c.id), code: 'C3' })
+    expect(now().observations.at(-1)).toMatchObject({ circuitId: c.id, where: expect.stringContaining(c.name) })
+    await runTool('note', { text: 'Loose', id: ref('room', room.id), code: 'C3', where: 'Behind the fridge' })
+    expect(now().observations.at(-1)!.where).toBe('Behind the fridge')
+  })
+  it('do not put down what goes nowhere without saying so, nor what is about nothing that there is', async () => {
+    const was = now()
+    for (const x of [{ text: 'Sticks', id: 'o:zzzz' }, { text: 'Bad', code: 'C4' }, { text: 'Bad', id: 'r:zzzz', code: 'C2' }]) {
+      const r = await runTool('note', x)
+      expect(r).toMatchObject({ wrong: true, text: expect.stringMatching(/[Nn]othing was put down/) })
+      expect(r.changed).toBeFalsy()
+    }
+    expect(now()).toBe(was)
+    const r = await runTool('note', { text: 'No bonding', code: 'C2' })
+    const id = /id: "(x:\w+)"/.exec(r.text)![1]
+    expect(r.text).toContain('It does not say where yet')
+    await runTool('change', { changes: [{ id, set: { where: 'Bathroom' } }] })
+    expect(now().observations.at(-1)).toMatchObject({ text: 'No bonding', where: 'Bathroom' })
+  })
+  it('say so where what is to be shown is not there, and open a quote as they do a certificate', async () => {
+    useStore.getState().mutate((d) => void addPaper(d, 'quote', tradeOf(useStore.getState().settings), 'New board'))
+    const q = papersOf(now()).at(-1)!
+    const at = () => useStore.getState().ui
+    expect(await runTool('show', { id: refsOf(now())('quote', paperId(q)) })).toMatchObject({ text: 'The quote is open.', did: 'Showed you' })
+    expect(at()).toMatchObject({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: 'quote', paperId: paperId(q) })
+    const ui = at()
+    for (const x of [{ id: 'i:zzzz' }, { floor: 'Basement' }]) {
+      const r = await runTool('show', x)
+      expect(r.wrong).toBe(true)
+      expect(r.did).toBeUndefined()
+    }
+    expect(at()).toBe(ui)
+  })
+  it('open a page by its name, and none in its place where there is no such page', async () => {
+    const [go, ui] = [async (page: string) => await runTool('open_page', { page }), () => useStore.getState().ui]
+    expect(await go('Faults')).toMatchObject({ text: 'Faults is on their screen now.', did: 'Opened Faults' })
+    expect(ui()).toMatchObject({ tab: 'notes', noteShow: 'fault' })
+    expect((await go('Explain')).did).toBe('Opened Explain')
+    expect(ui()).toMatchObject({ tab: 'model', tool: 'explain' })
+    // by what is in the name of one and of no other
+    expect((await go('volt drop')).did).toBe('Opened Volt drop and longest run')
+    expect(ui()).toMatchObject({ screen: 'tools' })
+    const was = ui()
+    const r = await go('max zs')
+    expect(r).toMatchObject({ wrong: true, text: expect.stringMatching(/^There is no page called "max zs" .*so none was opened\. The nearest: .*calc-zs: Highest Zs/) })
+    expect((await go('Circuit breakers of the moon')).text).not.toContain('nearest')
+    expect(ui()).toBe(was)
+    expect((await go('calc-zs')).did).toBe('Opened Highest Zs')
+    useAccount.setState({ me: { role: 'creator' } as never })
+    expect((await go('To look at')).did).toBe('Opened To look at')
+    await vi.waitFor(() => expect(ui()).toMatchObject({ screen: 'things' }))
+    expect((await go('New job')).did).toBe('Opened Home')
+  })
+  it('write feedback under what somebody has begun to write themselves', async () => {
+    const draft = () => useTelling.getState().draft!
+    useTelling.setState({ up: false, draft: { kind: 'idea', words: 'Ten lines about the certificates', place: 'Certificates', pics: ['data:x'] } })
+    const r = await runTool('feedback', { words: 'It cannot turn the page round.', kind: 'problem' })
+    expect(draft()).toEqual({ kind: 'idea', words: 'Ten lines about the certificates\n\nIt cannot turn the page round.', place: 'Certificates', pics: ['data:x'] })
+    expect(r.text).toContain('under what they had begun to write there themselves')
+    // said again in other words, it is not there twice
+    await runTool('feedback', { words: 'It cannot turn a drawing round.' })
+    expect(draft().words).toBe('Ten lines about the certificates\n\nIt cannot turn a drawing round.')
+    // with nothing begun it is about the page that they are on, whatever the last one was about
+    useTelling.setState({ draft: { kind: 'idea', words: ' ', place: 'Certificates', pics: [] } })
+    useStore.getState().setUi({ screen: 'things' })
+    expect((await runTool('feedback', { words: 'The chairs are small.', kind: 'idea' })).text).not.toContain('begun')
+    expect(draft()).toEqual({ kind: 'idea', words: 'The chairs are small.', place: 'Library', pics: [] })
+    useTelling.setState({ up: false, draft: undefined })
+  })
+  it('say what was done by then, where something goes wrong with the rest of it', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { mutate } = useStore.getState()
+    const circuit = refsOf(now())('circuit', now().circuits[0].id)
+    useStore.setState({ mutate: (...a) => { mutate(...a); throw new TypeError('x is not a function') } })
+    const r = await runTool('change', { changes: [{ id: circuit, set: { name: 'Something else' } }] })
+    expect(r).toMatchObject({ wrong: true, changed: true, text: expect.stringContaining('the job was changed before that') })
+    expect(now().circuits[0].name).toBe('Something else')
+    useStore.setState({ mutate: () => { throw new TypeError('x is not a function') } })
+    const none = await runTool('change', { changes: [{ id: circuit, set: { name: 'Another' } }] })
+    expect(none.text).toContain('Nothing was changed by it.')
+    expect(none.changed).toBeUndefined()
+    useStore.setState({ mutate })
+    err.mockRestore()
+  })
   it('start a certificate and fill in its boxes, and never sign or issue it', async () => {
     const r = await runTool('certificate', { do: 'start', form: 'eicr' })
     const c = now().certificates.at(-1)!
@@ -218,6 +336,25 @@ describe('the tools, on a job', () => {
     const was = now()
     expect((await runTool('job', { do: 'new', name: 'Mine' })).text).toMatch(/ask_for_job asks for one/)
     expect(now()).toBe(was)
+  })
+  it('fill in the form for asking again where it is up, and leave what it is about besides as it is', async () => {
+    useAccount.setState({ me: { role: 'customer' } as never, asking: undefined })
+    const up = () => useAccount.getState().asking
+    // with nothing up it is for some work, and nothing is said of one that was sent
+    expect((await runTool('ask_for_job', { what: 'A light over the stairs', where: 'Landing', details: 'The old one flickers' })).text).not.toMatch(/asked for before/)
+    expect(up()).toEqual({ kind: 'work', title: 'A light over the stairs', place: 'Landing', details: 'The old one flickers' })
+    // what it said before is on the form by then, so it is only told what is different. Which sort it is stays as they have it
+    const about = { kind: 'fault', firm: 'f1', copy: 'k1', wants: [{ id: 'w1' }], explain: { steps: [] }, was: { id: 'r1', kind: 'fault', status: 'sent' } } as never
+    useAccount.setState({ asking: about })
+    expect((await runTool('ask_for_job', { what: 'The landing light flickers' })).text).toMatch(/to change what they have asked for before/)
+    expect(up()).toEqual({ ...(about as object), title: 'The landing light flickers' })
+    await runTool('ask_for_job', { what: 'Have all of it tested', kind: 'test' })
+    expect(up()).toEqual({ ...(about as object), kind: 'test', title: 'Have all of it tested' })
+    // and where it is only up for them to say which sort it is, it is not said for them
+    useAccount.setState({ asking: {} })
+    await runTool('ask_for_job', { what: 'The landing light flickers' })
+    expect(up()).toEqual({ title: 'The landing light flickers' })
+    useAccount.setState({ asking: undefined })
   })
   it('work out sums from the app’s own tables', async () => {
     const z = await runTool('work_out', { sum: 'max_zs', device: 'MCB', curve: 'B', rating: 32 })

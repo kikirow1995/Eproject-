@@ -5,7 +5,7 @@ import type { Task } from './tasks'
 /** A world that only writes down what is asked of it: the real one has tests of its own. */
 const world = vi.hoisted(() => {
   const asked: string[] = []
-  return { asked, busy: [] as (string | undefined)[], wrong: undefined as string | undefined, slow: undefined as Promise<void> | undefined }
+  return { asked, busy: [] as (string | undefined)[], wrong: undefined as string | undefined, gone: undefined as Error | undefined, slow: undefined as Promise<void> | undefined }
 })
 vi.mock('./Bar', () => ({ default: () => null }))
 vi.mock('./tasks', () => ({
@@ -35,6 +35,7 @@ vi.mock('./world', async () => {
     checkAll: async (told: (t: { id: string }, how?: string) => void) => {
       await does('check')
       told({ id: 'boss/days' })
+      if (world.gone) throw world.gone
       told({ id: 'customer/day' }, 'No day has been chosen.')
     },
   }
@@ -51,7 +52,7 @@ const task = (id: string) => TASKS.find((t) => t.id === id)!
 
 beforeEach(() => {
   world.asked.length = world.busy.length = 0
-  world.wrong = world.slow = undefined
+  world.wrong = world.gone = world.slow = undefined
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -182,6 +183,21 @@ describe('what there is to try, and how it has gone', () => {
     // and the next time it goes through them all again
     await checkThem()
     expect(Object.keys(useHere.getState().came)).toEqual(['boss/days', 'customer/day'])
+  })
+
+  it('says that none of them was tried where the made-up builds cannot be fetched, and how far it got where it was stopped later', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    world.wrong = 'Failed to fetch dynamically imported module: /assets/house.js'
+    await checkThem()
+    expect(useHere.getState()).toMatchObject({ checking: false, came: {}, wrong: 'None of the 2 was tried. The made-up builds could not be fetched just now. Check the connection and try again.' })
+    world.wrong = undefined
+    world.gone = new TypeError('Failed to fetch')
+    await checkThem()
+    expect(useHere.getState()).toMatchObject({ checking: false, came: { 'boss/days': true }, wrong: 'It stopped after 1 of the 2. The made-up builds could not be fetched just now. Check the connection and try again.' })
+    // and as somebody, on whatever page they are
+    world.wrong = 'Failed to fetch dynamically imported module: /assets/house.js'
+    await be('customer')
+    expect(useHere.getState().wrong).toBe('It could not be fetched just now. Check the connection and try again.')
   })
 })
 

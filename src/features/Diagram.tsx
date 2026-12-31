@@ -68,15 +68,16 @@ function expectAt(r: CircuitResult, s: Stop, home: boolean): [string, number][] 
   return s.exp?.connected ? [['R1+R2', s.exp.r1r2], ['Zs', s.exp.zs]] : []
 }
 
-function Read({ list }: { list: ReadBack[] }) {
+/** `plain`: what was read and no more, for a customer. */
+function Read({ list, plain }: { list: ReadBack[]; plain: boolean }) {
   if (!list.length) return null
   return (
     <div className="dg-figs dg-read">
       <span>Read</span>
       {list.map((x) => (
         <span key={x.label}>
-          {x.label} <b style={{ color: x.bad ? 'var(--bad)' : /\d/.test(x.text) ? 'var(--ok)' : undefined }}>{x.text}</b>
-          {x.expect !== undefined && `, not ${fmtOhm(x.expect)}`}
+          {x.label} <b style={{ color: plain ? undefined : x.bad ? 'var(--bad)' : /\d/.test(x.text) ? 'var(--ok)' : undefined }}>{x.text}</b>
+          {x.expect !== undefined && !plain && `, not ${fmtOhm(x.expect)}`}
         </span>
       ))}
     </div>
@@ -126,7 +127,7 @@ const Run = memo(function Run({ p, r, stops, closing, on, near, onGo }: { p: Pro
                   <div className="tiny muted two-lines">
                     {roomNameOf(p, s.it)}
                     {s.exp?.connected ? ` · ${s.exp.routeLength.toFixed(1)} m from board` : ''}
-                    {home ? (r.upMissing?.z ? ' · Zdb — (sub-main not wired)' : ` · Zdb ${r.zdb.toFixed(2)} Ω`) : ''}
+                    {home ? (r.upMissing?.z ? (p.shared ? '' : ' · Zdb — (sub-main not wired)') : ` · Zdb ${r.zdb.toFixed(2)} Ω`) : ''}
                   </div>
                 </div>
                 {want.length > 0 && (
@@ -139,7 +140,7 @@ const Run = memo(function Run({ p, r, stops, closing, on, near, onGo }: { p: Pro
                     ))}
                   </div>
                 )}
-                {s.exp && !s.exp.connected && <span className="chip warn">not wired</span>}
+                {s.exp && !s.exp.connected && !p.shared && <span className="chip warn">not wired</span>}
                 <button
                   className="icon-btn sm"
                   title={`Walk to ${s.name}`}
@@ -151,7 +152,7 @@ const Run = memo(function Run({ p, r, stops, closing, on, near, onGo }: { p: Pro
                 >
                   <Footprints size={15} />
                 </button>
-                <Read list={readBack(p, r, s.ref, s.exp)} />
+                <Read list={readBack(p, r, s.ref, s.exp)} plain={!!p.shared} />
                 {home && c.kind === 'ring' && r.ring && (
                   <div className="dg-figs">
                     Ends joined across: L–N {fmtOhm(r.ring.crossLN)}, L–cpc {fmtOhm(r.ring.crossLE)} at each socket
@@ -172,7 +173,7 @@ const Run = memo(function Run({ p, r, stops, closing, on, near, onGo }: { p: Pro
           <LocateFixed size={12} /> {r.loose ? 'This drawing is not to scale, so what is expected is only a rough guide.' : `Expected at 20 °C, for ${Math.abs(r.stretch - 1) > 0.005 ? 'the length typed in for the circuit' : 'the cable drawn'}.`}
         </div>
       ) : c.kind === 'distribution' ? (
-        <div className="muted small dg-none">The board it feeds is not joined to it yet.</div>
+        <div className="muted small dg-none">{p.shared ? 'Nothing more of it is drawn.' : 'The board it feeds is not joined to it yet.'}</div>
       ) : (
         <div className="muted small dg-none col gap8">
           Nothing on this circuit yet. Its points are wired in the order you place them.

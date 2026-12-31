@@ -196,6 +196,13 @@ describe('the quote and the invoice', () => {
     const doc = await buildQuotePdf(p, q, s, 'invoice')
     expect(doc.getNumberOfPages()).toBeGreaterThan(1)
     expect(text(doc)).not.toMatch(/NaN|undefined/)
+    // one of the app's own examples, or a copy of one, says so on each of its pages
+    const EXAMPLE = 'Example: made up, not a real job'
+    expect(words(doc)).not.toContain(EXAMPLE)
+    for (const kind of ['quote', 'invoice'] as const) {
+      const on = await buildQuotePdf({ ...p, example: 'home' }, q, s, kind)
+      expect([kind, words(on).filter((x) => x === EXAMPLE).length]).toEqual([kind, on.getNumberOfPages()])
+    }
   })
 
   it('shows where what is proposed would go, on a sheet for each storey that any of it is on', async () => {

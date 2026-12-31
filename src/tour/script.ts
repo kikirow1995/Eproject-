@@ -17,6 +17,8 @@ import { fillReadings } from '../model/demo'
 import { addGround } from '../model/ground'
 import { addGang, setLightGroup } from '../model/lighting'
 import { addRoofWindow } from '../model/attic'
+import { addConservatory, USUAL } from '../model/conservatory'
+import { sideAt } from '../model/finishing'
 import { addNote } from '../model/notes'
 import { asStyle } from '../model/openstyles'
 import { allTo, gangKey } from '../model/operate'
@@ -28,10 +30,16 @@ import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, reg
 import { defaultLayers } from '../model/store'
 import type { GroundKind, Project, Settings, Vec2 } from '../model/types'
 import { newCertificate } from '../certs/autofill'
+import { lookOver } from '../certs/check'
+import { formOf } from '../certs/forms'
+import { answerFor } from '../certs/looked'
+import { jobKey } from '../certs/looks'
+import { boards } from '../certs/schema'
 import { pricesFor } from './firm'
 import { DOWNSTAIRS, TABLE, UPSTAIRS } from './furniture'
 import { DEMO_ID, DEMO_NAME } from './house'
-import { door, E, F, furnish, G, hit, house, level, N, on, pick, put, room, S, scene, W, win } from './making'
+import { door, E, F, finish, furnish, G, hit, house, level, N, on, pick, put, room, S, scene, W, win } from './making'
+import type { Hand } from './hand'
 import { pointOut } from './point'
 import { box as boxOf, CLEAR, first, makeShow, nav, resolve, T, type Ctx, type Section, type UiPatch } from './step'
 
@@ -70,6 +78,16 @@ function workdaysAgo(n: number): string {
   }
   return d.toISOString().slice(0, 10)
 }
+
+/** What was read of R1+R2 on the garage sockets, as it is on the certificate. */
+function garageReading(p: Project, c: Ctx, r1r2: string) {
+  const row = boards(p.certificates.find((x) => x.id === c.id.cert)?.data ?? {})
+    .flatMap((b) => b.circuits)
+    .find((r) => r.cid === c.id.garageSockets)
+  if (row) row.r1r2 = r1r2
+}
+/** The check of the certificate that is open, with what it found. It is up already where the step before left it. */
+const checking = async (h: Hand) => void (document.querySelector('.modal .cx-check') ?? (await h.tap(T('cert-check'))))
 
 // ───────────────────────── The demo ─────────────────────────
 
@@ -165,7 +183,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Name a space',
-        say: 'Label tool: tap a space and pick its name from the list, or type your own. It is now the Garage.',
+        say: 'Label tool: tap a space and choose its name from the list, or type your own. It is now the Garage.',
         at: T('tool-label'),
         ui: { tool: 'label' },
         run: (p, c) => {
@@ -227,7 +245,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Any style and size',
-        say: 'Select a door to pick another style from the pictures, or to set its width and height. These are patio doors 1.8 m wide, at the back.',
+        say: 'Select a door to choose another style from the pictures, or to set its width and height. These are patio doors 1.8 m wide, at the back.',
         at: '.inspector',
         run: (p, c) => door(p, c, 'g', 'patioDoor', 2.5, 7.6, 0, 1.8, 2.05),
         after: pick('opening', 'patioDoor'),
@@ -278,7 +296,7 @@ const SECTIONS: Section[] = [
     steps: [
       {
         title: 'Stairs',
-        say: 'Stairs tool: pick straight, L-shaped or U-shaped, tap where the bottom step is and drag the way you climb. Width, depth of step and number of steps are all yours to set.',
+        say: 'Stairs tool: choose straight, L-shaped or U-shaped, tap where the bottom step is and drag the way you climb. Width, depth of step and number of steps are all yours to set.',
         at: T('tool-stairs'),
         ui: scene('g', { tool: 'stairs', stairShape: 'straight' }),
         run: (p, c) => {
@@ -289,7 +307,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Add a storey',
-        say: 'Buildings and levels: a storey added on top starts empty, or you can copy the one below with all its rooms. Each has its own height and floor: timber joists or solid.',
+        say: 'Buildings and storeys: one added on top starts empty, or you can copy the one below with all its rooms. Each has its own height and floor: timber joists or solid.',
         at: '.level-row',
         ui: { panel: 'levels', selection: null },
         run: (p, c) => {
@@ -513,6 +531,61 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'glass',
+    title: 'A conservatory and finishes',
+    blurb: 'Glass against the back wall, and what the floors and walls are done in',
+    steps: [
+      {
+        title: 'Put up a conservatory',
+        say: 'Conservatory is under Build. Choose Lean-to, Edwardian, Gable or Victorian, then tap the outside wall it goes against. The doors in that wall stay, and are the way into it.',
+        at: T('tool-conservatory'),
+        ui: scene('g', { tool: 'conservatory', conservatory: { width: 3.5, depth: 2.5 } }),
+        run: (p, c) => {
+          const r = addConservatory(p, { buildingId: c.id.house, levelId: c.id.g, at: v(2.05, 7.7) }, { ...USUAL, width: 3.5, depth: 2.5 })
+          if (typeof r !== 'string') c.id.glass = r.id
+        },
+        // put down again, what the tool is chosen from is out of the way of what it has put up
+        after: { tool: 'select' },
+        then: hit('room', 'glass'),
+        fit: true,
+      },
+      {
+        title: 'Change it, or start from a room',
+        say: 'Its panel has the size, the low wall, the doors and the roof. If you have drawn it as a room already, tap the room, set Type to Conservatory and press Make it glass. Undo takes it back.',
+        at: '.inspector .cons-panel',
+        ui: pick('room', 'glass'),
+      },
+      {
+        title: 'What a floor is done in',
+        say: 'Tap a room, and Finishes in its panel has the floor, the walls and the ceiling. There are hundreds to choose from, by picture: wood, tiles, carpet, paint and more. The living room here is now in dark oak boards.',
+        at: '.inspector .fin-list',
+        ui: scene('g', (c) => ({
+          mode: '3d',
+          panel: 'finishes',
+          selection: { t: 'room', id: c.id.living },
+          finishing: { t: 'room', id: c.id.living, part: 'floor' },
+          layers: { ...defaultLayers, roof: false, ceilings: false, allLevels: false },
+        })),
+        run: (p, c) => finish(p, { t: 'room', id: c.id.living, part: 'floor' }, 'floor-oak-dark'),
+        shot: { from: [1.2, 8.5, -3.2], to: [2.1, 0, 2.3] },
+      },
+      {
+        title: 'The walls outside',
+        say: 'Outside there is brick, stone, render and boards. In 3D, tap a wall and press Finishes: it can be that wall, that side of the house, that storey or all of them. “As it was” puts back what was there.',
+        at: '.inspector .fin-seg',
+        ui: scene('f', (c, p) => {
+          const b = house(p, c)
+          return { mode: '3d', panel: 'finishes', finishing: sideAt(b, level(p, c, 'f'), v(2.5, 7.6), v(0, 1)), layers: { ...defaultLayers, allLevels: true } }
+        }),
+        run: (p, c) => {
+          const at = sideAt(house(p, c), level(p, c, 'f'), v(2.5, 7.6), v(0, 1))
+          if (at) finish(p, at, 'timber-cedar')
+        },
+        shot: { from: [-2.5, 5.2, 19], to: [3.6, 2.4, 7] },
+      },
+    ],
+  },
+  {
     id: 'walk',
     title: '3D and walking through',
     blurb: 'Turn the model, build and change things in it, and walk the house and garden',
@@ -629,8 +702,8 @@ const SECTIONS: Section[] = [
         fit: true,
       },
       {
-        title: 'Pick an item',
-        say: 'Electrics: pick an item from the tray — All items holds every kind there is — then tap where it goes. Anything for a wall snaps to the nearest wall.',
+        title: 'Choose an item',
+        say: 'Electrics: choose an item from the tray — All items holds every kind there is — then tap where it goes. Anything for a wall snaps to the nearest wall.',
         at: '.tray-items',
         ui: { tool: 'point', placeKind: 'socket2' },
       },
@@ -858,7 +931,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'The electric shower',
-        say: 'Upstairs: a 9 kW shower on its own 40 A circuit, with an isolator outside the bathroom door. Choose New circuit in the tray when you want to pick the circuit yourself.',
+        say: 'Upstairs: a 9 kW shower on its own 40 A circuit, with an isolator outside the bathroom door. Choose New circuit in the tray when you want to choose the circuit yourself.',
         at: '.tray-wiring',
         ui: on('f', { placeKind: 'shower' }),
         run: (p, c) => {
@@ -893,7 +966,7 @@ const SECTIONS: Section[] = [
     steps: [
       {
         title: 'A circuit of your choosing',
-        say: 'The garage sockets go on a radial of their own: New circuit in the tray, pick 20 A radial, name it, and what you place next goes on it.',
+        say: 'The garage sockets go on a radial of their own: New circuit in the tray, choose 20 A radial, name it, and what you place next goes on it.',
         at: '.tray-wiring',
         ui: scene('g', (c) => ({ tool: 'point', placeKind: 'socket2', autoWire: false, activeCircuitId: c.id.ringG })),
         run: (p, c) => {
@@ -925,7 +998,7 @@ const SECTIONS: Section[] = [
         at: T('tool-lights'),
         ui: outside({ tool: 'point', placeKind: 'spike-light' }),
         run: (p, c) => {
-          c.id.gardenLights = stand(p, c, 'gl1', 'spike-light', -1.2, 9.2, 'Bed spike light 1').circuitId!
+          c.id.gardenLights = stand(p, c, 'gl1', 'spike-light', -1.2, 8.8, 'Bed spike light 1').circuitId!
           stand(p, c, 'gl2', 'spike-light', -1.2, 11.6, 'Bed spike light 2')
           stand(p, c, 'gl3', 'spike-light', -1.2, 14, 'Bed spike light 3')
         },
@@ -1059,7 +1132,7 @@ const SECTIONS: Section[] = [
   {
     id: 'test',
     title: 'Testing and fault finding',
-    blurb: 'Record readings against what the model expects',
+    blurb: 'Record readings, each beside what is expected',
     pages: ['tab:test'],
     steps: [
       {
@@ -1081,7 +1154,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Reading by reading',
-        say: 'Point readings sets what you measured at each item beside what the model expects there. One socket in the garage reads high.',
+        say: 'Point readings sets what you measured at each item beside what is expected there. One socket in the garage reads high.',
         ui: (c) => ({ testView: 'points', activeCircuitId: c.id.garageSockets }),
       },
       {
@@ -1096,7 +1169,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Every fault in one place',
-        say: 'Notes, observations and faults are on one page. Under Faults is whatever looks out of place in the build, the readings or a certificate. Go to one on the plan or in 3D, put it right, or write it up as an observation.',
+        say: 'Notes, observations and faults are on one page. Under Faults is whatever looks wrong in the build, the readings or a certificate. Go to one on the plan or in 3D, put it right, or write it up as an observation.',
         at: T('nav-notes'),
         ui: { tab: 'notes', noteShow: 'fault' },
       },
@@ -1122,32 +1195,60 @@ const SECTIONS: Section[] = [
   {
     id: 'certs',
     title: 'Certificates',
-    blurb: 'Filled in from the job, signed and saved as a PDF',
+    blurb: 'Choose the form, and go through it one thing at a time, ready to sign and issue',
     pages: ['tab:certs'],
     steps: [
       {
         title: 'Start a certificate',
-        say: 'Certs: choose the form — Electrical Installation Certificate, condition report, minor works and more. It opens already filled in from the job. Nothing to draw? “Certificate” on the first page goes straight to one.',
-        at: T('nav-certs'),
-        ui: scene('g', { tab: 'certs' }),
-        run: (p, c) => {
-          const cert = newCertificate('eic', p, c.settings)
-          p.certificates.unshift(cert)
-          c.id.cert = cert.id
-        },
-        after: (c) => ({ certId: c.id.cert }),
+        say: 'Certs, then New certificate. The forms used most are first, then every kind of work, or find one by its name. “Which one do I need?” goes by what you did. Nothing to draw? “Certificate” on the first page starts one.',
+        at: first('.modal .pk-side', '.modal .pk-tiles'),
+        ui: scene('g', { tab: 'certs', certStart: { formId: '' } }),
       },
       {
         title: 'One thing at a time',
-        say: 'Quick fill asks only for what is still empty. What is said on nearly every one is in it already, and one press says that the rest of a list is fine. Whole form shows you all of it again.',
-        at: T('cert-quick'),
-        after: { certQuick: true },
+        say: 'It opens filled in from the job. Quick fill asks only for what is still empty: what is said on nearly every one is in it already, and one press says that the rest of a list is fine. Whole form shows you all of it again.',
+        at: first('.modal .pk-tile{EIC, one signature}', '.modal .cx-form{EIC, one signature}'),
+        run: (p, c) => {
+          const cert = newCertificate('eic:one', p, c.settings)
+          p.certificates.unshift(cert)
+          c.id.cert = cert.id
+        },
+        after: (c) => ({ certStart: undefined, certId: c.id.cert, certQuick: true }),
+        anew: true,
         then: T('quick-fill'),
       },
       {
+        title: 'From box to box',
+        say: 'Press an answer, or type it. Enter goes to the next box, and so does Next while you type on a phone. After the last box it goes on to the next step. Leave it half done, and it opens again where you were.',
+        ui: { certQuick: true },
+        act: async (h) => {
+          await h.tap('.qk-next')
+          await h.tap('.qk-box{Confirmation of supply polarity} button{Yes}')
+          await h.tap('.qk-box{Other sources of supply} button{No}')
+          await h.tap('.qk-box{breaking capacity} button{33}')
+          await h.look('.qk-next')
+        },
+        then: '.qk-next',
+      },
+      {
+        title: 'A reading that looks wrong',
+        say: 'A figure that looks wrong says so under its box. Here the point is in the wrong place: 10.2 ohms is half a kilometre of cable, and 1.02 was read. Put it right there, or leave it for the check.',
+        ui: { certQuick: true },
+        run: (p, c) => garageReading(p, c, '10.2'),
+        after: (c) => ({ certAt: { key: jobKey(c.id.garageSockets, 'r1r2-long') } }),
+        then: '.qk-tell',
+      },
+    ],
+  },
+  {
+    id: 'issue',
+    title: 'Check and issue',
+    blurb: 'A certificate signed, checked and saved as a PDF, and your old ones brought in',
+    steps: [
+      {
         title: 'Fill it in and sign',
         say: 'Your company’s name, address and registration number are at the top of every one. Work down the sections: client, supply, inspection, and the test results taken from the Test tab. Then sign on the screen.',
-        ui: { certQuick: false },
+        ui: (c) => ({ certId: c.id.cert, certQuick: false }),
       },
       {
         title: 'Save it as a template',
@@ -1155,13 +1256,37 @@ const SECTIONS: Section[] = [
         at: first(T('cert-save-template'), T('cert-more')),
       },
       {
-        title: 'Check and issue',
-        say: 'Check lists anything missing or out of place, and takes you to it. If it is right as it is, press “It is fine”. Once issued a certificate is locked: a change makes a new revision. Save it as a PDF, with your logo.',
+        title: 'Check it',
+        say: 'Check lists what is missing and what looks wrong: that reading is among them. Tap one to go to it. Where one press can put it right, the press is there beside it.',
         at: T('cert-check'),
+        act: checking,
+        then: '.modal .cx-check{R1+R2}',
+      },
+      {
+        title: 'Put it right, or say that it is fine',
+        say: 'With the reading put right it goes from the list. If one is right as it is, press “It is fine”: a figure over its limit asks why. It is kept under Checked with your name and the date, and is not printed.',
+        at: '.modal .cx-check{bonding}',
+        run: (p, c) => {
+          garageReading(p, c, '1.02')
+          const [was, cert] = [original(p)!, p.certificates.find((x) => x.id === c.id.cert)!]
+          const found = lookOver(formOf(cert)!, was.certificates.find((x) => x.id === cert.id)!, was).open.find((x) => x.code === 'bonding')
+          if (found) answerFor(p, cert.id, [found], 'J. Carter', 'The pipes come in as plastic')
+        },
+        act: async (h) => {
+          await checking(h)
+          await h.tap('.modal .cx-rests button{right as they are}')
+        },
+        then: '.modal .cx-rests .cx-check',
+      },
+      {
+        title: 'Issue it',
+        say: 'What is in red has to be put right first. The rest you can leave, and issue it as it is. Then it is locked: a change makes a new revision. Save it as a PDF, with your logo.',
+        at: '.modal button{Issue it}',
+        act: checking,
       },
       {
         title: 'Bring in the ones you have',
-        say: 'Import takes PDFs from other software and photos of paper ones, reads what it can for you to check, and puts each on the right job. Certificates from Tysoft EasyCert become your own, box for box.',
+        say: 'Import takes other software’s PDFs and photos of paper ones, reads what it can for you to check, and puts each on the right job. Any of Tysoft EasyCert’s forty forms becomes one of your own, box for box.',
         at: T('cert-import'),
         ui: scene('g', { tab: 'certs' }),
       },
@@ -1214,9 +1339,20 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Every one has a number',
-        say: 'The number is on its card, with its colours, its size, the room it is in, a note and photos. Type it into Find to be taken to it, on the drawing or on foot. The sofa here is the first of its kind.',
+        say: 'The number is on its card, with its colours, its size, the room it is in, a note and photos. The sofa here is the first of its kind.',
         at: '.inspector .thing-top',
         ui: scene('g', pick('asset', 'sofa')),
+      },
+      {
+        title: 'Go to one by its number',
+        say: 'Type its number into Find: SOF 1 will do for this sofa. Tap what is found to see it on the plan, or its footprints to stand beside it in 3D.',
+        at: T('find-input'),
+        ui: scene('g', { explorer: true }),
+        act: async (h) => {
+          await h.type(T('find-input'), 'SOF 1')
+          await h.tap('.find-row [aria-label="Walk to it in 3D"]')
+        },
+        then: first('.hud-top{You are here}', '.inspector'),
       },
     ],
   },
@@ -1228,7 +1364,7 @@ const SECTIONS: Section[] = [
     steps: [
       {
         title: 'Place an asset',
-        say: 'Asset tool: choose what it is and tap where it stands. Each asset keeps its make, serial number and service dates, and is given a code.',
+        say: 'Asset tool: choose what it is and tap where it stands. Each asset keeps its make, serial number and service dates, and is given a number.',
         at: T('tool-asset'),
         ui: scene('g', { tool: 'asset', placeAsset: 'boiler', dockGroup: 'more' }),
         run: (p, c) => {
@@ -1251,9 +1387,22 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Test what plugs in',
-        say: 'Go round and test, on the same page, takes what plugs in room by room: the television, the kettle, the fridge. Put in the readings for each: it says whether they pass, and goes on to the next.',
+        say: 'For PAT testing, Go round and test takes what plugs in room by room: the television, the kettle, the fridge. What is not on the drawing yet is added as you come to it.',
         at: first('.pat-row', '.pat-top'),
         ui: { tab: 'assets', pat: 'round' },
+      },
+      {
+        title: 'One after another',
+        say: 'Say that it looks in order, and put in what the tester reads. You are told whether that passes for its class, and whether the fuse is right. Pass keeps it and goes on to the next. Make the certificate puts them all on one.',
+        ui: { tab: 'assets', pat: 'round' },
+        act: async (h) => {
+          await h.tap('.pat-row')
+          await h.tap('.pat .pat-looks button{All in order}')
+          await h.tap('.pat .pat-read .pat-quick')
+          await h.look('.pat .pat-says')
+          await h.tap('.pat .btn.pass')
+        },
+        then: '.pat .pat-was',
       },
       {
         title: 'Notes and defects',

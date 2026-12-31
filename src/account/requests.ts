@@ -144,6 +144,26 @@ export interface Asking {
 }
 export const askFor = (asking: Asking = {}): void => useAccount.setState({ asking })
 
+/** The place in it is in the middle of a word. */
+const inWord = (x: string, at: number) => /^[\p{L}\d]{2}$/u.test(x.slice(Math.max(0, at - 1), at + 1))
+/**
+ * What a box of the form has in it once that is filled in again while it is up, as the assistant does with other words. What was put
+ * there before (`was`) gives way to what is said `now`, also where that is nothing. What they have typed themselves is not for anybody
+ * else to take away: it stays, and new words go after it.
+ */
+export function fillAgain(box: string, was = '', now = '', between = '\n'): string {
+  const [own, had, says] = [box.trim(), was.trim(), now.trim()]
+  if (says === had) return box
+  const at = had ? own.indexOf(had) : -1
+  const there = at >= 0 && !inWord(own, at) && !inWord(own, at + had.length)
+  const typed = there ? [own.slice(0, at).trim(), own.slice(at + had.length).replace(/^[\s.,;:]+/, '')].filter(Boolean).join(' ') : own
+  if (says.toLowerCase().includes(typed.toLowerCase())) return says
+  if (!says) return typed
+  if (there) return own.slice(0, at) + says + own.slice(at + had.length)
+  if (own.toLowerCase().includes(says.toLowerCase())) return own
+  return `${between === '\n' ? own : own.replace(/[.,;]+$/, '')}${between}${says}`
+}
+
 /** Put right something that has been sent, from the thing itself on their build. */
 export async function changeSent(id: ID, wish?: ID): Promise<void> {
   const mine = () => useRequests.getState().list?.find((r) => r.id === id)

@@ -1,8 +1,6 @@
 # Still to do
 
-Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 20, December 2026. What the app does now is in `README.md`.
-
-These are what is left. None of it can be done from the code alone.
+Everything on the earlier lists was finished in December 2026. What the app does now is in `README.md`. This is what is left.
 
 ## Switching accounts on
 
@@ -16,7 +14,9 @@ These are what is left. None of it can be done from the code alone.
 - An email when a request is answered or another job is sent. At the moment it only shows in the app.
 - Refunding a £5 request from inside the app. At the moment it is done in Stripe.
 - Your prices and bank details for the other engineers in your company. At the moment each puts in their own.
-- Whose each test instrument is, and when it is next due calibration.
+- When a tester is next due calibration, for engineers at other companies: **Settings** keeps its serial number only. Yours has it, from the equipment list in the Certiphase section.
+- Things for the library that have not been drawn yet: a pushchair, a playpen, a cat flap, a mop and bucket, a stairlift. Until then the AI can make them, or anybody can out of whatever is nearest with **Make one like it**.
+- Bringing clients and jobs into the Certiphase section from a spreadsheet, and what each trainee is to have learnt by when.
 
 ## Needs a real phone or tablet
 
@@ -26,6 +26,7 @@ These were tested in a browser set to phone and tablet sizes with touch switched
 - The install prompts on Android and iPhone.
 - A two-finger tap, a palm resting on the screen while using a pen, and a touch interrupted by a call or a swipe.
 - The app inside the Claude app on a phone.
+- Safari itself. The app was tried in the engine that Safari is built on, not on an Apple device.
 - An iPhone Duo in the hand: the outside screen held sideways, the inside one, and opening it out part way through something. It was tested at sizes worked out from its measurements.
 - Every menu and dialog with the phone's own keyboard up, and with the browser's bar along the bottom coming and going. Each was opened one by one at seven screen sizes, and typed in at five of them with a pretend keyboard over the bottom.
 - Dragging and sizing the panels over the drawing with a finger, and pinching to zoom into a PDF.
@@ -37,3 +38,4 @@ These were tested in a browser set to phone and tablet sizes with touch switched
 
 - Set your own hourly rate, mark-up and fitting times in **More → Materials and prices**. The ones there to start with are only placeholders, and material prices start blank.
 - Check the tabulated values and the certificate wording against your own copy of BS 7671:2018+A4:2026 and the current model forms. See "A note on the standard" in `README.md`.
+- Have somebody with the books read these through once, as none of the originals could be opened while they were written: the clause numbers of BS 5839-1:2025 (fire alarms) and BS 5266-1:2025 (emergency lighting), the PAT limits and fuses, what a landlord must do and by when, the days and names for G98 and G99, and the lessons, before anybody learns from them.

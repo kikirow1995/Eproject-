@@ -14,7 +14,7 @@ import { openingWord } from './inwall'
 import { addObservation, circuitRef, findOpening, findRoom, findStair, findWall, nowIso, severalBuildings as several, uid } from './ops'
 import { ROAD_KIND } from './site'
 import type { Target } from './store'
-import type { About, Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Observation, Project, Vec2, Vec3 } from './types'
+import type { About, Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Observation, Opening, Project, Vec2, Vec3 } from './types'
 
 export const NOTE_KINDS: { id: NoteKind; label: string; plural: string; color: string; hint: string }[] = [
   { id: 'note', label: 'Note', plural: 'Notes', color: '#38bdf8', hint: 'Kept for reference' },
@@ -77,6 +77,12 @@ function builtName(what: string, l: Level, a: Vec2, b: Vec2, at?: Pick<NonNullab
   return `${said} ${by.length > 2 ? 'along' : 'between'} ${andList(by)}`
 }
 
+/** What a door, a window or an archway is called: "Kitchen window", "Door between Hall and Kitchen". */
+export function openingCalled(l: Level, o: Opening): string {
+  const half = v((Math.cos(o.angle) * o.width) / 2, (Math.sin(o.angle) * o.width) / 2)
+  return builtName(openingWord(o), l, v(o.x - half.x, o.y - half.y), v(o.x + half.x, o.y + half.y))
+}
+
 /** What a note is pinned to: its name, where it is, and how to get there. Undefined: it has gone. `at`: where the note was put down, which says which side of a wall it is about. */
 export function subjectOf(p: Project, on: About, at?: Note['at']): Subject | undefined {
   const whereIs = (it: Put & { buildingId: ID; levelId: ID }) => {
@@ -111,9 +117,7 @@ export function subjectOf(p: Project, on: About, at?: Note['at']): Subject | und
     }
     case 'opening': {
       const f = findOpening(p, on.id ?? '')
-      if (!f) return undefined
-      const half = v((Math.cos(f.o.angle) * f.o.width) / 2, (Math.sin(f.o.angle) * f.o.width) / 2)
-      return { name: builtName(openingWord(f.o), f.l, v(f.o.x - half.x, f.o.y - half.y), v(f.o.x + half.x, f.o.y + half.y)), where: placeWords(p, f.b, f.l), target: { t: 'opening', id: f.o.id } }
+      return f && { name: openingCalled(f.l, f.o), where: placeWords(p, f.b, f.l), target: { t: 'opening', id: f.o.id } }
     }
     case 'roof': {
       const b = p.buildings.find((x) => x.id === on.id)

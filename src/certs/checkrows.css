@@ -142,6 +142,7 @@
     -webkit-line-clamp: 1;
   }
   body:has(.cx-walk):not(:has(.scrim)) .toast {
+    top: auto;
     bottom: calc(92px + var(--safe-b));
   }
 }

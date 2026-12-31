@@ -670,9 +670,9 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       if (down && down.fedBy !== circuitId && feedBoard(d, down.id, circuitId!)) note = `${down.name} is now supplied from ${d.boards.find((b) => b.id === feed.up)?.name ?? 'here'} by ${circuit.name}`
     } else if (from.t === 'b' || to.t === 'b') note = meetBoard(d, circuitId!, from.t === 'b' ? from.id : to.id) || note
     const between = d.cables.filter((k) => k.circuitId === circuitId && ((sameNode(k.a, from) && sameNode(k.b, to)) || (sameNode(k.a, to) && sameNode(k.b, from))))
-    // the two legs of a ring with one socket on it both run between that socket and the board
+    // the two legs of a ring with one socket on it both run between that socket and the board, and one that has been drawn stays where it was while the other is
     const twin = circuit.kind === 'ring' && between.length === 1 && (from.t === 'b' || to.t === 'b') && d.cables.filter((k) => k.circuitId === circuitId && k.role === 'feed').length === 1
-    let c = twin ? undefined : between[0]
+    let c = twin ? undefined : ((circuit.kind === 'ring' && between.find((k) => !k.drawn)) || between[0])
     const fresh = !c
     if (!c) {
       const done = drawCable(d, circuitId!, from, to, { spec: ui.cablePen, twin })

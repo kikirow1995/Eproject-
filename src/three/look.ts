@@ -120,6 +120,8 @@ export function roomView(p: Project, b: Building, l: Level, room: Room, barriers
     const [to, from] = [norm(sub(poly[(i + 1) % poly.length], c)), norm(sub(poly[(i + poly.length - 1) % poly.length], c))]
     // further out as well, where there is something in the corner itself
     for (const k of [0.75, 0.55, 1.05, 1.4]) spots.push({ q: v(c.x + (to.x + from.x) * k, c.y + (to.y + from.y) * k), k: 1 })
+    // under a roof nobody can stand in the corners, but at either end of it, to look along the ridge
+    if (l.attic) for (const k of [0.75, 1.4]) for (const side of [-k, k]) spots.push({ q: v((c.x + poly[(i + 1) % poly.length].x) / 2 - to.y * side, (c.y + poly[(i + 1) % poly.length].y) / 2 + to.x * side), k: 1 })
   })
   const leaves: Screen[] = []
   for (const w of own)

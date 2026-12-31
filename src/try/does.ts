@@ -7,6 +7,8 @@ import { type BoardRow, putAway, sendBoard } from '../account/boardPhoto'
 import { changeFeedback, deleteFeedback, type FeedbackItem, listFeedback, markFeedback, sayFeedback, sendFeedback, unsayFeedback } from '../account/feedback'
 import { lookForDue, nextTest, type Pack, tested } from '../account/packs'
 import { answerPaper, lookForPapers, paperPdf, type PaperSent, putPaper, seePaper, sentFor, takeBackPaper, usePapers } from '../account/papers'
+import { lookForLibrary, offerThing, useLibrary } from '../account/library'
+import { answerLessons, doneLesson, lookForLessons, useLessons } from '../account/lessons'
 import { answerIt, type AskKind, chooseDay, lookForElectricians, lookForRequests, moveIt, otherDays, type Request, useElectricians, useRequests } from '../account/requests'
 import { allUp, answerOffer, copiesOf, give, hand, invite, sendTo, sentOf, stopSharing, takeBack, takeOffer } from '../account/share'
 import { dropShown, lookForShown, openShown, showTo, stopShowing, useShown } from '../account/shown'
@@ -27,7 +29,8 @@ import { startJob } from '../features/jobs'
 import { changePaper, invoiceIs, makeInvoiceOf, makePaper, startPaper, sumOf, trade } from '../features/papers'
 import { inOneLine } from '../model/address'
 import { addTest } from '../model/assets'
-import { onRegister } from '../model/library'
+import { loadShelf, onRegister, shelfNow } from '../model/library'
+import { readLesson, type Sort, type Written } from '../model/lessons'
 import { placeAuto } from '../model/auto'
 import { fillReadings } from '../model/demo'
 import { addStep } from '../model/explain'
@@ -35,6 +38,7 @@ import { noJob } from '../model/jobstart'
 import { addNote } from '../model/notes'
 import { addObservation, addRoom, today, uid } from '../model/ops'
 import { paperId, papersOf, quoteStep, setQuoteStep } from '../model/papers'
+import { keepTest, missTest, patRecord, patRound, startPat } from '../model/patround'
 import { addPhoto } from '../model/photos'
 import { logDay, startProgress } from '../model/progress'
 import { defaultShare } from '../model/share'
@@ -336,6 +340,21 @@ const DOES: Record<string, () => unknown> = {
     await lookForShown(true)
     so(useShown.getState().every?.length, 'None of everybody’s notes are there.')
   },
+  'boss/own': async () => {
+    await lookForLibrary()
+    const x = the(useLibrary.getState().asked?.[0], 'thing of somebody else’s that waits')
+    const { useMade } = await import('../model/made')
+    await the(useMade.getState().ways, 'library in the account').decide(x, true, 'Just what a narrow hall wants.')
+    await lookForLibrary()
+    so(!useLibrary.getState().asked?.length, 'It is still waiting.')
+  },
+  'boss/lesson': async () => {
+    await lookForLessons(true)
+    await until(() => useLessons.getState().ready, 'The lessons that come with the app have not come.')
+    const { shelves } = await import('../learn/shelf')
+    const { rows, ready } = useLessons.getState()
+    await answerLessons([the(shelves(rows, ready, me().id).wait.find((x) => x.ready), 'lesson that waits')], true)
+  },
   'boss/feedback': async () => {
     const f = the((await listFeedback()).find((x) => x.user_id === WHO.free), 'message')
     await sayFeedback(f.id, 'They will be.')
@@ -436,6 +455,57 @@ const DOES: Record<string, () => unknown> = {
   'staff/assets': async () => {
     await open(JOBS.park)
     change((d) => addTest(the(d.assets.find(onRegister), 'line on the register'), { date: today(), cls: 'I', visual: true, earthOhm: 0.08, irMOhm: 199, fuse: '13', result: 'pass', by: me().name, note: '' }, 12))
+  },
+  'staff/furnish': async () => {
+    const p = await open(JOBS.weir)
+    const [{ furnishing, putIn, roomsOf }] = await Promise.all([import('../model/furnish'), loadShelf()])
+    const { planned } = furnishing(p, p.buildings.flatMap((b) => roomsOf(b)))
+    so(planned.length > 10, 'There is next to nothing to furnish it with.')
+    change((d) => void putIn(d, planned))
+  },
+  'staff/pat': async () => {
+    const p = await open(JOBS.weir)
+    const { list } = patRound(p)
+    const [a, b] = [the(list[0], 'appliance'), the(list[1], 'second appliance')]
+    change((d) => {
+      const { rec, months } = startPat(d, a, me().name)
+      const cls = rec.cls === 'I' ? { earthOhm: 0.08 } : {}
+      keepTest(d, a.id, patRecord(a, { ...rec, ...cls, irMOhm: 299, visual: true }, 'pass'), months, a.elec)
+      missTest(the(d.assets.find((x) => x.id === b.id), 'second appliance'), 'In use')
+    })
+    so(patRound(S().project!).done > patRound(p).done, 'The round has got no further.')
+  },
+  'staff/glass': async () => {
+    const p = await open(JOBS.weir)
+    const { addConservatory, USUAL } = await import('../model/conservatory')
+    // against whichever outside wall there is the room in front of
+    change((d) => {
+      const [b] = d.buildings
+      const [l] = b.levels
+      const tries = l.rooms.flatMap((r) => r.poly.map((q, i) => ({ x: (q.x + r.poly[(i + 1) % r.poly.length].x) / 2, y: (q.y + r.poly[(i + 1) % r.poly.length].y) / 2 })))
+      tries.some((at) => typeof addConservatory(d, { buildingId: b.id, levelId: l.id, at }, USUAL) !== 'string')
+    })
+    so(S().project!.buildings[0].levels[0].rooms.length > p.buildings[0].levels[0].rooms.length, 'There was no wall that it would go against.')
+  },
+  'staff/own': async () => {
+    await loadShelf()
+    const sofa = the([...shelfNow().values()].find((x) => /^Sofa, two/.test(x.name)), 'sofa in the library')
+    const [{ comesTo, likeIt }, { keepMine }] = await Promise.all([import('../model/makeown'), import('../model/made')])
+    const { thing, wrong } = comesTo({ ...likeIt(sofa), name: 'Sofa for the hall', size: { w: 1.4, d: 0.8, ht: 0.8 } })
+    if (!thing) throw new Error(wrong.join(' '))
+    keepMine(thing)
+    await lookForLibrary()
+    await offerThing(thing.id)
+  },
+  'staff/quick': async () => {
+    const p = await open(JOBS.weir)
+    const { putUsual } = await import('../certs/usualIn')
+    const c = newCertificate('meiwc', p, settingsOn(p, S().settings))
+    putUsual(FORM[c.formId], c)
+    Object.assign(c.data, measuredAll(c.data), { extent: 'One double socket added in the front bedroom, as a spur from the ring.' })
+    change((d) => void d.certificates.push(c))
+    issue(c.id)
+    await printed(S().project!)
   },
   'staff/progress': async () => {
     await open(JOBS.weir)
@@ -655,6 +725,13 @@ const DOES: Record<string, () => unknown> = {
     await open(JOBS.half)
     change((d) => void addObservation(d, { code: 'C3', text: 'No label at the meter for the second board.', where: 'Garage' }))
   },
+  'trade/fine': async () => {
+    const p = await open(JOBS.half)
+    const [{ tickFaults }, { siteFaults }] = await Promise.all([import('../features/answer'), import('../elec/faults')])
+    const f = the(siteFaults(p)[0], 'thing that does not look right')
+    change((d) => tickFaults(d, [f], me().name, 'It is on a circuit of its own, and has been checked on site.'))
+    so(!siteFaults(S().project!).some((x) => x.key === f.key), 'It is still in the list.')
+  },
   'trade/progress': async () => {
     const { stages } = (await open(JOBS.half)).progress!
     change((d) => void logDay(d, { date: today(), engineer: me().name, hours: 8, people: 2, notes: 'The shower is on and tested, and the garage board is up.', holdUps: '', stages: { [stages[2].id]: 90 } }))
@@ -737,6 +814,15 @@ const DOES: Record<string, () => unknown> = {
     so(got.done.length, 'The certificate did not go on the job.')
     await give([job], asker(r).email)
     await moveIt(r, { done: true })
+  },
+  'trade/lesson': async () => {
+    await lookForLessons(true)
+    const { rows, done } = useLessons.getState()
+    const x = the(rows?.find((r) => r.state === 'used' && !done[r.id]), 'lesson that is not ticked off')
+    const { lesson } = readLesson({ ...(x.data as Written), id: x.id, sort: (x.data as { sort: Sort }).sort })
+    // each question has the answer that is right among those that there are to press, and says why
+    for (const { ask: q } of the(lesson, 'lesson that can be read').slides) if (q) so(q.answers[q.right - 1] && q.why, 'A question in it has no right answer.')
+    await doneLesson(x.id, x.v)
   },
   'trade/steps': async () => {
     const e = the((await open(JOBS.half)).explains?.[0], 'explained job')

@@ -5,13 +5,16 @@
 // last given, so a box that has changed in the project since can be told from
 // one that was typed over on the certificate.
 
+import { today } from '../model/ops'
 import type { Certificate, ID, Project, Settings } from '../model/types'
-import { autofill, boxesAbout, circuitSays, circuitValues, DAY_READINGS, fieldIds, gave, selfOf, withoutReadings, wording } from './autofill'
+import { autofill, boxesAbout, circuitSays, circuitValues, DAY_READINGS, fieldIds, gave, selfOf, tableSeeds, withoutReadings, wording } from './autofill'
 import { movedOn, readingsMark, takesCircuits } from './covers'
 import { joinWork, splitWork } from './cuts'
 import { minorWorksValues, MW_BOX, projectObservations } from './gives'
+import { testedWith, visitEnds } from './patRows'
 import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, expectedIn, isExpectedIn, keepCode, markExpected, NA_BOARD, NA_COLS, notHere, observations, RESULT_COLS, rows, rowsOf, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
 import { isSpareLine, withoutTaken } from './spare'
+import { isAboutTester } from './testers'
 
 type ObsPart = 'code' | 'text' | 'where' | 'circuit' | 'item'
 
@@ -100,6 +103,60 @@ function lineFor(list: readonly Row[], x: Row, taken: ReadonlySet<number>): numb
   return list.findIndex((r, i) => !r.rid && !taken.has(i) && alike(r))
 }
 
+/** The lines of one list that the job has something new for since it was last filled from it. */
+export interface NewOnList {
+  /** The part of the form that the list is. */
+  id: string
+  title: string
+  /** What there is on the job that was not there then, and is not on the list. */
+  more: Row[]
+  /** What has been tested since, or could not be. */
+  came: Row[]
+  /** What something else has been said of since: its make, or another name for the room that it is in. */
+  now: Row[]
+}
+/**
+ * What has come on the job for the lists of a certificate since it was last filled from it: an alarm that was drawn, or an appliance that
+ * was tested. It goes by what the job gave then, so that a line somebody took off since is not said to be new, nor one that they wrote
+ * themselves. A job sheet is for its own day, and what is used on the next is no news to it. Nor is what was added since to an amendment,
+ * which is of what was there when it went out, and once its visit is a while ago nothing is.
+ */
+export function newOnLists(form: FormDef, cert: Certificate, p: Project): NewOnList[] {
+  const got = cert.pulled?.got
+  const lists = form.sections.filter((s) => s.kind === 'table' && Array.isArray(got?.[tblKey(s.id)]))
+  if (!lists.length || takesCircuits(form.id) || form.id === 'handover' || (cert.rev && today() > visitEnds(cert))) return []
+  const seeds = tableSeeds(form, p, selfOf(cert))
+  return lists.flatMap((s): NewOnList[] => {
+    if (s.kind !== 'table') return []
+    const [was, mine] = [new Map(rows(got!, s.id).map((r) => [r.rid, r])), rows(cert.data, s.id)]
+    const [filled, typed] = [new Map(mine.filter((r) => r.rid).map((r) => [r.rid, r])), mine.filter((r) => !r.rid)]
+    const lineOf = (x: Row): Row | undefined => filled.get(x.rid) ?? typed[lineFor(typed, x, new Set())]
+    /** Where something is there now that was not, or has gone, and this does not say so yet. */
+    const news = (x: Row, had: Row, on: Row) => s.columns.flatMap(({ id }) => (id !== 'ref' && !same(x[id], had[id]) && !same(x[id], on[id]) && (!blank(x[id]) || same(on[id], had[id])) ? [id] : []))
+    const out: NewOnList = { id: s.id, title: s.title, more: [], came: [], now: [] }
+    for (const x of rows(seeds, s.id)) {
+      const [had, on] = [was.get(x.rid), lineOf(x)]
+      const where = had && on ? news(x, had, on) : []
+      if (!had && !on) {
+        if (!cert.rev) out.more.push(x)
+      } else if (where.length) (!blank(x.result) && (where.includes('result') || where.includes('date')) ? out.came : out.now).push(x)
+    }
+    return out.more.length + out.came.length + out.now.length ? [out] : []
+  })
+}
+
+/**
+ * A box that says how many there are of something on the job, where it still says what the job gave it and there are more of them now, or
+ * fewer. On a form with a list of them it is the list that says so. An amendment says how many there were when it went out.
+ */
+export function newCounts(form: FormDef, cert: Certificate, p: Project): { id: string; was: string; now: string }[] {
+  const got = cert.pulled?.got
+  const ids = ['devices', 'elCount'].filter((id) => !blank(got?.[id]) && same(got![id], cert.data[id]))
+  if (cert.rev || !ids.length || form.sections.some((s) => s.kind === 'table' && Array.isArray(got![tblKey(s.id)]))) return []
+  const seeds = tableSeeds(form, p, selfOf(cert))
+  return ids.flatMap((id) => (blank(seeds[id]) || same(seeds[id], got![id]) ? [] : [{ id, was: str(got![id]), now: str(seeds[id]) }]))
+}
+
 export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settings, opts: PullOpts = {}): PullPlan {
   const plan: PullPlan = { fills: [], diffs: [], before: [], newRows: [], newBoards: [], gone: [], tables: [], newObs: [], goneObs: [] }
   const data = cert.data
@@ -110,6 +167,9 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
   const got = cert.pulled?.got
   const labels = new Map<string, string>()
   for (const sec of form.sections) if (sec.kind === 'fields') for (const f of sec.fields) if (!labels.has(f.id)) labels.set(f.id, f.label)
+
+  /** The tester on here is only the one that it was begun with, and the records of the round name another. */
+  const theirs = form.id === 'pat' && !cert.rev && !same(data.instMft, fresh.instMft) && ['instMft', 'instMake', 'instCal'].every((k) => same(data[k], got?.[k])) && testedWith(p, rows(fresh, 'items')).length > 0
 
   /** Put a difference where it belongs. `had` is what the project gave last time; `na`: the box is N/A where there is nothing of the kind. */
   const weigh = (at: Place, label: string, cur: string, nv: string, had: string | undefined, o: { na?: boolean; reading?: boolean; moved?: boolean } = {}) => {
@@ -133,8 +193,10 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
     const cur = data[id]
     const label = labels.get(id) ?? id
     if (none(nv) && none(cur)) continue
-    // which tester was used is for whoever used it to say
-    if (id.startsWith('inst') && !none(cur)) continue
+    // it is not asked for as the certificate stands, and says so again if it is
+    if (none(cur) && cert.putBy?.[id] !== undefined) continue
+    // which tester was used is for whoever used it to say, and what is known of one is not put beside the number of another
+    if (id.startsWith('inst') && !theirs && (!none(cur) || (isAboutTester(id) && !none(data.instMft) && !same(data.instMft, fresh.instMft)))) continue
     // a tick taken off by hand stays off
     if (cur === false && nv === true) continue
     // a tick the project had, and has no longer
@@ -211,13 +273,16 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
       }
       taken.add(i)
       const had = rows(got ?? {}, sec.id).find((r) => r.rid === x.rid)
+      // it was put down here as not tested, and has been since: what came of that stands, and not why it could not be done
+      const tested = now[i].result === 'Not tested' && (x.result === 'Pass' || x.result === 'Fail')
       for (const col of sec.columns) {
         // the place in the list is this certificate's own
         if (col.id === 'ref') continue
         const at: Place = { kind: 'line', table: key, row: i, col: col.id }
         const label = `${now[i].tag || now[i].ref || now[i].desc || now[i].location || `Line ${i + 1}`} — ${col.label}`
         // a blank in the project says nothing about a table filled in by hand
-        if (!blank(x[col.id]) || !blank(had?.[col.id])) weigh(at, label, now[i][col.id] ?? '', x[col.id] ?? '', had?.[col.id])
+        const settled = tested && (col.id === 'result' || col.id === 'action')
+        if (settled || !blank(x[col.id]) || !blank(had?.[col.id])) weigh(at, label, now[i][col.id] ?? '', x[col.id] ?? '', had?.[col.id], { moved: settled })
       }
     }
     if (more.length) plan.tables.push({ key, title: sec.title, rows: more, more: now.length > 0 })
@@ -410,12 +475,16 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
 
 /**
  * Bring it up to date in one go: what is empty is filled, what still says what the job said takes what it says now, and
- * anything written by hand is left. An amendment does not take on what has been added to the job since it went out. Gives
- * back how many boxes were left saying something else.
+ * anything written by hand is left, as is a line of a list that somebody took off. An amendment does not take on what has been
+ * added to the job since it went out. Gives back how many boxes were left saying something else.
  */
 export function catchUp(plan: PullPlan, cert: Certificate, form: FormDef, p: Project, s: Settings): number {
   const diffs = startTicked(plan)
-  applyPull(cert, form, plan, { diffs, added: !cert.rev, gone: true, tables: true, obs: !cert.rev }, p, s)
+  const tables = plan.tables.map((t) => {
+    const given = new Set(((cert.pulled?.got?.[t.key] as Row[] | undefined) ?? []).map((r) => r.rid))
+    return { ...t, rows: t.rows.filter((r) => !r.rid || !given.has(r.rid)) }
+  })
+  applyPull(cert, form, { ...plan, tables }, { diffs, added: !cert.rev, gone: true, tables: !cert.rev, obs: !cert.rev }, p, s)
   return plan.diffs.length - diffs.size
 }
 

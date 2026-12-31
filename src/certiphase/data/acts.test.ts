@@ -52,6 +52,32 @@ describe('deleting a job', () => {
   })
 })
 
+describe('an invoice that is put on another job', () => {
+  const where = (...ids: string[]) => ids.map((id) => (({ job_id, staff_id, hidden }) => [job_id, staff_id, hidden])(useCp.getState().all.files[id]))
+  it('takes its scans along, and nothing else that is on the job, and brings them back with Undo', () => {
+    add('jobs', { id: 'k', number: 'CP-27-0005' })
+    for (const [id, x] of Object.entries({ front: { kind: 'invoice' }, back: { kind: 'invoice', hidden: true }, photo: { kind: 'before' } } as const)) add('files', { id, job_id: 'j', path: `jobs/j/${id}.jpg`, ...x })
+    add('bills', { id: 'b', supplier: 'Wholesaler', job_id: 'j', file_id: 'front', pages: ['back', 'photo'], by_id: 'sam' })
+    const undo = change('bills', 'b', { job_id: 'k' })
+    expect(where('front', 'back', 'photo')).toEqual([['k', null, false], ['k', null, true], ['j', null, false]])
+    undo()
+    expect(where('front', 'back')).toEqual([['j', null, false], ['j', null, true]])
+    // on no job it is with whoever put it in, who may still have to put it right
+    change('bills', 'b', { job_id: null })
+    expect(where('front', 'photo')).toEqual([[null, 'sam', false], ['j', null, false]])
+    change('bills', 'b', { job_id: 'k' })
+    expect(where('front')).toEqual([['k', null, false]])
+  })
+  it('leaves what the creator put in with the creator alone, on no job', () => {
+    add('files', { id: 'own', job_id: 'j', kind: 'invoice', path: 'jobs/j/own.jpg' })
+    add('bills', { id: 'b', supplier: 'Wholesaler', job_id: 'j', file_id: 'own' })
+    change('bills', 'b', { job_id: null })
+    expect(where('own')).toEqual([[null, null, true]])
+    change('bills', 'b', { job_id: 'j' })
+    expect(where('own')).toEqual([['j', null, false]])
+  })
+})
+
 describe('deleting what something else goes by', () => {
   const all = () => useCp.getState().all
   it('gives a client and a certificate back to what they are in EProject with Undo, or neither would be kept the same there again', () => {

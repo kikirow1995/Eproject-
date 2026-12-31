@@ -56,8 +56,12 @@ export interface Step {
 
 /** The boxes about the customer and the place, wherever on the form they are. What the job is called is not one of them. */
 const WHO: ReadonlySet<string> = new Set([...WHOSE].filter((id) => id !== 'jobRef'))
+/** The question that a box for what "Other" is goes with. */
+const otherOf = (f: FieldDef): string => /^(\w+)=Other$/.exec(f.when ?? '')?.[1] ?? ''
+/** Different every time, so it is asked, whatever there is in it. Nobody chooses "Other" but to say what. */
+const always = (f: FieldDef): boolean => !!f.ask || !!otherOf(f)
 /** Where the supply number is asked for it goes with the address: whose network it is follows from it. */
-const isWho = (f: FieldDef) => WHO.has(f.id) || (f.id === 'mpan' && !f.quiet)
+const isWho = (f: FieldDef) => WHO.has(f.id) || WHO.has(otherOf(f)) || (f.id === 'mpan' && !f.quiet)
 /** When the next one is due, and why then: said at the end, with what this one came to. */
 const isNext = (f: FieldDef) => /^next[A-Z]/.test(f.id)
 export const TESTERS: readonly string[] = ['instMft', 'instContinuity', 'instInsulation', 'instLoop', 'instRcd', 'instElectrode']
@@ -101,7 +105,7 @@ function boxesIn(s: Extract<Part, { kind: 'fields' }>, data: Data, was?: Readonl
     return {
       sec: s.id,
       f,
-      asked: !f.auto && (!f.quiet || !!f.ask) && !waits(f) && (seen || (!instead && (!!f.ask || VERDICT.has(f.id) || (isPlain(f) ? !ticked : empty)))),
+      asked: !f.auto && (!f.quiet || always(f)) && !waits(f) && (seen || (!instead && (always(f) || VERDICT.has(f.id) || (isPlain(f) ? !ticked : empty)))),
       empty,
       free: isPlain(f) || instead || (f.type === 'check' && bonded) || (!f.need && !AFTER.has(f.id) && (MAY_BE_EMPTY.has(f.id) || (tester && TESTERS.includes(f.id)))),
     }
@@ -110,7 +114,8 @@ function boxesIn(s: Extract<Part, { kind: 'fields' }>, data: Data, was?: Readonl
 }
 const isAsked = (b: Asked) => b.asked
 const waiting = (b: Asked) => b.asked && b.empty && !b.free
-const askedIn = (list: readonly Asked[]) => list.filter(isAsked).length
+/** One that comes up under its question is not counted: the rest would go to another step while somebody is answering them. */
+const askedIn = (list: readonly Asked[]) => list.filter((b) => isAsked(b) && !otherOf(b.f)).length
 
 /** The answer of a column where there is nothing to be said against what was looked at: a tick, or a Pass where it has one. */
 export function goodIn(c: ColumnDef): string | undefined {

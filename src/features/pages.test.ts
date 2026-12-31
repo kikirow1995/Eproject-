@@ -95,6 +95,15 @@ describe('finding the app’s own pages', () => {
     expect(at('Plan', 'engineer', true)).toBe('Plan')
   })
 
+  it('knows the part of a page and the tool that go by a name of their own, for those who have them', () => {
+    const at = (words: string, role?: Parameters<typeof pageCalled>[1], job = false) => pageCalled(words, role, job ? p : undefined)?.title
+    expect([at('Faults', 'engineer', true), at('Faults', 'engineer'), at('Faults', 'customer', true)]).toEqual(['Faults', undefined, undefined])
+    expect([at('Explain', 'engineer', true), at('Explain', 'customer', true)]).toEqual(['Explain', undefined])
+    expect([at('To look at', 'creator'), at('To look at', 'engineer')]).toEqual(['To look at', undefined])
+    // and they are not among what is looked through
+    expect(pagesFound('creator', p).map((f) => f.title)).not.toContain('To look at')
+  })
+
   it('takes them there, with a way back', () => {
     useStore.setState((s) => ({ ready: true, ui: { ...s.ui, screen: 'home' } }))
     pagesFound().find((f) => f.title === 'Highest Zs')!.run!()

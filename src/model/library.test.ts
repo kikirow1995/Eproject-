@@ -139,7 +139,7 @@ describe('on a job', () => {
 
   it('knows furniture from equipment', () => {
     expect([isPlain({ plain: true }), onRegister({ plain: true }), isPlain({}), onRegister({})]).toEqual([true, false, false, true])
-    expect(SHELVES.map((s) => s.label)).toEqual(['Items', 'Assets', 'Finishes', 'Building'])
+    expect(SHELVES.map((s) => s.label)).toEqual(['Items', 'Assets', 'Finishes', 'Building parts'])
   })
 
   it('finds all that a job uses out of the library, wherever it is used', () => {
@@ -153,10 +153,10 @@ describe('on a job', () => {
     const b = p.buildings[0]
     Object.assign(b, { clad: 'c1', roof: { kind: 'hip', pitch: 30, overhang: 0.3, cover: 'c2' }, roofParts: [{ id: 'x', roof: { kind: 'flat', pitch: 0, overhang: 0, cover: 'c3' } }] })
     const l = b.levels[0]
-    l.rooms = [{ id: 'r', name: 'Lounge', type: 'living', poly: [], floor: 'f1', walls: 'f2', ceiling: 'f3', built: 'f4' } as unknown as Room]
+    l.rooms = [{ id: 'r', name: 'Lounge', type: 'living', poly: [], floor: 'f1', walls: 'f2', ceiling: 'f3', built: 'f4', had: { windows: [{ id: 'q', kind: 'window', lib: 'o2' }] } } as unknown as Room]
     l.walls = [{ id: 'w', a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, clad: 'w1' }]
     l.openings = [{ id: 'o', kind: 'door', lib: 'o1' } as Opening]
-    expect([...usesOf(p)].sort()).toEqual(['a1', 'c1', 'c2', 'c3', 'd1', 'f1', 'f2', 'f3', 'f4', 'g1', 'o1', 'p1', 's1', 'w1'])
+    expect([...usesOf(p)].sort()).toEqual(['a1', 'c1', 'c2', 'c3', 'd1', 'f1', 'f2', 'f3', 'f4', 'g1', 'o1', 'o2', 'p1', 's1', 'w1'])
     expect([...usesOf(job())]).toEqual([])
     expect([...usesOf({})]).toEqual([])
     // a job that somebody else's program wrote can have anything there, and nothing is fetched for that

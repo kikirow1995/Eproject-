@@ -85,7 +85,7 @@ function Marks({ m, f, where, notes = true }: { m: ProjectMeta; f: Filing; where
         </span>
       )}
       {notes && !m.sharedBy && !!m.look && (
-        <span className="chip warn" title={`${m.look} ${m.look === 1 ? 'thing looks' : 'things look'} out of place`}>
+        <span className="chip warn" title={`${m.look} ${m.look === 1 ? 'thing looks' : 'things look'} wrong`}>
           <TriangleAlert size={12} /> {m.look}
         </span>
       )}

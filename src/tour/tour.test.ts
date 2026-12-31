@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Standing, useAccount } from '../account/state'
 import { DEMO_ID } from '../model/demoid'
 import { newProject } from '../model/ops'
@@ -6,6 +6,7 @@ import { tradeOf } from '../model/quote'
 import { isAside, useStore } from '../model/store'
 import type { Project } from '../model/types'
 import { storage } from '../platform/storage'
+import { SIDEWAYS } from '../ui/kit'
 import { DEMO_NAME, keptName, settleOld } from './house'
 import { readMark, writeMark } from './mark'
 import { JOB } from './script'
@@ -29,6 +30,7 @@ describe('a demo, and the work of whoever is watching it', () => {
     useStore.setState((s) => ({ ready: true, index: [], bin: [], project: null, own: null, past: [], future: [], dirty: false, settings: { ...s.settings, welcomed: true } }))
     useAccount.setState({ me: ME, phase: 'in' })
   })
+  afterEach(() => void vi.unstubAllGlobals())
 
   it('finds a name that is not taken', () => {
     expect(keptName('Demo house', [])).toBe('Demo house')
@@ -183,6 +185,34 @@ describe('a demo, and the work of whoever is watching it', () => {
     await next()
     expect(useTour.getState().step).toBe(5)
     expect(S().project?.id).toBe(DEMO_ID)
+    await leaveTour(false)
+  }, 20000)
+
+  it('has the page drawn afresh where a step asks for it, so that a window it had open is gone', async () => {
+    const at = JOB.steps.findIndex((s) => s.anew)
+    expect(at).toBeGreaterThan(0)
+    await startAt('job', at - 1)
+    pauseTour()
+    const { pages } = useTour.getState()
+    await next()
+    expect(useTour.getState()).toMatchObject({ step: at, pages: pages + 1 })
+    expect(S().ui.certStart).toBeUndefined()
+    expect(S().ui).toMatchObject({ certQuick: true, certId: S().project!.certificates[0].id })
+    await leaveTour(false)
+  }, 20000)
+
+  it('puts the tools of a tab away on a phone held sideways, for what one of them has done to be seen, and has them back for the next step', async () => {
+    const at = JOB.steps.findIndex((s) => s.title === 'Choose an item')
+    await startAt('job', at - 1)
+    pauseTour()
+    expect(S().ui).toMatchObject({ tool: 'board', dockGroup: undefined })
+    vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === SIDEWAYS }) })
+    await startAt('job', at - 1)
+    pauseTour()
+    expect(S().ui).toMatchObject({ tool: 'board', dockGroup: 'none' })
+    await next()
+    expect(S().ui).toMatchObject({ tool: 'point', dockGroup: undefined })
+    vi.unstubAllGlobals()
     await leaveTour(false)
   }, 20000)
 

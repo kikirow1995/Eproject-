@@ -49,3 +49,10 @@ export function bringNewer(d: Project, t: LibThing, others: Iterable<LibThing> =
     }
   return howMany(d, t.id)
 }
+
+/** What there is to say when one more of it goes in, and the job has some from before it was last changed: a job has one copy of a thing, so those are changed along with it. Asked before it is put in. */
+export function alongWith(p: Project, t: LibThing): string | undefined {
+  const n = isOlder(p, t) ? howMany(p, t.id) : 0
+  if (!n) return undefined
+  return `${t.name} has been changed since it was last put in here. ${!isModel(t) ? 'Wherever it is on this job it is now the same.' : n === 1 ? 'The one that was here is now the same.' : `The ${n} that were here are now the same.`}`
+}

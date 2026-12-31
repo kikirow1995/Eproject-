@@ -30,7 +30,7 @@ export function keepShare(o: ShareOpts): void {
 const message = (job: string, builds: number, company: string) =>
   [
     `Here is your copy of ${builds > 1 ? `${job} and ${builds - 1} other building${builds > 2 ? 's' : ''}` : job}, to look round, search and keep.`,
-    `1. Save the attached file.\n2. Open ${APP_URL}\n3. Choose Import on the first screen and pick the file.`,
+    `1. Save the attached file.\n2. Open ${APP_URL}\n3. On the first screen press Bring in files, and choose the file.`,
     'It opens to look at only: nothing in it can be changed.',
     company,
   ]
@@ -107,7 +107,7 @@ function AsFile({ p }: { p: Project }) {
       else if (left) toast(`Sent.${left}`, 9000)
     } catch (e) {
       console.error(e)
-      toast('The client’s copy could not be made. Nothing has been sent. Please try again.', 7000)
+      toast('The client’s copy could not be made. Nothing has been sent. Try again.', 7000)
     } finally {
       setBusy(false)
     }

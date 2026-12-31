@@ -6,7 +6,7 @@ import { useEffect, useRef } from 'react'
 import { hungOn } from '../geom/doors'
 import { levelWalls } from '../geom/geom'
 import { sideOut } from '../model/doormarks'
-import { inHand, useDoors, workDoor } from '../model/doorway'
+import { inHand, sizesSaid, useDoors, workDoor } from '../model/doorway'
 import { colour } from '../model/fields'
 import { howOpen, isGarageDoor, lightsOf, lightsRange, PAINTS, roundOf, sizesOf, STYLE, STYLES, swings, type Size as Sold, type Style } from '../model/openstyles'
 import { fitOpening } from '../model/openings'
@@ -63,6 +63,7 @@ const soldAs = (s: Sold) => (s.full ? s.label : `${s.label} — ${mm(s.w)} × ${
 
 /** The styles to take the next one from, along the foot of the drawing. The last one chosen stays. */
 export function OpeningBar() {
+  const p = useProject()
   const ui = useUi()
   const { setUi } = useStore.getState()
   const ref = useRef<HTMLSpanElement>(null)
@@ -75,6 +76,7 @@ export function OpeningBar() {
   if (!has) return null
   const { style } = has
   const sold = style ? sizesOf(style) : []
+  const said = style && sizesSaid(p, has.kind, style)
   const pick = (s: OpeningStyle | undefined) => setUi({ openingSize: undefined, openingLike: undefined, ...(ui.tool === 'garage' ? { garageStyle: s as DoorStyle } : ui.tool === 'door' ? { doorStyle: s as DoorStyle } : { windowStyle: s as WindowStyle }) })
   return (
     <span className="style-bar" ref={ref}>
@@ -89,10 +91,10 @@ export function OpeningBar() {
       {style && sold.length > 1 && (
         <select className="input style-size" value={ui.openingLike ? 'like' : has.made ? ui.openingSize!.at : ''} onChange={(e) => setUi({ openingLike: undefined, openingSize: e.target.value === '' ? undefined : { style, at: Number(e.target.value) } })} aria-label="Size of the next one">
           {ui.openingLike && <option value="like">The same size</option>}
-          <option value="">Usual size</option>
+          <option value="">{said?.first}</option>
           {sold.map((s, i) => (
             <option key={i} value={i}>
-              {soldAs(s)}
+              {i === said?.usual ? `Usual size — ${mm(s.w)} × ${mm(s.h)}` : soldAs(s)}
             </option>
           ))}
         </select>

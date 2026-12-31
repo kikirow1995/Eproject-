@@ -58,6 +58,17 @@ describe('finding an item by what people call it', () => {
     expect(ids('tv')).not.toContain('switch1')
   })
 
+  it('finds both sorts of fused connection unit by the letters, and either by which it is', () => {
+    expect(ids('fcu')).toEqual(['fcu', 'fcu-unsw'])
+    expect(ids('unswitched fcu')).toEqual(['fcu-unsw'])
+    expect(first('switched fcu')).toBe('fcu')
+  })
+
+  it('finds what is one word where it is typed as two, however short they are', () => {
+    for (const q of ['key pad', 'Key pads', 'keypad']) expect(ids(q), q).toEqual(['keypad'])
+    expect(first('under work top')).toBe('socket-appliance')
+  })
+
   it('knows when it is the board that is looked for', () => {
     for (const q of ['cu', 'consumer unit', 'fuse box', 'Fuseboard', 'db', 'distribution board', 'board']) expect(meansBoard(q), q).toBe(true)
     for (const q of ['socket', 'cupboard light', 'shower', 'cur', 'light switch', '']) expect(meansBoard(q), q).toBe(false)

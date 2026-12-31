@@ -100,6 +100,9 @@ export function lookOf(o: Opening): string {
     o.kind !== 'gap' && typeof o.panels === 'number' ? `${o.panels} ${o.kind === 'window' ? 'lights' : o.style === 'sliding' ? 'panels' : 'leaves'}` : '',
     o.kind !== 'gap' && colour(o.colour) ? `colour ${colour(o.colour)}` : '',
     o.kind !== 'gap' && o.frosted ? 'frosted' : '',
+    // by the names that change has for them, so that it is known what turns one round again
+    o.kind === 'door' && o.hinge === 'other' ? 'hung_other_side' : '',
+    o.kind === 'door' && o.swing === 'other' ? 'opens_other_way' : '',
   ].filter(Boolean)
   return parts.length ? `, ${parts.join(', ')}` : ''
 }
