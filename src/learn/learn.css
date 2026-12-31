@@ -354,8 +354,8 @@
   height: 44px;
 }
 
-/* the 3D of it */
-.stage,
+/* the 3D of it (.stage alone is how far a job has got, on Progress) */
+.lesson-stage,
 .stage-3d,
 .stage-old,
 .stage-marks {
@@ -370,7 +370,7 @@
   height: 100%;
   touch-action: none;
 }
-.stage.away {
+.lesson-stage.away {
   visibility: hidden;
 }
 .stage-old {

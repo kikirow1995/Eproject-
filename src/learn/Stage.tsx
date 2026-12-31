@@ -68,7 +68,7 @@ export default function Stage({ p, look, on, theme, away, label }: { p: Project;
   }, [p, aim, theme, away, none])
 
   return (
-    <div className={`stage${away ? ' away' : ''}`} role="img" aria-label={label}>
+    <div className={`lesson-stage${away ? ' away' : ''}`} role="img" aria-label={label}>
       <div className="stage-3d" ref={box} />
       <canvas className="stage-old" ref={old} />
       {!none && aim && (
