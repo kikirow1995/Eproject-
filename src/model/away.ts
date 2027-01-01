@@ -32,7 +32,7 @@ export function putAway(d: On, key: string, title: string, text: string) {
 /** Every one of a kind, on the whole job, now and from now on. The ones put away singly before are part of it. */
 export function putAwayKind(d: On, kind: string, text: string) {
   const a = own(d)
-  ;(a.kinds ??= {})[kind] = { title: 'Everywhere on this job', text, at: new Date().toISOString() }
+  ;(a.kinds ??= {})[kind] = { title: 'Everywhere on this build', text, at: new Date().toISOString() }
 }
 
 export function bringBack(d: On, key: string) {

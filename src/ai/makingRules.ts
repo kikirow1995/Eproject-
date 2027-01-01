@@ -79,7 +79,7 @@ To look right:
 - A tile of layers is a whole number of what it is made of each way, or there is a seam.`
 
 const PART = () => `A door, a window, a wall of glass, a conservatory, or rooms with a roof over them, with all about it chosen. Metres.
-One that is only wanted once need not be made: build and change take the style, the size and the colour of a door, a window or a conservatory. Make one to keep it for other jobs, or where there is nothing like it.
+One that is only wanted once need not be made: build and change take the style, the size and the colour of a door, a window or a conservatory. Make one to keep it for other builds, or where there is nothing like it.
 spec: { of } and what goes with it:
 - door: ${all(PARTS.door)}. Its size and its leaves are those of its style where they are left out. bars: glazing bars.
 - window: ${all(PARTS.window)}. The same. out: how far a bay stands out.

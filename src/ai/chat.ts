@@ -7,7 +7,8 @@ import { MOST_WORDS } from '../../supabase/functions/_shared/chatSay'
 import type { Effort } from '../../supabase/functions/_shared/models'
 import { ask, askLive, db, Refused, sorry, whichAccount } from '../account/api'
 import { useAccount } from '../account/state'
-import { lookFrom, lookingFrom } from '../features/explaining'
+import { lookingFrom } from '../features/camera'
+import { lookFrom } from '../features/explaining'
 import { uid } from '../model/ops'
 import { isAside, type Layers, useStore } from '../model/store'
 import type { Looked, Project } from '../model/types'
@@ -504,7 +505,7 @@ async function oneCall(r: Run, c: Call): Promise<Done> {
   const out = (t: Told): Done => ({ id: c.id, name: c.name, text: t.text, pics: (t.pics ?? []).map((q) => bare(q.data)), wrong: !!t.wrong, did: t.did ?? '', ...(t.made ? { made: t.made } : {}) })
   const was = (await (await storage()).get<Noted>(NOTED).catch(() => undefined))?.[c.id]
   if (was?.out) return { ...was.out, pics: [], text: was.pics ? `${was.out.text}\n(The app was closed since, and the picture that went with this is gone. Look again if you need it.)` : was.out.text }
-  if (was) return out({ wrong: true, text: 'The app was closed while this was being done. It may have been done, or only in part, or not at all. Read the job again to see before you do anything else to it.' })
+  if (was) return out({ wrong: true, text: 'The app was closed while this was being done. It may have been done, or only in part, or not at all. Read the build again to see before you do anything else to it.' })
   await note(r, c.id, {}).catch(() => {})
   set((s) => (s.busy === 'stopping' ? {} : { busy: 'doing', doing: DOING[c.name] ?? 'Working on it' }))
   const { pics, ...words } = out(await doIt(r, c))

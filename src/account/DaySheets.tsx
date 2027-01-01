@@ -182,7 +182,7 @@ export function DaysFor({ r, name, start, onClose }: { r: Request; name: string;
           </p>
         )}
         <Text label="Anything to tell them (optional)" area rows={2} placeholder={how === 'one' ? 'e.g. Between 8 and 10 in the morning' : 'e.g. We are on another job until then'} value={words} onChange={setWords} />
-        {how === 'one' && job && own && <Toggle label={`${job.name || 'The job'} is booked in for ${bookedWord(own, now)}. Book it in for this day instead`} checked={move} onChange={setMove} />}
+        {how === 'one' && job && own && <Toggle label={`${job.name || 'The build'} is booked in for ${bookedWord(own, now)}. Book it in for this day instead`} checked={move} onChange={setMove} />}
       </div>
     </Modal>
   )

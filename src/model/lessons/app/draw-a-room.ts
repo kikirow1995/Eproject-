@@ -22,7 +22,7 @@ export default {
     },
     {
       title: 'Take up the Room tool',
-      words: 'Open the job and press Model. The tools are along the bottom on a phone, and down the side on a laptop. Press Build, and then Room.',
+      words: 'Open the build and press Model. The tools are along the bottom on a phone, and down the side on a laptop. Press Build, and then Room.',
       show: { t: 'press', keys: ['Model', 'Build', 'Room'] },
     },
     {
@@ -73,7 +73,7 @@ export default {
     },
     {
       title: 'If it goes wrong',
-      words: 'Press Undo. It goes back a step at a time, for 80 steps if it has to, so nothing that you try can spoil the job.',
+      words: 'Press Undo. It goes back a step at a time, for 80 steps if it has to, so nothing that you try can spoil the build.',
       show: { t: 'press', keys: ['Undo'] },
     },
     {

@@ -25,9 +25,9 @@ export interface Lot {
   list: Given[]
 }
 
-const TITLE: Record<FromWhere, string> = { job: 'From the job', yours: 'Your own details', last: 'From the last one here', usual: 'The usual answers' }
+const TITLE: Record<FromWhere, string> = { job: 'From the build', yours: 'Your own details', last: 'From the last one here', usual: 'The usual answers' }
 /** How each is said in a line of all of them. */
-const IN_A_LINE: Record<FromWhere, string> = { job: 'the job', yours: 'your own details', last: 'the last one here', usual: 'the usual answers' }
+const IN_A_LINE: Record<FromWhere, string> = { job: 'the build', yours: 'your own details', last: 'the last one here', usual: 'the usual answers' }
 
 const several = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const same = (a: unknown, b: unknown) => str(a).trim() === str(b).trim()

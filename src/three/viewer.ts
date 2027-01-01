@@ -19,6 +19,7 @@ import type { Building, ID, Level, Project, Road, Room, Selection, Vec2, Vec3 } 
 import { guardTap } from '../plan/hit'
 import { PointerSet, isMouseWheel, wasTap } from '../plan/pointers'
 import { TURF, letGo, pattern } from './finishes'
+import type { Lights } from '../model/scenes'
 import { type Stand, standClear } from './fit'
 import { facing } from './fitted'
 import { buildGarden, drape, drapedShape, roadArea } from './garden'
@@ -64,6 +65,8 @@ export interface ViewOpts {
   floor?: Underfoot
   /** What is being looked at on the way round what the app has pointed out: marked for as long as it is. */
   pins?: readonly Target[]
+  /** What is pointed out in the scene of a job, or is shown by itself. */
+  lights?: Lights
 }
 
 /** Somewhere on the view, as it is pointed at: what is there, and where that is. */
@@ -170,9 +173,9 @@ function disposeTree(o: THREE.Object3D) {
 /** How much the camera takes in from top to bottom, in degrees. */
 const LENS = 62
 /** What of all that lies over the view a building is to be clear of when it is stood back from: what stays there while it is worked on. */
-const TOOLS = '.dock, .things:not([data-moved]), .finishes:not([data-moved]), .tray, .wirebar, .hint, .pick-bar, .hud-actions'
-/** And the menus that have one side of it to themselves for as long as they are up. */
-const MENUS = '.things:not([data-moved]), .finishes:not([data-moved])'
+const TOOLS = '.dock, .things:not([data-moved]), .finishes:not([data-moved]), .tray, .wirebar, .hint, .pick-bar, .hud-actions, .scene-panel, .scene-bar'
+/** And what has one side of it to itself for as long as it is up: a menu, and what is said and done in the scene of a job. */
+const MENUS = '.things:not([data-moved]), .finishes:not([data-moved]), .scene-panel, .scene-bar'
 
 /** How much less sharply it is drawn while moving, in steps, on something that cannot otherwise keep up. */
 const SHARP = [1, 0.8, 0.62, 0.5]
@@ -1324,13 +1327,45 @@ export class Viewer {
   }
 
   /** Put the camera at one place looking at another: from outside in the 3D view, there and then or in so many seconds, or stood on the floor there when walking. */
-  shot(from: [number, number, number], to: [number, number, number], secs?: number) {
+  shot(from: [number, number, number], to: [number, number, number], secs?: number, see: { w?: number; h?: number } = {}) {
     if (!this.p || !this.opts) return
-    if (this.opts.mode === '3d') return this.goStand({ cam: new THREE.Vector3(...from), at: new THREE.Vector3(...to) }, !!secs, secs)
+    if (this.opts.mode === '3d') {
+      const stand = { cam: this.asMuch(new THREE.Vector3(...from), new THREE.Vector3(...to), see), at: new THREE.Vector3(...to) }
+      this.asked = see.w ? { from, to, see, stand } : null
+      return this.goStand(stand, !!secs, secs)
+    }
     this.dropAim()
     const at = nearest(this.standing(from[0], from[2]), from[1])
     if (at) this.setWalkLevel(at.buildingId, at.levelId)
     this.flyTo(new THREE.Vector3(from[0], (at ? at.y : from[1]) + EYE, from[2]), new THREE.Vector3(to[0], to[1], to[2]))
+  }
+
+  /** What the scene of a job asked to be shown, and where that put the view. */
+  private asked: { from: [number, number, number]; to: [number, number, number]; see: { w?: number; h?: number }; stand: Stand } | null = null
+  /** The words of it have been put somewhere else, or are as big again: all that was asked for is shown in what they leave, unless the view has been moved since. */
+  askAgain() {
+    this.leanFor()
+    const a = this.asked
+    if (a && this.opts?.mode === '3d' && this.stillAt(a.stand)) this.shot(a.from, a.to, 0.24, a.see)
+  }
+
+  /** How far in from each edge the view is clear of what has a side of it to itself. */
+  spare = () => roomLeft(this.el.clientWidth, this.el.clientHeight, this.atop(MENUS))
+
+  /** How many metres of what is looked at there is to be seen in what is clear of the view, across and down. */
+  taken(): { w: number; h: number } {
+    const [w, h, r] = [this.el.clientWidth || 1, this.el.clientHeight || 1, this.spare()]
+    const metre = (2 * this.camera.position.distanceTo(this.orbit.target) * Math.tan((this.camera.fov * Math.PI) / 360)) / h
+    return { w: Math.max(0.1, (w - r.left - r.right) * metre), h: Math.max(0.1, (h - r.top - r.bottom) * metre) }
+  }
+
+  /** The place to look from, the same way, for so many metres to be seen in what is clear of this view: further off on a small screen. */
+  private asMuch(from: THREE.Vector3, to: THREE.Vector3, see: { w?: number; h?: number }): THREE.Vector3 {
+    if (!see.w) return from
+    const [w, h, r] = [this.el.clientWidth || 1, this.el.clientHeight || 1, this.spare()]
+    const metre = Math.max(see.w / Math.max(60, w - r.left - r.right), (see.h ?? 0) / Math.max(60, h - r.top - r.bottom))
+    const far = (metre * h) / (2 * Math.tan((LENS * Math.PI) / 360))
+    return to.clone().add(from.clone().sub(to).setLength(Math.max(0.6, Math.min(this.orbit.maxDistance, far))))
   }
 
   /** Where the view is looked at from, and what is being looked at, for `shot` to come back to. On foot it is the floor stood on. */
@@ -2283,6 +2318,11 @@ export class Viewer {
     el.dataset.off = off ? '1' : ''
     const span = el.querySelector('[data-dist]')
     if (span) span.textContent = `${d.toFixed(1)} m`
+  }
+
+  /** On its way to where it has been asked to be. */
+  get going(): boolean {
+    return !!this.swing || !!this.tween
   }
 
   /** Be where it is on its way to at once: what is wanted is a picture from there. */

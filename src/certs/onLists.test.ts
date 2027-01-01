@@ -49,7 +49,7 @@ describe('a certificate of appliances that was begun half way round', () => {
     goOn(all)
     expect(said(c, p)).toMatchObject([{ level: 'warn', section: 'items', pull: true, text: 'Equipment inspected and tested: 3 have been tested since it was filled in.' }])
     expect(isStale(p, c)).toBe(true)
-    expect(attention(p, c)).toEqual(['The job has changed since this was filled in'])
+    expect(attention(p, c)).toEqual(['The build has changed since this was filled in'])
     expect(upToDate(c, p)).toBe(0)
     expect(results(c)).toEqual(['Pass', 'Pass', 'Fail', 'Pass', 'Pass'])
     expect(rows(c.data, 'items')[2]).toMatchObject({ tag: 'APP-3', action: 'Taken out of use', date: today() })
@@ -107,7 +107,7 @@ describe('a certificate of appliances that was begun half way round', () => {
     // the rest of that test is news, and that it passed is not. The one that was taken off is not said to be new
     expect(newOnLists(FORM.pat, c, p)).toMatchObject([{ more: [], came: [{ tag: 'APP-3' }], now: [] }])
     addAsset(p, at(p), 'Printer', 'appliance', { tag: 'APP-6' })
-    expect(said(c, p)).toMatchObject([{ text: 'Equipment inspected and tested: one on the job is not on it and one has been tested since it was filled in.' }])
+    expect(said(c, p)).toMatchObject([{ text: 'Equipment inspected and tested: one on the build is not on it and one has been tested since it was filled in.' }])
   })
 
   it('does not put back what somebody took off when it is brought up to date, and has it still for whoever asks', () => {
@@ -129,7 +129,7 @@ describe('a certificate of appliances that was begun half way round', () => {
     const { p, all, c } = halfway()
     // the toaster was tested and thrown away, and the fan is somebody's own that went home before anybody got to it
     p.assets = p.assets.filter((a) => a !== all[1] && a !== all[4])
-    expect(said(c, p)).toMatchObject([{ section: 'items', pull: true, text: 'Equipment inspected and tested: 2 are no longer on the job.' }])
+    expect(said(c, p)).toMatchObject([{ section: 'items', pull: true, text: 'Equipment inspected and tested: 2 are no longer on the build.' }])
     expect(isStale(p, c)).toBe(true)
     const plan = planPull(FORM.pat, c, p, S)
     expect(plan.goneThings.map((x) => [x.label.split(',')[0], x.found])).toEqual([['APP-2 Toaster', true], ['APP-5 Fan', false]])
@@ -167,7 +167,7 @@ describe('a certificate of appliances that was begun half way round', () => {
     const { p, all, c } = halfway()
     missTest(all[2], 'In use')
     all[0].make = 'Brightway'
-    expect(said(c, p)).toMatchObject([{ text: 'Equipment inspected and tested: one has been seen to since it was filled in and one has changed on the job.' }])
+    expect(said(c, p)).toMatchObject([{ text: 'Equipment inspected and tested: one has been seen to since it was filled in and one has changed on the build.' }])
   })
 })
 
@@ -241,7 +241,7 @@ describe('a certificate of appliances that was a while in the writing', () => {
     // and one that was tested on the day, and never got onto it
     addTest(all[2], tested({ date: day }), 12)
     all[3].make = 'Brightway'
-    expect(said(next, p)).toMatchObject([{ text: 'Equipment inspected and tested: 2 have been tested since it was filled in and one has changed on the job.' }])
+    expect(said(next, p)).toMatchObject([{ text: 'Equipment inspected and tested: 2 have been tested since it was filled in and one has changed on the build.' }])
     upToDate(next, p)
     expect(rows(next.data, 'items').map((r) => [r.result, r.date])).toEqual([['Pass', day], ['Pass', addDays(day, 6)], ['Pass', day], ['', ''], ['', '']])
   })
@@ -291,7 +291,7 @@ describe('what is drawn, or put on the register, after its certificate was begun
     expect([rows(c.data, list).length, said(c, p), isStale(p, c)]).toEqual([1, [], false])
     addPoint(p, kind, { ...at(p), x: 3 })
     expect(said(c, p)).toMatchObject([{ section: list, pull: true }])
-    expect(said(c, p)[0].text).toMatch(/: one on the job is not on it\.$/)
+    expect(said(c, p)[0].text).toMatch(/: one on the build is not on it\.$/)
     expect(isStale(p, c)).toBe(true)
     upToDate(c, p)
     expect([rows(c.data, list).length, said(c, p), isStale(p, c)]).toEqual([2, [], false])
@@ -303,7 +303,7 @@ describe('what is drawn, or put on the register, after its certificate was begun
     p.certificates = [c]
     removePoint(p, first.id)
     expect(said(c, p)).toMatchObject([{ section: list, pull: true }])
-    expect(said(c, p)[0].text).toMatch(/: one is no longer on the job\.$/)
+    expect(said(c, p)[0].text).toMatch(/: one is no longer on the build\.$/)
     expect(isStale(p, c)).toBe(true)
     upToDate(c, p)
     expect([rows(c.data, list).map((r) => r.rid), said(c, p), isStale(p, c)]).toEqual([[second.id, third.id], [], false])
@@ -311,7 +311,7 @@ describe('what is drawn, or put on the register, after its certificate was begun
     const box = Object.keys(rows(c.data, list)[0]).find((k) => !['rid', 'ref', 'no', 'location', 'type', 'exp'].includes(k))!
     rows(c.data, list)[1][box] = 'Seen'
     removePoint(p, third.id)
-    expect(said(c, p)[0].text).toMatch(/: one is no longer on the job\.$/)
+    expect(said(c, p)[0].text).toMatch(/: one is no longer on the build\.$/)
     upToDate(c, p)
     expect([rows(c.data, list).map((r) => r.rid), said(c, p)]).toEqual([[second.id, third.id], []])
   })
@@ -371,7 +371,7 @@ describe('what is drawn, or put on the register, after its certificate was begun
     expect([c.data[box], said(c, p), isStale(p, c)]).toEqual([was, [], false])
     addPoint(p, kind, { ...at(p), x: 3 })
     expect(said(c, p)).toMatchObject([{ field: box, fix: { label: `Make it ${now}`, values: { [box]: now }, alone: true } }])
-    expect(said(c, p)[0].text).toContain(`says ${was}, and the job has ${now} now.`)
+    expect(said(c, p)[0].text).toContain(`says ${was}, and the build has ${now} now.`)
     expect(isStale(p, c)).toBe(true)
     c.data[box] = '7'
     expect([said(c, p), isStale(p, c)]).toEqual([[], false])

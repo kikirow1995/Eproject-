@@ -737,13 +737,14 @@ is('it is sent, and seen by the creator and not by the engineer', [(await carol.
 is('they can move something until it is answered', (await carol.set(`requests?id=eq.${w1.id}`, { wants: [{ ...see, x: 3 }] })).data[0]?.wants[0].x, 3)
 is('put on another job, it is about that one', [(await boss.add('jobs', job(creators, `own-${run}`))).ok, (await boss.rpc('move_request', { request: w1.id, what: { job: `own-${run}`, name: 'Own' } })).ok, (await boss.get(`requests?id=eq.${w1.id}&select=job_firm`)).data[0].job_firm], [true, true, null])
 is('once it is said yes to it stays as it was', [(await boss.rpc('answer_request', { request: w1.id, outcome: 'accepted' })).ok, (await carol.set(`requests?id=eq.${w1.id}`, { wants: [] })).rows], [true, 0])
-// ── what they would like, explained step by step ──
+// ── what they would like, shown scene by scene ──
 // in the order that the database gives it back
 const step1 = { h: 600, w: 800, id: 's1', pic: 'shot1', view: '3d', marks: [{ r: 0.1, t: 'ring', x: 0.5, y: 0.5 }], words: 'A socket here' }
 const steps = (more = {}) => ({ kind: 'work', copy_id: c1.id, firm_id: firmA, title: 'A socket here', explain: { id: 'e1', name: '', steps: [step1], created: '2026-01-01' }, ...more })
 const t1 = (await carol.add('requests', steps())).data[0]
-is('a customer can explain it step by step', t1?.explain, steps().explain)
-is('it is steps, and not without end', [(await carol.add('requests', steps({ explain: [] }))).ok, (await carol.add('requests', steps({ explain: { id: 'e', steps: [] } }))).ok, (await carol.add('requests', steps({ explain: { id: 'e', steps: Array(61).fill(step1) } }))).ok], [false, false, false])
+is('a customer can show it scene by scene', t1?.explain, steps().explain)
+is('it is steps, and not without end', [(await carol.add('requests', steps({ explain: [] }))).ok, (await carol.add('requests', steps({ explain: { id: 'e', steps: [] } }))).ok, (await carol.add('requests', steps({ explain: { id: 'e', steps: Array(1001).fill(step1) } }))).ok], [false, false, false])
+is('as many scenes as a job takes', (await carol.add('requests', steps({ explain: { id: 'e', steps: Array(400).fill(step1) } }))).data[0]?.explain.steps.length, 400)
 is('the picture of each step goes along', (await carol.put(`requests/${t1.id}/shot1.jpg`, 'image/jpeg')).ok)
 is('nobody else can put one with it', [(await wanda.put(`requests/${t1.id}/x.jpg`, 'image/jpeg')).ok, (await anna.put(`requests/${t1.id}/x.jpg`, 'image/jpeg')).ok], [false, false])
 is('it is not the engineer’s to see until it is sent', [(await anna.get(`requests?id=eq.${t1.id}&select=id`)).rows, (await anna.file(`requests/${t1.id}/shot1.jpg`)).ok], [0, false])

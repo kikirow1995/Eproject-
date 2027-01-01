@@ -145,11 +145,11 @@ export function CircuitsStep() {
           <Big
             main
             icon={<CircuitBoard size={20} />}
-            title="From the job"
+            title="From the build"
             say={`${several(p.circuits.length, 'circuit')}, with whatever has been read on them`}
             onClick={() => {
               setCert((c) => void (c.data.boards = schedules(p, c.covers)))
-              told('Brought in from the job')
+              told('Brought in from the build')
             }}
           />
         )}

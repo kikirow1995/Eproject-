@@ -147,7 +147,7 @@ export async function follow(cert: ID, on?: OnFile): Promise<string | undefined>
 
 /** What the ones that may have been completed there go by. */
 const EASY = new Set([...MADE_THERE.map((id) => KIND[id]), ...ONE_OF_SEVERAL])
-const AWAY = 'The EProject job that it is on is not on this device yet. Check your connection, then try again in a minute.'
+const AWAY = 'The EProject build that it is on is not on this device yet. Check your connection, then try again in a minute.'
 export const UNREAD = 'It is not laid out in a way that can be read in full, so it stays as a PDF.'
 export const WHY: Record<InTheWay, string> = {
   away: 'Its PDF is not on this device, and could not be fetched from your account. If you have no signal, try again when you do.',

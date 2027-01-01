@@ -207,7 +207,7 @@ function Take({ cert, data, can, onRead, onClose }: Props) {
             </button>
           </p>
         )}
-        <p className="tiny muted">{trying ? 'This is made up. The photos go to nobody and nothing is paid for. Whatever they are of, it is the same made-up board that is read.' : 'The photos go to Anthropic, who make Claude, and they may keep them for up to 30 days. A copy stays with this job. Leave people, and anything private, out of the picture.'}</p>
+        <p className="tiny muted">{trying ? 'This is made up. The photos go to nobody and nothing is paid for. Whatever they are of, it is the same made-up board that is read.' : 'The photos go to Anthropic, who make Claude, and they may keep them for up to 30 days. A copy stays with this build. Leave people, and anything private, out of the picture.'}</p>
       </div>
     </Modal>
   )
@@ -443,7 +443,7 @@ function Check1({ read, got, data, set, form, onClose, onDone }: Pick<Props, 'da
     onDone(id)
   }
   const away = async () => {
-    if (!(await confirmDialog('Leave out what was read?', 'Nothing goes on the certificate, and what was read is thrown away. The photos stay with the job.', 'Leave it out', true))) return
+    if (!(await confirmDialog('Leave out what was read?', 'Nothing goes on the certificate, and what was read is thrown away. The photos stay with the build.', 'Leave it out', true))) return
     keep(KEEP, undefined)
     if (await tryTo(() => putAway(read.id))) onClose()
   }

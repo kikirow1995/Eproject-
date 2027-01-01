@@ -1438,14 +1438,45 @@ export type Mark =
 
 /** Where the drawing was looked at from, to look at it from there again. */
 export type Looked =
-  | { mode: '2d'; buildingId: ID; levelId: ID; face?: 'plan' | 'ceiling' | 'floor'; /** The middle of what was on the screen, on the plan, and how many metres across it was. */ x: number; y: number; w: number }
+  | { mode: '2d'; buildingId: ID; levelId: ID; face?: 'plan' | 'ceiling' | 'floor'; /** The middle of what was on the screen, on the plan, and how many metres across it was; and down, so that all of it is on a screen of another shape as well. */ x: number; y: number; w: number; h?: number }
   | { mode: 'wall'; buildingId: ID; levelId: ID; /** One wall, seen square-on. */ wall: { a: Vec2; b: Vec2; roomId?: ID; side?: number; out?: boolean } }
-  | { mode: '3d' | 'walk'; /** What it was looked at from, and what was looked at, in the 3D. On foot the first is the floor stood on. */ eye: [number, number, number]; to: [number, number, number]; buildingId?: ID; levelId?: ID; /** From outside, with the whole building there and not cut away to a storey. */ whole?: boolean }
+  | { mode: '3d' | 'walk'; /** What it was looked at from, and what was looked at, in the 3D. On foot the first is the floor stood on. */ eye: [number, number, number]; to: [number, number, number]; buildingId?: ID; levelId?: ID; /** From outside, with the whole building there and not cut away to a storey. */ whole?: boolean; /** How many metres across, and down, there were to be seen at what was looked at: on a screen of another shape it is stood further back from. */ w?: number; h?: number }
 
-/** One step of a job that is explained: a picture of the drawing with something on it pointed out, and what needs doing there. */
+/**
+ * What is pointed out on the drawing in a scene: something that is there, the cable between any two places, something read there, or
+ * a place with a letter to go by. `name`: what it was called as it was put in, for a copy that has not got it.
+ */
+export type Lit =
+  | { id: ID; t: 'thing'; on: About; name?: string }
+  /** `cables`: the ones it goes along, the first of them from `a`. */
+  | { id: ID; t: 'leg'; a: NodeRef; b: NodeRef; cables: ID[]; name?: string }
+  /** `key`: which reading it is. Nothing: one that was typed in. `say`: how it is said, as it was then. */
+  | { id: ID; t: 'reading'; on: About; key?: string; say: string; name?: string }
+  /** `kind`: what is to go there, as it is called in the catalogue. */
+  | { id: ID; t: 'place'; at: NonNullable<Note['at']>; letter: string; kind?: string; say?: string }
+
+/** A photo that goes with a scene, and what is pointed out on it. */
+export interface ScenePhoto {
+  id: ID
+  w: number
+  h: number
+  marks?: Mark[]
+}
+
+/** Where the words of a scene are on the drawing: how far across and down what is left of it beside them, 0 to 1, so that what is in a corner is in it at any size; and how much of it they take up. */
+export interface PanelAt {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+/** On a wide screen and on a narrow one they are laid out each in its own way: a phone that folds goes from the one to the other, and back. */
+export type PanelPlaces = Partial<Record<'wide' | 'narrow', PanelAt>>
+
+/** One scene of a job: the drawing as it is looked at, with something on it pointed out, and what needs doing there. */
 export interface ExplainStep {
   id: ID
-  /** The picture, kept as photos are, and its size. */
+  /** The picture, kept as photos are, and its size. Empty: it has not been taken yet, and is the first time the scene is gone to. */
   pic: ID
   w: number
   h: number
@@ -1458,22 +1489,43 @@ export interface ExplainStep {
   marks: Mark[]
   words: string
   from?: Looked
+  /** What is pointed out on the drawing itself. Not set: one from before this was kept, where it is what `on` says. */
+  lit?: Lit[]
+  /** Of what is fitted and wired, only that is shown. */
+  alone?: boolean
+  panel?: PanelPlaces
+  photos?: ScenePhoto[]
+  /** What the picture shows, in short (see showsOf in scenes.ts): with something else pointed out, or looked at from elsewhere, another is taken. */
+  shows?: string
   /** The day it was done. */
   done?: string
+  /** What it was like when it came from a customer, in short: what has been changed in it since is the electrician's, and stays. */
+  came?: string
 }
 
-/** A job explained one step at a time. */
+/** A job on a build, told in scenes one after another. */
 export interface Explain {
   id: ID
   name: string
+  /** What else there is to know before going: how to get in, what to bring. */
+  say?: string
   by?: string
   created: string
   updated?: string
   steps: ExplainStep[]
+  /** The folder it is in, among the jobs on this build. */
+  folder?: string
+  /** Who is to do it, and the day it is wanted by. */
+  who?: string
+  due?: string
+  urgent?: boolean
+  /** The day it was finished with, whatever was ticked. */
+  closed?: string
   /** Shown in the copy shared with the client. */
   client?: boolean
-  /** The customer's request that it came with. */
+  /** The customer's request that it came with, and what all of its scenes were like then, in short. */
   ask?: ID
+  came?: string
   /** A customer's own, made on their copy; and once they have sent it, the request it went with. */
   own?: boolean
   sent?: ID
@@ -1545,6 +1597,15 @@ export interface CertLine {
   sent?: Certificate['sent']
 }
 
+export interface JobToDo {
+  id: ID
+  name: string
+  /** The day it is wanted by. */
+  due?: string
+  urgent?: true
+  who?: string
+}
+
 export interface ProjectMeta {
   id: ID
   name: string
@@ -1578,6 +1639,8 @@ export interface ProjectMeta {
   dues?: string[]
   /** What those notes say, with the day each is due. */
   todo?: { id: ID; due: string; text: string }[]
+  /** The jobs on it that are still to be done, as far as a list of everything there is to do wants them. */
+  jobs?: JobToDo[]
   status?: JobStatus
   /** Another firm's job, opened from their account. */
   from?: { firm: ID; id: ID; name: string }

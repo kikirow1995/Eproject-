@@ -1,15 +1,16 @@
-// Sharing one note, or one job explained step by step. Where people sign in, it goes to another engineer inside the app, on the
-// drawing it is about, for them to go to the place. And it can go as words, with its photos, however suits: a text, WhatsApp, an email.
+// Sharing one note, or one job. Where people sign in, it goes to another engineer inside the app, on the drawing it is about, for
+// them to go to the place. And it can go as words, with its pictures, however suits: a text, WhatsApp, an email. Which build it is
+// on is always said, and where that is unless it is not to be.
 
 import { Copy, Send } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { useAccount } from '../account/state'
-import { explainName, stepsOf } from '../model/explain'
-import { jobCalled, placeOfNote } from '../model/shown'
+import { explainName, picturesOf, stepsOf } from '../model/explain'
+import { jobCalled, placeOfNote, whereIs } from '../model/shown'
 import { useProject, useStore } from '../model/store'
 import { getPicture } from '../platform/pictures'
 import { copyWords } from '../ui/copy'
-import { Modal } from '../ui/kit'
+import { Modal, Toggle } from '../ui/kit'
 import { doneSharing, useShareNote } from './shareNote'
 
 const ShownTo = __ACCOUNTS__ ? lazy(() => import('../account/ShownTo')) : undefined
@@ -26,15 +27,19 @@ export default function ShareNote() {
   const p = useProject()
   const role = useAccount((s) => s.me?.role)
   const [busy, setBusy] = useState(false)
+  const [told, setTold] = useState<boolean>()
   const note = what.kind === 'note' ? p.notebook?.find((n) => n.id === what.id) : undefined
   const steps = what.kind === 'steps' ? p.explains?.find((e) => e.id === what.id) : undefined
   if (!note && !steps) return null
   const place = note ? placeOfNote(p, note) : ''
-  const pics = note ? (p.photos ?? []).filter((x) => x.on.t === 'note' && x.on.id === note.id).map((x) => x.id) : steps!.steps.map((s) => s.pic)
+  const pics = note ? (p.photos ?? []).filter((x) => x.on.t === 'note' && x.on.id === note.id).map((x) => x.id) : picturesOf(steps!)
+  const where = whereIs(p)
+  const address = told ?? !!steps
+  const called = [jobCalled(p), address && where].filter(Boolean).join(', ')
   const words = [
-    note ? note.text.trim() || 'A note' : explainName(steps!),
-    ...(steps ? steps.steps.map((s, i) => `${i + 1}. ${[s.name, s.words.trim()].filter(Boolean).join(': ')}`) : []),
-    [place, jobCalled(p)].filter(Boolean).join(', '),
+    ...(steps ? [called, explainName(steps)] : [note!.text.trim() || 'A note']),
+    ...(steps?.say?.trim() ? [steps.say.trim()] : []),
+    ...(steps ? steps.steps.map((s, i) => `${i + 1}. ${[s.name, s.words.trim()].filter(Boolean).join(': ')}`) : [[place, called].filter(Boolean).join(', ')]),
   ].join('\n')
   const canShare = typeof navigator.share === 'function' && window.top === window.self
   const send = async () => {
@@ -52,7 +57,7 @@ export default function ShareNote() {
   }
   return (
     <Modal
-      title={note ? 'Share this note' : 'Share these steps'}
+      title={note ? 'Share this note' : 'Share this job'}
       onClose={doneSharing}
       footer={
         <button className="btn primary" onClick={doneSharing}>
@@ -63,12 +68,13 @@ export default function ShareNote() {
       <div className="col gap12">
         <div className="note-said">
           <div className="two-lines">{note ? note.text.trim() || 'Nothing written yet' : explainName(steps!)}</div>
-          <div className="tiny muted">{note ? place || 'About the job as a whole' : `${stepsOf(steps!)}, with pictures`}</div>
+          <div className="tiny muted">{note ? place || 'About the build as a whole' : [called, stepsOf(steps!)].join(' · ')}</div>
         </div>
+        {where && <Toggle label="Tell them where it is" checked={address} onChange={setTold} />}
         {/* what is on an example is made up, and goes into nobody's account */}
         {ShownTo && !p.example && (role === 'creator' || role === 'engineer') && (
           <Suspense fallback={<p className="small muted">One moment…</p>}>
-            <ShownTo what={what} />
+            <ShownTo what={what} address={told} onAddress={setTold} />
           </Suspense>
         )}
         <div className="col gap8">

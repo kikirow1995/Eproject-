@@ -18,7 +18,7 @@ describe('a property that is asked for', () => {
   it('leaves out what they say to leave out', () => {
     const w = { ...firstWish(), what: 'items' as const, scale: false, roof: false, only: true, register: true, outside: true, sizes: ' The hall is 1.2 m wide ', more: 'Leave the garage out' }
     const said = buildWords(w, { pics: 0, more: true })
-    expect(said).toContain('Add this property to what is on this job.')
+    expect(said).toContain('Add this property to what is on this build.')
     expect(said).toContain('It does not have to be to scale.')
     expect(said).toContain('but do not wire it')
     expect(said).toContain('Only put in what is in the pictures or what I have told you.')

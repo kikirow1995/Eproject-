@@ -102,8 +102,8 @@ function AsFile({ p }: { p: Project }) {
       if (!still()) return
       const how = await sendFile(blob, `${safeName(p.client.name || p.name)}-for-the-client.eproject.json`, `${p.name} — your copy`, words)
       if (how === 'cancelled') return
-      const left = missed ? ` ${missed === 1 ? 'One of the jobs you ticked' : `${missed} of the jobs you ticked`} could not be read, so it is not in the file.` : ''
-      if (how === 'saved') toast(`${builds > 1 ? `${builds} jobs have been saved into one file for the client.` : 'The client’s copy has been saved as a file.'}${left}`, left ? 9000 : undefined)
+      const left = missed ? ` ${missed === 1 ? 'One of the builds you ticked' : `${missed} of the builds you ticked`} could not be read, so it is not in the file.` : ''
+      if (how === 'saved') toast(`${builds > 1 ? `${builds} builds have been saved into one file for the client.` : 'The client’s copy has been saved as a file.'}${left}`, left ? 9000 : undefined)
       else if (left) toast(`Sent.${left}`, 9000)
     } catch (e) {
       console.error(e)
@@ -132,7 +132,7 @@ function AsFile({ p }: { p: Project }) {
       </Fold>
       <div className="row wrap" style={{ gap: 8 }}>
         <button className="btn lg primary" onClick={() => void send()} disabled={busy} data-tour={ShareWith ? undefined : 'share-download'}>
-          <Send size={18} /> {busy ? 'Making…' : `${phone ? 'Send' : 'Save'} ${also.length ? `the ${also.length + 1} jobs` : 'the copy'}`}
+          <Send size={18} /> {busy ? 'Making…' : `${phone ? 'Send' : 'Save'} ${also.length ? `the ${also.length + 1} builds` : 'the copy'}`}
         </button>
         {!ShareWith && (
           <button
@@ -148,7 +148,7 @@ function AsFile({ p }: { p: Project }) {
         )}
       </div>
       <p className="tiny faint" style={{ margin: 0 }}>
-        A copy does not follow the job: when something changes, send them a new one.
+        A copy does not follow the build: when something changes, send them a new one.
       </p>
     </>
   )
@@ -195,7 +195,7 @@ export function WhatGoes({ p, o, onChange, start }: { p: Project; o: ShareOpts; 
           checked={o.photos}
           onChange={(v) => set({ photos: v })}
         />
-        <Toggle label={<Label title="Remarks" text={n.remarks ? `${n.remarks} typed against the job, its rooms, circuits and items` : 'None have been typed yet'} />} checked={o.remarks} onChange={(v) => set({ remarks: v })} />
+        <Toggle label={<Label title="Remarks" text={n.remarks ? `${n.remarks} typed against the build, its rooms, circuits and items` : 'None have been typed yet'} />} checked={o.remarks} onChange={(v) => set({ remarks: v })} />
         <Toggle label={<Label title="Progress" text={n.stages ? `How far on each of the ${n.stages} stages is` : 'No stages have been set up yet'} />} checked={o.progress} onChange={(v) => set({ progress: v })} />
         {o.progress && n.days > 0 && <Toggle label={<Label title="The daily log" text={`${n.days} day${n.days === 1 ? '' : 's'} of who did what, and the hours`} />} checked={o.dayLog} onChange={(v) => set({ dayLog: v })} />}
         <p className="tiny muted" style={{ margin: 0 }}>
@@ -238,7 +238,7 @@ export function AlsoJobs({ p, client, value, onChange }: { p: Project; client: {
     </label>
   )
   return (
-    <Fold title="Other jobs to go with it" say={value.length ? `${value.length} ticked` : theirs.length ? `${theirs.length} more for ${client.name.trim() || 'them'}` : 'None'}>
+    <Fold title="Other builds to go with it" say={value.length ? `${value.length} ticked` : theirs.length ? `${theirs.length} more for ${client.name.trim() || 'them'}` : 'None'}>
       <div className="col gap8">
         {theirs.length > 1 && (
           <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => onChange(every ? value.filter((id) => !theirs.some((m) => m.id === id)) : [...new Set([...value, ...theirs.map((m) => m.id)])])}>
@@ -249,7 +249,7 @@ export function AlsoJobs({ p, client, value, onChange }: { p: Project; client: {
         {others.length > theirs.length &&
           (all || !theirs.length ? (
             <>
-              {others.length - theirs.length > 6 && <FindBox value={q} onChange={setQ} placeholder="A name, an address, a postcode…" label="Search your other jobs" />}
+              {others.length - theirs.length > 6 && <FindBox value={q} onChange={setQ} placeholder="A name, an address, a postcode…" label="Search your other builds" />}
               <Some rows={rest} first={6} every={q}>
                 {(rows) => rows.map(row)}
               </Some>
@@ -257,7 +257,7 @@ export function AlsoJobs({ p, client, value, onChange }: { p: Project; client: {
             </>
           ) : (
             <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setAll(true)}>
-              Jobs for somebody else
+              Builds for somebody else
             </button>
           ))}
       </div>

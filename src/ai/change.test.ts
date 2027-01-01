@@ -159,7 +159,7 @@ describe('small changes', () => {
     expect(p.supply).toMatchObject({ earthing: 'TT', ze: 21, fuseRating: 80 })
     expect([p.name, p.premises]).toEqual(['The Mill', 'commercial'])
     expect(r.wrong.join('\n')).toContain('colour')
-    expect(r.wrong.join('\n')).toContain('nothing on the job called "i:nothere"')
+    expect(r.wrong.join('\n')).toContain('nothing on the build called "i:nothere"')
     expect(r.wrong.join('\n')).toContain('3 mm² is not a size of cable')
   })
   it('says that a thing was changed only where it was, by looking', () => {

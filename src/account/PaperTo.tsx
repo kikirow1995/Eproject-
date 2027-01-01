@@ -128,7 +128,7 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
             <>
               Show them it in 3D as well
               <span className="small muted" style={{ display: 'block' }}>
-                {copies.includes(to) ? 'The job in their account is brought up to date, with all of this where it would go.' : 'The job goes in their account as well, with all of this where it would go.'}
+                {copies.includes(to) ? 'The build in their account is brought up to date, with all of this where it would go.' : 'The build goes in their account as well, with all of this where it would go.'}
               </span>
             </>
           }

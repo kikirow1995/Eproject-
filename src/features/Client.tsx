@@ -56,7 +56,7 @@ function ClientPage({ name }: { name: string }) {
           <Reach phone={c.phone} email={c.email} address={inOneLine(c.address, c.postcode)} />
           <div className="row wrap" style={{ gap: 8 }}>
             <button className="btn primary" onClick={() => setMaking('job')}>
-              <Plus size={16} /> New job for them
+              <Plus size={16} /> New build for them
             </button>
             <button className="btn" onClick={() => setMaking('quote')}>
               <ReceiptText size={16} /> New quote
@@ -74,9 +74,9 @@ function ClientPage({ name }: { name: string }) {
             {sums.waiting > 0 && <Sum label="Quoted, waiting for an answer" value={sums.waiting} />}
           </div>
         )}
-        {!c.jobs.length && <p className="small muted">There is no job for them in EProject yet. Their details came from Certiphase.</p>}
+        {!c.jobs.length && <p className="small muted">There is no build for them in EProject yet. Their details came from Certiphase.</p>}
         {c.jobs.length > 0 && (
-          <Part title="Jobs" n={c.jobs.length}>
+          <Part title="Builds" n={c.jobs.length}>
             <Some rows={c.jobs} first={8}>
               {(rows) => rows.map((m) => <Row key={m.id} icon={<JobIcon m={m} />} name={m.name || 'No name'} say={jobSays(m)} side={m.status && <span className={`chip ${JOB_STATUS[m.status].tone}`}>{JOB_STATUS[m.status].label}</span>} onClick={() => go(useStore.getState().openProject(m.id))} />)}
             </Some>

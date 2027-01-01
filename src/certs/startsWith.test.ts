@@ -36,7 +36,7 @@ describe('what a certificate has in it before a word is typed', () => {
 
   it('comes from the job, your own details and the usual answers, each under its name', () => {
     const c = begun('eicr', p)
-    expect(startsSay(startsWith(formOf('eicr'), c, p, S))).toBe('the job, your own details and the usual answers')
+    expect(startsSay(startsWith(formOf('eicr'), c, p, S))).toBe('the build, your own details and the usual answers')
     expect(from(c, p, 'job').map((x) => x.box)).toEqual(expect.arrayContaining(['clientName', 'siteAddress']))
     expect(from(c, p, 'job').find((x) => x.section === 'boards')?.says).toMatch(/^\d+ circuits on 2 boards$/)
     // an address is one line to be read, not a column of them

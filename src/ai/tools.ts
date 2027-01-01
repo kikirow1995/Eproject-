@@ -54,17 +54,17 @@ export interface Told {
 }
 
 const st = () => useStore.getState()
-const NO_JOB = 'There is no job open. Start one with job { do: "new", name }, or open one with job { do: "open", id }.'
+const NO_JOB = 'There is no build open. Start one with job { do: "new", name }, or open one with job { do: "open", id }.'
 /** Why nothing can be changed on the job that is open. */
-const locked = () => no(lookedAt(st()) ? 'This is one of the app’s own examples, and it is only being looked at, so nothing on it can be changed. They can press “Keep a copy” in the strip over it, and then it can be.' : 'This job can be looked at but not changed: it is a copy they were sent.')
+const locked = () => no(lookedAt(st()) ? 'This is one of the app’s own examples, and it is only being looked at, so nothing on it can be changed. They can press “Keep a copy” in the strip over it, and then it can be.' : 'This build can be looked at but not changed: it is a copy they were sent.')
 const no = (words: string): Told => ({ text: words, wrong: true })
 /** What was asked for was about one job, and that is not the one that is open: nothing is done to the other. `of`: the job that it was about, where there was one. */
 export const notHere = (of: string | undefined): Told =>
   no(
     st().project
-      ? 'NOT done: they have opened another job since they asked for this, and this was about the one that was open before. Do nothing to the one that is open now. Stop here, and tell them to open the job again and say "carry on" if they still want it.'
+      ? 'NOT done: they have opened another build since they asked for this, and this was about the one that was open before. Do nothing to the one that is open now. Stop here, and tell them to open the build again and say "carry on" if they still want it.'
       : of
-        ? 'NOT done: they have closed the job that this was about. Stop here, and tell them to open it again and say "carry on" if they still want it.'
+        ? 'NOT done: they have closed the build that this was about. Stop here, and tell them to open it again and say "carry on" if they still want it.'
         : NO_JOB,
   )
 /** They have gone to another job while something was waited for. */
@@ -115,7 +115,7 @@ const read_job: Run = async (x, p) => {
       return { text: describeProgress(p) }
     case 'details': {
       const c = p.client
-      return { text: [`Job: ${p.name}${p.ref ? `, reference ${p.ref}` : ''}`, `For: ${[c.name, c.address, c.postcode, c.phone, c.email].filter(Boolean).join(', ') || 'nobody yet'}`, `Where: ${[p.siteAddress, p.sitePostcode].filter(Boolean).join(', ') || 'not given'}`, ...(p.notes ? [`Notes: ${p.notes}`] : [])].join('\n') }
+      return { text: [`Build: ${p.name}${p.ref ? `, reference ${p.ref}` : ''}`, `For: ${[c.name, c.address, c.postcode, c.phone, c.email].filter(Boolean).join(', ') || 'nobody yet'}`, `Where: ${[p.siteAddress, p.sitePostcode].filter(Boolean).join(', ') || 'not given'}`, ...(p.notes ? [`Notes: ${p.notes}`] : [])].join('\n') }
     }
     default:
       return no('part is one of overview, floor, electrics, circuit, garden, register, notes, materials, progress, details.')
@@ -140,7 +140,7 @@ const seek: Run = async (x, p) => {
     const t = REF_OF[f.type]
     return `${t && ref ? `${ref(t, f.id)} ` : f.type === 'page' ? `page ${f.id}: ` : ''}${f.title}${f.sub ? `, ${f.sub}` : ''}${f.where ? `, ${f.where}` : ''}`
   }
-  return { text: [...(got.length ? got.map(line) : [`Nothing${p ? ' on this job' : ''} answers to "${words}", and no page is called that. For how something is done, use how.`]), ...(off.length ? [`In the library, to put in with build under assets: ${off.join('; ')}`] : []), ...(ready.length ? [`Ready-made, to put in with build under parts: ${ready.join('; ')}`] : []), ...(finishes.length ? [`Finishes, each with what it is meant for: ${finishes.join('; ')}`] : [])].join('\n') }
+  return { text: [...(got.length ? got.map(line) : [`Nothing${p ? ' on this build' : ''} answers to "${words}", and no page is called that. For how something is done, use how.`]), ...(off.length ? [`In the library, to put in with build under assets: ${off.join('; ')}`] : []), ...(ready.length ? [`Ready-made, to put in with build under parts: ${ready.join('; ')}`] : []), ...(finishes.length ? [`Finishes, each with what it is meant for: ${finishes.join('; ')}`] : [])].join('\n') }
 }
 
 const how: Run = async (x) => {
@@ -154,7 +154,7 @@ const work_out: Run = (x) => ({ text: workSum(x), did: 'Worked it out' })
 
 const see: Run = async (x, p) => {
   if (!p) return no(NO_JOB)
-  if (p.only) return no('Nothing is drawn on this job: there is nothing to look at.')
+  if (p.only) return no('Nothing is drawn on this build: there is nothing to look at.')
   const got = await look(p, x)
   // what came up may be of the job that they have opened since
   if (left(p)) return notHere(p.id)
@@ -237,7 +237,7 @@ const build: Run = async (x, p) => {
   const up = st().project!
   // the building is up by then, whatever comes of this
   if (made.wants) await furnishIt(made, mine, step).catch((e) => void (console.error(e), made!.look.push('The furniture did not go in. The rest of it is there.')))
-  if (left(p)) return { text: 'The building went up on the job that it was asked for, as one step that they can undo there. They have opened another job since, so the furniture did not go in and nothing has been looked at. Do nothing to the one that is open now. Stop here, and tell them to open the job again and say "carry on".', did: builtWords(plan, was, up), changed: true }
+  if (left(p)) return { text: 'The building went up on the build that it was asked for, as one step that they can undo there. They have opened another build since, so the furniture did not go in and nothing has been looked at. Do nothing to the one that is open now. Stop here, and tell them to open the build again and say "carry on".', did: builtWords(plan, was, up), changed: true }
   const at = made.at
   const after = st().project!
   const had = new Set(was.buildings.flatMap((b) => b.levels.map((l) => l.id)))
@@ -319,7 +319,7 @@ const note: Run = (x, p) => {
   const words = text(x.text)
   if (!words) return no('Say what the note is to say.')
   const ref = refTo(p, x.id)
-  if (text(x.id) && !ref) return no(`There is nothing on the job with the reference ${text(x.id)}, so nothing was put down. find gives the references. With no id the note is on the job as a whole.`)
+  if (text(x.id) && !ref) return no(`There is nothing on the build with the reference ${text(x.id)}, so nothing was put down. find gives the references. With no id the note is on the build as a whole.`)
   const code = text(x.code)?.toUpperCase()
   if (code && !CODES.includes(code)) return no(`${code} is not a code: it is one of ${CODES.join(', ')}. Nothing was put down. With no code it is a note.`)
   const on = ref?.t === 'certificate' && !code ? { t: 'cert' as const, id: ref.id } : onOf(ref)
@@ -342,7 +342,7 @@ const note: Run = (x, p) => {
     if (due && !isDay(due)) bad = `, but not when it is due: ${due} is not a date. Dates are yyyy-mm-dd`
     addNote(d, { text: words, kind: kind === 'todo' || kind === 'waiting' || kind === 'snag' ? kind : 'note', on: on ?? { t: 'job' }, ...(at && !item ? { at } : {}), ...(due && isDay(due) ? { due } : {}), ...(text(x.who) ? { who: text(x.who) } : {}), ...(by ? { by } : {}) })
   })
-  if (ref && !on) bad += `, on the job as a whole: that is not a thing that ${code ? 'an observation' : 'a note'} can be on`
+  if (ref && !on) bad += `, on the build as a whole: that is not a thing that ${code ? 'an observation' : 'a note'} can be on`
   const nowhere = code && !where && !item ? ` It does not say where yet: change { changes: [{ id: "${refsOf(st().project!)('observation', st().project!.observations.at(-1)?.id)}", set: { where } }] } puts that in.` : ''
   return { text: `Put down${about ? ` on ${inOneLine(about)}` : ''}${bad}.${nowhere}`, did: code ? `Put down ${code === 'FI' ? 'an FI' : `a ${code}`}` : 'Made a note', changed: true }
 }
@@ -376,19 +376,19 @@ const job: Run = async (x, p) => {
   }
   if (what === 'open') {
     const m = index.find((q) => q.id === text(x.id))
-    if (!m) return no('There is no job by that id: job { do: "list" } gives them.')
+    if (!m) return no('There is no build by that id: job { do: "list" } gives them.')
     await st().openProject(m.id)
     return st().project?.id === m.id ? { text: `Open now.\n${cut(describeJob(st().project!, st().settings, readOnly(st())))}`, did: `Opened ${m.name}` } : no('It could not be opened.')
   }
   if (what === 'new') {
     // theirs are the ones that they are sent
-    if (useAccount.getState().me?.role === 'customer') return no('A job is started by their electrician. ask_for_job asks for one.')
+    if (useAccount.getState().me?.role === 'customer') return no('A build is started by their electrician. ask_for_job asks for work to be done.')
     const c = (x.client && typeof x.client === 'object' ? x.client : {}) as Bag
     const kind = text(x.kind)
     const v = noJob(kind === 'site' ? 'site' : kind === 'certificates' ? 'none' : 'house')
     for (const k of ['name', 'address', 'postcode', 'phone', 'email'] as const) if (text(c[k])) v.client = { ...v.client, [k]: text(c[k])! }
     const made = await startJob({ ...v, name: text(x.name) ?? '', address: text(x.address) ?? text(c.address) ?? '', postcode: text(x.postcode) ?? text(c.postcode) ?? '', there: !text(x.address) || text(x.address) === text(c.address) })
-    return made ? { text: `Started "${made.name}", and it is open now with nothing drawn on it.`, did: `Started ${made.name}` } : no('The job could not be started.')
+    return made ? { text: `Started "${made.name}", and it is open now with nothing drawn on it.`, did: `Started ${made.name}` } : no('The build could not be started.')
   }
   return no('do is list, open or new.')
 }
@@ -412,7 +412,7 @@ const open_page: Run = async (x, p) => {
   // the words that it was asked for by are in its name, and in that of no other: "volt drop"
   const has = near.filter((q) => ` ${q.title.toLowerCase()} `.includes(` ${page.toLowerCase()} `))
   const f = pageCalled(page, role, p ?? undefined) ?? (has.length === 1 ? has[0] : undefined)
-  if (!f?.run) return no(`There is no page called "${page}" that they can open${p ? '' : ' with no job open'}, so none was opened.${near.length ? ` The nearest: ${near.map((q) => `${q.id}: ${q.title}, ${q.sub}`).join('; ')}. Open one of those only if it is what they meant.` : ''}`)
+  if (!f?.run) return no(`There is no page called "${page}" that they can open${p ? '' : ' with no build open'}, so none was opened.${near.length ? ` The nearest: ${near.map((q) => `${q.id}: ${q.title}, ${q.sub}`).join('; ')}. Open one of those only if it is what they meant.` : ''}`)
   f.run()
   return { text: `${f.title} is on their screen now.`, did: `Opened ${f.title}` }
 }
@@ -435,7 +435,7 @@ const feedback: Run = (x) => {
 
 const suggest: Run = (x, p) => {
   if (!p) return no('They have no build open: job { do: "list" } gives theirs.')
-  if (!p.shared || st().own) return no('This is a job of their own, not a copy they were sent, so things are put on it with build or change.')
+  if (!p.shared || st().own) return no('This is a build of their own, not a copy they were sent, so things are put on it with build or change.')
   const list = (Array.isArray(x.items) ? x.items : []) as Bag[]
   if (!list.length) return no('Give items: [{ kind, room, wall, along, words }].')
   const wrong: string[] = []
@@ -495,9 +495,9 @@ const making: Run = async (x, p) => {
   const t = madeBy(told.made)
   if (!t || !p) return told
   const more = isOlder(p, t)
-    ? `The job that is open has it as it was before. If it is to be changed there as well: change { changes: [{ id: "${libRef(t)}", set: { latest: true } }] }.`
+    ? `The build that is open has it as it was before. If it is to be changed there as well: change { changes: [{ id: "${libRef(t)}", set: { latest: true } }] }.`
     : isPutUp(p, t)
-      ? 'The one that is put up on the job that is open stays as it is: change alters that, by the reference of the room, the door or the window that it is there.'
+      ? 'The one that is put up on the build that is open stays as it is: change alters that, by the reference of the room, the door or the window that it is there.'
       : ''
   return more ? { ...told, text: `${told.text}\n${more}` } : told
 }
@@ -511,7 +511,7 @@ const OWNERS = new Set(['build', 'change', 'make', 'note', 'undo', 'certificate'
 
 /** What the chat says while one is under way. */
 export const DOING: Record<string, string> = {
-  read_job: 'Reading the job',
+  read_job: 'Reading the build',
   find: 'Looking for it',
   how: 'Looking up how it is done',
   work_out: 'Working it out',
@@ -524,7 +524,7 @@ export const DOING: Record<string, string> = {
   undo: 'Undoing',
   certificate: 'On the certificate',
   quote: 'On the quote',
-  job: 'Finding the job',
+  job: 'Finding the build',
   open_page: 'Opening the page',
   feedback: 'Writing it down',
   suggest: 'Putting it on your build',
@@ -547,7 +547,7 @@ export async function runTool(name: string, input: unknown): Promise<Told> {
     // it may have gone wrong after the building was up, and that is found out by looking
     const some = !!was && st().project?.id === was.id && st().project !== was
     return {
-      ...no(`That did not work: ${lines(e instanceof Error ? e.message : String(e))[0].slice(0, 300)}. ${some ? 'But the job was changed before that, as a step that they can undo: read what is there now before you do any of it again.' : 'Nothing was changed by it.'}`),
+      ...no(`That did not work: ${lines(e instanceof Error ? e.message : String(e))[0].slice(0, 300)}. ${some ? 'But the build was changed before that, as a step that they can undo: read what is there now before you do any of it again.' : 'Nothing was changed by it.'}`),
       ...(some ? { changed: true } : {}),
     }
   }

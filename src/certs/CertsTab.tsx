@@ -280,9 +280,9 @@ export function CertsTab() {
           {all.length === 0 ? (
             <div className="card">
               {viewer ? (
-                <Empty icon={<FileText size={26} />} title="No certificates here" text="None have been issued for this job, or they were left out of this copy." />
+                <Empty icon={<FileText size={26} />} title="No certificates here" text="None have been issued for this build, or they were left out of this copy." />
               ) : (
-                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={`EIC, EICR, Minor Works, fire alarms, emergency lighting, solar, EV, PAT and site safety. ${p.only ? 'Start one blank, or from a template.' : 'Each one starts filled in from this job, so you only add what you measured and saw.'}`}>
+                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={`EIC, EICR, Minor Works, fire alarms, emergency lighting, solar, EV, PAT and site safety. ${p.only ? 'Start one blank, or from a template.' : 'Each one starts filled in from this build, so you only add what you measured and saw.'}`}>
                   <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
                     <button className="btn primary" onClick={() => setAdding({})}>
                       Start a certificate

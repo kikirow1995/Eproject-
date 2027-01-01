@@ -2,6 +2,7 @@
 // edge — goes back through the pages of the app, and closes whatever is open over
 // them first, rather than leaving the app altogether.
 
+import { putSceneAway } from '../features/scene'
 import { closeThings, menuUp } from '../features/things'
 import { putting } from '../model/atHand'
 import { useStore, type UI } from '../model/store'
@@ -71,6 +72,11 @@ export function nextOnDrawing(came?: Came): (() => void) | undefined {
   if (ui.operate && !came?.operate) return () => setUi({ operate: false })
   if (ui.pickWall) return () => setUi({ pickWall: false })
   if (ui.pickGroup) return () => setUi({ pickGroup: undefined })
+  // a cable that has been pointed out half way; what has been picked by whoever is going through a job; and then the job itself
+  if (ui.legFrom) return () => setUi({ legFrom: undefined, ...(ui.through ? {} : { tool: 'select' as const, lighting: undefined }) })
+  if (ui.through && ui.selection) return () => select(null)
+  if (ui.through) return putSceneAway() ?? (() => setUi({ through: undefined, tool: 'select' }))
+  if (ui.only) return () => setUi({ only: undefined })
   if (ui.tool !== 'select' && ui.tool !== came?.tool) return () => setUi({ tool: 'select', chainFrom: undefined })
   // on the way round what has been pointed out, each of them is picked in its turn: Back is out of that
   if (ui.selection && !(came && (ui.looking || ui.selection === came.selection))) return () => select(null)
@@ -127,6 +133,9 @@ export function startBack(): void {
     if (samePlace(here, places[at]) && places[at].as === as) return
     // the demo turns the pages itself
     if (document.documentElement.classList.contains('touring')) return void (places[at] = here)
+    // from scene to scene of a job, the view that each is looked at in is no page of its own
+    const drawing = (x: Place) => x.ui.screen === 'project' && x.ui.tab === 'model'
+    if (s.ui.through && drawing(here) && drawing(places[at]) && here.project === places[at].project && places[at].as === as) return void (places[at] = { ...here, came: places[at].came })
     places.length = at + 1
     places.push({ ...here, came: { tool: s.ui.tool, selection: s.ui.selection, diagram: s.ui.diagram, operate: s.ui.operate } })
     at++

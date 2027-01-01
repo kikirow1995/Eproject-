@@ -15,7 +15,7 @@ import { asSent, rulesFor, toGoBy } from './makingRules'
 import { runTool, type Told } from './tools'
 
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
 // there is nothing here to draw one on
 const shot = vi.hoisted(() => ({ of: [] as string[], none: false }))
 vi.mock('./shots', () => ({
@@ -296,7 +296,7 @@ describe('what is there already', () => {
     // it is not said of one that the job has as it is
     expect((await runTool('make', { do: 'look', id: t.id })).text).not.toMatch(/put up/)
     const r = await runTool('make', { do: 'change', id: t.id, spec: { depth: 3.5 } })
-    expect(r.text).toMatch(/put up on the job that is open stays as it is: change alters that/)
+    expect(r.text).toMatch(/put up on the build that is open stays as it is: change alters that/)
     expect(r.text).not.toContain('latest')
     const no = await runTool('change', { changes: [{ id: `l:${t.id.slice(0, 8)}`, set: { latest: true } }] })
     expect(no.wrong).toBe(true)

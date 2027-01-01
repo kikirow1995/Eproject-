@@ -22,7 +22,7 @@ const WHAT: Record<BuildWish['what'], string> = {
 
 /** `pics`: how many pictures go with it. `more`: there is something drawn on the job already. */
 export function buildWords(w: BuildWish, o: { pics: number; more?: boolean }): string {
-  const out = [`${o.more ? 'Add this property to what is on this job' : 'Build this property for me'}${o.pics ? ' from the pictures' : ''}.`]
+  const out = [`${o.more ? 'Add this property to what is on this build' : 'Build this property for me'}${o.pics ? ' from the pictures' : ''}.`]
   const list = [
     w.scale ? 'Draw it to scale.' : 'It does not have to be to scale. Near enough will do.',
     WHAT[w.what],

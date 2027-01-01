@@ -74,7 +74,7 @@ function leaveNotes(p: Project): void {
   p.observations = []
   delete p.notebook
   delete p.photos
-  // what was explained there, which its client may have been shown
+  // the jobs there were on it, which its client may have been shown
   delete p.explains
   // remarks on the parts of it as well
   for (const x of [...p.circuits, ...p.points, ...p.boards, ...p.assets]) x.notes = ''

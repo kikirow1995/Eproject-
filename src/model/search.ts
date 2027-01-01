@@ -31,7 +31,7 @@ export type FoundType = 'building' | 'level' | 'room' | 'opening' | 'stair' | 'b
 export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'furniture' | 'outside' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
 
 export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
-  { id: 'jobs', label: 'Jobs' },
+  { id: 'jobs', label: 'Builds' },
   { id: 'places', label: 'Rooms' },
   { id: 'circuits', label: 'Circuits' },
   { id: 'items', label: 'Electrical' },
@@ -108,7 +108,7 @@ const jobEntry = (j: Pick<ProjectMeta, 'id' | 'name' | 'ref' | 'siteAddress' | '
   where: inOneLine(j.siteAddress, j.postcode),
   code: j.ref || undefined,
   // a postcode or a phone number is found however it was spaced
-  words: lower('job', j.client?.address, j.client?.postcode, j.client?.email, j.client?.phone, words, [j.postcode, j.client?.postcode, j.client?.phone].map((x) => (x ?? '').replace(/\s+/g, '')).join(' '), 'client customer address job project'),
+  words: lower('job', j.client?.address, j.client?.postcode, j.client?.email, j.client?.phone, words, [j.postcode, j.client?.postcode, j.client?.phone].map((x) => (x ?? '').replace(/\s+/g, '')).join(' '), 'client customer address job project build'),
 })
 
 /** The quotes and invoices of a job, as its line in the list has them. */
@@ -399,7 +399,7 @@ export function buildIndex(p: Project): Found[] {
       type: 'photo',
       group: 'photos',
       id: x.id,
-      title: x.caption?.trim() || (of ? `Photo of ${of.name}` : 'Photo of the job'),
+      title: x.caption?.trim() || (of ? `Photo of ${of.name}` : 'Photo of the build'),
       sub: ['Photo', x.caption?.trim() && of?.name].filter(Boolean).join(' · '),
       where: [of?.where, fmtDate(x.created)].filter(Boolean).join(' · '),
       target: of?.target,

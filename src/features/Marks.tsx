@@ -2,7 +2,7 @@
 // Everything is drawn twice, a light edge under a strong red, so that it shows on a white plan, on a dark one and in 3D alike;
 // and it is as thick on the screen however big the picture is.
 
-import { ArrowUpRight, Circle, ImageOff, MapPin, Pencil, Trash2, Undo2 } from 'lucide-react'
+import { ArrowUpRight, Circle, ImageOff, Map as MapIcon, MapPin, Pencil, Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent as PE, type ReactNode } from 'react'
 import { nextLetter, ringSize } from '../model/explain'
 import type { ExplainStep, ID, Mark } from '../model/types'
@@ -143,7 +143,7 @@ export function StepPicture({ s, small, src: given }: { s: Pick<ExplainStep, 'w'
   const src = given ?? got
   return (
     <div ref={ref} className={`marked ${small ? 'small' : ''}`} style={{ aspectRatio: `${s.w} / ${s.h}`, ['--r' as string]: s.w / s.h }}>
-      {src ? <img src={src} alt="" draggable={false} /> : <span className="marked-none">{src === null && <ImageOff size={small ? 18 : 30} />}</span>}
+      {src ? <img src={src} alt="" draggable={false} /> : <span className="marked-none">{s.pic === '' ? <MapIcon size={small ? 18 : 30} /> : src === null && <ImageOff size={small ? 18 : 30} />}</span>}
       {src && size.w > 0 && (
         <svg viewBox={`0 0 ${s.w} ${s.h}`} aria-hidden="true">
           <Drawn marks={s.marks} w={s.w} h={s.h} k={(s.w / size.w) * (small ? 0.55 : 1)} />

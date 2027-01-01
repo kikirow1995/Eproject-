@@ -12,6 +12,7 @@ import { groundHeight } from '../model/ground'
 import { aboutHit } from '../model/notes'
 import type { Hit3D } from '../model/place'
 import { ARROWS, nudge, paceOf } from '../model/placing'
+import { groundsOf } from '../model/site'
 import { looksAlong, under } from '../model/stand'
 import { readOnly, useStore, type Tool } from '../model/store'
 import type { ID, Vec2, Vec3 } from '../model/types'
@@ -273,6 +274,16 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
       const q = vw.flat(x, y, 0)
       return q && siteOf({ x: q.x, y: 0, z: q.y })
     }
+    /** A place on the open ground, where nothing has been drawn: on the grounds where there are any, and otherwise by the building that is open. */
+    const openGround = (x: number, y: number, seen?: Vec3 | null): Hit3D | null => {
+      const { p, building, level } = now.current
+      const q = vw.flat(x, y, 0)
+      const spot = seen ?? (q && { x: q.x, y: 0, z: q.y })
+      if (!spot) return null
+      const g = groundsOf(p)
+      const at = fromSite(g ?? building, siteOf(spot))
+      return { buildingId: (g ?? building).id, levelId: (g?.levels[0] ?? level).id, x: at.x, y: at.y, up: Math.max(0, spot.y - (g?.levels[0] ?? level).elevation), surface: 'floor' }
+    }
     /** A window or a dormer in the slope that has been tapped: it belongs to the attic under that. */
     const inSlope = (x: number, y: number, hit: string) => {
       const at = vw.slope(x, y)
@@ -380,7 +391,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         if (tool === 'explain') {
           // whatever is seen there is what is meant, as with nothing in hand
           const f = vw.find(x, y, { wide, names: true })
-          const mark = markOn(f)
+          const mark = markOn(f) ?? (ui.lighting === 'place' ? openGround(x, y, f.at) : null)
           now.current.tapAt({ x, y, site: f.at ? siteOf(f.at) : v(0, 0), hit: f.hit, on: mark, about: aboutHit(f.hit, mark?.surface) })
           return true
         }

@@ -433,11 +433,11 @@ export async function leaveTour(keep: boolean): Promise<void> {
       const b = p.buildings.find((x) => !x.grounds) ?? p.buildings[0]
       const l = b?.levels.reduce((m, x) => (Math.abs(x.elevation) < Math.abs(m.elevation) ? x : m), b.levels[0])
       useStore.getState().setUi({ ...CLEAR, layers: { ...defaultLayers }, buildingId: b?.id ?? '', levelId: l?.id ?? '', fitNonce: Date.now() })
-      useStore.getState().toast(`Kept in Jobs as “${name}”. It is yours to change.`, 5000)
+      useStore.getState().toast(`Kept in Builds as “${name}”. It is yours to change.`, 5000)
     }
   } catch (e) {
     console.error(e)
-    useStore.getState().toast('The demo did not close as it should. Open the app again: your own jobs are safe.', 8000)
+    useStore.getState().toast('The demo did not close as it should. Open the app again: your own builds are safe.', 8000)
   }
   show = undefined
   table = world = undefined

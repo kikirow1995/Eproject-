@@ -26,7 +26,7 @@ export function PictureSheet({ blob, where, onClose }: { blob: Blob; where: stri
       const id = uid()
       await putPicture(id, pic.data)
       mutate((d) => void addPhoto(d, { id, w: pic.w, h: pic.h, on: { t: 'job' }, ...(caption.trim() ? { caption: caption.trim() } : {}) }))
-      toast('Kept with the photos of this job.')
+      toast('Kept with the photos of this build.')
       onClose()
     } catch {
       toast('This device is out of space, so the picture was not kept. Clear some space and try again.')
@@ -57,7 +57,7 @@ export function PictureSheet({ blob, where, onClose }: { blob: Blob; where: stri
         <div className="row wrap" style={{ gap: 8 }}>
           {!ro && (
             <button className="btn primary" disabled={busy} onClick={() => void keep()}>
-              <Camera size={16} /> Keep with the job’s photos
+              <Camera size={16} /> Keep with the build’s photos
             </button>
           )}
           <button className={`btn ${ro ? 'primary' : ''}`} disabled={busy} onClick={() => void send()}>

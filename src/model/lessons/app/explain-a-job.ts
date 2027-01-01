@@ -1,5 +1,5 @@
-// A job explained to somebody else, place by place. It is written from doing it on a phone: the tool is in src/features/Dock.tsx, a step is
-// src/features/StepSheet.tsx, and going through them is src/features/Explained.tsx.
+// A job shown to somebody else, scene by scene. It is written from doing it on a phone: the words of a scene and what is pointed out in it
+// are in src/features/ScenePanel.tsx, the whole of a job is src/features/Explained.tsx, and the page of them is src/features/JobsTab.tsx.
 
 import type { Written } from '../../lessons'
 
@@ -7,24 +7,24 @@ const LIVING = { building: 'House', floor: 'Ground floor', room: 'Living room' }
 const SOCKET = { t: 'item', name: 'Living socket 1' } as const
 
 export default {
-  title: 'Explain a job in steps',
-  about: 'Show somebody else what is to be done, one place after another, with a picture of each and the way to it',
+  title: 'Show a job in scenes',
+  about: 'Show somebody else what is to be done, one place after another, on the build itself',
   level: 1,
   build: 'home',
   cover: 4,
   slides: [
     {
       title: 'What this is for',
-      words: 'You know the job, and somebody else does it tomorrow. On the telephone half of it is lost. Here you show them each place, say what is to be done there, and they go through it one step at a time.',
+      words: 'You know the job, and somebody else does it tomorrow. On the telephone half of it is lost. Here you show them each place on the build and say what is to be done there, and they go through it a scene at a time.',
       look: { view: 'room', ...LIVING, towards: 'top' },
     },
     {
       title: 'Think it through first',
-      words: 'Say it to yourself in the order that it is done. One step is one place and one thing to do. Where you would say “and then”, it is another step. The first one is always what has to be dead, and where that is done.',
+      words: 'Say it to yourself in the order that it is done. One scene is one place and one thing to do. Where you would say “and then”, it is another scene. The first one is always what has to be dead, and where that is done.',
       show: {
         t: 'table',
         rows: [
-          ['Step', 'What needs doing'],
+          ['Scene', 'What needs doing'],
           ['1. The board', 'Lock off circuit 1'],
           ['2. This socket', 'Check that it is dead'],
           ['3. Beside it', 'Add a double socket'],
@@ -32,19 +32,19 @@ export default {
       },
     },
     {
-      title: 'Take up Explain',
-      words: 'In the tools along the bottom, press More, and then Explain. It works on the plan, in 3D and on foot. At the foot it says which step you are at.',
-      show: { t: 'press', keys: ['More', 'Explain'] },
+      title: 'Press New job',
+      words: 'It is on the drawing, on the plan, in 3D and on foot. A box comes up for your words, and a bar with what you can point out. Drag the box to where it is out of your way.',
+      show: { t: 'press', keys: ['Model', 'New job'] },
     },
     {
       title: 'Tap what you mean',
-      words: 'Go to the first place, and tap the thing. A picture is taken of it, with a ring round it. This view takes all that is on the screen. Photo is for what is not on the drawing.',
+      words: 'Go to the first place, and tap the thing. It shows in red, with its name under your words. Tap it again and it is off. The picture of the scene takes itself. Photo is for what is not on the drawing.',
       look: { view: 'room', ...LIVING },
       on: [SOCKET],
     },
     {
-      title: 'Point it out',
-      words: 'Drag the ring to where it belongs, and pull on its edge to make it bigger. Arrow and Draw are beside it. Letter is for two ends of something: put an A at the one and a B at the other, and write “from A to B”.',
+      title: 'One cable, or a bare spot',
+      words: 'Leg shows one cable by itself: tap where it starts, and then where it ends. Reading puts a test reading beside what it was taken at. Place puts a letter where there is nothing yet, so that you can write “from A to B”.',
       look: { view: 'wall', ...LIVING, towards: 'top' },
       on: [SOCKET],
     },
@@ -63,16 +63,16 @@ export default {
     },
     {
       title: 'The next one',
-      words: 'Next step keeps it, and you go to the next place. Press Finish when it is all there. Each step is kept as you go, so nothing is lost if the phone has to go in your pocket.',
+      words: 'New scene keeps this one, and you go to the next place. Back takes you to the one before, to put it right. Press Finish when it is all there. It is kept as you go, so nothing is lost if the phone has to go in your pocket.',
       look: { view: 'plan', ...LIVING },
       on: [SOCKET, { t: 'item', name: 'Living socket 2' }],
     },
     {
       title: 'Go through it yourself',
-      words: 'It is on the Notes page. Open it, and go through it as they will. Change puts a step right. Under More you can put one in after it, or move it earlier or later.',
-      show: { t: 'press', keys: ['Notes'] },
+      words: 'It is on the Jobs page of the build. Open it and press Go through it, to see it as they will. The pencil puts a scene right. You can put one in after it, or move it earlier or later.',
+      show: { t: 'press', keys: ['Jobs'] },
       ask: {
-        q: 'Somebody has never been in this house. Which step do they miss first?',
+        q: 'Somebody has never been in this house. Which scene do they miss first?',
         answers: ['Where the board is, and what to lock off', 'What the new socket looks like', 'When they are to be finished'],
         right: 1,
         why: 'You know where the board is, so you forget to say it. Whoever comes after you starts there, before touching anything.',
@@ -80,13 +80,13 @@ export default {
     },
     {
       title: 'Send it',
-      words: 'Share sends it to another engineer, or as a message with the pictures. PDF makes a paper of it. Whoever has the job presses Take me there at each step, and stands in front of the place. When a step has been done, they tick Done.',
+      words: 'Share sends it to another engineer, or as a message with the pictures. PDF makes a job sheet of it. Whoever has the job presses Next, and is stood in front of the next place. When a scene has been done, they tick Done.',
       look: { view: 'room', ...LIVING },
       on: [SOCKET],
     },
     {
       title: 'Before you finish',
-      words: '- The first step says what is made dead, and where\n- Each step has one place and one thing to do\n- Sizes, heights and lengths are in it\n- Somebody who has not been there could do it from this alone',
+      words: '- The first scene says what is made dead, and where\n- Each scene has one place and one thing to do\n- Sizes, heights and lengths are in it\n- Somebody who has not been there could do it from this alone',
       look: { view: 'plan', building: 'House', floor: 'Ground floor' },
       on: [SOCKET],
     },

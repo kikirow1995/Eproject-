@@ -1,7 +1,7 @@
 // The app's own pages, the parts of its settings and its calculators, for Find: what each is called, what it is for, and the
 // other words somebody may look for it by. Only what whoever is asking can open.
 
-import { Armchair, BadgePoundSterling, Building2, CirclePlay, CircuitBoard, Clapperboard, ClipboardList, CloudUpload, DraftingCompass, Ellipsis, Film, FlaskConical, FolderInput, FolderOpen, Folders, Footprints, Gauge, GraduationCap, House, Images, Inbox, LayoutTemplate, Library, ListChecks, type LucideIcon, MessageSquareWarning, NotebookText, Package, Plug, PlugZap, PoundSterling, Printer, ReceiptText, Send, Settings, Share2, Sparkles, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, Wrench } from 'lucide-react'
+import { Armchair, BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardCheck, ClipboardList, ClipboardPlus, CloudUpload, DraftingCompass, Ellipsis, Film, FlaskConical, FolderInput, FolderOpen, Folders, Footprints, Gauge, GraduationCap, House, Images, Inbox, LayoutTemplate, Library, ListChecks, type LucideIcon, MessageSquareWarning, NotebookText, Package, Plug, PlugZap, PoundSterling, Printer, ReceiptText, Send, Settings, Share2, Sparkles, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, Wrench } from 'lucide-react'
 import { accountsOn } from '../account/config'
 import { canAsk, openAi } from '../ai/state'
 import { learns, type Role, useAccount } from '../account/state'
@@ -11,7 +11,7 @@ import { readOnly, useStore, type UI } from '../model/store'
 import type { Project } from '../model/types'
 import { openTourMenu } from '../tour/state'
 import { useTry } from '../try/state'
-import { startExplaining } from './explaining'
+import { mayMake, startExplaining } from './explaining'
 import { tellUs } from './feedback'
 import { jobMenu, openSettings, type SettingsPart } from './jobs'
 import { openThings } from './things'
@@ -28,9 +28,9 @@ const toFurnish = () => {
 /** What there is wherever somebody is. */
 const everywhere = (role?: Role): Line[] => [
   ...(role && canAsk() ? ([['ai', 'Ask AI', role === 'customer' ? 'Ask anything about your build or this app' : 'Ask anything, or have a property built from photos and plans', 'claude chat bot assistant artificial intelligence help question build for me photo floor plan', Sparkles, openAi]] satisfies Line[]) : []),
-  ['jobs', 'Jobs', 'Every job, in the folders you keep them in', 'list folder archive deleted bin finished booked', Folders, { screen: 'jobs' }],
+  ['jobs', 'Builds', 'Every build, in the folders you keep them in', 'list folder archive deleted bin finished booked', Folders, { screen: 'jobs' }],
   ['papers', 'Quotes and invoices', 'Every one there is, and what you are owed', 'money owing paid unpaid late accounts estimate bill payment', ReceiptText, { screen: 'papers' }],
-  ['library', 'Certificates', 'Every one from every job, and what is due again', 'library reports eicr eic minor works fire alarm emergency lighting solar pv ev charger pat danger search bring in import', Library, { screen: 'library', libView: 'certs' }],
+  ['library', 'Certificates', 'Every one from every build, and what is due again', 'library reports eicr eic minor works fire alarm emergency lighting solar pv ev charger pat danger search bring in import', Library, { screen: 'library', libView: 'certs' }],
   ['things', 'Library', 'Furniture, appliances, finishes and building parts, and what you have made of your own', 'items assets textures materials brick tile floor paint door window garage conservatory make own another like offer everybody catalogue', Armchair, { screen: 'things', thingId: undefined }],
   ['templates', 'Certificate templates', 'What you always put, ready filled in', 'standard blank set up', LayoutTemplate, { screen: 'library', libView: 'templates' }],
   ...(learns(useAccount.getState().me) ? ([['learning', 'Learning', 'Lessons in the trade, a slide at a time, on builds of the app’s own', 'learn lesson train teach apprentice how to course slides test install fault', GraduationCap, { screen: 'learning', lesson: undefined, slide: undefined }]] satisfies Line[]) : []),
@@ -39,7 +39,7 @@ const everywhere = (role?: Role): Line[] => [
   ...(role
     ? ([
         ['requests', 'Requests', 'What customers have asked for', 'jobs wanted booking message answer', Inbox, { screen: 'requests' }],
-        ['shared', 'Shared notes', role === 'creator' ? 'Every engineer’s notes, and what is shared with you' : 'Notes other engineers have shared with you, and yours with them', 'explained steps pass on tell show engineer', Share2, { screen: 'shared' }],
+        ['shared', 'Shared jobs and notes', role === 'creator' ? 'Every engineer’s jobs and notes, and what is shared with you' : 'Jobs and notes other engineers have shared with you, and yours with them', 'explained steps scenes pass on tell show engineer', Share2, { screen: 'shared' }],
         ['account', 'Account', 'Your name, your sign-in and your team', 'password email sign out log out card payment membership subscription engineers ai credit top up switch off claude', UserRound, { screen: 'account' }],
       ] satisfies Line[])
     : []),
@@ -58,7 +58,8 @@ const everywhere = (role?: Role): Line[] => [
 
 /** What there is on the job that is open. */
 const onJob = (p: Project): Line[] => [
-  ['details', 'Job details', 'Who it is for, where it is, and how far it has got', 'client customer address postcode phone email rename booked stage occupier', ListChecks, { tab: 'more', moreView: 'project' }],
+  ['work', 'Jobs on this build', 'What is to be done here, shown scene by scene on the drawing', 'new job work task scenes cut scene steps explain show instructions to do engineer folder', ClipboardCheck, { tab: 'jobs' }],
+  ['details', 'Build details', 'Who it is for, where it is, and how far it has got', 'client customer address postcode phone email rename booked stage occupier', ListChecks, { tab: 'more', moreView: 'project' }],
   ...(p.only
     ? []
     : ([
@@ -75,10 +76,10 @@ const onJob = (p: Project): Line[] => [
       ] satisfies Line[])),
   ['materials', p.only === 'paper' ? 'Quote and invoice' : 'Materials and prices', 'What to buy, what to charge, and the bill for it', 'quote invoice estimate cost price labour parts shopping list wholesaler', PoundSterling, { tab: 'more', moreView: 'prices' }],
   ['progress', 'Progress and daily log', 'What has been done, on which day, and for how long', 'hours time sheet diary stages percent finished', ClipboardList, { tab: 'progress' }],
-  ['certs', 'Certificates on this job', 'What has been made, and starting another', 'eicr eic minor works fire alarm emergency lighting solar pv ev charger pat danger new certificate report', Library, { tab: 'certs', certId: undefined }],
+  ['certs', 'Certificates on this build', 'What has been made, and starting another', 'eicr eic minor works fire alarm emergency lighting solar pv ev charger pat danger new certificate report', Library, { tab: 'certs', certId: undefined }],
   ['notes', 'Notes', 'Notes, observations and whatever looks wrong, all on one page', 'to do snag waiting defect c1 c2 c3 fi remark faults warnings checks wrong', NotebookText, { tab: 'notes', noteShow: 'any' }],
   ['photos', 'Photos', 'Each with what it is of', 'picture camera image', Images, { tab: 'more', moreView: 'photos' }],
-  ['files', 'Files on this job', 'Certificates, quotes, photos and drawings in one place', 'documents pdf download', FolderOpen, { tab: 'more', moreView: 'files' }],
+  ['files', 'Files on this build', 'Certificates, quotes, photos and drawings in one place', 'documents pdf download', FolderOpen, { tab: 'more', moreView: 'files' }],
   ['share', accountsOn ? 'Send it to a customer or engineer' : 'Share it with the client', 'A copy they can look round', 'share client copy link email link handover', Send, { tab: 'more', moreView: 'share' }],
   ['tidy', 'Copy it, back it up, file it away', 'And its folder, its stage, or deleting it', 'duplicate delete remove archive move folder backup', FolderInput, () => jobMenu([p.id])],
 ]
@@ -95,6 +96,8 @@ const forCustomer = (p?: Project): Line[] => {
           ...seen('test', ['test', 'Readings', 'What was measured, and what it means', 'test results tested', Gauge, { tab: 'test', testView: 'schedule' }]),
           ...seen('certs', ['certs', 'Certificates', 'For this build', 'eicr eic minor works report', Library, { tab: 'certs', certId: undefined }]),
           ...seen('assets', ['assets', 'Assets', 'The equipment there is, when it is due to be looked at, and the furniture', 'equipment register service maintenance number code appliance furniture chairs tables list', Package, { tab: 'assets' }]),
+          // theirs as well: what they would like done goes here, whether or not there is anything on it yet
+          ...(none.includes('jobs') && (p.shared?.look || p.only) ? [] : ([['work', 'Jobs on this build', 'What you would like done, and what you have been shown', 'new job work request ask explain scenes show electrician steps', ClipboardCheck, { tab: 'jobs' }]] satisfies Line[])),
           ...seen('notes', ['notes', 'Notes', 'What your electrician has noted down', 'observation fault remark', NotebookText, { tab: 'notes', noteShow: 'any' }]),
         ] satisfies Line[])
       : []),
@@ -136,7 +139,7 @@ const onMenu = (role?: Role, p?: Project): Line[] => [
   ...(p ? ([['more', 'More', '', '', Ellipsis, { tab: 'more', moreView: 'menu' }]] satisfies Line[]) : []),
   // what is part of a page, or a tool, and goes by a name of its own
   ...(p && role !== 'customer' ? ([['faults', 'Faults', '', '', NotebookText, { tab: 'notes', noteShow: 'fault' }]] satisfies Line[]) : []),
-  ...(p && !p.only && role !== 'customer' && !readOnly(useStore.getState()) ? ([['explain', 'Explain', '', '', Clapperboard, () => startExplaining()]] satisfies Line[]) : []),
+  ...(p && mayMake(p, readOnly(useStore.getState()), role) ? ([['explain', 'New job', '', '', ClipboardPlus, () => startExplaining()]] satisfies Line[]) : []),
   ...(role === 'creator' ? ([['asked', 'To look at', '', '', Armchair, () => void import('./things/shown').then((m) => m.toLibrary('asked'))]] satisfies Line[]) : []),
 ]
 /** What the menu and the pages themselves call some of them, where that is shorter. */
@@ -156,8 +159,10 @@ const SHORT: Record<string, string | ((p?: Project, role?: Role) => string)> = {
   shared: 'shared',
   films: 'films',
   board: 'circuits',
+  jobs: (p) => (p ? 'work' : 'jobs'),
   // the button is at the top of it
-  'new job': 'home',
+  'new job': (p) => (p ? 'explain' : 'home'),
+  'new build': 'home',
 }
 /** The page that goes by these words, as the menu has it or by its own title. */
 export function pageCalled(words: string, role?: Role, p?: Project): Found | undefined {

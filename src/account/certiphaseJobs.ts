@@ -105,7 +105,7 @@ export function jobsThere(jobs: readonly HeldJob[], visits: readonly HeldVisit[]
 function saysOf({ job, client: c }: JobSaid): Pick<Project, 'name' | 'ref' | 'siteAddress' | 'sitePostcode' | 'client' | 'notes'> {
   const at = placeOf(job, c)
   return {
-    name: job.title.trim() || [job.kind, c?.name, job.number].filter(Boolean).join(', ') || 'New job',
+    name: job.title.trim() || [job.kind, c?.name, job.number].filter(Boolean).join(', ') || 'New build',
     ref: job.number,
     siteAddress: [at.name, at.address].map((x) => x.trim()).filter(Boolean).join('\n'),
     sitePostcode: at.postcode,

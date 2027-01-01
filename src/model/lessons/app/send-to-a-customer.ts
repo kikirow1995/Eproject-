@@ -5,7 +5,7 @@ import type { Written } from '../../lessons'
 
 export default {
   title: 'Send it to a customer',
-  about: 'Give a finished job to the customer to look round, and know what they will see and what stays with you',
+  about: 'Give a finished build to the customer to look round, and know what they will see and what stays with you',
   level: 2,
   build: 'home',
   cover: 1,
@@ -28,13 +28,13 @@ export default {
     },
     {
       title: 'Who gets what',
-      words: 'A customer gets a copy to look at. An engineer in another firm gets the job itself, to carry on with. Your prices go to neither.',
+      words: 'A customer gets a copy to look at. An engineer in another firm gets the build itself, to carry on with. Your prices go to neither.',
       show: {
         t: 'table',
         rows: [
           ['To', 'What they get'],
           ['A customer', 'A copy to look round'],
-          ['An engineer', 'The job, to work on'],
+          ['An engineer', 'The build, to work on'],
           ['Either', 'None of your prices'],
         ],
       },
@@ -59,19 +59,19 @@ export default {
     },
     {
       title: 'See it as they will',
-      words: 'See it as a customer will opens the very thing that they get. Walk round it, tap a socket, open a certificate. If you cannot find something, they will not find it either. Back brings you to the job again.',
+      words: 'See it as a customer will opens the very thing that they get. Walk round it, tap a socket, open a certificate. If you cannot find something, they will not find it either. Back brings you to the build again.',
       look: { view: 'room', building: 'House', floor: 'Ground floor', room: 'Kitchen / diner', towards: 'top' },
     },
     {
-      title: 'When the job changes',
-      words: 'Their copy stays as it was on the day that you sent it. Change something, and Who has it says that the job has changed since. Press Bring up to date, and they have the new one.',
+      title: 'When the build changes',
+      words: 'Their copy stays as it was on the day that you sent it. Change something, and Who has it says that the build has changed since. Press Bring up to date, and they have the new one.',
       show: {
         t: 'table',
         rows: [
           ['It says', 'It means'],
           ['Not joined yet', 'Ask them again'],
           ['Up to date', 'Nothing to do'],
-          ['The job has changed since', 'Bring it up to date'],
+          ['The build has changed since', 'Bring it up to date'],
         ],
       },
     },

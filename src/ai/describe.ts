@@ -47,7 +47,7 @@ export function describeJob(p: Project, s: Settings, readOnly = false): string {
   const ref = refsOf(p)
   const out: string[] = []
   const what = p.only === 'certs' ? 'certificates only, nothing drawn' : p.only === 'paper' ? 'a quote only, nothing drawn' : p.kind === 'site' ? 'a site' : 'a build'
-  out.push(`JOB "${p.name}": ${what}, ${p.premises}${p.away?.loose ? ', drawing NOT to scale' : ''}${readOnly ? ', can be looked at but not changed here' : ''}`)
+  out.push(`BUILD "${p.name}": ${what}, ${p.premises}${p.away?.loose ? ', drawing NOT to scale' : ''}${readOnly ? ', can be looked at but not changed here' : ''}`)
   if (p.example) out.push('This is one of the app’s own examples: everybody on it, and every reading, sum and date, is made up. Nothing on it is really owed or due.')
   const sup = p.supply
   const sure = (k: Parameters<typeof saidOf>[1]) => (saidOf(sup, k) ? '' : ' (assumed)')
@@ -212,7 +212,7 @@ export const describeElectrics = (p: Project): string => {
     ...part('SAID TO BE RIGHT AS IT IS, by those who looked:', of(lots.checked)),
     ...part('PUT AWAY ON NOTES by somebody, and still so:', of(lots.away)),
   ]
-  return [...boardLines(p, true), ...(p.shared ? [] : says), ...(loose.length && !p.shared ? [`NOT WIRED: ${loose.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`).join('; ')}`] : [])].join('\n') || 'There are no boards or circuits on this job yet.'
+  return [...boardLines(p, true), ...(p.shared ? [] : says), ...(loose.length && !p.shared ? [`NOT WIRED: ${loose.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`).join('; ')}`] : [])].join('\n') || 'There are no boards or circuits on this build yet.'
 }
 
 const MOST_NOTES = 200
@@ -235,13 +235,13 @@ export function describeNotes(p: Project, s?: Settings): string {
     ...part('SAID TO BE RIGHT AS IT IS, by those who looked:', checked, false),
     ...part('PUT AWAY by somebody, and still so:', away.filter(isWrong), false),
   ]
-  return out.join('\n') || (p.shared ? 'There are no notes or observations on this job.' : 'There are no notes or observations on this job, and nothing on it looks wrong.')
+  return out.join('\n') || (p.shared ? 'There are no notes or observations on this build.' : 'There are no notes or observations on this build, and nothing on it looks wrong.')
 }
 
 /** How far the job has got, stage by stage, and the last few days of its log. */
 export function describeProgress(p: Project): string {
   const pr = p.progress
-  if (!pr) return 'No progress is being kept on this job yet: that is started on its Progress page.'
+  if (!pr) return 'No progress is being kept on this build yet: that is started on its Progress page.'
   const days = daysSorted(pr)
   return [
     `${Math.round(overall(pr))}% done`,
@@ -254,9 +254,9 @@ export function describeProgress(p: Project): string {
 export function describeRegister(p: Project): string {
   const ref = refsOf(p)
   const [real, plain] = [equipmentOf(p), furnitureOf(p)]
-  if (!p.assets.length) return 'There is nothing on the register of this job.'
+  if (!p.assets.length) return 'There is nothing on the register of this build.'
   return [
-    ...(real.length ? [] : ['There is no equipment on the register of this job.']),
+    ...(real.length ? [] : ['There is no equipment on the register of this build.']),
     ...real.map((a) => `${ref('asset', a.id)} ${a.tag} ${a.name} (${typeName(a)}) in ${roomNameAt(levelIn(p, a.buildingId, a.levelId), a) ?? 'the grounds'}, ${a.condition}${[a.make, a.model, a.serial].filter(Boolean).length ? `, ${[a.make, a.model, a.serial].filter(Boolean).join(' ')}` : ''}${toTest(a) ? (a.pat[0] ? `, PAT ${a.pat[0].result} ${a.pat[0].date}` : ', never PAT tested') : ''}${a.nextDue ? `, next due ${a.nextDue}` : ''}`),
     ...(plain.length ? [`FURNITURE, which has numbers and is not looked after or tested: ${plural(plain.length, 'piece')}`, ...byRoom(p, plain).map((x) => `  ${x.room}${x.where ? `, ${x.where}` : ''}: ${thingsLine(x.items, (id) => ref('asset', id))}`)] : []),
   ].join('\n')

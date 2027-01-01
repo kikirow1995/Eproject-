@@ -130,12 +130,12 @@ export function appSays(now = new Date()): string {
   const sel = model ? pickedOut(p, ui.selection) : undefined
   if (sel) out.push(`Picked out on the drawing, and what they most likely mean by "this": ${sel}.`)
   if (!p) {
-    out.push('No job is open.')
+    out.push('No build is open.')
     const latest = [...index].sort((a, z) => z.updated.localeCompare(a.updated)).slice(0, 8)
-    if (latest.length) out.push(`Their latest jobs, of ${index.length}:`, ...latest.map((m) => `- ${m.id}: ${m.name}${m.only ? ' (nothing drawn)' : ''}`))
+    if (latest.length) out.push(`Their latest builds, of ${index.length}:`, ...latest.map((m) => `- ${m.id}: ${m.name}${m.only ? ' (nothing drawn)' : ''}`))
     return out.join('\n')
   }
-  out.push('', 'The job that is open:', describeJob(p, settings, readOnly(s)))
+  out.push('', 'The build that is open:', describeJob(p, settings, readOnly(s)))
   if (p.shared) out.push('This is a copy that the customer was sent. It cannot be changed here: what they would like is put on it with suggest.')
   else if (openCount(p)) out.push(`(${openCount(p)} notes still to be dealt with: read_job { part: "notes" })`)
   return out.join('\n')

@@ -59,7 +59,7 @@ export function useClients(not?: ID, engineers?: boolean): Client[] {
   return useMemo(() => withPeople(list, engineers ? people : people.filter((c) => c.kind === 'customer')), [list, people, engineers])
 }
 
-const jobsWord = (n: number) => `${n} job${n === 1 ? '' : 's'}`
+const jobsWord = (n: number) => `${n} build${n === 1 ? '' : 's'}`
 
 /** What is offered under a box. Escape, or Back on a phone, puts this away and not the dialog it is in. */
 function Under({ id, onShut, children }: { id: string; onShut: () => void; children: ReactNode }) {
@@ -226,7 +226,7 @@ function Others({ job, was, now, onDone }: { job: ID; was: Party; now: Party; on
   if (!n) return null
   return (
     <div className="note-line soft" role="status">
-      <span className="small">{n === 1 ? 'Another job for them says' : `${n} other jobs for them say`} something else.</span>
+      <span className="small">{n === 1 ? 'Another build for them says' : `${n} other builds for them say`} something else.</span>
       <button
         type="button"
         className="btn sm"
@@ -280,7 +280,7 @@ export function Reach({ phone, email, address, name }: { phone?: string; email?:
       )}
       {more > 1 && (
         <button type="button" className="btn" onClick={() => showClient(name!)}>
-          <UserRound size={16} /> {more === 2 ? 'Both' : `All ${more}`} jobs for them
+          <UserRound size={16} /> {more === 2 ? 'Both' : `All ${more}`} builds for them
         </button>
       )}
     </div>

@@ -15,7 +15,7 @@ export default {
   slides: [
     {
       title: 'What this is for',
-      words: 'The customer would like a socket with USB in it by the window, the next time that somebody comes. “USB, living room” does not say which one. A note that is stuck to the socket itself does, to whoever opens the job after you.',
+      words: 'The customer would like a socket with USB in it by the window, the next time that somebody comes. “USB, living room” does not say which one. A note that is stuck to the socket itself does, to whoever opens the build after you.',
       look: { view: 'room', ...LIVING },
       on: [{ t: 'item', name: 'Living socket 1' }],
     },

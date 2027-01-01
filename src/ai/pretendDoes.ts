@@ -94,9 +94,9 @@ function pickedOut(p: Project): string | undefined {
   return kind && refsOf(p)(kind, selection!.id)
 }
 
-const NONE = 'There is no job open. Open the one that you mean, then ask me again.'
+const NONE = 'There is no build open. Open the one that you mean, then ask me again.'
 /** What stands in the way of anything being done to the job that is open, if anything does. */
-const shut = (): string | undefined => (!job() ? NONE : readOnly(useStore.getState()) ? 'This job can be looked at but not changed, so I have left it alone.' : undefined)
+const shut = (): string | undefined => (!job() ? NONE : readOnly(useStore.getState()) ? 'This build can be looked at but not changed, so I have left it alone.' : undefined)
 /** What the app said where it would not do something, without what is only meant for an AI. */
 const wouldNot = (r: Result | undefined) => `That did not go in. ${(r?.text ?? '').split('\n').find((x) => x.startsWith('- '))?.slice(2) ?? 'Try it in other words.'}`
 
@@ -144,8 +144,8 @@ function* putIn(words: string, kind: string): Steps {
   if (no) return void (yield say(no))
   const p = job()!
   const where = roomSaid(p, words)
-  if (!where) return void (yield say('Nothing is drawn on this job yet, so there is no room to put it in. Ask me to build a house on it.'))
-  if (typeof where === 'string') return void (yield say(`There is no room called ${where} on this job. Say which of these it is for:`, some(rooms(p).map((x) => x.r.name), 8)))
+  if (!where) return void (yield say('Nothing is drawn on this build yet, so there is no room to put it in. Ask me to build a house on it.'))
+  if (typeof where === 'string') return void (yield say(`There is no room called ${where} on this build. Say which of these it is for:`, some(rooms(p).map((x) => x.r.name), 8)))
   const { b, l, r } = where
   const name = kindName(kind).toLowerCase()
   if (kind.startsWith('socket') && WET.has(r.type)) return void (yield say(`I have not put one in **${r.name}**. A socket in a room with a bath or a shower has to be at least 2.5 m from the edge of it, and there is seldom room for that.`))
@@ -215,11 +215,11 @@ function* buildIt(words: string, pics: number): Steps {
   // it goes on a job of its own where there is none open
   if (!job()) {
     const [begun] = yield { calls: [['job', { do: 'new', name: 'A small bungalow' }]] }
-    if (begun?.wrong) return void (yield say('A new job could not be started for it.'))
+    if (begun?.wrong) return void (yield say('A new build could not be started for it.'))
   }
   const no = shut()
   if (no) return void (yield say(no))
-  if (drawn(job()!)) return void (yield say('There is a building on this job already, so I have left it alone. Start a new job with **Build a property**, and I will put one up there.'))
+  if (drawn(job()!)) return void (yield say('There is a building here already, so I have left it alone. Start a new build with **Build a property**, and I will put one up there.'))
   const wiring = /do not wire|not wired/i.test(words) ? 'items' : /just the building/i.test(words) ? 'none' : 'wired'
   const [got] = yield { calls: [['build', { ...BUNGALOW, wiring, buildings: BUNGALOW.buildings.map(({ roof, ...b }) => ({ ...b, ...(/leave the roof off/i.test(words) ? {} : { roof }), floors: b.floors.map(({ usual, ...f }) => ({ ...f, ...(wiring === 'none' ? {} : { usual }) })) })) }]] }
   const p = job()
@@ -256,7 +256,7 @@ function* makeOne(): Steps {
   if (!got || got.wrong) return void (yield say(wouldNot(got)))
   yield say('Its back is too low, and it wants a cushion or two. I will put that right.')
   yield { calls: [['make', CHAIR_RIGHT]] }
-  yield say('It is in your library now, under **Items**, for any of your jobs. **Put it in** stands it in a room, and **Take it out** throws it away.', only)
+  yield say('It is in your library now, under **Items**, for any of your builds. **Put it in** stands it in a room, and **Take it out** throws it away.', only)
 }
 
 // ───────────────────────── what is wrong, and what is left ─────────────────────────
@@ -284,7 +284,7 @@ function* checkOne(p: Project, c: Circuit): Steps {
   )
 }
 function* checkAllOf(p: Project): Steps {
-  if (!p.circuits.length) return void (yield say('There are no circuits on this job yet.'))
+  if (!p.circuits.length) return void (yield say('There are no circuits on this build yet.'))
   yield { calls: [['read_job', { part: 'electrics' }]] }
   const now = job()
   if (!now) return void (yield say(NONE))
@@ -334,7 +334,7 @@ function* makeNote(words: string): Steps {
   const p = job()!
   const on = /\b(this|here|it)\b/i.test(words.slice(0, words.length - said.length)) ? pickedOut(p) : undefined
   const [got] = yield { calls: [['note', { text: upper(said), kind: todo ? 'todo' : 'note', ...(on ? { id: on } : {}) }]] }
-  yield got?.wrong ? say(wouldNot(got)) : say(`I have put it down as a ${todo ? 'thing to do' : 'note'}: “${upper(said)}”`, 'It is on the **Notes** page of the job, where it can be changed or taken off.')
+  yield got?.wrong ? say(wouldNot(got)) : say(`I have put it down as a ${todo ? 'thing to do' : 'note'}: “${upper(said)}”`, 'It is on the **Notes** page of the build, where it can be changed or taken off.')
 }
 
 function* findIt(words: string): Steps {
@@ -352,7 +352,7 @@ function* findIt(words: string): Steps {
   const first = (main && found.find((x) => x.startsWith(`${refsOf(p!)('board', main.id)} `))) ?? found[0]
   const page = /^page ([\w-]+): (.*)$/.exec(first)
   const thing = /^([a-z]:[\w-]+) (.*)$/.exec(first)
-  if (!page && !thing) return void (yield say(`I could not find “${what}”${job() ? ' on this job' : ''}.`))
+  if (!page && !thing) return void (yield say(`I could not find “${what}”${job() ? ' on this build' : ''}.`))
   const [there] = yield { calls: [page ? ['open_page', { page: page[1] }] : ['show', { id: thing![1] }]] }
   yield there?.wrong ? say(`I found ${page ? page[2] : thing![2]}, but could not take you there.`) : say(`It is on your screen now: ${(page ?? thing)![2].split(', ')[0]}.`)
 }
@@ -413,7 +413,7 @@ function* aLesson(words: string, role: string): Steps {
 const CODES = 'They say how much something found on a test matters:\n- **C1**: there is danger now, and it is made safe at once\n- **C2**: it could become dangerous, and has to be put right\n- **C3**: it is safe, and would be better changed\n- **FI**: it has to be looked into further'
 const RCD = 'An RCD turns the power off very quickly if some of it is going where it should not, such as through somebody. It is one of the switches on your fuse board, or a part of each of them, and has a button on it marked **T** or **Test**.\n\nPress that button every six months. It should go off at once: push the switch back up to put it on again. If it does not go off, ask your electrician to look at it.'
 const knows = (trade: boolean) =>
-  `I am made up, as everybody here is, so there is not much that I know. Try one of these:\n${list(trade ? ['Put a double socket in the kitchen', 'What is wrong with the shower circuit?', 'Make a note that the loft is boarded', 'Make a gaming chair', 'Where is the fuse board?', 'What cable does a 9.5 kW shower need, 18 m from the board?', 'What is still to be done on this job?', ...(learns(useAccount.getState().me) ? ['Write a lesson on the chart at a board'] : [])] : ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Where is the fuse board?', 'What do C1, C2 and C3 mean on a report?'])}`
+  `I am made up, as everybody here is, so there is not much that I know. Try one of these:\n${list(trade ? ['Put a double socket in the kitchen', 'What is wrong with the shower circuit?', 'Make a note that the loft is boarded', 'Make a gaming chair', 'Where is the fuse board?', 'What cable does a 9.5 kW shower need, 18 m from the board?', 'What is still to be done on this build?', ...(learns(useAccount.getState().me) ? ['Write a lesson on the chart at a board'] : [])] : ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Where is the fuse board?', 'What do C1, C2 and C3 mean on a report?'])}`
 
 /** What it does about something that has been said. */
 export function* answerTo({ words, pics, role }: Asked): Steps {
@@ -427,7 +427,7 @@ export function* answerTo({ words, pics, role }: Asked): Steps {
   if (is(/what is an? rcd\b/i)) return void (yield say(RCD))
   if (trade && is(/\bundo\b|take (it|that|them) (back|out|away)/i)) {
     const [got] = shut() ? [] : yield { calls: [['undo', {}]] }
-    return void (yield say(got && !got.wrong ? 'The last thing that was done to the job has been taken back.' : (shut() ?? 'There is nothing to take back.')))
+    return void (yield say(got && !got.wrong ? 'The last thing that was done to the build has been taken back.' : (shut() ?? 'There is nothing to take back.')))
   }
   if (is(/^\s*how (do|can|would|should) (i|we)\b/i, /^\s*how to\b/i, /what do i (need|have) to/i)) return yield* howTo(words)
   // nobody else is told that there are any

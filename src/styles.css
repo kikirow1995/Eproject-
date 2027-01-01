@@ -4718,13 +4718,6 @@ kbd {
   .nav-item .badge {
     right: calc(50% - 22px);
   }
-  /* Find sits just before More */
-  .nav .nav-find {
-    order: 1;
-  }
-  .nav [data-tour='nav-more'] {
-    order: 2;
-  }
 }
 /* a laptop, or a tablet on its side: not very tall, and all of the side menu is still to be seen at once */
 @media (min-width: 761px) and (min-height: 521px) and (max-height: 800px) {

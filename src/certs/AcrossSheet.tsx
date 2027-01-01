@@ -112,7 +112,7 @@ export default function AcrossSheet({ start, onClose }: { start?: AcrossStart; o
   return (
     <Modal
       wide
-      title={from.t === 'cert' && to.t === 'tests' ? 'Put these readings on the job' : 'Carry readings across'}
+      title={from.t === 'cert' && to.t === 'tests' ? 'Put these readings on the build' : 'Carry readings across'}
       onClose={onClose}
       footer={
         <>
@@ -229,7 +229,7 @@ export default function AcrossSheet({ start, onClose }: { start?: AcrossStart; o
         {plan.absent.length > 0 && (
           <div className="small muted">
             {plan.absent.length} circuit{plan.absent.length === 1 ? ' is' : 's are'} not on that certificate: {plan.absent.slice(0, 3).map((c) => c.name).join(', ')}
-            {plan.absent.length > 3 ? '…' : ''}. “Bring in from the job”, on the certificate, adds {plan.absent.length === 1 ? 'it' : 'them'}.
+            {plan.absent.length > 3 ? '…' : ''}. “Bring in from the build”, on the certificate, adds {plan.absent.length === 1 ? 'it' : 'them'}.
           </div>
         )}
       </div>

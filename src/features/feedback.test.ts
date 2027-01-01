@@ -61,7 +61,7 @@ describe('what the app noticed', () => {
     expect(whatWentWrong(new Error('That file could not be read as a picture'))).toBe('That file could not be read as a picture')
     expect(whatWentWrong({ message: 'That customer has gone.' })).toBe('That customer has gone.')
     expect(whatWentWrong(new TypeError('e.circuits is not iterable'))).toMatch(/^That did not work\. If it happens again, say so from Feedback/)
-    expect(whatWentWrong(new TypeError('e.circuits is not iterable'), 'That job could not be opened.')).toBe('That job could not be opened.')
+    expect(whatWentWrong(new TypeError('e.circuits is not iterable'), 'That build could not be opened.')).toBe('That build could not be opened.')
     expect(whatWentWrong(new DOMException('The quota has been exceeded.', 'QuotaExceededError'))).toMatch(/^There is no room left on this device/)
     expect(whatWentWrong(undefined, 'Try again.')).toBe('Try again.')
     expect(troubleLately()).toContain('TypeError: e.circuits is not iterable')

@@ -8,6 +8,7 @@ import { useTested } from '../account/tested'
 import { useImporting } from '../certs/importing'
 import { useAsking } from '../certs/looked'
 import { useSendingCert } from '../certs/sending'
+import { useScene } from '../features/scene'
 import { useShot } from '../features/shot'
 import { useFine } from '../features/faultList'
 import { useTelling } from '../features/feedback'
@@ -45,7 +46,7 @@ export const hereAs = (me: Standing | undefined): As | undefined => (me?.role ==
 
 type AnyStore = StoreApi<any>
 /** What comes up over a page, or is on its way to one. */
-const OVER: AnyStore[] = [useSending, useSendingCert, useShareNote, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee, useShot, useAsking, useMenu, useJustPut, useFine, useWhichJob]
+const OVER: AnyStore[] = [useSending, useSendingCert, useShareNote, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee, useShot, useAsking, useMenu, useJustPut, useFine, useWhichJob, useScene]
 const afresh = (of: AnyStore[]) => of.forEach((s) => s.setState(s.getInitialState(), true))
 /** Whatever has come up over the pages, put away. */
 export const nothingOver = () => afresh(OVER)
@@ -115,7 +116,7 @@ export async function makeStand(): Promise<Stand | undefined> {
   }
   return {
     async settled() {
-      if (useAi.getState().busy) throw new Error('Your AI is at work on a job. Wait for it to finish, or stop it, then try again.')
+      if (useAi.getState().busy) throw new Error('Your AI is at work on a build. Wait for it to finish, or stop it, then try again.')
       if (boardPhoto.sending()) throw new Error('Your photos are still being sent to be read. Try again in a moment.')
       // not for ever: with a poor signal it may be a long time
       const until = Date.now() + 8000

@@ -217,7 +217,7 @@ export function PhotoViewer({ ids, at, onClose }: { ids: ID[]; at: ID; onClose: 
         <>
           <div className="photo-bar">
             <span className="grow ellipsis">
-              <b>{x.on.t === 'job' ? 'The job' : (about?.name ?? 'Photo')}</b>
+              <b>{x.on.t === 'job' ? 'The build' : (about?.name ?? 'Photo')}</b>
               <span className="photo-sub">{[x.on.t === 'job' ? '' : about?.where, when(x.created), list.length > 1 ? `${i + 1} of ${list.length}` : ''].filter(Boolean).join(' · ')}</span>
             </span>
             <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -484,7 +484,7 @@ export function PhotosView() {
     })
     for (const x of found.sort((a, b) => (order === 'new' ? b.created.localeCompare(a.created) : a.created.localeCompare(b.created)))) {
       const s = by === 'place' && x.on.t !== 'job' ? photoSubject(p, x.on) : undefined
-      const k = by === 'date' ? when(x.created) : x.on.t === 'job' ? 'The job as a whole' : [s?.where, s?.name].filter(Boolean).join(' · ') || 'The job as a whole'
+      const k = by === 'date' ? when(x.created) : x.on.t === 'job' ? 'The build as a whole' : [s?.where, s?.name].filter(Boolean).join(' · ') || 'The build as a whole'
       if (m.has(k)) m.get(k)!.push(x)
       else m.set(k, [x])
     }
@@ -498,7 +498,7 @@ export function PhotosView() {
         {!ro && <AddPhoto on={{ t: 'job' }} className="btn primary" />}
       </div>
       {all.length === 0 ? (
-        <Empty icon={<Images size={30} />} title="No photos yet" text={ro ? 'There are none with this copy.' : 'Add one here for the job as a whole, or from the panel of any room, item, board, cable, note or observation so that it stays with it. Photos of a coded observation are printed with the report.'} />
+        <Empty icon={<Images size={30} />} title="No photos yet" text={ro ? 'There are none with this copy.' : 'Add one here for the build as a whole, or from the panel of any room, item, board, cable, note or observation so that it stays with it. Photos of a coded observation are printed with the report.'} />
       ) : (
         <>
           {all.length > 6 && <FindBox value={typed} onChange={setTyped} placeholder="What it shows, a room, a day…" label="Search the photos" />}

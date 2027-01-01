@@ -126,7 +126,7 @@ export default function FeedbackSheet() {
             {device}.{trouble && ' And what the app noticed going wrong in the last few minutes:'}
           </p>
           {trouble && <pre className="tiny trouble">{trouble}</pre>}
-          <p style={{ marginTop: 6 }}>Nothing from your jobs is sent.</p>
+          <p style={{ marginTop: 6 }}>Nothing from your builds is sent.</p>
         </details>
       </div>
     </Modal>

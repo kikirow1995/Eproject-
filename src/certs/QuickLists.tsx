@@ -163,7 +163,7 @@ function WholeList({ step, sec, hasObs, seen, setSeen, onFind, onItem }: { step:
                 <span className="qk-box-tick">{on ? '✓' : ''}</span>
                 <span className="cx-grow">
                   No {x.what}
-                  {!x.sure && <span className="small muted"> · the job does not say</span>}
+                  {!x.sure && <span className="small muted"> · the build does not say</span>}
                 </span>
                 <span className="small muted">{several(x.items.length, 'item')}</span>
               </button>
@@ -1176,7 +1176,7 @@ export function FoundStep({ step }: { step: Step }) {
     )
   const ways: ReactNode = (
     <>
-      {waiting.length > 0 && <Big main icon={<DatabaseZap size={20} />} title={`${several(waiting.length, 'one')} from the job`} say={waiting.map((x) => x.text).join(' · ').slice(0, 120)} onClick={() => set((d) => bringIn(d, newObservations(p, d)))} />}
+      {waiting.length > 0 && <Big main icon={<DatabaseZap size={20} />} title={`${several(waiting.length, 'one')} from the build`} say={waiting.map((x) => x.text).join(' · ').slice(0, 120)} onClick={() => set((d) => bringIn(d, newObservations(p, d)))} />}
       {common && <Big main={!list.length && isSheet(form.id)} icon={<BookOpen size={20} />} title="From the common ones" say="With its code and its regulation" onClick={() => setLib(true)} />}
       <Big icon={<PenLine size={20} />} title="In your own words" onClick={() => add({})} />
     </>

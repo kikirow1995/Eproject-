@@ -1,8 +1,8 @@
-// Who a note, or a job explained step by step, is shared with, and who else it could be.
+// Who a note, or a job, is shared with, and who else it could be.
 
 import { CloudUpload, HardHat, Send, UserPlus, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import type { What } from '../model/shown'
+import { type What, whereIs } from '../model/shown'
 import { useProject } from '../model/store'
 import { FindBox, Some } from '../ui/Arrange'
 import { Field, fmtDate, Text } from '../ui/kit'
@@ -13,7 +13,8 @@ import { contacts } from './share'
 import { called, lookForShown, showTo, stopShowing, useShown, whoHas, wordsOf } from './shown'
 import { useAccount } from './state'
 
-export default function ShownTo({ what }: { what: What }) {
+/** `address`: whether they are told where it is. Not settled yet, it is as it was for whoever has it already. */
+export default function ShownTo({ what, address, onAddress }: { what: What; address?: boolean; onAddress: (on: boolean) => void }) {
   const p = useProject()
   const me = useAccount((s) => s.me)
   const offline = useAccount((s) => s.offline)
@@ -32,11 +33,16 @@ export default function ShownTo({ what }: { what: What }) {
   }, [])
   const has = useMemo(() => whoHas(sent, p, what.id), [sent, p, what.id])
   const changed = wordsOf(p, what)?.changed ?? ''
+  const where = whereIs(p)
+  const told = address ?? (has.length ? !!where && has.some((x) => x.job_name.includes(where)) : what.kind === 'steps')
+  useEffect(() => {
+    if (address === undefined && sent) onAddress(told)
+  }, [address, sent, told, onAddress])
   if (!me) return null
   if (!me.may) return <p className="small muted">Start your membership on the Account page to share it inside the app.</p>
   const send = async (to: { email: string; name: string }, again = false) => {
     setBusy(to.email)
-    const ok = await tryTo(() => showTo(what, to), again ? `${to.name || to.email} has it as it is now.` : `Shared with ${to.name || to.email}. It is on their Home page, with a way straight to the place.`)
+    const ok = await tryTo(() => showTo(what, to, told), again ? `${to.name || to.email} has it as it is now.` : `Shared with ${to.name || to.email}. It is on their Home page, with a way straight to the place.`)
     setBusy('')
     if (ok) setFresh(undefined)
   }
@@ -114,7 +120,7 @@ export default function ShownTo({ what }: { what: What }) {
             </button>
           )
         )}
-        <p className="tiny muted">They get the drawing with this on it and nothing else of the job: no prices, client, address or certificates.{me.role === 'creator' ? '' : ' Whoever runs the app can see it already.'}</p>
+        <p className="tiny muted">They get the drawing with this on it, {told && where ? 'the name of the build and where it is' : 'and the name of the build'}. Nothing else of it goes: no prices, client or certificates.{me.role === 'creator' ? '' : ' Whoever runs the app can see it already.'}</p>
       </div>
     </div>
   )

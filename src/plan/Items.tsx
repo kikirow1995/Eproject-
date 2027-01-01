@@ -181,12 +181,12 @@ export const PointItem = memo(function PointItem(props: {
 })
 
 /** A board, by its symbol against its wall. */
-export const BoardItem = memo(function BoardItem({ b, k, out, selected, from, named }: { b: Board; k: number; out: number; selected?: boolean; from: boolean; named: boolean }) {
+export const BoardItem = memo(function BoardItem({ b, k, out, selected, from, named, dim }: { b: Board; k: number; out: number; selected?: boolean; from: boolean; named: boolean; /** Only something else is to be seen. */ dim?: boolean }) {
   const sym = symSize(k)
   const pillar = b.kind === 'feeder-pillar'
   const off = boardOff(b, sym, out)
   return (
-    <g data-hit={`board:${b.id}`} transform={`translate(${b.x + off.x} ${b.y + off.y})`} style={{ cursor: 'pointer' }}>
+    <g data-hit={`board:${b.id}`} transform={`translate(${b.x + off.x} ${b.y + off.y})`} style={{ cursor: 'pointer' }} opacity={dim ? 0.25 : undefined}>
       {(selected || from) && <circle r={sym * 2.1} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
       <g transform={`rotate(${pillar ? 0 : deg(b.angle) - 90}) scale(${sym})`}>
         <BoardSymbol selected={selected} pillar={pillar} />

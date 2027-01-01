@@ -39,6 +39,7 @@ import { Overhead } from './Glass'
 import { Follow } from './Follow'
 import { GardenDefs, GardenLayer } from './GardenLayer'
 import { Handles, OutdoorHandles } from './Handles'
+import { LitFabric, LitLine, LitMarks, onPlan, seenOf } from './LitMarks'
 import { LookRing } from './LookRing'
 import { guardTap, hitUnder, itemNear } from './hit'
 import { flatInk } from './ink'
@@ -54,7 +55,9 @@ import { TurnThing } from './ThingMarks'
 import { PickedThing, Things, thingsOn } from './Things'
 import { usePlanTools } from './tools'
 import { Drawing } from './Tracing'
-import { beCamera } from '../features/explaining'
+import { useScene } from '../features/scene'
+import { beCamera } from '../features/camera'
+import { useLights } from '../features/spotlight'
 import { snapPlan } from './snap'
 import { useTints } from './tints'
 
@@ -68,6 +71,9 @@ type Hand =
 let jumped: object | undefined
 let fittedFor: number | undefined
 let lastView: { key: string; view: View } = { key: '', view: { cx: 0, cy: 0, k: 60 } }
+
+/** What has a side of the drawing to itself for as long as it is up: the menu of furniture, and what is said and done in the scene of a job. */
+const BESIDE = '.things:not([data-moved]), .scene-panel, .scene-bar'
 
 /** As far out as the plan can be zoomed, in dots to the metre: a site a mile across still fits a phone. */
 const MIN_K = 0.25
@@ -230,9 +236,25 @@ export function PlanView() {
 
   /** How far the drawing has been moved over, in dots, for the menu of furniture: that has a whole side of it for as long as it is up. */
   const leant = useRef(v(0, 0))
+  const spare = () => roomLeft(size.w, size.h, whatIsOver(svgRef.current!, ui.through ? `${BESIDE}, .facebar` : BESIDE))
   const leanNow = () => {
-    const r = roomLeft(size.w, size.h, whatIsOver(svgRef.current!, '.things:not([data-moved])'))
+    const r = spare()
     return v((r.left - r.right) / 2, (r.top - r.bottom) / 2)
+  }
+
+  /** What the scene of a job asked to be shown, and where that put the plan: it is there for as long as the plan has not been moved since. */
+  const framed = useRef<{ f: NonNullable<typeof ui.focus>; to: View; by: number }>(undefined)
+  /** Put a place in the middle of what is left of the screen, with so many metres of it to be seen. */
+  const showThat = (f: NonNullable<typeof ui.focus>, slowly = false) => {
+    const s = toSite(building, f.p)
+    const r = spare()
+    leant.current = v((r.left - r.right) / 2, (r.top - r.bottom) / 2)
+    const k = f.w ? clampK(Math.min((size.w - r.left - r.right) / f.w, f.h ? (size.h - r.top - r.bottom) / f.h : Infinity)) : Math.max(viewRef.current.k, 70)
+    const to = shifted({ cx: s.x, cy: s.y, k }, v(0, 0), leant.current)
+    framed.current = f.w ? { f, to, by: performance.now() + 260 } : undefined
+    cancelAnimationFrame(glideRef.current)
+    if (slowly) glide(glideRef, viewRef.current, to, slide, () => landView?.())
+    else setView(to)
   }
 
   const fit = useCallback(() => {
@@ -349,19 +371,33 @@ export function PlanView() {
     },
     [],
   )
-  // what is in the middle goes to the middle of what the menu leaves, and back again when it is put away
+  // what is in the middle goes to the middle of what the menu leaves, and back again when it is put away. And what is said of a job
+  // has a part of it as well, wherever that has been put: for as long as a scene is looked at as it was made, all of it stays in what is left
   const menu = menuUp(ui)
   const folded = useMenu((s) => s.folded)
+  const words = useScene((s) => s.box)
+  const making = !!ui.through?.edit
+  const begun = useRef(false)
   useEffect(
     () =>
       whenSettled(() => {
         if (!svgRef.current || !placed) return
+        const first = making && !!words && !begun.current
+        begun.current = making && !!words
+        // where it was put, or still on its way there
+        if (framed.current && (framed.current.to === viewRef.current || performance.now() < framed.current.by)) return showThat(framed.current.f, true)
+        // a job has just been begun with the whole storey to be seen: it still is, as big as it can be in what the words of it leave
+        const all = first ? levelPoints(level, building).map((q) => toSite(building, q)) : []
+        if (all.length && inSight(all)) {
+          const [b, r, k] = [bbox(all), spare(), viewRef.current.k]
+          return showThat({ p: fromSite(building, v((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2)), w: Math.max((b.maxX - b.minX) * 1.06, (size.w - r.left - r.right) / k), h: (b.maxY - b.minY) * 1.06, nonce: 0 }, true)
+        }
         const was = leant.current
         leant.current = leanNow()
         if (was.x !== leant.current.x || was.y !== leant.current.y) glide(glideRef, viewRef.current, shifted(viewRef.current, was, leant.current), slide, landView)
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [menu, folded, placed, size.w, size.h],
+    [menu, folded, words, making, placed, size.w, size.h],
   )
 
   useEffect(() => {
@@ -385,26 +421,41 @@ export function PlanView() {
     // each jump is made once: coming back to the plan later does not make it again
     if (!ui.focus || !size.w || ui.focus === jumped) return
     jumped = ui.focus
-    const s = toSite(building, ui.focus.p)
-    const across = ui.focus.w
-    setView((vw) => ({ cx: s.x, cy: s.y, k: across ? clampK(size.w / across) : Math.max(vw.k, 70) }))
+    showThat(ui.focus, !!ui.through && onShow.current === `${building.id} ${level.id}`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.focus?.nonce, size.w > 0])
+  const onShow = useRef('')
+  useEffect(() => {
+    onShow.current = `${building.id} ${level.id}`
+  }, [building.id, level.id])
 
-  // a picture can be taken of it, for a step of a job that is being explained
-  const shown = useRef({ size, buildingId: building.id, levelId: level.id, face: ui.face })
-  shown.current = { size, buildingId: building.id, levelId: level.id, face: ui.face }
+  // a picture can be taken of it, for a scene of a job
+  const shown = useRef({ size, buildingId: building.id, levelId: level.id, face: ui.face, spare })
+  shown.current = { size, buildingId: building.id, levelId: level.id, face: ui.face, spare }
   useEffect(
     () =>
       beCamera({
         view: 'plan',
         size: () => shown.current.size,
         take: () => (svgRef.current ? snapPlan(svgRef.current) : null),
+        spare: () => shown.current.spare(),
+        going: () => {
+          const f = useStore.getState().ui.focus
+          return (!!f && f !== jumped) || (!!framed.current && performance.now() < framed.current.by)
+        },
+        arrive: () => {
+          const to = framed.current?.to
+          if (!to || viewRef.current === to) return
+          cancelAnimationFrame(glideRef.current)
+          setView(to)
+        },
+        // what is in the middle of what is left of the screen, and how much of it there is to be seen there
         from: () => {
-          const { size: s, face, ...where } = shown.current
+          const { size: s, face, spare: left, ...where } = shown.current
           const { cx, cy, k } = viewRef.current
           const b = useStore.getState().project?.buildings.find((x) => x.id === where.buildingId)
-          return b && { mode: '2d', ...where, ...(face === 'ceiling' || face === 'floor' ? { face } : {}), ...fromSite(b, v(cx, cy)), w: s.w / k }
+          const r = left()
+          return b && { mode: '2d', ...where, ...(face === 'ceiling' || face === 'floor' ? { face } : {}), ...fromSite(b, v(cx + (r.left - r.right) / 2 / k, cy + (r.top - r.bottom) / 2 / k)), w: (s.w - r.left - r.right) / k, h: (s.h - r.top - r.bottom) / k }
         },
       }),
     [],
@@ -649,6 +700,12 @@ export function PlanView() {
   const near = (b: Building, it: Vec2, words = 0, more = FAN_SWEEP) => reaches(reach, [toSite(b, it)], px(40 + 7 * words) + more)
   const ink = flatInk(k)
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
+  /** What the scene of a job points out is there to be seen whatever has been put out of sight; and where it is that alone, the rest is not, or is as faint as can be. */
+  const lights = useLights()
+  const alone = lights?.only
+  const shownCable = (c: { id: ID; circuitId: ID }) => !!lights?.cables.has(c.id) || (!alone && ui.layers.cables && !hiddenCircuit(c.circuitId))
+  const faint = (t: 'points' | 'boards' | 'assets', id: ID) => !!alone && !alone[t].has(id)
+  const noCables = !ui.layers.cables && !lights?.cables.size
   const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
   const doors = useDoors()
   // the job's own switches being worked: what is on, and what is dead
@@ -680,6 +737,10 @@ export function PlanView() {
     }
     return out
   }, [p.buildings, p.points, p.boards, building.grounds, grounds])
+  const beyond = useMemo(() => new Set(extra.flatMap((x) => [...x.points, ...x.boards].map((it) => it.id))), [extra])
+  const lit = useMemo(() => (lights ? onPlan(p, lights, building, level, k, beyond) : undefined), [p, lights, building, level, k, beyond])
+  // what is said beside them keeps to what can be seen
+  const over = useMemo(() => (lit?.said.length && svgRef.current ? roomLeft(size.w, size.h, whatIsOver(svgRef.current, `${BESIDE}, .facebar`)) : undefined), [lit, size.w, size.h, words]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The runs at an accessory are set side by side — wide enough apart to tell them from one another at this zoom.
   const spread = k > 160 ? 0.06 : k > 110 ? 0.09 : k > 75 ? 0.13 : k > 50 ? 0.19 : 0.27
@@ -688,7 +749,7 @@ export function PlanView() {
   /** What is wired to what, and what each thing is: with no change in that, a cable has the cores it had. */
   const wired = useMemo(() => p.points.map((x) => `${x.id}${x.kind}${x.circuitId}`).join() + p.cables.map((c) => `${c.id}${c.a.id}${c.b.id}${c.role}${c.circuitId}`).join(), [p.points, p.cables])
   const cables = useMemo(() => {
-    if (!ui.layers.cables) return []
+    if (noCables) return []
     const out: DrawnCable[] = []
     const band = voidView ? voidBand(building, level, voidView) : undefined
     const circuits = new Map(p.circuits.map((q) => [q.id, q]))
@@ -774,7 +835,7 @@ export function PlanView() {
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread, voidView, hints, moving])
+  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, noCables, siteMode, spread, voidView, hints, moving])
 
   // Runs left part-way: each drawn to where it was left, with its loose end marked.
   const tails = useMemo(() => {
@@ -1097,11 +1158,13 @@ export function PlanView() {
 
           {/* Cables (site coordinates) */}
           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-            {cables.map((c) => (hiddenCircuit(c.circuitId) || !(reaches(reach, c.pts, px(80)) || (sel?.t === 'cable' && sel.id === c.id) || hl.has(c.id)) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
+            {lights && <g transform={standsAt(building)}><LitFabric lights={lights} level={level} k={k} /></g>}
+            {cables.map((c) => (!shownCable(c) || !(reaches(reach, c.pts, px(80)) || (sel?.t === 'cable' && sel.id === c.id) || hl.has(c.id)) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
+            {lights && cables.map((c) => lights.cables.has(c.id) && <LitLine key={c.id} d={voidView ? c.dIn : c.d} />)}
             {/* where each run comes into the space being looked at: up a wall from the room, or down from the storey above */}
             {voidView &&
               cables.map((c) =>
-                hiddenCircuit(c.circuitId) || !reaches(reach, c.pts, px(80))
+                !shownCable(c) || !reaches(reach, c.pts, px(80))
                   ? null
                   : c.risers.map((r, i) => (
                       <g key={`${c.id}:${i}`} transform={`translate(${r.at.x} ${r.at.y})`} pointerEvents="none">
@@ -1114,7 +1177,7 @@ export function PlanView() {
             {tails.map(({ t, d, end, inView, where }) => {
               const isSel = sel?.t === 'tail' && sel.id === t.id
               // taken up again: it is drawn as the cable in hand
-              if (ui.cableDraft?.tailId === t.id) return null
+              if (alone || ui.cableDraft?.tailId === t.id) return null
               return (
                 <g key={t.id}>
                   <path d={d} className="plan-tail" vectorEffect="non-scaling-stroke" opacity={inView ? 1 : 0.55} pointerEvents="none" />
@@ -1136,9 +1199,10 @@ export function PlanView() {
           {/* What belongs to another building but matters here: the columns and pillars outside, or — from outside — each building's boards */}
           {extra.map((x) => (
             <g key={x.b.id} transform={standsAt(x.b)} {...wordsUp(x.b)} opacity={0.92}>
-              {ui.layers.points &&
+              {(ui.layers.points || !!lights?.points.size) &&
                 x.points.map((pt) => {
-                  const dim = hiddenCircuit(pt.circuitId)
+                  if (!ui.layers.points && !lights!.points.has(pt.id)) return null
+                  const dim = alone ? faint('points', pt.id) : hiddenCircuit(pt.circuitId) && !lights?.points.has(pt.id)
                   // the light of a lamp out there reaches three metres
                   if (!near(x.b, pt, pt.label?.length, 3)) return null
                   return (
@@ -1191,15 +1255,15 @@ export function PlanView() {
 
           {/* Items of the active level */}
           <g transform={standsAt(building)} {...wordsUp(building)}>
-            {(ui.layers.assets || ui.layers.furniture) &&
+            {(ui.layers.assets || ui.layers.furniture || !!lights?.assets.size) &&
               p.assets
-                .filter((a) => levelIds.has(a.levelId) && !a.lib && showsAsset(a, ui.layers) && (!voidView || (voidView === 'ceiling' && hangs(a, level))) && ((sel?.t === 'asset' && sel.id === a.id) || near(building, a, a.name.length, Math.max(a.w, a.d))))
+                .filter((a) => levelIds.has(a.levelId) && !a.lib && !faint('assets', a.id) && (showsAsset(a, ui.layers) || (!!lights?.assets.has(a.id) && !isLinked(a))) && (!voidView || (voidView === 'ceiling' && hangs(a, level))) && ((sel?.t === 'asset' && sel.id === a.id) || near(building, a, a.name.length, Math.max(a.w, a.d))))
                 .map((a) => <AssetItem key={a.id} a={a} k={k} selected={sel?.t === 'asset' && sel.id === a.id} named={ui.layers.labels && k > KIT_NAMED_FROM} side={kit.get(a.id)} />)}
-            {ui.layers.points &&
+            {(ui.layers.points || !!lights?.points.size) &&
               p.points
-                .filter((pt) => levelIds.has(pt.levelId) && ((sel?.t === 'point' && sel.id === pt.id) || near(building, pt, pt.label?.length)))
+                .filter((pt) => levelIds.has(pt.levelId) && (ui.layers.points || lights!.points.has(pt.id)) && ((sel?.t === 'point' && sel.id === pt.id) || near(building, pt, pt.label?.length)))
                 .map((pt) => {
-                  const dim = hiddenCircuit(pt.circuitId)
+                  const dim = alone ? faint('points', pt.id) : hiddenCircuit(pt.circuitId) && !lights?.points.has(pt.id)
                   return (
                     <PointItem
                       key={pt.id}
@@ -1224,7 +1288,7 @@ export function PlanView() {
                 })}
             {p.boards
               .filter((b) => levelIds.has(b.levelId) && ((sel?.t === 'board' && sel.id === b.id) || near(building, b, b.name.length)))
-              .map((b) => <BoardItem key={b.id} b={b} k={k} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
+              .map((b) => <BoardItem key={b.id} b={b} k={k} dim={faint('boards', b.id)} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
             {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={equipment} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
             {things.filter(({ a }) => sel?.t === 'asset' && sel.id === a.id).map(({ a }) => <PickedThing key={a.id} a={a} k={k} />)}
             {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && (
@@ -1291,6 +1355,7 @@ export function PlanView() {
           {/* What is in hand, and the handles on what is selected */}
           <Handles t={tools} ink={ink} cable={cables.some((c) => c.id === selCable?.id)} />
           {ui.looking?.at && <LookRing building={building} levelId={level.id} k={k} />}
+          {lit && <LitMarks on={lit} k={k} see={over && seenOf(view, k, size, over)} cables={voidView || !lights ? undefined : cables.filter((c) => lights.cables.has(c.id)).map((c) => c.pts)} />}
         </g>
         {/* Scale bar */}
         <g transform={`translate(${size.w - 150} ${size.h - 22})`} pointerEvents="none" className="desk-only">

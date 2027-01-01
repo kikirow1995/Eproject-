@@ -127,7 +127,7 @@ export function applyChanges(p: Project, list: unknown, mine?: unknown): Changed
     }
     const ref = refTo(p, id)
     if (!ref) {
-      out.wrong.push(`There is nothing on the job called "${id ?? ''}": look the reference up with read_job or find.`)
+      out.wrong.push(`There is nothing on the build called "${id ?? ''}": look the reference up with read_job or find.`)
       continue
     }
     if (yes(x.delete)) {
@@ -765,6 +765,6 @@ function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed
     n = now.length
   }
   if (set.unknown.length) out.wrong.push(`${what}: these were not understood and were left: ${inWords(set.unknown)}`)
-  if (n) out.done.push(what === 'job' ? 'The details of the job were changed' : 'The supply was changed')
+  if (n) out.done.push(what === 'job' ? 'The details of the build were changed' : 'The supply was changed')
   else if (out.wrong.length === before) out.wrong.push(`${what}: nothing was said of what to change: give set`)
 }

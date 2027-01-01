@@ -62,7 +62,7 @@ const eproject: NonNullable<Host['eproject']> = {
   },
   async make(job, client) {
     const p = projectFor(job, client)
-    if (!(await addQuietly(p))) throw new Error('The job could not be created in EProject because your membership is not active.')
+    if (!(await addQuietly(p))) throw new Error('The build could not be created in EProject because your membership is not active.')
     return p.id
   },
   number: async (id, ref) => void (await putIn(id, (p) => void (p.ref = ref))),
@@ -75,7 +75,7 @@ const eproject: NonNullable<Host['eproject']> = {
     const p = await jobAt(id)
     const c = p?.certificates.find((x) => x.id === cert)
     const made = c && (await (await import('../certs/actions')).makePdf(c, p))
-    if (!made) throw new Error('The PDF could not be created on this device. Open the job in EProject and send it from there.')
+    if (!made) throw new Error('The PDF could not be created on this device. Open the build in EProject and send it from there.')
     return made
   },
 }

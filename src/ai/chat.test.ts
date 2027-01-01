@@ -8,7 +8,8 @@ type Line = Record<string, unknown>
 const h = vi.hoisted(() => ({ next: [] as (Record<string, unknown>[] | Error)[], sent: [] as Record<string, unknown>[], idle: 1e9, shelf: undefined as Promise<void> | undefined, kv: new Map<string, unknown>(), rows: {} as Record<string, Record<string, unknown>[]> }))
 
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }), lookFrom: () => {}, lookingFrom: () => undefined }))
+vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }), lookingFrom: () => undefined }))
+vi.mock('../features/explaining', async (real) => ({ ...(await real<typeof import('../features/explaining')>()), lookFrom: () => {} }))
 vi.mock('../platform/beside', async (real) => ({ ...(await real<object>()), idleFor: () => h.idle }))
 vi.mock('../platform/storage', async (real) => ({ ...(await real<object>()), storage: async () => ({ get: async (k: string) => h.kv.get(k), set: async (k: string, v: unknown) => void h.kv.set(k, v), del: async (k: string) => void h.kv.delete(k), setMany: async (all: [string, unknown][]) => all.forEach(([k, v]) => h.kv.set(k, v)) }) }))
 vi.mock('../model/library', async (real) => {
@@ -106,7 +107,7 @@ describe('what is asked for is done on the job that it was asked about', () => {
       typing(false)
       await going
       expect(now(), name).toBe(hers)
-      expect(told()[0], name).toMatchObject({ wrong: true, did: '', text: expect.stringContaining('NOT done: they have opened another job') })
+      expect(told()[0], name).toMatchObject({ wrong: true, did: '', text: expect.stringContaining('NOT done: they have opened another build') })
     }
   })
   it('nor on one that was opened while the library was fetched', async () => {
@@ -124,7 +125,7 @@ describe('what is asked for is done on the job that it was asked about', () => {
       come()
       const r = await going
       expect(now(), name).toBe(hers)
-      expect(r, name).toMatchObject({ wrong: true, text: expect.stringContaining('NOT done: they have opened another job') })
+      expect(r, name).toMatchObject({ wrong: true, text: expect.stringContaining('NOT done: they have opened another build') })
       expect([r.did, r.changed]).toEqual([undefined, undefined])
     }
   })
@@ -139,7 +140,7 @@ describe('what is asked for is done on the job that it was asked about', () => {
     const r = await runTool('build', { buildings: [{ ...hall[0], floors: [{ ...hall[0].floors[0], rooms: [{ name: 'Kitchen', box: [0, 0, 8, 6] }, { name: 'Lounge', box: [8, 0, 8, 6] }, { name: 'Bedroom', box: [0, 6, 8, 6] }], furnish: 'all' }] }] })
     expect(now()).toBe(hers)
     expect(hers.assets).toHaveLength(0)
-    expect(r).toMatchObject({ changed: true, text: expect.stringContaining('They have opened another job since, so the furniture did not go in') })
+    expect(r).toMatchObject({ changed: true, text: expect.stringContaining('They have opened another build since, so the furniture did not go in') })
     expect(r.pics).toBeUndefined()
   })
   it('and whoever has gone to another job by the end of it is left where they are on that', async () => {

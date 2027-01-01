@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="muted small">
               {load
                 ? 'The connection may have dropped, or a newer version has been published since this page was opened. Reloading fetches the current version.'
-                : 'Your jobs are still on this device. Try again, or go back and open the job once more. If it keeps happening, say so: what is below is sent with it, so that it can be put right.'}
+                : 'Your builds are still on this device. Try again, or go back and open the build once more. If it keeps happening, say so: what is below is sent with it, so that it can be put right.'}
             </p>
             <pre className="small" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text', margin: 0, padding: 10, borderRadius: 8, background: 'var(--bg)', border: '1px solid var(--line)' }}>
               {error.name}: {error.message}

@@ -35,7 +35,7 @@ export default function FilmsScreen() {
       </div>
       <div className="page">
         <div className="page-inner col gap16">
-          <p className="muted">A film for each sort of customer, and the job that is in it, finished. A film can be sent to anybody: they need no account to watch it. The jobs are made up, to walk round or to show on your own screen.</p>
+          <p className="muted">A film for each sort of customer, and the build that is in it, finished. A film can be sent to anybody: they need no account to watch it. The builds are made up, to walk round or to show on your own screen.</p>
           <div className="films" data-tour="films">
             {FILMS.map((f) => (
               <article key={f.id} className="card film-card" data-film={f.id}>

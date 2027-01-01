@@ -44,7 +44,7 @@ export function PinPicker({ onPick, onClose }: { onPick: (on: About) => void; on
         <button className="list-item" onClick={() => onPick({ t: 'job' })}>
           <ClipboardList size={17} color="var(--accent)" />
           <div className="grow">
-            <div className="bold">The job as a whole</div>
+            <div className="bold">The build as a whole</div>
             <div className="tiny muted">Not about any one place</div>
           </div>
         </button>
@@ -187,7 +187,7 @@ export function QuickNote({ on, placeholder, pick, onAdded }: { on?: About; plac
         <span className="grow" />
         {pick && (
           <button className="btn sm ghost" onClick={() => setPicking(true)} title="Choose what the note is about">
-            <Pin size={14} /> <span className="ellipsis" style={{ maxWidth: 180 }}>{subject?.name ?? 'The job'}</span>
+            <Pin size={14} /> <span className="ellipsis" style={{ maxWidth: 180 }}>{subject?.name ?? 'The build'}</span>
           </button>
         )}
         <button className={`btn sm ghost ${client ? 'on' : ''}`} onClick={() => setClient(!client)} title={client ? 'The client will see this note' : 'Only you see this note'} aria-pressed={client}>
@@ -234,7 +234,7 @@ export function NoteFields({ id }: { id: ID }) {
       <div className="grid c2">
         <Field label="About">
           <button className="btn grows" style={{ justifyContent: 'flex-start' }} onClick={() => setPicking(true)}>
-            <Pin size={15} /> <span className="two-lines">{n.on.t === 'job' ? 'The job as a whole' : s?.name ?? 'Something no longer there'}</span>
+            <Pin size={15} /> <span className="two-lines">{n.on.t === 'job' ? 'The build as a whole' : s?.name ?? 'Something no longer there'}</span>
           </button>
         </Field>
         <Field label="To be done by">

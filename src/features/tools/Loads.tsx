@@ -132,7 +132,7 @@ export function Demand() {
         <>
           {!!boards.length && (
             <button className="btn calc-take" onClick={() => (boards.length === 1 ? take(boards[0]) : setPicking(true))}>
-              <CircuitBoard size={16} /> From a board on this job
+              <CircuitBoard size={16} /> From a board on this build
             </button>
           )}
           {picking && p && <PickBoard p={p} title="Which board?" boards={boards} onPick={take} onClose={() => setPicking(false)} />}
@@ -189,7 +189,7 @@ export function Demand() {
       {!!sum.rows.length && <Sums title="How it was worked out" rows={sum.rows.map((x) => [`${SORTS[x.sort]}: ${plain(x.all)} A${x.sort === 'full' ? '' : `, ${allowedText(x.sort, where)}`}${x.sort === 'cooking' && lines.some((q) => q.sort === 'cooking' && q.socket) && where === 'home' ? `, and ${COOKER_SOCKET} A for the socket` : ''}`, `${plain(x.after)} A`])} />}
       <Small>
         On-Site Guide, Appendix A, for {where === 'home' ? 'one home' : 'a small shop, a store or an office'}. It is a guide, not a rule: go by what is known about how the place is used. Count immersion heaters, storage heaters, floor heating and car chargers in full. On three phases, put in what is on the busiest phase.
-        {where === 'shop' && p && p.premises !== 'domestic' && ' The estimate on the job’s own pages goes by a home’s allowances, so it may be lower.'}
+        {where === 'shop' && p && p.premises !== 'domestic' && ' The estimate on the build’s own pages goes by a home’s allowances, so it may be lower.'}
       </Small>
     </Calc>
   )

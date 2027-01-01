@@ -274,7 +274,7 @@ function InPrice({ q, sum }: { q: Quote; sum: Sums }) {
     <>
       {!q.proposes && <Covers q={q} />}
       <p className="small muted" style={{ margin: 0 }}>
-        {p.example ? 'The minutes are a rough guess, or your own figures. On an example they are only shown, so nothing that is tried here changes them.' : 'The minutes are a rough guess to start you off. Change one and your own figure is used from then on, for every job.'}
+        {p.example ? 'The minutes are a rough guess, or your own figures. On an example they are only shown, so nothing that is tried here changes them.' : 'The minutes are a rough guess to start you off. Change one and your own figure is used from then on, for every build.'}
       </p>
       {MAT_GROUPS.map((g) => {
         const list = sum.rows.filter((r) => r.group === g.id)

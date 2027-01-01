@@ -24,7 +24,7 @@ const SENT = 'sync-pictures'
 const homeOf = (m: Pick<ProjectMeta, 'id' | 'from'>, firm: ID) => (m.from ? { firm: m.from.firm, id: m.from.id } : { firm, id: m.id })
 /** The same, to send something of it to somebody. Nothing goes to anybody from one of the app's own examples: it is all made up, and it is not in the account. */
 export const addressOf = (m: Pick<ProjectMeta, 'id' | 'from' | 'example'>, firm: ID) => {
-  if (m.example) throw new Error('This is an example, so nothing on it goes to anybody. To send something, start a job of your own.')
+  if (m.example) throw new Error('This is an example, so nothing on it goes to anybody. To send something, start a build of your own.')
   return homeOf(m, firm)
 }
 const forAccount = (p: Project, id: ID): Project => {
@@ -239,7 +239,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
     } catch (e) {
       if (noSignal(e)) throw e
       // one that the account will not take is no reason to keep the others waiting
-      const name = here(id)?.name ?? 'A job'
+      const name = here(id)?.name ?? 'A build'
       console.warn(`${name} is not in step with the account:`, e)
       stuck.push(name)
     }
@@ -345,7 +345,7 @@ export const asText = (b: Blob) =>
     r.readAsDataURL(b)
   })
 
-/** The pictures of what customers have explained step by step, each with the request that it came with (see told.ts). */
+/** The pictures of the jobs that customers have shown, scene by scene, each with the request that it came with (see told.ts). */
 const asked = new Map<ID, ID>()
 export const withRequest = (request: ID, pictures: readonly ID[]): void => pictures.forEach((x) => void asked.set(x, request))
 
@@ -359,7 +359,7 @@ async function pictureFrom(id: string): Promise<string | undefined> {
   const look = s.project?.shared?.look
   const from = (await (await storage()).get<Record<ID, ID>>(LENT))?.[id]
   // one that a customer took is with what they asked for, until the job that it has gone on is sent up with it
-  const told = s.project?.explains?.find((e) => (e.ask ?? e.sent) && e.steps.some((x) => x.pic === id))
+  const told = s.project?.explains?.find((e) => (e.ask ?? e.sent) && e.steps.some((x) => x.pic === id || x.photos?.some((y) => y.id === id)))
   const request = asked.get(id) ?? told?.ask ?? told?.sent
   // the same photo may be on several: a copy of a job, and the one that it was made from
   for (const path of new Set([...(look ? [`shown/${look}/${id}`] : []), ...(request && (me.role === 'customer' || asked.has(id)) ? [`requests/${request}/${id}.jpg`] : []), ...on.map((m) => (me.role === 'customer' ? `copies/${m.id}/${id}` : `jobs/${homeOf(m, me.firm?.id ?? '').firm}/${id}`)), ...(from ? [`jobs/${from}/${id}`] : []), ...(request ? [`requests/${request}/${id}.jpg`] : [])])) {
@@ -540,13 +540,13 @@ export async function lookForOffers(): Promise<void> {
   const me = useAccount.getState().me
   if (!me || me.role === 'customer') return
   const { data, error } = await db.from('handed').select('id,name,by_name,by_firm,by_email,sent_at').eq('to_email', me.email).eq('status', 'waiting').eq('ready', true).order('sent_at', { ascending: false })
-  if (error) return console.warn('Jobs sent here could not be looked for:', error.message)
+  if (error) return console.warn('Builds sent here could not be looked for:', error.message)
   const offers = data as Offer[]
   const known = useAccount.getState().offers
   const fresh = offers.filter((x) => !known?.some((y) => y.id === x.id))
   useAccount.setState({ offers })
   // on the front page it is there to be seen
-  if (fresh.length && useStore.getState().project) useStore.getState().toast(fresh.length > 1 ? `You have been sent ${fresh.length} jobs. They are at the top of Home.` : `${fresh[0].by_name || fresh[0].by_firm} has sent you a job: ${fresh[0].name}. It is at the top of Home.`, 8000)
+  if (fresh.length && useStore.getState().project) useStore.getState().toast(fresh.length > 1 ? `You have been sent ${fresh.length} builds. They are at the top of Home.` : `${fresh[0].by_name || fresh[0].by_firm} has sent you a build: ${fresh[0].name}. It is at the top of Home.`, 8000)
 }
 
 /** What other engineers have shared since it was last looked at, and for the creator, what anybody has written. */
@@ -622,16 +622,16 @@ export function syncNow(sent = false): Promise<void> {
         } else {
           const firm = me.firm!.id
           await part('your settings', syncSettings)
-          await part('your jobs', () => syncJobs(firm, me.may))
+          await part('your builds', () => syncJobs(firm, me.may))
           if (me.may) {
             await part('photos', () => syncLent(firm))
             await part('photos', () => syncPictures(firm))
-            await part('your jobs', clearGuests)
+            await part('your builds', clearGuests)
           }
           await part('your library', lookForLibrary)
         }
         await part('requests', countAsks)
-        await part('jobs sent to you', lookForOffers)
+        await part('builds sent to you', lookForOffers)
         await part('shared notes', countShown)
         await part('quotes and invoices', lookForPapers)
         await part('feedback', lookForFeedback)
@@ -732,13 +732,13 @@ export async function unsentIds(): Promise<ID[]> {
 
 /** Another firm's job, opened by the creator: it is saved back to that firm. */
 export async function openTheirs(firm: { id: ID; name: string }, id: ID): Promise<void> {
-  const gone = () => new Error('That job could not be found. It may have been deleted.')
+  const gone = () => new Error('That build could not be found. It may have been deleted.')
   // one of your own, or one that is open already
   if (firm.id === useAccount.getState().me?.firm?.id) {
     await syncNow()
     if (!useStore.getState().index.some((m) => m.id === id)) throw gone()
     await useStore.getState().openProject(id)
-    if (openId() !== id) throw new Error('That job could not be opened.')
+    if (openId() !== id) throw new Error('That build could not be opened.')
     return
   }
   const kv = await storage()
@@ -758,7 +758,7 @@ export async function openTheirs(firm: { id: ID; name: string }, id: ID): Promis
       await kv.set(BASE + local, { rev: got.rev, updated: got.data.updated } satisfies Base)
     }
     await useStore.getState().openProject(local)
-    if (openId() !== local) throw new Error('That job could not be opened.')
+    if (openId() !== local) throw new Error('That build could not be opened.')
   } finally {
     letGo()
   }

@@ -210,8 +210,10 @@ export const TURNS = { right: { word: 'Clockwise', say: 'its three leads on L1, 
 export const ARCS = { loose: 'in one wire, where it is loose or broken', damaged: 'from line to neutral, where the insulation is damaged' } as const
 
 /** The app's own buttons, by the words that are on them. A test holds these to the app, so that nobody is sent to one that is not there. */
-export const BUTTONS = ['Home', 'AI', 'Model', 'Circuits', 'Test', 'Certs', 'Assets', 'Progress', 'Notes', 'Find', 'Plan', '3D', 'Walk', 'Select', 'Build', 'Electrics', 'Garden', 'More', 'Undo', 'Wall', 'Room', 'Shape', 'Door', 'Window', 'Area', 'Label', 'Trace', 'Board', 'Cable', 'Propose', 'Asset', 'Observation', 'Note', 'Explain', 'Measure', 'Site', 'Quick fill'] as const
+export const BUTTONS = ['Home', 'AI', 'Model', 'Circuits', 'Test', 'Certs', 'Assets', 'Progress', 'Jobs', 'Notes', 'Find', 'Plan', '3D', 'Walk', 'Select', 'Build', 'Electrics', 'Garden', 'More', 'Undo', 'Wall', 'Room', 'Shape', 'Door', 'Window', 'Area', 'Label', 'Trace', 'Board', 'Cable', 'Propose', 'Asset', 'Observation', 'Note', 'New job', 'New scene', 'Finish', 'Measure', 'Site', 'Quick fill'] as const
 export type Button = (typeof BUTTONS)[number]
+/** What some of them were called when a lesson that is kept was written. */
+const WAS: Record<string, Button> = { Explain: 'New job' }
 /** What a finger does on the plan. */
 export const FINGERS = {
   room: 'the last room is drawn out with it, from corner to corner, with its size',
@@ -506,7 +508,7 @@ export const SHOWS: Record<Show['t'], Kind> = {
     rule: `{ t: "press", keys }: buttons of this app, in the order that they are pressed, up to 4 of ${BUTTONS.join(', ')}.`,
     read(o, r) {
       r.only(o, ['t', 'keys'], 'show')
-      const keys = list(o.keys).flatMap((x): Button[] => (BUTTONS.includes(x as Button) ? [x as Button] : (r.say(`show.keys: there is no button ${String(x).slice(0, 30)}. There is ${BUTTONS.join(', ')}`) ?? [])))
+      const keys = list(o.keys).map((x) => WAS[String(x)] ?? x).flatMap((x): Button[] => (BUTTONS.includes(x as Button) ? [x as Button] : (r.say(`show.keys: there is no button ${String(x).slice(0, 30)}. There is ${BUTTONS.join(', ')}`) ?? [])))
       if (!keys.length || keys.length > 4) r.say('show.keys: from 1 to 4 of them')
       return keys.length ? { t: 'press', keys } : undefined
     },

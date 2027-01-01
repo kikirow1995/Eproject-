@@ -8,17 +8,16 @@ import { splitAddress } from '../model/address'
 import { changeJob } from '../features/jobs'
 import { NewJob } from '../features/NewJob'
 import { startPaper } from '../features/papers'
-import { takeIn } from '../features/Photos'
 import { Reach } from '../features/Who'
 import { WishIcon } from '../features/Wishes'
 import { downloadText } from '../model/actions'
-import { addNote, setDone } from '../model/notes'
+import { setDone } from '../model/notes'
 import { today } from '../model/ops'
 import { readOnly, useStore, wayBack } from '../model/store'
 import { readSuits, stillToCome, suitTitle } from '../model/suits'
 import type { ID } from '../model/types'
 import { bringWants, OTHER, readWants, sayLine, wantLines, wishesOf } from '../model/wishes'
-import { bringExplain } from '../model/explain'
+import { finishAsked } from '../model/explain'
 import { goThrough, goToStep } from '../features/explaining'
 import { calendarFile } from '../platform/calendar'
 import { Some } from '../ui/Arrange'
@@ -26,13 +25,14 @@ import { confirmDialog, Empty, Field, fmtDate, Fold, Modal, Num, Text } from '..
 import { tryTo } from './Account'
 import './account.css'
 import { ask, db } from './api'
+import { fetchFiles, lookAtIt, noteOf, onTheJob } from './arrived'
 import { Choose, DaysFor, DaysSaid, OtherDays, sayYes, useWho } from './DaySheets'
 import { propose, seeSteps } from './proposing'
-import { answerIt, askFor, type Asker, type AskKind, canChange, inOrder, jobOf, KIND, lookForRequests, moveIt, putOnJob, type Request, sawPicks, seenThem, type SentFile, stands, toChoose, useElectricians, useRequests } from './requests'
+import { answerIt, askFor, type Asker, type AskKind, canChange, inOrder, jobOf, KIND, lookForRequests, moveIt, putOnJob, type Request, sawPicks, seenThem, type SentFile, stands, toChoose, useRequests } from './requests'
 import { give } from './share'
 import { pounds, useAccount } from './state'
 import { FILES, openTheirs } from './sync'
-import { filesOf, takePictures, toldIn } from './told'
+import { filesOf, toldIn } from './told'
 import { Told } from './Told'
 
 const ICON: Record<AskKind, ReactNode> = { add: <Wrench size={17} />, work: <Plus size={17} />, fault: <TriangleAlert size={17} />, test: <ClipboardCheck size={17} /> }
@@ -46,43 +46,6 @@ async function openFile(f: SentFile) {
     useStore.getState().toast('That file could not be opened just now.')
   } else if (page) page.location.href = data.signedUrl
   else location.assign(data.signedUrl)
-}
-
-const isPicture = (f: SentFile) => !/\.pdf$/i.test(f.path)
-async function fetchFiles(list: readonly SentFile[]): Promise<File[]> {
-  const files: File[] = []
-  for (const f of list) {
-    const { data, error } = await db.storage.from(FILES).download(f.path)
-    if (error || !data) throw new Error(`${f.name} could not be fetched just now.`)
-    files.push(new File([data], f.name, { type: data.type || (isPicture(f) ? 'image/jpeg' : 'application/pdf') }))
-  }
-  return files
-}
-
-const noteOf = (r: Request): ID => `ask-${r.id}`
-
-/** What they asked for goes on the job that is open, as something to do, with their photos on it: once, however often the job is gone to from here. */
-async function onTheJob(r: Request, by: string): Promise<void> {
-  const s = useStore.getState()
-  const p = s.project
-  if (!p || readOnly(s) || p.asked?.includes(r.id)) return
-  const id = noteOf(r)
-  const told = toldIn(r)
-  if (told) await takePictures(told)
-  s.mutate((d) => {
-    ;(d.asked ??= []).push(r.id)
-    if (told) bringExplain(d, r.id, r.explain, by)
-    addNote(d, {
-      id,
-      kind: 'todo',
-      ...(r.day ? { due: r.day } : {}),
-      text: [r.title, r.place && `Where: ${r.place}`, r.done_by && `Done by ${r.done_by}${r.done_on ? `, ${fmtDate(r.done_on)}` : ''}`, r.visited_on && `Checked ${fmtDate(r.visited_on)}`, ...wantLines(readWants(r.wants)).map(sayLine), r.details].filter(Boolean).join('\n'),
-    })
-  })
-  s.toastUndo('What they asked for is on the job’s Notes')
-  // the certificate of somebody else's work is brought in as a certificate (see below)
-  const pictures = r.kind === 'add' ? [] : r.files.filter(isPicture)
-  if (pictures.length) await takeIn(await fetchFiles(pictures), { t: 'note', id })
 }
 
 export default function RequestsScreen() {
@@ -189,7 +152,7 @@ function ToSee({ list, people, firms }: { list: Request[]; people: Record<ID, As
   )
 }
 
-function Head({ r, ours, more, there }: { r: Request; ours?: boolean; more?: string; /** To where that step of what they explained is, on the build. */ there?: (step: number) => void }) {
+function Head({ r, ours, more, there }: { r: Request; ours?: boolean; more?: string; /** To where that scene of what they have shown is, on the build. */ there?: (step: number) => void }) {
   const [tone, says] = stands(r, !!ours, today())
   const sent = r.paid_at ?? r.created_at
   return (
@@ -362,7 +325,11 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
   /** Said here, it is ticked off on the job as well. */
   const isDone = async (done: boolean) => {
     await moveIt(r, { done })
-    if (job && !job.from) await changeJob(job.id, (d) => setDone(d, noteOf(r), done))
+    if (job && !job.from)
+      await changeJob(job.id, (d) => {
+        setDone(d, noteOf(r), done)
+        finishAsked(d, r.id, done)
+      })
   }
   const finished = async (done: boolean) => {
     if (await work(() => isDone(done))) toastWith(done ? `Done. ${name} will see that.` : 'Still to do', { label: 'Undo', run: () => void tryTo(() => isDone(!done)) })
@@ -377,7 +344,7 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
     const back = wayBack(useStore.getState())
     await openTheirs(from, r.job_id)
     const p = useStore.getState().project
-    if (!p || (p.from?.id ?? p.id) !== r.job_id) throw new Error('That job could not be opened.')
+    if (!p || (p.from?.id ?? p.id) !== r.job_id) throw new Error('That build could not be opened.')
     useStore.getState().setUi({ from: back })
     return true
   }
@@ -387,7 +354,8 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
       if (!(await open())) return
       const { project: p, ui, setUi } = useStore.getState()
       setUi({ tab: p!.only ? 'certs' : 'model', from: ui.from })
-      if (r.status === 'accepted' && !r.done_at) await onTheJob(r, who?.name || who?.email || '')
+      const its = r.status === 'accepted' && !r.done_at ? await onTheJob(r, who?.name || who?.email || '') : undefined
+      if (its) setUi({ tab: 'jobs', explainId: its, explainAt: 0, from: ui.from })
     })
   /** What they would like, in its place on the job, for as much of it as has not been put on the drawing yet. */
   const wants = readWants(r.wants)
@@ -411,16 +379,13 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
       if (next) goTo({ t: 'wish', id: next.id })
       else if (got) goTo({ t: got.kind === OTHER ? 'note' : 'point', id: got.got! })
     })
-  /** What they explained goes on the job, to be worked from, and is gone through there from that step on. */
+  /** What they have shown goes on the build, to be worked from, and is gone through there from that scene on. */
   const inSteps = (i: number) =>
     work(async () => {
       const e = toldIn(r)
       if (!e || !(await open())) return
       const back = useStore.getState().ui.from
-      if (!readOnly(useStore.getState())) {
-        await takePictures(e)
-        useStore.getState().mutate((d) => void bringExplain(d, r.id, r.explain, who?.name || who?.email || ''))
-      }
+      await lookAtIt(r, who?.name || who?.email || '')
       const { project: p, setUi } = useStore.getState()
       const its = p!.explains?.find((x) => x.ask === r.id)
       if (its) goThrough(its.id, i)
@@ -456,14 +421,14 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
     })
   const upToDate = () =>
     work(async () => {
-      if (!job || !who) throw new Error('Open the job first, then bring their copy up to date from Share.')
+      if (!job || !who) throw new Error('Open the build first, then bring their copy up to date from Share.')
       await give([job.id], who.email)
       await moveIt(r, { done: true })
     }, `${name} has it as it is now, with this on it.`)
 
   const open_ = r.job_id && (
     <button className="btn sm" disabled={busy} onClick={() => void toJob()}>
-      {others && r.status === 'accepted' ? 'Open the job to add it' : 'Open the job'}
+      {r.status !== 'accepted' || r.done_at ? 'Open the build' : others ? 'Open the build to add it' : 'Open the job'}
     </button>
   )
   // the days they asked for, where that is still to be answered: one press says yes to one of them
@@ -498,7 +463,7 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
   )
   const startJob = !r.job_id && !firm && (
     <button className="btn sm" disabled={busy} onClick={() => setDoing('job')}>
-      <Plus size={15} /> Start a job for it
+      <Plus size={15} /> Start a build for it
     </button>
   )
   return (
@@ -550,7 +515,7 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
               {open_}
               {r.files.length > 0 && (
                 <button className="btn sm" disabled={busy} onClick={() => void toCerts()}>
-                  <FileText size={15} /> Put the certificate on the job
+                  <FileText size={15} /> Put the certificate on the build
                 </button>
               )}
               {!r.done_at && job && who && (
@@ -663,7 +628,7 @@ function Answer({ r, doing, onClose }: { r: Request; doing: 'accepted' | 'visit'
           </Field>
         )}
         <Text label={doing === 'declined' ? 'Why not' : 'Anything to tell them (optional)'} area rows={3} value={words} onChange={setWords} />
-        {doing === 'accepted' && <p className="small muted">Then open the job to draw it on, and bring the customer’s copy up to date from here.</p>}
+        {doing === 'accepted' && <p className="small muted">Then open it to draw it on the build, and bring the customer’s copy up to date from here.</p>}
       </div>
     </Modal>
   )

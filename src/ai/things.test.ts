@@ -18,7 +18,7 @@ import { runTool } from './tools'
 import { roomNamed } from './where'
 
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
 
 const now = () => useStore.getState().project!
 const ground = (p = now()) => p.buildings.find((b) => !b.grounds)!.levels[0]

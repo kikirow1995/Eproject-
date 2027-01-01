@@ -1,5 +1,5 @@
 // What the AI in the app can ask the app to do, as it is told of them. Each is carried out in the browser of whoever is asking,
-// on their own job, by src/ai/tools.ts; there is nothing here that reaches the app itself, its server or anybody else's work.
+// on their own build, by src/ai/tools.ts; there is nothing here that reaches the app itself, its server or anybody else's work.
 // setup.mjs gives these to the agents in the creator's Anthropic account. A tool taken away here, or a box of one, has to stay
 // understood by the app for a while: a copy of it that was opened yesterday is still talking to yesterday's agent.
 
@@ -185,7 +185,7 @@ const change = tool(
     changes: list(
       box(
         {
-          id: text('The reference of the thing, such as i:x3k9. Or "job" for the details of the job, "supply" for the supply, or "unwired" to wire everything that has no circuit.'),
+          id: text('The reference of the thing, such as i:x3k9. Or "job" for the details of the build, "supply" for the supply, or "unwired" to wire everything that has no circuit.'),
           delete: yes('True to take it out.'),
           move: box({ ...SPOT, floor: text(), building: text(), towards: one(SIDE, 'For stairs, the way they climb. For equipment and furniture, the way its front looks.') }, [], 'Where to. For a room, at is its top left corner. Only h: it stays where it is at another height.'),
           wire: text('For an item: the name or reference of a circuit, "usual" for the usual one, or "off".'),
@@ -205,14 +205,14 @@ const change = tool(
 const read_job = (parts) =>
   tool(
     'read_job',
-    `Read the job that is open, a part at a time. overview: what there is, in outline. floor: one floor in full, with every room, door, item and its reference. ${parts.includes('electrics') ? 'electrics: every board and circuit. circuit: one circuit with its sums, readings and what is on it. ' : ''}garden: outside. register: the equipment, and the furniture by room, with their numbers. ${parts.includes('materials') ? 'notes: what has been noted, and everything that looks wrong, with who has said that it is fine. materials: what to buy. details: who it is for, where, and how to reach them: only when what was asked needs it. ' : ''}Read only the part you need.`,
+    `Read the build that is open, a part at a time. overview: what there is, in outline. floor: one floor in full, with every room, door, item and its reference. ${parts.includes('electrics') ? 'electrics: every board and circuit. circuit: one circuit with its sums, readings and what is on it. ' : ''}garden: outside. register: the equipment, and the furniture by room, with their numbers. ${parts.includes('materials') ? 'notes: what has been noted, and everything that looks wrong, with who has said that it is fine. materials: what to buy. details: who it is for, where, and how to reach them: only when what was asked needs it. ' : ''}Read only the part you need.`,
     { part: one(parts), building: text(), floor: text('For floor. Left out: the one on their screen.'), id: text('For circuit: its reference, or that of something on it.') },
     ['part'],
   )
 
 const look = tool(
   'look',
-  'See the job for yourself: a picture comes back. plan: a floor, or one room of it closer. 3d: a floor with its walls, from above and to one side, or the whole building with its roof on. room: stood in a room with your back to one wall, looking at the one across from it, which is the view to compare with a photo. They see it move on their screen as well.',
+  'See the build for yourself: a picture comes back. plan: a floor, or one room of it closer. 3d: a floor with its walls, from above and to one side, or the whole building with its roof on. room: stood in a room with your back to one wall, looking at the one across from it, which is the view to compare with a photo. They see it move on their screen as well.',
   {
     view: one(['plan', '3d', 'room']),
     building: text(),
@@ -242,7 +242,7 @@ const make = tool(
 const show = tool('show', 'Take them to something: it comes up on their screen, picked out. For when they ask where something is, or to finish by showing them what you have done.', { id: text('Its reference. Left out: the floor that is named.'), building: text(), floor: text(), view: one(['plan', '3d', 'walk']) })
 /** `trade`: for somebody who can put things in, and so has a use for what the library has. */
 const find = (trade) =>
-  tool('find', `Look for anything by words or by its number, such as OCH-003: things on the job that is open, and the pages, settings and calculators of the app. Gives their references, or the name of the page for open_page.${trade ? ' And what there is in the library by name: furniture and appliances with their sizes, for assets; ready-made pieces of building, for parts; and finishes for walls, floors, ceilings, roofs and the ground.' : ''}`, { words: text() }, ['words'])
+  tool('find', `Look for anything by words or by its number, such as OCH-003: things on the build that is open, and the pages, settings and calculators of the app. Gives their references, or the name of the page for open_page.${trade ? ' And what there is in the library by name: furniture and appliances with their sizes, for assets; ready-made pieces of building, for parts; and finishes for walls, floors, ceilings, roofs and the ground.' : ''}`, { words: text() }, ['words'])
 const how = tool('how', 'How something is done in the app, step by step: what to press, and what comes of it. It comes from the app\'s own demos. Use it whenever they ask how to do something and your instructions do not say all of it.', { words: text('What they want to do, in a few words: "send a quote".') }, ['words'])
 const work_out = tool(
   'work_out',
@@ -285,23 +285,23 @@ const work_out = tool(
   },
   ['sum'],
 )
-const note = tool('note', 'Put a note on the job, on the thing it is about where there is one. With a code, it is an observation for a condition report.', { text: text(), id: text('The reference of what it is about.'), kind: one(['note', 'todo', 'waiting', 'snag']), who: text('Who is to do it.'), due: text('yyyy-mm-dd'), code: one(['C1', 'C2', 'C3', 'FI'], 'Only where the electrician has said the code, or has agreed to yours.'), where: text() }, ['text'])
-const undo = tool('undo', 'Undo the last step on the job: everything one build or change did, or whatever they did last themselves.', {})
+const note = tool('note', 'Put a note on the build, on the thing it is about where there is one. With a code, it is an observation for a condition report.', { text: text(), id: text('The reference of what it is about.'), kind: one(['note', 'todo', 'waiting', 'snag']), who: text('Who is to do it.'), due: text('yyyy-mm-dd'), code: one(['C1', 'C2', 'C3', 'FI'], 'Only where the electrician has said the code, or has agreed to yours.'), where: text() }, ['text'])
+const undo = tool('undo', 'Undo the last step on the build: everything one build or change did, or whatever they did last themselves.', {})
 const certificate = tool(
   'certificate',
-  'Start a certificate, read one, or fill in boxes of one that is still a draft. A new one is filled in from the job. It cannot be signed or issued from here: that is for them.',
+  'Start a certificate, read one, or fill in boxes of one that is still a draft. A new one is filled in from the build. It cannot be signed or issued from here: that is for them.',
   {
     do: one(['start', 'read', 'set']),
     form: text('For start: eic is an Electrical Installation Certificate, eicr a condition report, meiwc minor works. There are many more, for fire alarms, emergency lighting, solar and the rest: start with none said gives them all.'),
     circuits: list(text(), 'For start: the references of the circuits it is for. Left out: all of them.'),
     id: text('The reference of the certificate.'),
-    set: { type: 'object', description: 'Boxes by the names that reading it gives, each with what goes in it. A checklist: { "insp": { "4.1": "✓" } }. A list: { "items": { "12": { "result": "Fail" } } } changes line 12 in those columns alone, by its number or else its place, and the number after the last is a new line; "delete": true takes one out. Only what they have told you or what the job says: never a reading, a date or a result that nobody has given you.' },
+    set: { type: 'object', description: 'Boxes by the names that reading it gives, each with what goes in it. A checklist: { "insp": { "4.1": "✓" } }. A list: { "items": { "12": { "result": "Fail" } } } changes line 12 in those columns alone, by its number or else its place, and the number after the last is a new line; "delete": true takes one out. Only what they have told you or what the build says: never a reading, a date or a result that nobody has given you.' },
   },
   ['do'],
 )
 const quote = tool(
   'quote',
-  'Start a quote or an invoice, read one, or change one that has not been sent. The first on a drawn job is priced from the drawing with their own price list. It cannot be sent from here: that is for them.',
+  'Start a quote or an invoice, read one, or change one that has not been sent. The first on a build that is drawn is priced from the drawing with their own price list. It cannot be sent from here: that is for them.',
   {
     do: one(['start', 'read', 'set']),
     kind: one(['quote', 'invoice']),
@@ -312,7 +312,7 @@ const quote = tool(
   ['do'],
 )
 const job = (own) =>
-  tool('job', own ? 'Their jobs: list them (words narrows it down), open one, or start a new one, which is then open with nothing drawn on it.' : 'The builds they have been sent: list them, or open one.', { do: one(own ? ['list', 'open', 'new'] : ['list', 'open']), words: text(), id: text('For open: from the list.'), ...(own ? { name: text('For new. Left out: it is called after where it is.'), kind: one(['build', 'site', 'certificates'], 'For new. site: more than one building, with roads and grounds.'), address: text(), postcode: text(), client: box({ name: text(), address: text(), postcode: text(), phone: text(), email: text() }) } : {}) }, ['do'])
+  tool('job', own ? 'Their builds: list them (words narrows it down), open one, or start a new one, which is then open with nothing drawn on it.' : 'The builds they have been sent: list them, or open one.', { do: one(own ? ['list', 'open', 'new'] : ['list', 'open']), words: text(), id: text('For open: from the list.'), ...(own ? { name: text('For new. Left out: it is called after where it is.'), kind: one(['build', 'site', 'certificates'], 'For new. site: more than one building, with roads and grounds.'), address: text(), postcode: text(), client: box({ name: text(), address: text(), postcode: text(), phone: text(), email: text() }) } : {}) }, ['do'])
 const open_page = tool('open_page', 'Open a page of the app for them: one that find gives, or by its name.', { page: text() }, ['page'])
 const feedback = tool('feedback', 'Something is wrong with the app itself, or they wish it did something it does not: write it on the feedback sheet for them to look over and send.', { words: text('In their own words as far as possible.'), kind: one(['problem', 'idea', 'improvement', 'question']) }, ['words'])
 const suggest = tool(
@@ -343,7 +343,7 @@ const lesson = tool(
 )
 
 const PARTS = ['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'materials', 'progress', 'details']
-/** For whoever has jobs of their own: the creator and the engineers. */
+/** For whoever has builds of their own: the creator and the engineers. */
 export const TRADE = [read_job(PARTS), build, change, make, look, show, find(true), how, work_out, note, undo, certificate, quote, job(true), open_page, feedback, lesson]
 /** For a customer, who has only the copies they were sent. */
 export const CUSTOMER = [read_job(['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'progress']), look, show, find(false), how, suggest, ask_for_job, job(false), open_page, feedback]

@@ -3,7 +3,7 @@
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
 
-import { Armchair, Box, BrickWall, CirclePlay, Clapperboard, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+import { Armchair, Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, ClipboardPlus, DoorOpen, Ellipsis, Hammer, HandHelping, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isLuminaire } from '../model/catalog'
 import { ensureGrounds, outsideCalled } from '../model/site'
@@ -19,6 +19,7 @@ import { ConservatoryIcon } from './Conservatory'
 import { GarageIcon } from './Openings'
 import { PartIcon } from './Parts'
 import { startExplaining } from './explaining'
+import { useScene } from './scene'
 import { pickKind } from './ItemTray'
 import { RoofIcon } from './Roof'
 import { menuUp, moreLike, openThings } from './things'
@@ -79,7 +80,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', group: 'more', key: 'a' },
   { id: 'obs', label: 'Observation', icon: <TriangleAlert size={19} />, hint: 'For the report: tap the item it is about, or the place', group: 'more', key: 'o' },
   { id: 'note', label: 'Note', icon: <StickyNote size={19} />, hint: 'Tap what it is about: an item, a cable, a wall, a window, the floor, the ceiling, the roof — or any place', group: 'more', key: 't' },
-  { id: 'explain', label: 'Explain', icon: <Clapperboard size={19} />, hint: 'Tap what you want to talk about: a picture is taken of it, for you to say what needs doing', group: 'more', key: 'x' },
+  { id: 'explain', label: 'New job', icon: <ClipboardPlus size={19} />, hint: '', group: 'more', key: 'x' },
   { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure', group: 'more', key: 'm' },
   { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Tap a building, then drag it to where it stands · its panel has its name and which way it is turned', group: 'more' },
 ]
@@ -226,6 +227,7 @@ function ToolBtn({ b, tab }: { b: Btn; tab?: boolean }) {
 export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolean }) {
   const p = useProject()
   const ui = useUi()
+  const folded = useScene((x) => !!x.folded)
   const past = useStore((s) => s.past.length)
   const { setUi, undo } = useStore.getState()
   const phone = useIsPhone()
@@ -286,7 +288,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     const pillar = onGrounds && t.id === 'board'
     // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
     const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : t.id === 'part' && grouped ? shelfUp : () => takeUp(t.id)
-    const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'Explain a job step by step: point at each thing and say what needs doing' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
+    const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'New job: show what needs doing, scene by scene, and send it to whoever is to do it' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
     return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: inUse === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point') && !(menu && (t.id === 'asset' || t.id === 'select')), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
   }
   const thingsBtn: Btn = { key: 'things', label: 'Furniture', icon: <Armchair size={19} />, on: menu, title: 'Furniture and appliances: tables, beds, kitchen units, racking, computers  ( F )', tour: 'tool-things', sep: true, act: () => openThings() }
@@ -317,9 +319,9 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
 
   const fits = Math.max(3, (room - 30) / 46)
 
-  // while a job is being explained the drawing has the page, and what there is to press is all in the one bar (see ExplainBits.tsx). On a phone
-  // the menu of furniture is where the tools were, with what is needed of them in it
-  if (ui.tool === 'explain' || (menu && grouped)) return <div ref={ref} hidden className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'}`} />
+  // while a job is being made or gone through the drawing has the page, and what there is to press is all in the one bar (see ScenePanel.tsx). With
+  // its words folded away the tools are there again. On a phone the menu of furniture is where the tools were, with what is needed of them in it
+  if (ui.tool === 'explain' || (ui.through && !folded) || (menu && grouped)) return <div ref={ref} hidden className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'}`} />
   if (shut)
     return (
       <div ref={ref} className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'} dk-shut`}>

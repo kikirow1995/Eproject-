@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // what is seen has to be drawn, and there is nothing to draw on here
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,/9j/AAAA', w: 4, h: 3 }), lookingFrom: () => undefined, lookFrom: () => undefined }))
+vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,/9j/AAAA', w: 4, h: 3 }), lookingFrom: () => undefined }))
+vi.mock('../features/explaining', async (real) => ({ ...(await real<typeof import('../features/explaining')>()), lookFrom: () => {} }))
 
 import { ask, db, pretend } from '../account/api'
 import { MADE_UP, type Standing, useAccount } from '../account/state'
@@ -167,7 +168,7 @@ describe('something that is asked for', () => {
     expect(await say('Make a note that the loft is boarded')).toMatch(/not changed/)
     expect(job()).toBe(was)
     open(null)
-    for (const q of ['Put a double socket in the kitchen', 'What is still to be done on this job?', 'Check the circuits on this job against BS 7671', 'Look at it']) expect(await say(q), q).toMatch(/no job open/)
+    for (const q of ['Put a double socket in the kitchen', 'What is still to be done on this build?', 'Check the circuits on this build against BS 7671', 'Look at it']) expect(await say(q), q).toMatch(/no build open/)
   })
 })
 
@@ -181,7 +182,7 @@ describe('a job that is asked about', () => {
       else expect(said, c.name).toContain('nothing wrong')
     }
     expect(new Set(did())).toEqual(new Set(['read_job']))
-    const said = await say('Check the circuits on this job against BS 7671')
+    const said = await say('Check the circuits on this build against BS 7671')
     expect(said).toContain(`${all.length} circuits`)
     for (const { c, bad } of all.filter((x) => x.bad.length).slice(0, 3)) expect(said).toContain(`**${c.name}**: ${bad.toSorted((a, z) => Number(z.level === 'fail') - Number(a.level === 'fail'))[0].text}`)
   })
@@ -194,7 +195,7 @@ describe('a job that is asked about', () => {
   })
   it('has what is left to do said', async () => {
     await say('Make a note that the loft is boarded')
-    const said = await say('What is still to be done on this job?')
+    const said = await say('What is still to be done on this build?')
     expect(said).toContain('This is what I can see that is left')
     expect(said).toMatch(/Test |Finish and issue|Start a certificate/)
   })
@@ -230,7 +231,7 @@ describe('what needs no job', () => {
     expect(await say('What size of cable for a cooker?')).toContain('You did not say, so I took it to be 10 kW and 15 m from the board')
   })
   it('is how something is done, from the demos', async () => {
-    expect(await say('How do I send a job to another engineer?')).toMatch(/This is in the demos, under .+:\n- \*\*/)
+    expect(await say('How do I send a build to another engineer?')).toMatch(/This is in the demos, under .+:\n- \*\*/)
     expect(await say('What do I need to put right before I can issue an EICR?')).toContain('This is in the demos')
     // nothing in it that was meant for the AI
     expect(A().said.filter((m) => m.who === 'ai').map((m) => m.words).join('\n')).not.toMatch(/open_page|\{ /)
@@ -394,7 +395,7 @@ describe('the chat', () => {
   const chats = () => made.tables.ai_chats
   it('is kept in the made-up account, with nothing paid by whoever runs the app, and can be gone back to', async () => {
     await say('Make a note that the loft is boarded')
-    await say('What is still to be done on this job?')
+    await say('What is still to be done on this build?')
     expect(chats()).toHaveLength(1)
     expect(chats()[0]).toMatchObject({ owner_id: made.me, title: 'Make a note that the loft is boarded', status: 'idle', pence: 0, job_id: job().id })
     expect(chats()[0].id).toMatch(new RegExp(`^${MADE_UP}[0-9a-f]{12}$`))

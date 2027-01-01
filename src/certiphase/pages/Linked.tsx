@@ -54,7 +54,7 @@ function Notes({ at }: { at: Linked }) {
 
 const WHY: { why: Stuck['why']; title: string; about: string }[] = [
   { why: 'failed', title: 'Could not be copied', about: 'Each is tried again every hour, or when you select Check now.' },
-  { why: 'unnamed', title: 'No customer name', about: 'Add the customer to the job in EProject, and the certificate will be copied here.' },
+  { why: 'unnamed', title: 'No customer name', about: 'Add the customer to the project in EProject, and the certificate will be copied here.' },
   { why: 'bare', title: 'No document attached', about: 'Attach the PDF or a photo of the certificate, and it will be copied to EProject.' },
 ]
 /** Each certificate that is in only one of the two, and the way to where it is put right. */

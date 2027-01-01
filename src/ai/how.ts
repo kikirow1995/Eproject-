@@ -10,6 +10,8 @@ const SMALL = new Set(
 const WHO = new Set(['customer', 'client', 'engineer', 'electrician', 'they', 'people'].map((w) => w.replace(/e$/, '')))
 /** Words people use for what the demos call something else. */
 const SAME: Record<string, string> = {
+  // people say job for the build as well as for the work that is done there
+  job: 'build', project: 'build', explain: 'scene', explained: 'scene', step: 'scene', steps: 'scene', task: 'job', instruction: 'scene',
   estimate: 'quote', quotation: 'quote', bill: 'invoice', client: 'customer', homeowner: 'customer', mail: 'email', plug: 'socket', consumer: 'board', fusebox: 'board', fuseboard: 'board', breaker: 'circuit', fuse: 'circuit',
   cert: 'certificate', certs: 'certificate', eicr: 'certificate', eic: 'certificate', report: 'certificate', picture: 'photo', image: 'photo', erase: 'delete', remove: 'delete', storey: 'floor', upstairs: 'floor',
   diary: 'day', calendar: 'day', appointment: 'day', staff: 'engineer', employee: 'engineer', invite: 'link', membership: 'pay', subscription: 'pay', charge: 'price', hours: 'log', tripping: 'off', voltage: 'volt', scale: 'size', patio: 'garden', decking: 'garden',

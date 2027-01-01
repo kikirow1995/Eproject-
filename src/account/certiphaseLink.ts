@@ -242,7 +242,7 @@ async function bring(x: Bring): Promise<ID> {
   const kind = x.must ? KIND[got.copy!.formId] : row.kind
   // a job with nobody down for it: the certificate says who it was for
   const client: Pick<Row, 'name' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode'> & { kind?: Row['kind'] } = x.client ?? { name: got.said.client.trim(), phone: '', phone2: '', email: '', ...splitAddress(got.said.address) }
-  if (!client.name.trim()) throw new Stays('Its job has no client, and the certificate does not name one. Add the client to the job, then try again.')
+  if (!client.name.trim()) throw new Stays('Its build has no client, and the certificate does not name one. Add the client to the build, then try again.')
   const place = x.job ? placeOf(x.job as never, client as never) : { name: '', address: client.address, postcode: client.postcode }
   const site = [place.name, place.address].map((s) => s.trim()).filter(Boolean).join('\n')
   const formId = formFor(kind)
@@ -279,7 +279,7 @@ async function bring(x: Bring): Promise<ID> {
   const to = x.project ?? atPlace(said.address, theirs) ?? theirs.find((m) => m.only === 'certs' && !m.siteAddress.trim() === !site)?.id
   let project = to
   if (to) {
-    if (!(await putIn(to, (d) => void (d.certificates.some((c) => c.id === id) || d.certificates.unshift(cert)), barely))) throw new Said('The job that it is on is not on this device.')
+    if (!(await putIn(to, (d) => void (d.certificates.some((c) => c.id === id) || d.certificates.unshift(cert)), barely))) throw new Said('The build that it is on is not on this device.')
   } else {
     const p = newProject(jobName(client.name, place.address))
     p.id = project = idFor('job for', row.id, ...anew)
@@ -289,7 +289,7 @@ async function bring(x: Bring): Promise<ID> {
     p.sitePostcode = place.postcode
     if (client.kind === 'business') p.premises = 'commercial'
     p.certificates = [cert]
-    if (!(await addQuietly(p))) throw new Said('A job could not be added in EProject because your membership is not active.')
+    if (!(await addQuietly(p))) throw new Said('A build could not be added in EProject because your membership is not active.')
   }
   // its line here says it in the same way as it will the next time
   const line = now().index.find((m) => m.id === project)?.certs?.find((c) => c.id === id)
@@ -611,7 +611,7 @@ export async function bringAgain(c: Held, pdf?: Blob, look?: (n: number) => void
       if (!pdf && (e.message === UNREAD || e.message === WHY.other)) await leave(c.id)
       return { why: e.message, ...(pdf && e.message !== WHY.room ? { lost: true as const } : {}) }
     }
-    console.warn('That one could not be put on a job again:', e)
+    console.warn('That one could not be put on a build again:', e)
     return { why: noSignal(e) ? OFFLINE : `It could not be converted just now. ${e instanceof Error ? e.message : ''}`.trim() }
   } finally {
     running = false

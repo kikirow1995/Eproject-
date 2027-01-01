@@ -26,7 +26,7 @@ export function Yours({ q, found }: { q: string; found: Client[] }) {
     <section className="col gap8" data-tour="yours">
       <div>
         <div className="section-title">Everyone you work for ({found.length})</div>
-        <p className="small muted">The clients on your jobs here, and your customers in Certiphase. The two are kept the same automatically.</p>
+        <p className="small muted">The clients on your builds here, and your customers in Certiphase. The two are kept the same automatically.</p>
       </div>
       <div className="pick-list">
         <Some rows={found} first={30} every={q}>
@@ -39,7 +39,7 @@ export function Yours({ q, found }: { q: string; found: Client[] }) {
                   <span className="grow" style={{ minWidth: 0 }}>
                     <span className="bold two-lines">{c.name}</span>
                     <span className="tiny muted two-lines">
-                      {[c.jobs.length ? `${c.jobs.length} ${c.jobs.length === 1 ? 'job' : 'jobs'}` : 'In Certiphase', certs > 0 && `${certs} ${certs === 1 ? 'certificate' : 'certificates'}`, inOneLine(c.address, c.postcode) || c.phone || c.email].filter(Boolean).join(' · ')}
+                      {[c.jobs.length ? `${c.jobs.length} ${c.jobs.length === 1 ? 'build' : 'builds'}` : 'In Certiphase', certs > 0 && `${certs} ${certs === 1 ? 'certificate' : 'certificates'}`, inOneLine(c.address, c.postcode) || c.phone || c.email].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                   <ChevronRight size={17} color="var(--muted)" />

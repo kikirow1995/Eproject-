@@ -26,6 +26,8 @@ const NONE = 60
 /** Less than this between the tools and the edge, and what a tool can be set to goes under them instead of beside them, if there is the height for it there. */
 const BESIDE = 200
 const UNDER = 58
+/** What the button that begins a job takes under the tools, with a gap over it and under it. */
+const FOOT = 52
 /** Less than this between the tools and the edge, with no height either, and what a tool is for does not fit in words. */
 const THIN = 300
 /** The same on foot, with the small map up there as well. */
@@ -62,6 +64,7 @@ export function sayRoom(ws: HTMLElement, gone?: Element): void {
   ws.toggleAttribute('data-tight', left - STOREYS - GAP < WORDS)
   ws.toggleAttribute('data-cramped', left - STOREYS - DETAILS < PICTURES)
   ws.toggleAttribute('data-under', across !== undefined && left < BESIDE && ws.clientHeight - dock!.offsetTop - dock!.offsetHeight >= UNDER)
+  ws.toggleAttribute('data-free', !!dock && !bar && ws.clientHeight - dock.offsetTop - dock.offsetHeight >= FOOT)
   ws.toggleAttribute('data-jammed', left - STOREYS - DETAILS < 0)
   // a small phone, or any with a strip over the page: the demo, or the way back to where somebody was. In 3D what there is of it is what is over the tools
   const upright = window.matchMedia(PHONE).matches

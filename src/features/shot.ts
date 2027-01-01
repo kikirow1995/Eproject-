@@ -1,4 +1,4 @@
-// A picture taken for a step of an explained job, between the view it was taken of and the sheet it is put in words on. By
+// A picture taken for a scene of a job, between the view it was taken of and the sheet it is put in words on. By
 // itself, because the frame of the app has to know when there is one (see explaining.ts).
 
 import { create } from 'zustand'

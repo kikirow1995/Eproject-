@@ -118,7 +118,7 @@ export function Electrode() {
       }
     >
       <Steps>
-        {test && read?.good && rodded && !looking && had !== down && <Step on icon={<ClipboardPen size={18} />} label="Write it down on this job" say={`The electrode’s resistance under Supply${had === undefined ? '' : `, instead of ${had} Ω`}`} onClick={write} />}
+        {test && read?.good && rodded && !looking && had !== down && <Step on icon={<ClipboardPen size={18} />} label="Write it down on this build" say={`The electrode’s resistance under Supply${had === undefined ? '' : `, instead of ${had} Ω`}`} onClick={write} />}
         {ohms !== undefined && (
           <Step
             icon={<Cable size={18} />}
@@ -175,7 +175,7 @@ export function Fill() {
           />
           {!!singles.length && (
             <button className="btn calc-take" onClick={() => setPicking(true)}>
-              <Plus size={16} /> Add the singles of a circuit on this job
+              <Plus size={16} /> Add the singles of a circuit on this build
             </button>
           )}
           {picking && p && (

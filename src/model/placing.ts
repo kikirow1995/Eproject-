@@ -16,10 +16,11 @@ import { MARK_H, aboutAt, addNote, noteAt, removeNote, setNotePlace, setObsPlace
 import { fitOpening, openingAt } from './openings'
 import { addBoard, addCircuit, addObservation, addPoint, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, plural, ringTail, sameNode, uid } from './ops'
 import { addAssetOfType, drawnThere } from './site'
-import { dropPens, readOnly, there, useStore } from './store'
+import { dropPens, readOnly, useStore } from './store'
 import type { Asset, Board, CableTail, ID, Leg, Level, NodeRef, Note, Observation, Placed, Point, Project, Selection, Vec2, Wish } from './types'
 import { addUsual, pointsByRoom, usualFor, usualPlaces } from './usual'
 import { changeWish } from './quotefor'
+import { there } from './whereabouts'
 import { MOST_WISHES, OTHER, addWish, dropWish, isMine, putOn, wishName, wishesOf } from './wishes'
 
 /** A key for one tap: whatever comes of it is taken back with one Undo. */

@@ -282,7 +282,7 @@ const NEW: Partial<Record<Table, (r: Row) => Row>> = {
   copies: () => ({ shared_at: now() }),
   papers: () => ({ sent_at: now() }),
   handed: (r) => {
-    if (!boss() && t.handed.filter((h) => h.from_firm === r.from_firm && h.status === 'waiting').length >= 100) no('There are a lot of jobs you have sent still waiting for an answer. Take some of them back first.')
+    if (!boss() && t.handed.filter((h) => h.from_firm === r.from_firm && h.status === 'waiting').length >= 100) no('There are a lot of builds you have sent still waiting for an answer. Take some of them back first.')
     return { sent_at: now(), ...sender() }
   },
   shown: () => ({ sent_at: now(), by_id: me.id, ...sender() }),
@@ -567,7 +567,7 @@ function myElectricians(): Row[] {
     .map((f) => ({ id: f.id, name: f.company.name?.trim() || f.name, phone: f.company.phone ?? '', email: f.company.email ?? '', website: f.company.website ?? '', creator: f.id === creators() }))
 }
 
-/** Every note and explained job in everybody's jobs, the newest first: for the creator only. */
+/** Every note and job on everybody's builds, the newest first: for the creator only. */
 const everyNote = (most = 500): Row[] =>
   !boss()
     ? []
@@ -660,7 +660,7 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     const look = !offered && r.kind === 'add' && r.status === 'sent' && !!what.day
     // something the customer has not been told before
     const news = yes || look || offered || (r.status !== 'sent' && says('day', 'half', 'stay', 'words', 'done'))
-    if (what.job && ways && !t.jobs.some((j) => j.firm_id === r.firm_id && j.id === what.job)) no('That job is not in the account yet. Try again when you have signal.')
+    if (what.job && ways && !t.jobs.some((j) => j.firm_id === r.firm_id && j.id === what.job)) no('That build is not in the account yet. Try again when you have signal.')
     if (offered && !daysOk(what.offers)) no('Those are not days.')
     // a day that has been agreed stands until the customer has chosen another
     const between = offered && r.status !== 'accepted'
@@ -703,7 +703,7 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     Object.assign(x, { answer: said ?? null, answered_at: said ? now() : null, seen_at: x.seen_at ?? now() })
   },
   answer_handed: ({ sent, take }) => {
-    if (take && !hasPlace(me)) no('Start your membership first, then you can add it to your jobs.')
+    if (take && !hasPlace(me)) no('Start your membership first, then you can add it to your builds.')
     const h = t.handed.find((x) => x.id === sent && sentToMe(x) && x.status === 'waiting') ?? no('That has been answered already, or taken back.')
     // what was sent is not kept once there is an answer to it
     Object.assign(h, { status: take ? 'taken' : 'declined', answered_at: now(), data: null })
@@ -1210,11 +1210,11 @@ function otherKind(p: Row, kind: 'engineer' | 'customer'): void {
   }
   const f = by(t.firms, p.firm_id)
   if (!f || f.owner_id !== p.id) return void Object.assign(p, { role: 'customer', firm_id: null, free: false })
-  if (t.jobs.some((j) => j.firm_id === f.id && !j.deleted_at)) no('They have jobs saved in their account, which a customer cannot have.')
+  if (t.jobs.some((j) => j.firm_id === f.id && !j.deleted_at)) no('They have builds saved in their account, which a customer cannot have.')
   if (t.profiles.some((x) => x.firm_id === f.id && x !== p)) no('There are other engineers in their company.')
   if (t.requests.some((r) => r.firm_id === f.id)) no('Customers have asked them for work, and that would be lost.')
   if ([...t.copies, ...t.papers].some((x) => x.firm_id === f.id)) no('Customers have builds, quotes or invoices from them, which would be lost.')
-  if (t.handed.some((h) => h.from_firm === f.id && h.status === 'waiting')) no('They have sent a job to another engineer, who has not answered yet.')
+  if (t.handed.some((h) => h.from_firm === f.id && h.status === 'waiting')) no('They have sent a build to another engineer, who has not answered yet.')
   if (t.shown.some((x) => x.from_firm === f.id)) no('They have shared notes with another engineer, which would be lost.')
   if (t.library.some((x) => x.firm_id === f.id)) no('They have made things for the library, which would be lost. They can throw them away first.')
   if (running(t.memberships.find((m) => m.firm_id === f.id))) no('They are paying as an engineer. Choose Free for them first, which stops the payments, then change this.')

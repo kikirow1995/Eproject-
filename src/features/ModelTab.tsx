@@ -1,4 +1,4 @@
-import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, SquareDashed, Trash2, Trees, X } from 'lucide-react'
+import { BrickWall, Building2, ChevronDown, ClipboardPlus, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, SquareDashed, Trash2, Trees, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { fetchTheRest, soon, twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
@@ -42,7 +42,11 @@ import { SizeInput } from '../ui/size'
 import { anotherBuilding, CopyCard, type FloorCopy } from './CopyBits'
 import { DiagramHud } from './Diagram'
 import { useSeen } from './faultList'
-import { ExplainBar, ThroughBar } from './ExplainBits'
+import { useScene } from './scene'
+import { litFrom, newJob } from './explaining'
+import { SceneBar, ScenePanel } from './ScenePanel'
+import { aboutPicked } from './ShowThis'
+import { LegStrip, OnlyStrip, sceneHint } from './SceneStrips'
 import { leaveRound } from './goRound'
 import { OperateHud } from './Operate'
 import { setOperate } from '../model/operate'
@@ -172,6 +176,8 @@ export function ModelTab() {
       if (e.key.toLowerCase() === 'r' && (st.ui.tool === 'asset' ? st.ui.placeLib : st.ui.tool === 'select' && st.ui.selection?.t === 'asset')) return putting()?.turnHand(e.shiftKey ? -1 : 1)
       // on foot the arrows and the letters are for walking about with
       if (st.ui.mode === 'walk') return
+      // with a job up there are no tools to take up
+      if (st.ui.through && (st.ui.through.edit || !useScene.getState().folded)) return
       if (e.key.toLowerCase() === 'f') return openThings()
       const way = ARROWS[e.key]
       if (way) {
@@ -240,7 +246,7 @@ export function ModelTab() {
       <div className="page">
         <div className="page-inner">
           <div className="card col" style={{ gap: 10 }}>
-            <div className="bold">This job has no building to show</div>
+            <div className="bold">There is no building here to show</div>
             <button
               className="btn primary"
               style={{ alignSelf: 'flex-start' }}
@@ -260,8 +266,10 @@ export function ModelTab() {
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)
   const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
-  const hasBar =
-    !ui.operate && (ui.tool === 'explain' || ui.tool === 'room' || ui.tool === 'poly' || (ui.tool === 'asset' && !ui.placeLib) || ui.tool === 'wall' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
+  /** A job is being made: what there is to point out is along the bottom, in place of what goes with a tool. */
+  const making = !!ui.through?.edit && !ui.operate
+  const toolBar =
+    !ui.operate && (ui.tool === 'room' || ui.tool === 'poly' || (ui.tool === 'asset' && !ui.placeLib) || ui.tool === 'wall' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
   /** The storey has walls to look at, and a ceiling and a floor. */
   const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
 
@@ -326,12 +334,12 @@ export function ModelTab() {
   else if (voidFace && ui.tool === 'connect')
     hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
   // the same in every view, and for a customer on a copy that is only to look at
-  if (ui.tool === 'explain') hint = tool!.hint
+  if (ui.through || ui.tool === 'explain') hint = making ? sceneHint(p, ui) : ''
   // the menu says it, beside what is in hand
   const menu = !ro && !ui.operate && menuUp(ui)
   if (menu) hint = ''
   // with a drawing under it there is something to look at, and the card would be in the way
-  const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select' && !menu
+  const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select' && !menu && !ui.through
   // the storey nearest to an empty one, the one below first, that has walls to start it from
   const like = empty ? [...building.levels].filter((l) => !l.attic && (l.walls.length > 0 || l.rooms.length > 0)).sort((a, b) => Math.abs(a.elevation - level.elevation) - Math.abs(b.elevation - level.elevation) || a.elevation - b.elevation)[0] : undefined
   /** Start an empty storey off with something of that one. */
@@ -343,13 +351,16 @@ export function ModelTab() {
     })
     s.toastUndo(said)
   }
+  /** A job can be begun from wherever somebody is looking, where nothing else is being done there. What is picked is what it is about. */
+  const newOne = !ro && ui.tool === 'select' && !ui.through && !ui.only && !ui.operate && !ui.looking && !shownRound && !ui.cableDraft && !ui.pickWall && !empty
+  const begin = () => void newJob({ lit: [litFrom(p, aboutPicked(ui.selection))].filter((x) => !!x) })
   // on foot it would be in the way of the garden itself
-  const bareGrounds = ui.mode !== 'walk' && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !(p.ground ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
+  const bareGrounds = ui.mode !== 'walk' && onGrounds && ui.tool === 'select' && !ui.through && !(p.roads ?? []).length && !(p.ground ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
 
   return (
     <>
       <div className="topbar">
-        <button className="icon-btn desk-only" onClick={() => setUi({ explorer: true })} aria-label="Find" title="Find anything and go to it  ( / )" data-tour="find">
+        <button className="icon-btn" onClick={() => setUi({ explorer: true })} aria-label="Find" title="Find anything and go to it  ( / )" data-tour="find">
           <Search size={19} />
         </button>
         <button className="btn ghost level-btn" onClick={() => setUi({ panel: 'levels' })} title="Buildings and storeys" aria-label={`Buildings and storeys — ${building.name}, ${level.name}`}>
@@ -381,6 +392,11 @@ export function ModelTab() {
           ]}
         />
         <span className="grow tb-gap" />
+        {newOne && (
+          <button className="btn primary job-top" onClick={begin} title="A new job on this build, shown scene by scene" data-tour="job-new">
+            <ClipboardPlus size={17} /> New job
+          </button>
+        )}
         {/* the tools have it to hand on a phone */}
         <UndoRedo className={ui.operate ? '' : 'desk-only'} />
         <button className={`icon-btn ${hiddenCount ? 'on' : ''}`} onClick={() => setUi({ panel: 'circuits' })} aria-label="Filter circuits" title="Show or hide circuits">
@@ -402,10 +418,11 @@ export function ModelTab() {
         </div>
       )}
       {/* not while being shown round the rooms, which has arrows of its own */}
-      {ui.through && !shownRound && <ThroughBar />}
+      {ui.legFrom && !ui.through && <LegStrip from={ui.legFrom} />}
+      {ui.only && !ui.through && <OnlyStrip lit={ui.only.lit} />}
       {!ro && !shownRound && !ui.through && <WishBar />}
       {p.shared && !shownRound && !ui.through && <OfferBar onQuote={proposes ? (o) => void import('../account/papers').then((m) => m.openPaper(o)) : undefined} />}
-      <div ref={holder} className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
+      <div ref={holder} className={`workspace ${toolBar || making ? 'has-wirebar' : ''} ${ui.through && !shownRound ? 'has-scene' : ''} ${making ? 'making-scene' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
         {is2d ? (
           onWall ? (
             <ElevationView />
@@ -443,6 +460,12 @@ export function ModelTab() {
           </div>
         )}
         <BackToWalk />
+        {/* where there is no room for it along the top */}
+        {newOne && !ui.selection && !ui.diagram && ui.panel === 'none' && (
+          <button className="job-pill" onClick={begin} title="A new job on this build, shown scene by scene" data-tour="job-pill">
+            <ClipboardPlus size={16} /> New job
+          </button>
+        )}
 
         {(is2d || !ro || wishing || ui.tool === 'explain') && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && (
           <div className="float hint">
@@ -534,9 +557,10 @@ export function ModelTab() {
           </div>
         )}
 
-        {hasBar && (
+        {making && !shownRound && <SceneBar />}
+        {ui.through && !shownRound && <ScenePanel />}
+        {toolBar && (
           <div className="float wirebar">
-            {ui.tool === 'explain' && <ExplainBar />}
             {(ui.tool === 'room' || ui.tool === 'poly') && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
@@ -836,7 +860,7 @@ export function CircuitsPanel() {
 // ───────── Layers ─────────
 
 const LAYERS: { id: keyof Layers; label: string; sub?: string }[] = [
-  { id: 'plain', label: 'As it will look', sub: '3D — the finished job: no cables, names or markers, and white plates on the walls' },
+  { id: 'plain', label: 'As it will look', sub: '3D — the finished build: no cables, names or markers, and white plates on the walls' },
   { id: 'cables', label: 'Cable runs' },
   { id: 'switching', label: 'Switch letters', sub: 'Plan — the same letter on a switch and the lights it works' },
   { id: 'structure', label: 'Joists', sub: 'Plan — which way the joists run. 3D — the floor boards and ceilings lifted to show the joists and the cables among them' },

@@ -61,7 +61,7 @@ describe('the page that they are on', () => {
   })
   const line = () => /On their screen, .*/.exec(appSays())![0]
   it('is told by its name, the newer ones as well', () => {
-    const names = { things: 'Library', shared: 'Shared notes', films: 'Films and builds', try: 'Try it out', home: 'Home' } as const
+    const names = { things: 'Library', shared: 'Shared jobs and notes', films: 'Films and builds', try: 'Try it out', home: 'Home' } as const
     for (const [screen, name] of Object.entries(names)) {
       S().setUi({ screen: screen as 'home', thingId: undefined, lesson: undefined })
       expect(line()).toBe(`On their screen, beside this chat: ${name}.`)

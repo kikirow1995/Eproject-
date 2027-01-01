@@ -207,7 +207,7 @@ export function FileCert({ cert }: { cert: Certificate }) {
                   {!viewer && (
                     <>
                       <button type="button" className="btn sm" onClick={() => setMove(true)}>
-                        <FolderInput size={14} /> Wrong job?
+                        <FolderInput size={14} /> Wrong build?
                       </button>
                       <PickCerts className="btn sm" disabled={busy} onPick={(f) => void swap(f)}>
                         <RefreshCw size={14} /> {busy ? 'Changing…' : 'Change the PDF'}

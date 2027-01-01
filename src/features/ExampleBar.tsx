@@ -77,7 +77,7 @@ export default function ExampleBar() {
                 )}
               </button>
             )}
-            <button type="button" className="btn sm" onClick={() => run(import('../model/examples/open').then((m) => m.keepCopy()))} title="A copy among your own jobs, to try things on. It stays on this device.">
+            <button type="button" className="btn sm" onClick={() => run(import('../model/examples/open').then((m) => m.keepCopy()))} title="A copy among your own builds, to try things on. It stays on this device.">
               <Copy size={14} className="desk-only" /> Keep a copy
             </button>
           </>
@@ -100,9 +100,9 @@ export default function ExampleBar() {
       <span className="grow ellipsis">
         A copy of an example<span className="example-all">. It stays on this device, and nothing on it counts as yours</span>
       </span>
-      <button type="button" className="btn sm" onClick={() => jobSheet({ does: 'copy', job: p.id })} title="The drawing and the wiring, for a real job at another place">
+      <button type="button" className="btn sm" onClick={() => jobSheet({ does: 'copy', job: p.id })} title="The drawing and the wiring, for a real build at another place">
         <span>
-          Start a job<span className="example-full"> from it</span>
+          Start a build<span className="example-full"> from it</span>
         </span>
       </button>
       <button

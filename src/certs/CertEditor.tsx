@@ -110,12 +110,12 @@ export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfre
         {photo?.(!list.some((b) => b.circuits.length), (id) => setShown((s) => ({ ...s, [id]: true })))}
         {onPull && (
           <button type="button" className="btn sm" onClick={onPull} title="The boards, the circuits and the readings on the Test tab">
-            <DatabaseZap size={14} /> Bring in from the job
+            <DatabaseZap size={14} /> Bring in from the build
           </button>
         )}
         {readings && onAcross && (
-          <button type="button" className="btn sm" onClick={onAcross} data-tour="cert-across" title="What was read here goes in with the test results of the job">
-            <ArrowUpRight size={14} /> Put these readings on the job
+          <button type="button" className="btn sm" onClick={onAcross} data-tour="cert-across" title="What was read here goes in with the test results of the build">
+            <ArrowUpRight size={14} /> Put these readings on the build
           </button>
         )}
         <button type="button" className="btn sm" onClick={(e) => once(e.timeStamp) && set((d) => void (d.boards = [...boards(d), { id: uid(), f: { name: `DB${boards(d).length + 1}` }, circuits: [] }]))}>
@@ -165,7 +165,7 @@ export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfre
                 title="Take this board off the certificate"
                 onClick={async (e) => {
                   e.stopPropagation()
-                  if (!b.circuits.length || (await confirmDialog('Take this board off the certificate?', `${b.f.name || 'The board'} and its ${b.circuits.length} circuit${b.circuits.length === 1 ? '' : 's'} come off this certificate. The job itself is not changed.`, 'Take it off'))) set((d) => void (d.boards = boards(d).filter((x) => x.id !== b.id)))
+                  if (!b.circuits.length || (await confirmDialog('Take this board off the certificate?', `${b.f.name || 'The board'} and its ${b.circuits.length} circuit${b.circuits.length === 1 ? '' : 's'} come off this certificate. The build itself is not changed.`, 'Take it off'))) set((d) => void (d.boards = boards(d).filter((x) => x.id !== b.id)))
                 }}
               >
                 <Trash2 size={15} />
@@ -210,7 +210,7 @@ export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfre
           </div>
         )
       })}
-      {list.length === 0 && <div className="muted small">No schedules yet. {onPull ? 'Bring them in from the job: every circuit, its protective device, its cable and the readings you have recorded.' : 'Add the usual circuits and change what is different, or add a board and type them in.'}</div>}
+      {list.length === 0 && <div className="muted small">No schedules yet. {onPull ? 'Bring them in from the build: every circuit, its protective device, its cable and the readings you have recorded.' : 'Add the usual circuits and change what is different, or add a board and type them in.'}</div>}
       <Carried data={data} set={set} />
       <div className="tiny faint">{WIRING_CODES}</div>
     </div>
@@ -482,7 +482,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
       [
         'Brought up to date',
         left && `${left === 1 ? 'One box' : `${left} boxes`} you changed here ${left === 1 ? 'was' : 'were'} left as ${left === 1 ? 'it was' : 'they were'}`,
-        kept && `${kept === 1 ? 'One line' : `${kept} lines`} for what is no longer on the job ${kept === 1 ? 'was' : 'were'} left, as ${kept === 1 ? 'it says' : 'they say'} what was found`,
+        kept && `${kept === 1 ? 'One line' : `${kept} lines`} for what is no longer on the build ${kept === 1 ? 'was' : 'were'} left, as ${kept === 1 ? 'it says' : 'they say'} what was found`,
       ]
         .filter(Boolean)
         .join('. '),
@@ -490,7 +490,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   }
   const remove = () => deleteCertificate(cert)
   const afresh = async () => {
-    if (await confirmDialog('Start the readings afresh?', 'Every reading and result on the schedules is taken off, with Ze, Ipf and the main switch time, ready to test again. Circuits, devices and cables stay, and so do the readings kept in the job. You can undo this.', 'Take them off')) {
+    if (await confirmDialog('Start the readings afresh?', 'Every reading and result on the schedules is taken off, with Ze, Ipf and the main switch time, ready to test again. Circuits, devices and cables stay, and so do the readings kept in the build. You can undo this.', 'Take them off')) {
       setCert((c) => startAfresh(c, form, p, settings))
       said('Readings taken off')
     }
@@ -592,15 +592,15 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
         </div>
         {(!closed || mend) && <UndoRedo />}
         {!closed && build && !tight && (
-          <button className="btn" onClick={() => openPull()} title="Fill in what is empty from the job, and see what is different">
-            <DatabaseZap size={16} /> Bring in from the job
+          <button className="btn" onClick={() => openPull()} title="Fill in what is empty from the build, and see what is different">
+            <DatabaseZap size={16} /> Bring in from the build
           </button>
         )}
         <button className={`btn ${viewer ? 'primary' : ''}`} onClick={() => void pdf()} disabled={busy}>
           <FileDown size={16} /> {busy ? 'Working…' : 'PDF'}
         </button>
         {!viewer && (
-          <button className="icon-btn" onClick={() => setSheet('more')} aria-label="More" title="More: templates, a new one from this, the wrong form or job, delete" data-tour="cert-more">
+          <button className="icon-btn" onClick={() => setSheet('more')} aria-label="More" title="More: templates, a new one from this, the wrong form or build, delete" data-tour="cert-more">
             <MoreHorizontal size={19} />
           </button>
         )}
@@ -824,7 +824,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               <div className="cx-banner cx-warn">
                 <DatabaseZap size={17} />
                 <div className="cx-grow">
-                  <b>The job has moved on.</b> Something this draws on has changed since it was last filled from the job.
+                  <b>The build has moved on.</b> Something this draws on has changed since it was last filled from the build.
                 </div>
                 <span className="row wrap" style={{ gap: 6 }}>
                   <button type="button" className="btn sm" onClick={() => openPull()}>
@@ -848,7 +848,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           <ToRead value={locked}>
           {sections.map((s) => {
             const on = isOpen(s.id, s.kind === 'text')
-            const head = <PartHead no={numbers.get(s.id)} title={s.title} open={on} onOpen={() => turn(s.id, !on)} finished={!closed && s.kind !== 'text' && finished.has(s.id)} say={on ? undefined : !closed && odd(s) ? 'The job says something else' : gist(s, data)} />
+            const head = <PartHead no={numbers.get(s.id)} title={s.title} open={on} onOpen={() => turn(s.id, !on)} finished={!closed && s.kind !== 'text' && finished.has(s.id)} say={on ? undefined : !closed && odd(s) ? 'The build says something else' : gist(s, data)} />
             if (!on)
               return (
                 <section key={s.id} id={`sec-${s.id}`} className="cert-section card cx-folded">
@@ -875,11 +875,11 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                   {form.id === 'meiwc' && s.id === 'circuit' && !closed && cert.covers?.length === 1 && (
                     <div className="row wrap cx-edit" style={{ gap: 6, marginBottom: 10 }}>
                       <button type="button" className="btn sm" onClick={() => openPull()}>
-                        <DatabaseZap size={14} /> Bring in from the job
+                        <DatabaseZap size={14} /> Bring in from the build
                       </button>
                       {readings && (
                         <button type="button" className="btn sm" onClick={() => setSheet('across')} data-tour="cert-across">
-                          <ArrowUpRight size={14} /> Put these readings on the job
+                          <ArrowUpRight size={14} /> Put these readings on the build
                         </button>
                       )}
                     </div>

@@ -17,7 +17,7 @@ import { isWrong, lotsOn, newSince, wrongLines } from './wrong'
 
 // what is seen has to be drawn, and there is nothing to draw on here
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
 // @ts-expect-error it is for the server, and has no types
 const server = (await import('../../supabase/ai/tools.mjs')) as { TRADE: { name: string }[]; CUSTOMER: { name: string }[] }
 
@@ -118,7 +118,7 @@ describe('what looks out of place, in words', () => {
     expect(line).toMatch(/^LOOKS WRONG: \d+ to put right, \d+ to check$/)
     expect(line.length).toBeLessThan(50)
     expect(describeJob(newProject('Nothing yet'), settings())).not.toContain('LOOKS WRONG')
-    expect(describeNotes(newProject('Nothing yet'), settings())).toBe('There are no notes or observations on this job, and nothing on it looks wrong.')
+    expect(describeNotes(newProject('Nothing yet'), settings())).toBe('There are no notes or observations on this build, and nothing on it looks wrong.')
   })
 
   it('says nothing of it to a customer, nor that there is any', () => {

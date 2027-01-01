@@ -388,7 +388,7 @@ describe('out of doors', () => {
   })
 })
 
-describe('progress on the job', () => {
+describe('progress on the build', () => {
   it('weighs the stages, and gathers them by building on a site', () => {
     const { p, a, b } = site()
     const pr = startProgress(p, 'install')

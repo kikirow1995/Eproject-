@@ -47,7 +47,7 @@ const FixIt = ({ r, cert, setCert }: { r: CheckRow; cert: Certificate; setCert: 
 
 /** What the job has never been told: one press says so there, and fills the boxes here. */
 export const SayIt = ({ say }: { say: NonNullable<CheckRow['say']> }) => (
-  <button type="button" className="btn sm" onClick={() => (useStore.getState().mutate((d) => sayAll(d, say)), said('Put on the job, and on this certificate'))}>
+  <button type="button" className="btn sm" onClick={() => (useStore.getState().mutate((d) => sayAll(d, say)), said('Put on the build, and on this certificate'))}>
     <Check size={14} /> This is what is there
   </button>
 )

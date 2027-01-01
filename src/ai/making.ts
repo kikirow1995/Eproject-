@@ -353,7 +353,7 @@ export async function make(x: Bag, keeper: Keeper, draw: Draw): Promise<Told> {
       const stopped = held(t)
       if (stopped) return no(`It was left where it is: ${stopped}`)
       keeper.drop(t.id)
-      return { text: `${t.name} is out of their library. Jobs that have it keep their own copy. A button in the chat puts it back, for as long as the app is open and no longer: say so.`, did: `Took ${t.name} out of the library`, made: t.id }
+      return { text: `${t.name} is out of their library. Builds that have it keep their own copy. A button in the chat puts it back, for as long as the app is open and no longer: say so.`, did: `Took ${t.name} out of the library`, made: t.id }
     }
     default:
       return no('do is one of rules, list, new, change, look, offer, delete.')

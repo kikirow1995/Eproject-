@@ -99,15 +99,15 @@ function stepsAfter(p: Project, cert: Certificate, faults: boolean): Step[] {
       : []),
     bill
       ? { key: 'bill', icon: <ReceiptText size={18} />, label: `Invoice ${bill.invoice!.number}`, say: bill.invoice!.sent ? `Sent ${fmtDate(bill.invoice!.sent)}` : 'Made, and not sent yet', done: !!bill.invoice!.sent, run: see(paperId(bill), 'invoice') }
-      : { key: 'bill', icon: <ReceiptText size={18} />, label: 'Make the invoice', say: quote ? `From quote ${quote.number}` : 'Nothing has been charged for on this job yet', run: () => void invoiceFor(cert, quote) },
+      : { key: 'bill', icon: <ReceiptText size={18} />, label: 'Make the invoice', say: quote ? `From quote ${quote.number}` : 'Nothing has been charged for on this build yet', run: () => void invoiceFor(cert, quote) },
     ...(takesCircuits(cert.formId) && p.circuits.length ? [{ key: 'chart', icon: <PanelTop size={18} />, label: 'Print the chart for the board door', say: 'Every circuit, and when they were last inspected', run: () => void showDoorChart() }] : []),
     over
-      ? { key: 'over', icon: <CircleCheck size={18} />, label: 'The job is finished', say: 'That is how it is marked in your list of jobs', done: true }
+      ? { key: 'over', icon: <CircleCheck size={18} />, label: 'The work is finished', say: 'That is how it is marked in your list of builds', done: true }
       : {
           key: 'over',
           icon: <CircleCheck size={18} />,
-          label: 'The job is finished',
-          say: 'Mark it as finished in your list of jobs',
+          label: 'The work is finished',
+          say: 'Mark it as finished in your list of builds',
           run: () => {
             const { mutate, toastUndo } = useStore.getState()
             mutate((d) => moveOn(d, 'finished'))

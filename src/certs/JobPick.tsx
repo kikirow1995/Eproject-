@@ -14,7 +14,7 @@ export function JobPick({ jobs, onPick, busy }: { jobs: readonly ProjectMeta[]; 
   const found = jobs.filter((m) => hasWords(typed, `${m.name} ${m.siteAddress} ${m.postcode ?? ''} ${m.clientName} ${m.ref}`))
   return (
     <div className="pick-jobs">
-      {jobs.length > 5 && <FindBox value={typed} onChange={setTyped} placeholder="Its name, address or client" label="Find a job" />}
+      {jobs.length > 5 && <FindBox value={typed} onChange={setTyped} placeholder="Its name, address or client" label="Find a build" />}
       <Some rows={found} first={8} every={typed}>
         {(rows) =>
           rows.map((m) => (
@@ -29,7 +29,7 @@ export function JobPick({ jobs, onPick, busy }: { jobs: readonly ProjectMeta[]; 
           ))
         }
       </Some>
-      {!found.length && <p className="small muted">{jobs.length ? 'No job matches that.' : 'There is no other job yet.'}</p>}
+      {!found.length && <p className="small muted">{jobs.length ? 'No build matches that.' : 'There is no other build yet.'}</p>}
     </div>
   )
 }

@@ -60,7 +60,7 @@ export function OnThisDevice({ look }: { look?: boolean }) {
               ? 'This browser is not letting the app save — back up before you close it.'
               : look
                 ? `Put the app ${desk ? 'with your others' : 'on your home screen'}. Your builds stay on this device, and open with no signal.`
-                : `Every job saves on this device by itself as you work, and works with no signal.${signedIn ? ' It goes to your account as well whenever there is one.' : ''}`}
+                : `Every build saves on this device by itself as you work, and works with no signal.${signedIn ? ' It goes to your account as well whenever there is one.' : ''}`}
           </div>
         </div>
       </div>
@@ -100,16 +100,16 @@ export function OnThisDevice({ look }: { look?: boolean }) {
               {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <div className="tiny muted">Jobs made in this preview stay in this preview: back them up below, and bring that file into the installed app to carry them over.</div>
+          <div className="tiny muted">Builds made in this preview stay in this preview: back them up below, and bring that file into the installed app to carry them over.</div>
         </div>
       )}
 
       {/* the builds themselves */}
       {!look && <div className="row wrap" style={{ gap: 8 }}>
         <button className={`btn ${stale ? 'primary' : ''}`} onClick={backup} disabled={busy || count === 0}>
-          <HardDriveDownload size={16} /> {busy ? 'Making…' : `Back up all jobs${count ? ` (${count})` : ''}`}
+          <HardDriveDownload size={16} /> {busy ? 'Making…' : `Back up all builds${count ? ` (${count})` : ''}`}
         </button>
-        <button className="btn" onClick={pick} title="A backup, a job, or certificates as PDFs or photos">
+        <button className="btn" onClick={pick} title="A backup, a build, or certificates as PDFs or photos">
           <Upload size={16} /> Bring in files
         </button>
         {box}
@@ -117,11 +117,11 @@ export function OnThisDevice({ look }: { look?: boolean }) {
           {count === 0
             ? 'Nothing to back up yet.'
             : signedIn && onlyHere
-              ? `${onlyHere === 1 ? '1 job is' : `${onlyHere} jobs are`} only on this ${it} so far`
+              ? `${onlyHere === 1 ? '1 build is' : `${onlyHere} builds are`} only on this ${it} so far`
               : signedIn && !last
-                ? 'Your jobs are in your account. A backup is a file of your own to keep as well'
+                ? 'Your builds are in your account. A backup is a file of your own to keep as well'
             : last
-              ? `Last backup ${fmtDate(last)}${stale ? `. ${since === 1 ? '1 job has' : `${since} jobs have`} changed since: time for a new one` : since ? '' : '. Nothing has changed since'}`
+              ? `Last backup ${fmtDate(last)}${stale ? `. ${since === 1 ? '1 build has' : `${since} builds have`} changed since: time for a new one` : since ? '' : '. Nothing has changed since'}`
               : 'Not backed up yet — save a copy to Files, iCloud or Google Drive'}
         </span>
       </div>}

@@ -464,8 +464,8 @@ function Start({ onBuild }: { onBuild: () => void }) {
   const asks = (
     trade
       ? job && !locked
-        ? ['Check the circuits on this job against BS 7671', ['Put a double socket each side of the bed in bedroom 1', 'change'], ['Make a gaming chair for my library', 'library'], 'What is still to be done on this job?']
-        : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', ['Make a gaming chair for my library', 'library'], 'How do I send a job to another engineer?']
+        ? ['Check the circuits on this build against BS 7671', ['Put a double socket each side of the bed in bedroom 1', 'change'], ['Make a gaming chair for my library', 'library'], 'What is still to be done on this build?']
+        : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', ['Make a gaming chair for my library', 'library'], 'How do I send a build to another engineer?']
       : job
         ? ['What is each fuse for?', ['I would like another double socket in the kitchen', 'suggest'], 'Where is the fuse board?']
         : ['What do C1, C2 and C3 mean on a report?', 'How do I ask for some work to be done?', 'What is an RCD, and how do I test mine?']
@@ -473,7 +473,7 @@ function Start({ onBuild }: { onBuild: () => void }) {
   const builds = does(can, 'build')
   return (
     <div className="ai-start">
-      <p>{trade ? (builds || does(can, 'change') ? 'Ask about a job, the regs or this app, or have it do the work for you. Whatever it does can be undone.' : 'Ask about a job, the regs or this app.') : 'Ask about your build, a report, or this app.'}</p>
+      <p>{trade ? (builds || does(can, 'change') ? 'Ask about a build, the regs or this app, or have it do the work for you. Whatever it does can be undone.' : 'Ask about a build, the regs or this app.') : 'Ask about your build, a report, or this app.'}</p>
       {trade && builds && !shut && (
         <button type="button" className="ai-build" onClick={onBuild}>
           <House size={22} />
@@ -497,7 +497,7 @@ function Start({ onBuild }: { onBuild: () => void }) {
           </button>
         ))}
       </div>
-      <p className="tiny muted">{trying ? 'This one is made up. What you send goes to nobody and costs nothing. It only knows how to do a few things, but what it does to the job is really done.' : 'What you send goes to Anthropic, who make Claude. It can get things wrong, so check anything that matters.'}</p>
+      <p className="tiny muted">{trying ? 'This one is made up. What you send goes to nobody and costs nothing. It only knows how to do a few things, but what it does to the build is really done.' : 'What you send goes to Anthropic, who make Claude. It can get things wrong, so check anything that matters.'}</p>
     </div>
   )
 }

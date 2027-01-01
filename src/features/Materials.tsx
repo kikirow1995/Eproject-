@@ -116,7 +116,7 @@ export function Materials({ rows, t }: { rows: MatRow[]; t: Trade }) {
       )}
       <div className="card col gap12">
         <div>
-          <b>{rows.length ? 'Not on the drawing' : 'Materials for this job'}</b>
+          <b>{rows.length ? 'Not on the drawing' : 'Materials for this build'}</b>
           <div className="tiny muted">Anything else to order, or that has been used. What is still to order goes on the list you send, and what has been used can go straight on an invoice.</div>
         </div>
         <Extras
@@ -132,7 +132,7 @@ export function Materials({ rows, t }: { rows: MatRow[]; t: Trade }) {
       </div>
       {rows.length > 0 && (
         <p className="small muted" style={{ margin: 0 }}>
-          {p.example ? 'What each costs is from your own price list. On an example it is only shown, so nothing that is tried here changes it.' : 'Once a price is in, it is used on every job. Your prices are yours alone: they never go in a client’s copy.'}{' '}
+          {p.example ? 'What each costs is from your own price list. On an example it is only shown, so nothing that is tried here changes it.' : 'Once a price is in, it is used on every build. Your prices are yours alone: they never go in a client’s copy.'}{' '}
           <button className="link" onClick={() => openSettings('prices')}>
             Your whole price list
           </button>

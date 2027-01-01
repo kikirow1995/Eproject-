@@ -40,7 +40,7 @@ const ORDER: { value: JobsOrder; label: string }[] = [
 const byValue = <T extends string>(x: readonly { value: T }[]) => x.map((o) => o.value)
 const SIDES: Side[] = ['build', 'certs', 'paper']
 /** Short enough for all of them to stand side by side on a phone. */
-const SHORT: Record<Side, string> = { build: 'Builds', certs: 'Certs only', paper: 'Quote only' }
+const SHORT: Record<Side, string> = { build: 'Drawn', certs: 'Certs only', paper: 'Quote only' }
 /** What stands in front of each side of the list. */
 const SIDE_ICON: Record<Side, ReactNode> = { build: <House size={16} className="fk fk-build" />, certs: <FileStack size={16} className="fk fk-certs" />, paper: <ReceiptText size={16} className="fk fk-paper" /> }
 const CARRY = 'application/x-eproject-jobs'
@@ -156,14 +156,14 @@ export function JobsScreen() {
       )}
     </Some>
   )
-  const search = <FindBox value={typed} onChange={setTyped} placeholder="A name, a client, an address, a postcode…" label="Search your jobs" />
-  const title = away ? 'Archive' : at ? f.folders[at].name : 'Jobs'
+  const search = <FindBox value={typed} onChange={setTyped} placeholder="A name, a client, an address, a postcode…" label="Search your builds" />
+  const title = away ? 'Archive' : at ? f.folders[at].name : 'Builds'
 
   return (
     <>
       <div className="topbar">
         {(away || at) && (
-          <button className="icon-btn" onClick={() => showJobs(path[path.length - 2])} aria-label={path.length > 1 ? `Back to ${f.folders[path[path.length - 2]].name}` : 'Back to all your jobs'}>
+          <button className="icon-btn" onClick={() => showJobs(path[path.length - 2])} aria-label={path.length > 1 ? `Back to ${f.folders[path[path.length - 2]].name}` : 'Back to all your builds'}>
             <ChevronLeft size={20} />
           </button>
         )}
@@ -181,8 +181,8 @@ export function JobsScreen() {
             <ListChecks size={16} /> <span className="desk-only">Choose</span>
           </button>
         )}
-        <button className="btn primary" onClick={() => setMaking(true)} title="New job" aria-label="New job">
-          <Plus size={16} /> <span className="desk-only">New job</span>
+        <button className="btn primary" onClick={() => setMaking(true)} title="New build" aria-label="New build">
+          <Plus size={16} /> <span className="desk-only">New build</span>
         </button>
       </div>
       <div className="page">
@@ -202,7 +202,7 @@ export function JobsScreen() {
           )}
           {index.length > 0 && (
             <Chips<JobsShow>
-              label="Which jobs to show"
+              label="Which builds to show"
               value={only}
               onChange={(s) => setUi({ jobsShow: s === 'all' ? undefined : s })}
               all={[
@@ -226,7 +226,7 @@ export function JobsScreen() {
           {at && (
             <nav className="trail" aria-label="Where this folder is">
               <button onClick={() => showJobs()} {...drop(undefined)}>
-                All jobs
+                All builds
               </button>
               {path.slice(0, -1).map((id) => (
                 <Step key={id}>
@@ -243,10 +243,10 @@ export function JobsScreen() {
 
           {!index.length && (
             <div className="card">
-              <Empty icon={<FolderOpen size={26} />} title="No jobs yet" text="Everything you draw, test and certify is kept here, in folders if you want them. Start one, or bring in a backup.">
+              <Empty icon={<FolderOpen size={26} />} title="No builds yet" text="Everything you draw, test and certify is kept here, in folders if you want them. Start one, or bring in a backup.">
                 <div className="row wrap center" style={{ gap: 8 }}>
                   <button className="btn primary" onClick={() => setMaking(true)}>
-                    <Plus size={16} /> New job
+                    <Plus size={16} /> New build
                   </button>
                   <button className="btn" onClick={pick}>
                     <Upload size={16} /> Bring in files
@@ -319,13 +319,13 @@ export function JobsScreen() {
             ))}
           {index.length > 0 && !everyRow.length && (
             <p className="small muted">
-              {looking ? 'Nothing matches that.' : side !== 'all' && both.length ? `Here there ${both.length === 1 ? 'is one job' : `are ${both.length} jobs`}, but not under ${SHORT[side]}.` : away ? 'Nothing is in the archive.' : at ? (inside.length ? 'Everything in here is in one of its folders.' : 'Nothing is in this folder yet. Use the ⋯ on a job and Move to a folder, or drag it here.') : 'Every job is in a folder.'}
+              {looking ? 'Nothing matches that.' : side !== 'all' && both.length ? `Here there ${both.length === 1 ? 'is one build' : `are ${both.length} builds`}, but not under ${SHORT[side]}.` : away ? 'Nothing is in the archive.' : at ? (inside.length ? 'Everything in here is in one of its folders.' : 'Nothing is in this folder yet. Use the ⋯ on a build and Move to a folder, or drag it here.') : 'Every build is in a folder.'}
             </p>
           )}
 
           {!at && !away && !looking && only === 'all' && papers > 0 && (
             <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => setUi({ screen: 'papers' })}>
-              {papers === 1 ? '1 quote or invoice with no job is' : `${papers} quotes and invoices with no job are`} under Quotes <ChevronRight size={15} />
+              {papers === 1 ? '1 quote or invoice with no build is' : `${papers} quotes and invoices with no build are`} under Quotes <ChevronRight size={15} />
             </button>
           )}
           {!at && !looking && <Deleted />}

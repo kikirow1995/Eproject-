@@ -1,7 +1,7 @@
 // What the account knows of that wants seeing to, on lines of their own in Home's list of what there is to do, before the
 // ones that the jobs themselves give rise to.
 
-import { Armchair, CalendarCheck, Camera, CloudOff, GraduationCap, HandHelping, Inbox, Link as LinkIcon, ListVideo, MessageSquareWarning, NotebookText, ShieldCheck, ThumbsDown, TriangleAlert } from 'lucide-react'
+import { Armchair, CalendarCheck, Camera, ClipboardList, CloudOff, GraduationCap, HandHelping, Inbox, Link as LinkIcon, MessageSquareWarning, NotebookText, ShieldCheck, ThumbsDown, TriangleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openPaper } from '../features/papers'
 import { run } from '../features/jobs'
@@ -91,19 +91,19 @@ export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
     const from = [o.by_name, o.by_firm === o.by_name ? '' : o.by_firm].filter(Boolean).join(', ') || o.by_email
     const take = async (x: Offer) => {
       setBusy(x.id)
-      if (await tryTo(() => takeOffer(x))) toastWith(`${x.name || 'It'} is now one of your jobs.`, { label: 'Open it', run: () => run(openProject(x.id)) })
+      if (await tryTo(() => takeOffer(x))) toastWith(`${x.name || 'It'} is now one of your builds.`, { label: 'Open it', run: () => run(openProject(x.id)) })
       await lookForOffers()
       setBusy('')
     }
     const refuse = async (x: Offer) => {
-      if (!(await confirmDialog(`Turn down ${x.name || 'this job'}?`, `${from} will see that you did not want it. They can send it again.`, 'Turn it down'))) return
+      if (!(await confirmDialog(`Turn down ${x.name || 'this build'}?`, `${from} will see that you did not want it. They can send it again.`, 'Turn it down'))) return
       setBusy(x.id)
       await tryTo(() => answerOffer(x, false), 'Turned down.')
       await lookForOffers()
       setBusy('')
     }
-    const add1 = () => void (me?.may ? take(o) : useStore.getState().toast('Start your membership on the Account page, then you can add it to your jobs.', 6000))
-    lines.push({ key: `offer:${o.id}`, at: 1, line: <SeeLine key={o.id} kind="offer" icon={<Inbox size={17} />} tone="warn" name={o.name || 'A job'} say={`Sent to you by ${from}, ${fmtDate(o.sent_at)}`} onClick={add1} acts={go(busy === o.id ? 'One moment…' : 'Add to my jobs', add1, offline)} onAway={() => void refuse(o)} /> })
+    const add1 = () => void (me?.may ? take(o) : useStore.getState().toast('Start your membership on the Account page, then you can add it to your builds.', 6000))
+    lines.push({ key: `offer:${o.id}`, at: 1, line: <SeeLine key={o.id} kind="offer" icon={<Inbox size={17} />} tone="warn" name={o.name || 'A build'} say={`Sent to you by ${from}, ${fmtDate(o.sent_at)}`} onClick={add1} acts={go(busy === o.id ? 'One moment…' : 'Add to my builds', add1, offline)} onAway={() => void refuse(o)} /> })
   }
   // boards that they have had read from photos, and not been through yet
   for (const { x, m, c } of readsToSee(reads ?? [], index)) {
@@ -113,12 +113,12 @@ export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
     else if (x.status === 'done') add(`board:${x.id}:done`, 0.8, { kind: 'board', icon: <Camera size={17} />, tone: 'ok', name: 'Circuits read from your photos', say, onClick: open, acts: go('Check them', open) })
     else add(`board:${x.id}:no`, 1.8, { kind: 'board', icon: <Camera size={17} />, tone: 'warn', name: 'A board could not be read', say, onClick: open, acts: go('See why', open) })
   }
-  // notes from other engineers, and jobs they have explained: straight to the place, or to the page of them where there are several
+  // notes and jobs from other engineers: straight to the place, or to the page of them where there are several
   const toShared = () => setUi({ screen: 'shared' })
   const told1 = (passed ?? []).filter((x) => !x.seen_at && !putBy?.includes(`shown:${x.id}:${x.sent_at}`))
   const look = (x: ShownLine) => void (setBusy(x.id), tryTo(() => openShown(x, false)).finally(() => setBusy('')))
   const few = told1.length > EACH + 1 ? told1.slice(0, EACH) : told1
-  for (const x of few) add(`shown:${x.id}:${x.sent_at}`, 1.8, { kind: 'shown', icon: x.kind === 'steps' ? <ListVideo size={17} /> : <NotebookText size={17} />, look: 'blue', name: x.title.split('\n')[0] || 'A note', say: [`${x.kind === 'steps' ? 'Explained' : 'Shared'} by ${fromWho(x)}`, x.job_name, x.place].filter(Boolean).join(' · '), onClick: () => look(x), acts: go(busy === x.id ? 'One moment…' : 'Show me', () => look(x), offline) })
+  for (const x of few) add(`shown:${x.id}:${x.sent_at}`, 1.8, { kind: 'shown', icon: x.kind === 'steps' ? <ClipboardList size={17} /> : <NotebookText size={17} />, look: 'blue', name: x.title.split('\n')[0] || 'A note', say: [`${x.kind === 'steps' ? 'A job from' : 'Shared by'} ${fromWho(x)}`, x.job_name, x.place].filter(Boolean).join(' · '), onClick: () => look(x), acts: go(busy === x.id ? 'One moment…' : 'Show me', () => look(x), offline) })
   if (told1.length > few.length) add(`shown:${today}:${told1.length}`, 1.8, { kind: 'shown', icon: <NotebookText size={17} />, look: 'blue', name: `${told1.length - few.length} more notes shared with you`, onClick: toShared, acts: go('Read', toShared) })
   if (written) add(`written:${today}:${written}`, 3.5, { kind: 'written', icon: <NotebookText size={17} />, name: `${written} new ${written === 1 ? 'note' : 'notes'} from your engineers`, onClick: toShared, acts: go('Read', toShared) })
   const toLearning = () => setUi({ screen: 'learning', lesson: undefined, slide: undefined })
@@ -139,7 +139,7 @@ export default function ToSee({ rest }: { rest: readonly ReactNode[] }) {
     if (test) add(`tested:${pack.id}:${test.on}`, 2, { kind: 'tested', icon: <ShieldCheck size={17} />, tone: 'ok', name: `${name} was tested on ${fmtDate(test.on)}`, say: `Their package has the next test down for ${fmtDate(pack.next_test ?? undefined)} still`, onClick: card, acts: go('Move it on', () => void write(), offline) })
     else add(`due:${pack.id}:${pack.next_test}`, 2, { kind: 'due', icon: <ShieldCheck size={17} />, tone: pack.next_test! < today ? 'bad' : 'warn', name: `${name}’s test ${pack.next_test! < today ? 'was due' : 'is due'} ${dayWord(pack.next_test!, today)}`, say: pack.name, onClick: card, acts: go('Open', card) })
   }
-  for (const x of noWayIn) add(`link:${x.email}`, 3, { kind: 'link', icon: <LinkIcon size={17} />, name: `${x.name || x.email} is waiting for a link`, say: 'A job has been shared with them, and they have no account to see it with', onClick: () => setAdding(x), acts: go('Make it', () => setAdding(x), offline) })
+  for (const x of noWayIn) add(`link:${x.email}`, 3, { kind: 'link', icon: <LinkIcon size={17} />, name: `${x.name || x.email} is waiting for a link`, say: 'A build has been shared with them, and they have no account to see it with', onClick: () => setAdding(x), acts: go('Make it', () => setAdding(x), offline) })
   if (stuck?.length && !offline) add(`stuck:${today}`, 3, { kind: 'stuck', icon: <CloudOff size={17} />, tone: 'warn', name: 'Not everything has reached your account', say: `${stuck.slice(0, 3).join(', ')}${stuck.length > 3 ? ` and ${stuck.length - 3} more` : ''}. It is safe on this device`, onClick: () => setUi({ screen: 'account' }), acts: go('Look', () => setUi({ screen: 'account' })) })
   // what people have made for the library: for whoever runs the app to look at, and then what was said about theirs for whoever made it
   if (things && me?.role === 'creator') {

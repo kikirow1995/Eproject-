@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
 
 import { startCertificate } from '../certs/actions'
 import { newCertificate } from '../certs/autofill'
@@ -226,7 +226,7 @@ describe('a certificate', () => {
     const lost = await runTool('certificate', { do: 'start', form: 'eicr', circuits: ['Sauna in the cellar'] })
     expect(lost).toMatchObject({ wrong: true })
     expect(lost.changed).toBeFalsy()
-    expect(lost.text).toContain('there is no circuit "Sauna in the cellar" on this job')
+    expect(lost.text).toContain('there is no circuit "Sauna in the cellar" on this build')
     expect(now().certificates).toHaveLength(n)
     await runTool('certificate', { do: 'start', form: 'EICR', circuits: [c.name] })
     expect(now().certificates.at(-1)).toMatchObject({ formId: 'eicr', covers: [c.id] })

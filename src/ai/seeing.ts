@@ -2,7 +2,7 @@
 // view that is pointed there and photographed, so whoever is watching sees it too.
 
 import { bbox, toSite, v } from '../geom/geom'
-import { pictureOf } from '../features/explaining'
+import { pictureOf } from '../features/camera'
 import { groundLevel } from '../three/walk'
 import { paperId, papersOf } from '../model/papers'
 import { useStore, type Target, type UI } from '../model/store'
@@ -45,7 +45,7 @@ export async function look(p: Project, x: Bag): Promise<{ text: string; pic?: Pi
   if (text(x.id)) {
     const ref = refTo(p, x.id)
     const t = ref && TARGET[ref.t]
-    if (!ref) return { text: `There is nothing on the job with the reference ${text(x.id)}.` }
+    if (!ref) return { text: `There is nothing on the build with the reference ${text(x.id)}.` }
     if (!t || !STANDS.has(ref.t)) return { text: 'That is not one thing that can be stood in front of. Look at its room or its floor instead.' }
     st().goTo({ t, id: ref.id } as Target, true)
     const pic = await pictureOf('walk')
@@ -118,7 +118,7 @@ export function show(p: Project, x: Bag): { text: string; there?: boolean } {
   const view = text(x.view)
   const walk = view === 'walk'
   // whatever floor they are on is no answer to being asked for a thing that is not there
-  if (text(x.id) && !ref) return { text: `There is nothing on the job with the reference ${text(x.id)}, so nothing was shown.` }
+  if (text(x.id) && !ref) return { text: `There is nothing on the build with the reference ${text(x.id)}, so nothing was shown.` }
   if (ref) {
     const t = TARGET[ref.t]
     if (ref.t === 'certificate') {

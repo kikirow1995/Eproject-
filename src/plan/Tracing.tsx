@@ -61,7 +61,7 @@ const here = () => {
 /** Put a picture under a storey, and go on to setting its size. */
 async function lay(pic: Picture, name: string, on: ReturnType<typeof here>) {
   const gone = () => !on || useStore.getState().own || useStore.getState().project?.id !== on.job
-  if (gone()) throw new Error('That job was closed before the drawing had been read, so it has not been put in.')
+  if (gone()) throw new Error('That build was closed before the drawing had been read, so it has not been put in.')
   const id = uid()
   try {
     await putPicture(id, pic.data)

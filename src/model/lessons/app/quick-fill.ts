@@ -37,7 +37,7 @@ export default {
         t: 'table',
         rows: [
           ['What', 'Where it comes from'],
-          ['Client and address', 'The job'],
+          ['Client and address', 'The build'],
           ['Breaker and cable', 'The circuit, as drawn'],
           ['Readings', 'The Test page'],
         ],
@@ -102,7 +102,7 @@ export default {
     },
     {
       title: 'Before you finish',
-      words: '- The readings on it are from after the work\n- You have seen the earthing and the bonding yourself\n- Nothing was left empty that you could have answered\n- The customer has a copy, and it is with the job',
+      words: '- The readings on it are from after the work\n- You have seen the earthing and the bonding yourself\n- Nothing was left empty that you could have answered\n- The customer has a copy, and it is with the build',
       look: { view: 'room', ...LIVING },
       on: [{ t: 'item', name: 'Living socket 1' }],
     },

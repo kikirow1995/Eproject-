@@ -51,7 +51,7 @@ describe('finding the app’s own pages', () => {
     expect(titles()).not.toContain('Account')
     expect(titles()).not.toContain('Circuits')
     const certs = titles(undefined, { ...p, only: 'certs' })
-    expect(certs).toContain('Certificates on this job')
+    expect(certs).toContain('Certificates on this build')
     expect(certs).not.toContain('Drawings to print')
     const keys = pagesFound('creator', p).map((f) => f.key)
     expect(new Set(keys).size).toBe(keys.length)
@@ -82,7 +82,7 @@ describe('finding the app’s own pages', () => {
     expect(at('Settings', 'engineer')).toBe('Settings')
     expect(at('Quotes', 'engineer')).toBe('Quotes and invoices')
     expect(at('Certs', 'engineer')).toBe('Certificates')
-    expect(at('Certs', 'engineer', true)).toBe('Certificates on this job')
+    expect(at('Certs', 'engineer', true)).toBe('Certificates on this build')
     expect(at('fuse board', 'customer', true)).toBe('Fuse board')
     expect(at('Test instruments.', 'engineer')).toBe('Test instruments')
     // there are two pages of prices, and whoever asks means one of them
@@ -98,7 +98,8 @@ describe('finding the app’s own pages', () => {
   it('knows the part of a page and the tool that go by a name of their own, for those who have them', () => {
     const at = (words: string, role?: Parameters<typeof pageCalled>[1], job = false) => pageCalled(words, role, job ? p : undefined)?.title
     expect([at('Faults', 'engineer', true), at('Faults', 'engineer'), at('Faults', 'customer', true)]).toEqual(['Faults', undefined, undefined])
-    expect([at('Explain', 'engineer', true), at('Explain', 'customer', true)]).toEqual(['Explain', undefined])
+    // a job is put on a build, so with none open it is begun from the first page
+    expect([at('New job', 'engineer', true), at('New job', 'engineer')]).toEqual(['New job', 'Home'])
     expect([at('To look at', 'creator'), at('To look at', 'engineer')]).toEqual(['To look at', undefined])
     // and they are not among what is looked through
     expect(pagesFound('creator', p).map((f) => f.title)).not.toContain('To look at')

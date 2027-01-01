@@ -18,8 +18,8 @@ import { fetched } from '../ui/lazy'
 import { whatWentWrong } from './feedback'
 
 const st = () => useStore.getState()
-const count = (n: number) => `${n} job${n === 1 ? '' : 's'}`
-const called = (list: readonly ProjectMeta[]) => (list.length === 1 ? list[0].name || 'The job' : count(list.length))
+const count = (n: number) => `${n} build${n === 1 ? '' : 's'}`
+const called = (list: readonly ProjectMeta[]) => (list.length === 1 ? list[0].name || 'The build' : count(list.length))
 
 /** Whether whoever is here has work of their own to do in the app, or nobody has said yet who they are. A customer only has builds to look at, and what the work is done with is not fetched ahead for them. */
 export const worksHere = (): boolean => useAccount.getState().me?.role !== 'customer'
@@ -241,7 +241,7 @@ export async function startJob(v: JobStart, into?: ID): Promise<{ id: ID; name: 
 /** The same job again at another place, with only what was asked for of what belongs to the first one. */
 export async function copyJob(m: ProjectMeta, v: JobStart, bring: Bring): Promise<void> {
   // a real job that is begun from an example is not called one
-  const name = v.name.trim() || startName(v) || (m.example ? 'Untitled job' : `${m.name} (copy)`)
+  const name = v.name.trim() || startName(v) || (m.example ? 'Untitled build' : `${m.name} (copy)`)
   const id = await st().duplicateProject(m.id, (p) => {
     startAgain(p, bring)
     fillJob(p, v)
@@ -261,9 +261,9 @@ export async function deleteJobs(list: readonly ProjectMeta[]): Promise<boolean>
   // the account sees to that by itself, and gives it back to them if the job is put back
   const theirs = accountsOn && mine.length ? ` A customer who has a copy of ${mine.length === 1 ? 'it' : 'one'} stops seeing it, until it is put back.` : ''
   const text = one?.sharedBy
-    ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.'
+    ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the build itself.'
     : one
-      ? `The drawing, test results and certificates in this job will be removed from ${from}. You can bring it back from Recently deleted for ${BIN_DAYS} days.${theirs}`
+      ? `The drawing, test results and certificates in this build will be removed from ${from}. You can bring it back from Recently deleted for ${BIN_DAYS} days.${theirs}`
       : `The drawings, test results and certificates in them will be removed from ${mine.length ? from : 'this device'}. You can bring any of them back from Recently deleted for ${BIN_DAYS} days.${theirs}`
   if (!(await confirmDialog(one ? `Delete “${one.name}”?` : `Delete ${count(list.length)}?`, text))) return false
   for (const m of list) await st().binProject(m.id)

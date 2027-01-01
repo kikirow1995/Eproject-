@@ -42,7 +42,7 @@ export const EXAMPLES: Example[] = [
     id: 'trade',
     who: 'Engineers',
     name: '8 Orchard Road, part way',
-    say: 'The same house in the middle of the job: traced from the plan, half of it tested, the certificate begun, and two things to move.',
+    say: 'The same house half way through: traced from the plan, half of it tested, the certificate begun, and two things to move.',
     make: async () => (await ready(import('./house'))).orchardRoad({ finished: false }),
   },
   {

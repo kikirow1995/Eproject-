@@ -1,4 +1,4 @@
-// Under a note, or a job explained step by step, where it was written: who it has been shared with. The app with no accounts
+// Under a note, or a job, where it was written: who it has been shared with. The app with no accounts
 // has nothing of this in it.
 
 import { lazy, Suspense } from 'react'

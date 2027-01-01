@@ -11,7 +11,7 @@ Everything on the earlier lists was finished in December 2026. What the app does
 
 ## Could come later
 
-- An email when a request is answered or another job is sent. At the moment it only shows in the app.
+- An email when a request is answered or another build is sent. At the moment it only shows in the app.
 - Refunding a £5 request from inside the app. At the moment it is done in Stripe.
 - Your prices and bank details for the other engineers in your company. At the moment each puts in their own.
 - When a tester is next due calibration, for engineers at other companies: **Settings** keeps its serial number only. Yours has it, from the equipment list in the Certiphase section.
@@ -22,7 +22,7 @@ Everything on the earlier lists was finished in December 2026. What the app does
 
 These were tested in a browser set to phone and tablet sizes with touch switched on, not on a device in the hand:
 
-- The Share sheet when backing up all jobs, and saving to Files or a cloud drive.
+- The Share sheet when backing up all builds, and saving to Files or a cloud drive.
 - The install prompts on Android and iPhone.
 - A two-finger tap, a palm resting on the screen while using a pen, and a touch interrupted by a call or a swipe.
 - The app inside the Claude app on a phone.

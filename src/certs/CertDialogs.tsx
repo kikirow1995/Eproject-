@@ -164,7 +164,7 @@ export function ScopePicker({ value, onChange, one }: { value: ID[] | undefined;
               </div>
             )
           })}
-          {p.circuits.length === 0 && <div className="small muted">There are no circuits in the job yet.</div>}
+          {p.circuits.length === 0 && <div className="small muted">There are no circuits in the build yet.</div>}
         </div>
       )}
     </div>
@@ -295,12 +295,12 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
   const apply = () => {
     setCert((c) => applyPull(c, form, plan, { diffs: take, added, gone, tables, obs, goneObs, goneThings, goneFound, before }, p, settings, opts))
     onClose()
-    toast('Filled from the job')
+    toast('Filled from the build')
   }
   return (
     <Modal
       wide
-      title="Bring in from the job"
+      title="Bring in from the build"
       onClose={onClose}
       draft
       footer={
@@ -338,11 +338,11 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
         {size === 0 && plan.before.length === 0 && (
           <div className="cx-banner cx-ok" style={{ marginTop: 0 }}>
             <CheckCircle2 size={18} style={{ color: 'var(--ok)' }} />
-            <div className="cx-grow">Everything the job holds is already on the certificate.</div>
+            <div className="cx-grow">Everything the build holds is already on the certificate.</div>
           </div>
         )}
         {plan.fills.length > 0 && (
-          <Group title={`empty box${plan.fills.length === 1 ? '' : 'es'} the job can fill`} count={plan.fills.length}>
+          <Group title={`empty box${plan.fills.length === 1 ? '' : 'es'} the build can fill`} count={plan.fills.length}>
             {plan.fills.map(row)}
           </Group>
         )}
@@ -354,11 +354,11 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
           />
         )}
         {plan.gone.length > 0 && <Toggle label={`Take off ${plan.gone.length} circuit${plan.gone.length === 1 ? '' : 's'} no longer there: ${plan.gone.slice(0, 3).map((g) => g.label).join('; ')}${plan.gone.length > 3 ? '…' : ''}`} checked={gone} onChange={setGone} />}
-        {bare.length > 0 && <Toggle label={`Take off ${bare.length} no longer on the job: ${named(bare)}`} checked={goneThings} onChange={setGoneThings} />}
-        {found.length > 0 && <Toggle label={`Take off ${found.length} no longer on the job, with what was found: ${named(found)}`} checked={goneFound} onChange={setGoneFound} />}
-        {plan.tables.length > 0 && <Toggle label={plan.tables.map((t) => `${t.more ? 'Add to' : 'Fill in'} “${t.title}”: ${t.rows.length} from the job`).join('; ')} checked={tables} onChange={setTables} />}
+        {bare.length > 0 && <Toggle label={`Take off ${bare.length} no longer on the build: ${named(bare)}`} checked={goneThings} onChange={setGoneThings} />}
+        {found.length > 0 && <Toggle label={`Take off ${found.length} no longer on the build, with what was found: ${named(found)}`} checked={goneFound} onChange={setGoneFound} />}
+        {plan.tables.length > 0 && <Toggle label={plan.tables.map((t) => `${t.more ? 'Add to' : 'Fill in'} “${t.title}”: ${t.rows.length} from the build`).join('; ')} checked={tables} onChange={setTables} />}
         {plan.newObs.length > 0 && <Toggle label={`Add ${plan.newObs.length} open observation${plan.newObs.length === 1 ? '' : 's'}`} checked={obs} onChange={setObs} />}
-        {plan.goneObs.length > 0 && <Toggle label={`Take off ${plan.goneObs.length} observation${plan.goneObs.length === 1 ? '' : 's'} put right or deleted on the job: ${plan.goneObs[0].label}${plan.goneObs.length > 1 ? '…' : ''}`} checked={goneObs} onChange={setGoneObs} />}
+        {plan.goneObs.length > 0 && <Toggle label={`Take off ${plan.goneObs.length} observation${plan.goneObs.length === 1 ? '' : 's'} put right or deleted on the build: ${plan.goneObs[0].label}${plan.goneObs.length > 1 ? '…' : ''}`} checked={goneObs} onChange={setGoneObs} />}
         {plan.before.length > 0 && <Toggle label={`Bring over ${plan.before.length} reading${plan.before.length === 1 ? '' : 's'} from before this certificate was started`} checked={before} onChange={setBefore} />}
         {plan.diffs.length > 0 && (
           <div>
@@ -370,14 +370,14 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
                 {take.size === plan.diffs.length ? 'None' : 'All'}
               </button>
             </div>
-            <p className="small muted">Ticked boxes take what the job says. Ones you changed on the certificate yourself start unticked, and stay as they are unless you tick them.</p>
+            <p className="small muted">Ticked boxes take what the build says. Ones you changed on the certificate yourself start unticked, and stay as they are unless you tick them.</p>
             {plan.diffs.map((ch, i) => (
               <label key={i} className="cx-change">
                 <input type="checkbox" checked={take.has(i)} onChange={() => flip(i)} />
                 <span>
                   {ch.label}
                   <br />
-                  <span className="cx-old">{ch.from}</span> → <span className="cx-new">{ch.to || 'nothing: it is not in the job now'}</span>
+                  <span className="cx-old">{ch.from}</span> → <span className="cx-new">{ch.to || 'nothing: it is not in the build now'}</span>
                 </span>
               </label>
             ))}

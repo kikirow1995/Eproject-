@@ -73,7 +73,7 @@ export function putItIn(id: ID, from?: UI['from'], tints?: string[]): void {
     )
   if (t.spec.t === 'part') return void takePart(id)
   const on = placeFor(p, ui, t as Finish)
-  if (!on) return toast(`There is nothing on this job yet for ${t.name} to go on. Draw it first.`)
+  if (!on) return toast(`There is nothing on this build yet for ${t.name} to go on. Draw it first.`)
   setSettings((s) => void (s.recentThings = [id, ...(s.recentThings ?? []).filter((x) => x !== id)].slice(0, LATELY)))
   dress(on)
   toast('It is the first of those under Used lately. To have it somewhere else, tap that first.', 6000)

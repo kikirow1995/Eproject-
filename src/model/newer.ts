@@ -54,5 +54,5 @@ export function bringNewer(d: Project, t: LibThing, others: Iterable<LibThing> =
 export function alongWith(p: Project, t: LibThing): string | undefined {
   const n = isOlder(p, t) ? howMany(p, t.id) : 0
   if (!n) return undefined
-  return `${t.name} has been changed since it was last put in here. ${!isModel(t) ? 'Wherever it is on this job it is now the same.' : n === 1 ? 'The one that was here is now the same.' : `The ${n} that were here are now the same.`}`
+  return `${t.name} has been changed since it was last put in here. ${!isModel(t) ? 'Wherever it is on this build it is now the same.' : n === 1 ? 'The one that was here is now the same.' : `The ${n} that were here are now the same.`}`
 }

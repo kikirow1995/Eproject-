@@ -244,7 +244,7 @@ export function SupplyBoxes({ s }: { s: Sum }) {
   )
 }
 
-export const Greys = ({ s }: { s?: Sum }) => <Small>{s?.had ? 'These are the circuit’s own figures. Type over any of them: nothing on the job changes until you say.' : 'Grey figures are what is usual. Type over the ones you know, or empty a box to go back to it.'}</Small>
+export const Greys = ({ s }: { s?: Sum }) => <Small>{s?.had ? 'These are the circuit’s own figures. Type over any of them: nothing on the build changes until you say.' : 'Grey figures are what is usual. Type over the ones you know, or empty a box to go back to it.'}</Small>
 
 // ───────────────────────── From the job, and back to it ─────────────────────────
 
@@ -306,7 +306,7 @@ export function FromRow({ ring }: { ring?: boolean }) {
           ) : (
             <span className="grow small">
               {from.name}
-              <span className="muted">, from a job that is not open</span>
+              <span className="muted">, from a build that is not open</span>
             </span>
           )}
           {!!list.length && (
@@ -320,7 +320,7 @@ export function FromRow({ ring }: { ring?: boolean }) {
         </div>
       ) : (
         <button className="btn calc-take" onClick={() => setPicking(true)}>
-          <CircuitBoard size={16} /> {ring ? 'From a ring on this job' : 'From a circuit on this job'}
+          <CircuitBoard size={16} /> {ring ? 'From a ring on this build' : 'From a circuit on this build'}
         </button>
       )}
       {picking && p && (
@@ -414,7 +414,7 @@ export function MakeIt({ s }: { s: Sum }) {
   }
   return (
     <>
-      <Step icon={<CirclePlus size={18} />} label="Make it a new circuit" say={boards.length === 1 ? `On ${boards[0].name}` : 'On a board of this job'} onClick={() => (boards.length === 1 ? make(boards[0]) : setPicking(true))} />
+      <Step icon={<CirclePlus size={18} />} label="Make it a new circuit" say={boards.length === 1 ? `On ${boards[0].name}` : 'On a board of this build'} onClick={() => (boards.length === 1 ? make(boards[0]) : setPicking(true))} />
       {picking && <PickBoard p={p} title="On which board?" boards={boards} onPick={make} onClose={() => setPicking(false)} />}
     </>
   )

@@ -48,11 +48,11 @@ export function KeepLines() {
   const old = since > 0 && (!last || Date.now() - Date.parse(last) > STALE_DAYS * 86400000)
   const words = signedIn
     ? onlyHere
-      ? `${onlyHere === 1 ? '1 job is' : `${onlyHere} jobs are`} only on this ${it} so far. ${onlyHere === 1 ? 'It goes' : 'They go'} to your account when there is a signal.`
+      ? `${onlyHere === 1 ? '1 build is' : `${onlyHere} builds are`} only on this ${it} so far. ${onlyHere === 1 ? 'It goes' : 'They go'} to your account when there is a signal.`
       : `Saved on this ${it} and to your account.`
     : gone
       ? 'This browser is not letting the app save. Back up before you close it.'
-      : `Saved on this ${it}. ${!last ? 'Not backed up yet.' : since ? `${since === 1 ? '1 job' : `${since} jobs`} changed since the last backup, ${fmtDate(last)}.` : `Backed up ${fmtDate(last)}.`}`
+      : `Saved on this ${it}. ${!last ? 'Not backed up yet.' : since ? `${since === 1 ? '1 build' : `${since} builds`} changed since the last backup, ${fmtDate(last)}.` : `Backed up ${fmtDate(last)}.`}`
   const warn = signedIn ? onlyHere > 0 : gone || (!!last && old)
   return (
     <footer className="keep-lines">

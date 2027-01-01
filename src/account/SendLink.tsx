@@ -40,7 +40,7 @@ const wording = (x: LinkTo, me?: Standing, prices?: Prices) => {
               ? `${x.about} Here is your link to get in:`
               : x.role === 'customer'
                 ? 'Here is your link to EProject, where you can look round your building in 3D and see your certificates.'
-                : 'Here is your link to EProject, for drawing, wiring, testing and certifying your jobs.',
+                : 'Here is your link to EProject, for drawing, wiring, testing and certifying your builds.',
             x.link,
             [
               price && (x.see ? `There is nothing to pay to see it. Looking round your building in 3D is ${price} a month, if you would like that as well.` : `It is ${price} a month, and you can stop whenever you like.`),

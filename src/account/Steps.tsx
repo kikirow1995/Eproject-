@@ -1,17 +1,15 @@
-// What a customer shows with what they ask for, one picture at a time: a photo, or a picture taken on their build. Any of them
-// pressed can have something pointed out on it, and be put in words.
+// What a customer shows with what they ask for, scene by scene: a photo, or a place on their build. Any of them pressed can have
+// something pointed out on it, and be put in words.
 
 import { Box, Camera } from 'lucide-react'
 import { useState } from 'react'
 import { Frame, PhotoStep } from '../features/Frames'
 import { EditStep } from '../features/StepSheet'
-import { sayIt } from '../model/explain'
+import { MOST, sayIt } from '../model/explain'
 import { nowIso, uid } from '../model/ops'
 import { useStore } from '../model/store'
 import type { Explain, ExplainStep } from '../model/types'
 import { putPicture, readPicture } from '../platform/pictures'
-
-const MOST = 60
 
 export function Steps({ e, set, more, onPdf, wrong }: { e: Explain | undefined; set: (e: Explain | undefined) => void; /** To their build, to take more of them there. */ more?: () => void; onPdf: (files: File[]) => void; /** It is about something that has gone wrong, and not something they want. */ wrong?: boolean }) {
   const [at, setAt] = useState<ExplainStep>()
@@ -23,7 +21,7 @@ export function Steps({ e, set, more, onPdf, wrong }: { e: Explain | undefined; 
     const pdfs = files.filter((f) => f.type === 'application/pdf')
     if (pdfs.length) onPdf(pdfs)
     const { toast } = useStore.getState()
-    const pictures = files.filter((f) => f.type !== 'application/pdf').slice(0, MOST - steps.length)
+    const pictures = files.filter((f) => f.type !== 'application/pdf').slice(0, MOST.scenes - steps.length)
     const made: ExplainStep[] = []
     setBusy(true)
     for (const f of pictures)
@@ -45,7 +43,7 @@ export function Steps({ e, set, more, onPdf, wrong }: { e: Explain | undefined; 
   const say = `say what ${wrong ? 'is wrong' : 'you would like'}.`
   return (
     <div className="col gap8" data-tour="ask-steps">
-      <div className="label">{drawn ? 'Step by step' : 'Photos'}</div>
+      <div className="label">{drawn ? 'Scenes' : 'Photos'}</div>
       {steps.length > 0 && (
         <div className="step-film told">
           {steps.map((s, i) => (
@@ -57,7 +55,7 @@ export function Steps({ e, set, more, onPdf, wrong }: { e: Explain | undefined; 
         <PhotoStep className={`btn ${busy ? 'busy' : ''}`} icon={<Camera size={16} />} label={busy ? 'One moment…' : steps.length ? 'Add another photo' : 'Add a photo'} many pdf onFiles={(f) => void add(f)} />
         {more && (
           <button className="btn" onClick={more}>
-            <Box size={16} /> Take one in 3D
+            <Box size={16} /> Show it on your build
           </button>
         )}
       </div>
@@ -66,7 +64,7 @@ export function Steps({ e, set, more, onPdf, wrong }: { e: Explain | undefined; 
         <EditStep
           key={at.id}
           s={at}
-          title={n < 0 ? 'Photo' : steps.length > 1 ? `${n + 1} of ${steps.length}` : at.view === 'photo' ? 'Photo' : 'Step 1'}
+          title={at.view === 'photo' && steps.length < 2 ? 'Photo' : `Scene ${n + 1} of ${steps.length}`}
           onClose={() => setAt(undefined)}
           onSave={(x) => {
             put(steps.map((s) => (s.id === at.id ? sayIt(s, x) : s)))

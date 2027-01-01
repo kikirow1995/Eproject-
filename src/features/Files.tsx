@@ -90,15 +90,15 @@ export function FilesView() {
   const lists = [
     ...(kit ? [{ key: 'assets', icon: <ClipboardList size={18} />, title: 'The register of assets', sub: kit === 1 ? '1 of them' : `${kit} of them, with numbers and service dates`, go: () => jump({ tab: 'assets' }) }] : []),
     ...(furniture ? [{ key: 'furniture', icon: <Armchair size={18} />, title: 'The furniture, room by room', sub: `${count(furniture, 'piece')}, each with its number`, go: () => jump({ tab: 'assets' }) }] : []),
-    ...(ro ? [] : [{ key: 'backup', icon: <DatabaseBackup size={18} />, title: 'The whole job in one file', sub: 'To keep, or to send to a colleague', go: () => run(exportProject(p.id)) }]),
+    ...(ro ? [] : [{ key: 'backup', icon: <DatabaseBackup size={18} />, title: 'The whole build in one file', sub: 'To keep, or to send to a colleague', go: () => run(exportProject(p.id)) }]),
   ].filter((d) => has('list', d.title, d.sub))
   const all = certs.length + papers.length + photos.length + floors.length + under.length
   const none = !c.length && !q.length && !x.length && !toDraw.length && !lists.length
 
   return (
     <>
-      {all > 5 && <FindBox value={typed} onChange={setTyped} placeholder="A number, a date, what it is of…" label="Search the files on this job" />}
-      {!all && <Empty icon={<FolderOpen size={30} />} title="Nothing here yet" text={ro ? 'There is nothing with this copy.' : 'The certificates, quotes, photos and drawings of this job are kept here as you make them.'} />}
+      {all > 5 && <FindBox value={typed} onChange={setTyped} placeholder="A number, a date, what it is of…" label="Search the files on this build" />}
+      {!all && <Empty icon={<FolderOpen size={30} />} title="Nothing here yet" text={ro ? 'There is nothing with this copy.' : 'The certificates, quotes, photos and drawings of this build are kept here as you make them.'} />}
       {c.length > 0 && (
         <Under label="Certificates" n={c.length} icon={<FileText size={16} />}>
           <Some rows={c} first={12} every={typed}>
@@ -171,7 +171,7 @@ export function FilesView() {
           </div>
         </Under>
       )}
-      {looking && none && <p className="small muted">Nothing on this job matches that.</p>}
+      {looking && none && <p className="small muted">Nothing on this build matches that.</p>}
       {open && <PhotoViewer ids={x.map((v) => v.id)} at={open} onClose={() => setOpen(undefined)} />}
     </>
   )

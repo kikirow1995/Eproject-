@@ -55,7 +55,7 @@ export function CompanyBlock({ no, co, locked, viewer, open, onOpen }: { no?: nu
       {!locked && (
         <p className="small muted cx-edit" style={{ marginBottom: 10 }}>
           {theirs
-            ? `This job belongs to ${theirs.name?.trim() || 'another company'}, so the certificate goes out with their details on it, not yours.`
+            ? `This build belongs to ${theirs.name?.trim() || 'another company'}, so the certificate goes out with their details on it, not yours.`
             : kept
               ? 'These print at the top of every certificate. They are kept by whoever set up your company’s account, and are the same for everyone in it.'
               : example

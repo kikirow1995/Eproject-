@@ -1,7 +1,7 @@
 // What there is on a job beside its drawing: who it is for and where, its prices, its files and photos, and sending it to
 // somebody. And the tools, which belong to no job at all.
 
-import { Armchair, Calculator, ChevronLeft, CirclePlay, ClipboardList, DraftingCompass, FolderInput, FolderOpen, Images, ListChecks, MessageSquareWarning, Package, PoundSterling, Printer, Send, SlidersHorizontal, Workflow } from 'lucide-react'
+import { Armchair, Calculator, ChevronLeft, CirclePlay, ClipboardList, DraftingCompass, FolderInput, FolderOpen, Images, ListChecks, MessageSquareWarning, Package, PoundSterling, Printer, Search, Send, SlidersHorizontal, Workflow } from 'lucide-react'
 import { type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { JobThere } from '../account/Sides'
@@ -34,8 +34,8 @@ type View = NonNullable<ReturnType<typeof useUi>['moreView']>
 
 const VIEW_TITLE: Record<View, string> = {
   menu: 'More',
-  project: 'Job details',
-  files: 'Files on this job',
+  project: 'Build details',
+  files: 'Files on this build',
   photos: 'Photos',
   prices: 'Materials and prices',
   // the name this page went by before prices were on it
@@ -110,11 +110,12 @@ export function MoreTab() {
           <CompanyStrip phone ask />
           {view === 'menu' && (
             <>
-              <Tiles title={ro ? 'On this build' : 'This job'}>
-                <Tile icon={<ListChecks size={20} />} title={ro ? 'The details' : 'Job details'} text={[p.client.name.trim(), inOneLine(p.siteAddress)].filter(Boolean).join(' · ') || (ro ? 'Where it is, and who did it' : 'Who it is for, where it is and the day it is booked in for')} onClick={() => setView('project')} tone="var(--accent)" tour="tile-details" />
+              <Tiles title={ro ? 'On this build' : 'This build'}>
+                <Tile phone icon={<Search size={20} />} title="Find anything" text="One box that looks through all of it" onClick={() => setUi({ explorer: true, findFocus: true })} tour="tile-find" />
+                <Tile icon={<ListChecks size={20} />} title={ro ? 'The details' : 'Build details'} text={[p.client.name.trim(), inOneLine(p.siteAddress)].filter(Boolean).join(' · ') || (ro ? 'Where it is, and who did it' : 'Who it is for, where it is and the day it is booked in for')} onClick={() => setView('project')} tone="var(--accent)" tour="tile-details" />
                 {!ro && <Tile icon={<PoundSterling size={20} />} title={p.only === 'paper' ? 'Quote and invoice' : 'Materials and prices'} text={papers ? `${papers === 1 ? 'A quote or an invoice' : `${papers} quotes and invoices`} on it so far` : 'What to order, a quote and an invoice'} onClick={() => setView('prices')} tone="var(--ok)" tour="tile-prices" />}
                 {/* with nothing drawn, the menu down the side leaves it out */}
-                {!none.includes('progress') && !(ro && bare) && <Tile phone={!bare} icon={<ClipboardList size={20} />} title={ro ? 'Progress' : 'Progress and daily log'} text={pct !== undefined ? `${pct}% of the job done` : days ? `${days} day${days === 1 ? '' : 's'} in the log` : 'How far on it is, and what was done each day'} onClick={() => jump({ tab: 'progress' })} tone="var(--blue)" tour="tile-progress" />}
+                {!none.includes('progress') && !(ro && bare) && <Tile phone={!bare} icon={<ClipboardList size={20} />} title={ro ? 'Progress' : 'Progress and daily log'} text={pct !== undefined ? `${pct}% of the build done` : days ? `${days} day${days === 1 ? '' : 's'} in the log` : 'How far on it is, and what was done each day'} onClick={() => jump({ tab: 'progress' })} tone="var(--blue)" tour="tile-progress" />}
                 <Tile icon={<FolderOpen size={20} />} title="Files" text={ro ? 'Certificates, photos and drawings, all in one place' : 'Certificates, quotes, photos and drawings, all in one place'} onClick={() => setView('files')} tone="var(--accent)" tour="tile-files" />
                 {!none.includes('photos') && <Tile icon={<Images size={20} />} title="Photos" text={p.photos?.length ? 'Each with what it is of' : 'Boards, cable runs and faults, kept with what they are of'} badge={p.photos?.length} onClick={() => setView('photos')} tone="#38bdf8" tour="tile-photos" />}
                 {!none.includes('assets') && (!bare || p.assets.length > 0) && <Tile phone={!bare} icon={<Package size={20} />} title="Assets" text={p.assets.length && !kit ? 'Each piece of furniture, its number and where it is' : 'Every piece of equipment, its number, service dates and where it is'} onClick={() => jump({ tab: 'assets' })} badge={kit} tone="var(--blue)" tour="tile-assets" />}
@@ -124,7 +125,7 @@ export function MoreTab() {
                   <Tile
                     icon={<DraftingCompass size={20} />}
                     title="Draw it"
-                    text="Draw the building, wire it and walk round it. What is on the job already stays as it is"
+                    text="Draw the building, wire it and walk round it. What is on the build already stays as it is"
                     onClick={() => {
                       mutate((d) => void delete d.only)
                       setUi({ tab: 'model' })
@@ -168,7 +169,7 @@ function Details({ p }: { p: Project }) {
   return (
     <>
       <div className="card col gap12">
-        <div className="section-title">The job</div>
+        <div className="section-title">The build</div>
         <div className="grid c2">
           <Text label="Name" value={p.name} onChange={(v) => mutate((d) => void (d.name = v), 'pn')} />
           <Text label="Job reference" value={p.ref} onChange={(v) => mutate((d) => void (d.ref = v), 'pr')} />
@@ -201,12 +202,12 @@ function Details({ p }: { p: Project }) {
         <JobWho p={p} />
       </div>
       <div className="card col gap12">
-        <Fold title="More about the job" say={[PREMISES[p.premises], bare ? (p.only === 'paper' ? 'only a quote or an invoice' : 'certificates only') : p.kind === 'site' ? 'a site of several buildings' : 'one building', p.occupier?.trim() && `occupied by ${p.occupier}`].filter(Boolean).join(' · ')}>
+        <Fold title="More about the build" say={[PREMISES[p.premises], bare ? (p.only === 'paper' ? 'only a quote or an invoice' : 'certificates only') : p.kind === 'site' ? 'a site of several buildings' : 'one building', p.occupier?.trim() && `occupied by ${p.occupier}`].filter(Boolean).join(' · ')}>
           <div className="grid c2">
             <Text label="Occupier" value={p.occupier} onChange={(v) => mutate((d) => void (d.occupier = v), 'po')} />
             <Select label="Type of premises" value={p.premises} onChange={(v) => mutate((d) => setPremises(d, v))} options={(Object.keys(PREMISES) as (keyof typeof PREMISES)[]).map((k) => ({ value: k, label: PREMISES[k] }))} />
             <Select<'' | 'certs' | 'paper'>
-              label="What this job is for"
+              label="What this build is for"
               value={p.only ?? ''}
               onChange={(v) => mutate((d) => void (v ? (d.only = v) : delete d.only))}
               options={[
@@ -236,7 +237,7 @@ function Details({ p }: { p: Project }) {
         </Fold>
       </div>
       <div className="card col gap12">
-        <Text label="Job notes" value={p.notes} area rows={4} onChange={(v) => mutate((d) => void (d.notes = v), 'pnotes')} />
+        <Text label="Notes about the build" value={p.notes} area rows={4} onChange={(v) => mutate((d) => void (d.notes = v), 'pnotes')} />
       </div>
     </>
   )
@@ -255,7 +256,7 @@ function ReadOnlyDetails({ p, customer }: { p: Project; customer: boolean }) {
   return (
     <>
       <div className="card col gap8">
-        <div className="section-title">{p.shared ? 'This build' : 'The job'}</div>
+        <div className="section-title">{p.shared ? 'This build' : 'The build'}</div>
         <dl className="kv">
           {said
             .filter(([, x]) => x.trim())
@@ -282,7 +283,7 @@ function ReadOnlyDetails({ p, customer }: { p: Project; customer: boolean }) {
       )}
       <div className="card col gap12">
         <div className="section-title">{p.shared ? 'This copy' : 'How it looks'}</div>
-        {p.shared && <p className="small muted">It is to look at, and nothing on it can be changed. {p.shared.look ? 'It shows the job as it stood when it was shared with you.' : customer ? 'It is brought up to date whenever they share it again.' : 'It shows the job as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.'}</p>}
+        {p.shared && <p className="small muted">It is to look at, and nothing on it can be changed. {p.shared.look ? 'It shows the build as it stood when it was shared with you.' : customer ? 'It is brought up to date whenever they share it again.' : 'It shows the build as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.'}</p>}
         <Seg
           value={theme}
           onChange={(v) => useStore.getState().setSettings((s) => void (s.theme = v))}

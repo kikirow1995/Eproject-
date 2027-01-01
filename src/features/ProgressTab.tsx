@@ -60,8 +60,8 @@ function StageRow({ s, value, was, shareOf, onChange }: { s: JobStage; value: nu
     <div className={`stage ${tone(value)}`}>
       <div className="row" style={{ gap: 8 }}>
         <div className="grow stage-name">{s.name}</div>
-        <span className="tiny faint nowrap" title="How much of the whole job this stage is">
-          {shareOf >= 9.95 ? Math.round(shareOf) : shareOf.toFixed(1)}% of the job
+        <span className="tiny faint nowrap" title="How much of the whole build this stage is">
+          {shareOf >= 9.95 ? Math.round(shareOf) : shareOf.toFixed(1)}% of the build
         </span>
       </div>
       <div className="row" style={{ gap: 10 }}>
@@ -220,7 +220,7 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
       if (used.now !== used.had || (day && date !== day.date)) putUsed(d, used.had, used.now, date)
     })
     const status = useStore.getState().project?.status
-    const said = [day ? 'Entry put right' : canStage ? (now >= 99.5 ? 'Logged. Everything on the job is done' : `Logged. The job stands at ${Math.round(now)}%`) : 'Logged']
+    const said = [day ? 'Entry put right' : canStage ? (now >= 99.5 ? 'Logged. Everything on the build is done' : `Logged. The build stands at ${Math.round(now)}%`) : 'Logged']
     if (status && status !== before) said.push(`it is down as “${JOB_STATUS[status].label}” now`)
     if (holdUps.trim() && holdUps.trim() !== (from?.holdUps ?? '')) said.push('what is holding it up is on its notes, to be ticked off')
     toastUndo(said.join(', and '))
@@ -239,11 +239,11 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
           <div className="grow small">
             {canStage ? (
               <>
-                The job will stand at <b>{pct(now)}</b>
+                The build will stand at <b>{pct(now)}</b>
                 {Math.abs(now - was) >= 0.05 && <span className={now > was ? 'ok-text' : 'warn-text'}> ({now > was ? '+' : '−'}{Math.abs(now - was).toFixed(1)}% {day ? 'more' : 'today'})</span>}
               </>
             ) : (
-              staged && <span className="muted">An older day: how far on the job was stays as it is.</span>
+              staged && <span className="muted">An older day: how far on the build was stays as it is.</span>
             )}
           </div>
           <button className="btn" onClick={onClose}>
@@ -269,16 +269,16 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
             </datalist>
           </Field>
           <Num label="Hours worked" unit="h" value={hours} min={0} hint="By everyone together" onChange={setHours} />
-          <Num label="On the job" unit="people" value={people} min={1} dp={0} onChange={setPeople} />
+          <Num label="On the build" unit="people" value={people} min={1} dp={0} onChange={setPeople} />
         </div>
         {from && !day && <p className="small muted">There is an entry for this day already, and this is what it says. Saving brings it up to date.</p>}
         <Text label="What was done" area rows={3} value={notes} placeholder="Such as: first fix finished upstairs, kitchen ring in, boarded out for the consumer unit" onChange={setNotes} />
-        <Text label="What is holding the job up" area rows={2} value={holdUps} placeholder="Such as: waiting on the plasterer in the lounge" onChange={setHoldUps} />
+        <Text label="What is holding it up" area rows={2} value={holdUps} placeholder="Such as: waiting on the plasterer in the lounge" onChange={setHoldUps} />
 
         {canStage && (
           <div className="col gap8">
             <div className="section-title">How far on it is now</div>
-            <ProgressBar big value={now} was={was} label="The whole job" />
+            <ProgressBar big value={now} was={was} label="The whole build" />
             {gs.map((g) => {
               const isOpen = open.has(g.key)
               const gNow = percent(g.stages.map((s) => ({ ...s, done: vals[s.id] ?? s.done })))
@@ -379,11 +379,11 @@ function TimeSheet({ onClose }: { onClose: () => void }) {
                 </div>
               ))}
             </dl>
-            {r.shared && <div className="tiny muted">Includes the hours of others on the job on those days.</div>}
+            {r.shared && <div className="tiny muted">Includes the hours of others on the build on those days.</div>}
           </div>
         ))}
         {!rows.length && <p className="muted small">Nothing logged that week.</p>}
-        <p className="tiny faint">Taken from the daily log on this job: hours are put against whoever is named as the engineer on each entry.</p>
+        <p className="tiny faint">Taken from the daily log on this build: hours are put against whoever is named as the engineer on each entry.</p>
       </div>
     </Modal>
   )
@@ -465,7 +465,7 @@ function KindSheet({ pr, onClose }: { pr: JobProgress; onClose: () => void }) {
   const now = kindOf(pr)
   return (
     <Modal
-      title="What kind of job is it?"
+      title="What kind of work is it?"
       wide
       onClose={onClose}
       footer={
@@ -514,13 +514,13 @@ function Track() {
     <div className="card col gap12">
       <Fold icon={<ClipboardList size={18} color="var(--accent)" />} title="Keep track of how far on it is" say="What is done, what is left, and the day it will be finished at the rate it is going">
         <p className="small muted">
-          Tap the kind of job it is. The work is split into stages, and at the end of each day you say how far on each of them is.
+          Tap the kind of work it is. It is split into stages, and at the end of each day you say how far on each of them is.
           {site && ` Each of the ${n} building${n === 1 ? '' : 's'} has stages and a bar of its own, and so do the site works: ${SITE_STAGES.map((s) => s.name.toLowerCase()).join('; ')}.`} You can rename them, add your own, or stop at any time.
         </p>
         <Kinds
           onPick={(id) => {
             mutate((d) => void startProgress(d, id))
-            toastUndo('Stages put on the job')
+            toastUndo('Stages put on the build')
           }}
         />
       </Fold>
@@ -559,7 +559,7 @@ export function ProgressTab() {
     if (!pr) return
     const stages = pr.stages
     const name = (s: JobStage) => `${s.buildingId ? `${buildingCode(p, p.buildings.find((b) => b.id === s.buildingId))} ` : ''}${s.name} %`
-    const rows: (string | number)[][] = [['Date', 'Engineer', 'Hours', 'People', ...(has ? ['Job % done', 'Gained %'] : []), 'What was done', 'Hold-ups', ...stages.map(name)]]
+    const rows: (string | number)[][] = [['Date', 'Engineer', 'Hours', 'People', ...(has ? ['Build % done', 'Gained %'] : []), 'What was done', 'Hold-ups', ...stages.map(name)]]
     for (const d of [...hist].reverse()) rows.push([d.date, d.engineer, d.hours, d.people, ...(has ? [d.overall.toFixed(1), d.gained.toFixed(1)] : []), d.notes, d.holdUps, ...stages.map((s) => d.stages[s.id] ?? '')])
     saveCsv(rows, `${safeName(p.name)}-daily-log.csv`)
   }
@@ -597,7 +597,7 @@ export function ProgressTab() {
           <CompanyStrip phone />
           {ro && !has && !hist.length && (
             <div className="card">
-              <Empty icon={<ClipboardList size={26} />} title="No progress to show" text="Progress on the job has not been shared in this copy." />
+              <Empty icon={<ClipboardList size={26} />} title="No progress to show" text="Progress on the build has not been shared in this copy." />
             </div>
           )}
           {!ro && !has && (
@@ -615,7 +615,7 @@ export function ProgressTab() {
                 <button className="card click tight row" style={{ textAlign: 'left', gap: 10 }} data-edit onClick={() => setSheet('kind')} data-tour="progress-kind">
                   <ClipboardList size={18} color="var(--accent)" style={{ flex: '0 0 auto' }} />
                   <span className="grow small" style={{ minWidth: 0 }}>
-                    <span className="muted">Kind of job: </span>
+                    <span className="muted">Kind of work: </span>
                     <b>{BUILDING_STAGES[kindOf(pr) ?? '']?.label ?? 'Your own stages'}</b>
                   </span>
                   <span className="chip">Change or stop</span>
@@ -629,11 +629,11 @@ export function ProgressTab() {
                   </div>
                   <div className="grow col" style={{ gap: 2, paddingBottom: 6 }}>
                     <b>done</b>
-                    <span className="small muted">{f.done >= 99.5 ? 'The job is finished.' : `${Math.round(f.left)}% left to do`}</span>
+                    <span className="small muted">{f.done >= 99.5 ? 'The work is finished.' : `${Math.round(f.left)}% left to do`}</span>
                   </div>
                   {f.slip !== undefined && f.done < 99.5 && <span className={`chip ${f.slip > 0 ? 'bad' : 'ok'}`}>{f.slip > 0 ? `${f.slip} day${f.slip === 1 ? '' : 's'} late` : f.slip < 0 ? `${-f.slip} day${f.slip === -1 ? '' : 's'} ahead` : 'On time'}</span>}
                 </div>
-                <ProgressBar big value={f.done} label="The whole job" />
+                <ProgressBar big value={f.done} label="The whole build" />
                 {f.daysWorked > 0 && (
                   <div className="row wrap facts">
                     <div className="stat">
@@ -758,7 +758,7 @@ export function ProgressTab() {
               </div>
               {hist.length === 0 ? (
                 <div className="card">
-                  <Empty icon={<CalendarCheck size={24} />} title="No days logged yet" text={`Each day says who was there, the hours, what was done and what is holding the job up. The hours and what was used can go straight on the invoice${has ? '' : ', and all of it on a job sheet'}.`}>
+                  <Empty icon={<CalendarCheck size={24} />} title="No days logged yet" text={`Each day says who was there, the hours, what was done and what is holding it up. The hours and what was used can go straight on the invoice${has ? '' : ', and all of it on a job sheet'}.`}>
                     <button className="btn primary" onClick={() => setSheet('new')}>
                       <CalendarCheck size={16} /> Write up today
                     </button>
@@ -801,7 +801,7 @@ function DayCard({ d, staged, first, onEdit }: { d: DayLog & { gained: number };
       <div className="row" style={{ gap: 10 }}>
         <div className="grow" style={{ minWidth: 0 }}>
           <div className="bold">{fmtDate(d.date)}</div>
-          <div className="small muted">{[d.engineer, `${d.hours} h`, d.people > 1 && `${d.people} on the job`, bill && `on invoice ${bill.number}`].filter(Boolean).join(' · ')}</div>
+          <div className="small muted">{[d.engineer, `${d.hours} h`, d.people > 1 && `${d.people} on the build`, bill && `on invoice ${bill.number}`].filter(Boolean).join(' · ')}</div>
         </div>
         {staged && (
           <div className="day-gain">
@@ -828,7 +828,7 @@ function DayCard({ d, staged, first, onEdit }: { d: DayLog & { gained: number };
           <Trash2 size={15} />
         </button>
       </div>
-      {staged && <ProgressBar value={d.overall} was={d.overall - Math.max(0, d.gained)} label={`The job at the end of ${fmtDate(d.date)}`} />}
+      {staged && <ProgressBar value={d.overall} was={d.overall - Math.max(0, d.gained)} label={`The build at the end of ${fmtDate(d.date)}`} />}
       {d.notes && <p className="small day-notes">{d.notes}</p>}
       {d.holdUps && (
         <p className="small day-hold" style={over ? { background: 'var(--panel-2)', color: 'var(--muted)' } : undefined}>

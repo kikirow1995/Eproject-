@@ -56,7 +56,7 @@ export function UsualSheet({ data, set, found, onClose, onDone }: { data: Data; 
       }
     >
       <div className="cx-root col gap12">
-        <p className="small muted">For a job you have not drawn. Tap each circuit there is, twice for two of a kind. Nothing measured is filled in.</p>
+        <p className="small muted">For a building you have not drawn. Tap each circuit there is, twice for two of a kind. Nothing measured is filled in.</p>
         {list.length > 1 && (
           <div className="field">
             <label>On which board</label>

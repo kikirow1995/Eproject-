@@ -94,12 +94,12 @@ export async function backupAll(): Promise<void> {
   const { blob, builds, missed } = await backupFile()
   // somebody made up asked for it, and is gone: it would be saved as if it were the creator's own, and theirs put down as backed up
   if (!still()) return
-  if (!builds) return toast('There are no jobs on this device to back up yet.')
+  if (!builds) return toast('There are no builds on this device to back up yet.')
   const how = await sendFile(blob, `EProject-backup-${localToday()}.eproject.json`, 'EProject backup')
   // put away without choosing anywhere: nothing was saved
   if (how === 'cancelled') return
   setSettings((s) => void (s.lastBackup = new Date().toISOString()))
-  toast(`Backup of ${count(builds, 'job')} made — keep the file somewhere safe${missed ? `. ${count(missed, 'job')} could not be read and ${missed === 1 ? 'is' : 'are'} not in it.` : ''}`, missed ? 8000 : undefined)
+  toast(`Backup of ${count(builds, 'build')} made — keep the file somewhere safe${missed ? `. ${count(missed, 'build')} could not be read and ${missed === 1 ? 'is' : 'are'} not in it.` : ''}`, missed ? 8000 : undefined)
 }
 
 /** Save some of the builds in one file: the same as a whole backup, without what is set for the app itself. */
@@ -111,8 +111,8 @@ export async function backupSome(ids: ID[]): Promise<void> {
   const head: Omit<Backup, 'projects'> = { app: 'eproject', kind: 'backup', version: 1, made: new Date().toISOString() }
   const file = await packFile(head, got)
   if (!still()) return
-  const how = await sendFile(file, `EProject-${count(got.length, 'job').replace(' ', '-')}-${localToday()}.eproject.json`, 'EProject backup')
-  if (how !== 'cancelled') useStore.getState().toast(`${count(got.length, 'job')} saved in one file`)
+  const how = await sendFile(file, `EProject-${count(got.length, 'build').replace(' ', '-')}-${localToday()}.eproject.json`, 'EProject backup')
+  if (how !== 'cancelled') useStore.getState().toast(`${count(got.length, 'build')} saved in one file`)
 }
 
 /** Save one build to a file, to keep or to pass to a colleague. */
@@ -122,7 +122,7 @@ const FILED: Record<Side, string> = { build: 'Build', certs: 'Certificates', pap
 export async function exportProject(id: ID): Promise<void> {
   const still = whoAsked()
   const p = await buildOf(id)
-  if (!p) return useStore.getState().toast('That job could not be loaded.')
+  if (!p) return useStore.getState().toast('That build could not be loaded.')
   const file = await packFile({ app: 'eproject', version: 1 }, [p], true)
   if (still()) await sendFile(file, `${FILED[sideOf({ only: p.only, counts: { certificates: p.certificates.length } })]}-${safeName(p.name)}.eproject.json`, p.name)
 }
@@ -142,7 +142,7 @@ export async function clientFile(ids: ID[], o: ShareOpts): Promise<{ blob: Blob;
 export const isBackup = (raw: unknown): raw is Backup => !!raw && typeof raw === 'object' && (raw as Backup).kind === 'backup' && Array.isArray((raw as Backup).projects)
 
 const trouble = (got: Pick<TakenIn, 'lost'> & { bad?: number }): string =>
-  [got.bad && `${count(got.bad, 'job')} in the file ${got.bad === 1 ? 'is' : 'are'} damaged and could not be brought in.`, got.lost && `There was no room on this device for ${count(got.lost, 'photo')}.`].filter(Boolean).join(' ')
+  [got.bad && `${count(got.bad, 'build')} in the file ${got.bad === 1 ? 'is' : 'are'} damaged and could not be brought in.`, got.lost && `There was no room on this device for ${count(got.lost, 'photo')}.`].filter(Boolean).join(' ')
 
 /** Bring in whatever a file holds, and say in words what came of it. */
 export async function takeIn(text: string): Promise<string> {
@@ -168,7 +168,7 @@ export async function takeIn(text: string): Promise<string> {
   }
   if (isBackup(raw)) {
     const got = await restoreBackup(raw.projects, raw.settings, raw.pictures)
-    const said = [got.added && `${count(got.added, 'job')} added`, got.replaced && `${got.replaced} brought up to date`, got.kept && `${got.kept} already here as up to date as the backup, so left as ${got.kept === 1 ? 'it is' : 'they are'}`].filter(Boolean).join(', ')
+    const said = [got.added && `${count(got.added, 'build')} added`, got.replaced && `${got.replaced} brought up to date`, got.kept && `${got.kept} already here as up to date as the backup, so left as ${got.kept === 1 ? 'it is' : 'they are'}`].filter(Boolean).join(', ')
     return [`Backup restored: ${said || 'nothing to change'}.`, trouble(got)].filter(Boolean).join(' ')
   }
   const got = readPack(raw)
@@ -188,10 +188,10 @@ export async function takeIn(text: string): Promise<string> {
   }
   const { how, lost } = await importProject(got.projects[0], { pictures: got.pictures })
   const said = {
-    added: 'Job brought in.',
-    replaced: 'The job in that file was newer than the one here, so it has taken its place.',
-    same: 'That job was already here, just as it is in the file.',
-    beside: 'The job here has been worked on since that file was made. Both are kept: the one from the file has “(older version)” after its name.',
+    added: 'Build brought in.',
+    replaced: 'The build in that file was newer than the one here, so it has taken its place.',
+    same: 'That build was already here, just as it is in the file.',
+    beside: 'The build here has been worked on since that file was made. Both are kept: the one from the file has “(older version)” after its name.',
   }[how]
   return [said, trouble({ lost })].filter(Boolean).join(' ')
 }

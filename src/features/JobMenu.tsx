@@ -76,7 +76,7 @@ export function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }
     shutJobMenu(true)
     fn()
   }
-  const name = one ? one.name || 'This job' : `${list.length} jobs`
+  const name = one ? one.name || 'This build' : `${list.length} builds`
   return (
     <Modal
       title={step === 'move' ? `Where to keep ${one ? name : `these ${list.length}`}` : name}
@@ -103,7 +103,7 @@ export function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }
             <DoPick<JobStatus | '' | '-'>
               icon={<ListChecks size={18} />}
               label={one ? 'Stage' : 'Put them all at'}
-              say="Where the job has got to"
+              say="Where the build has got to"
               value={stage}
               onChange={(to) => {
                 shutJobMenu(true)
@@ -118,7 +118,7 @@ export function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }
             </Do>
           )}
           {theirs && (
-            <Do icon={<UserRound size={18} />} small={theirs.jobs.length === 1 ? 'Their job, certificates and quotes' : `${theirs.jobs.length} jobs, with their certificates and quotes`} onClick={and(() => showClient(theirs.name))}>
+            <Do icon={<UserRound size={18} />} small={theirs.jobs.length === 1 ? 'Their build, certificates and quotes' : `${theirs.jobs.length} builds, with their certificates and quotes`} onClick={and(() => showClient(theirs.name))}>
               Everything for {theirs.name}
             </Do>
           )}
@@ -133,7 +133,7 @@ export function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }
             </Do>
           )}
           {one && !one.sharedBy && (
-            <Do icon={<Copy size={18} />} small="The same job at another place" onClick={and(() => jobSheet({ does: 'copy', job: one.id }))}>
+            <Do icon={<Copy size={18} />} small="The same build at another place" onClick={and(() => jobSheet({ does: 'copy', job: one.id }))}>
               Make a copy of it
             </Do>
           )}
@@ -148,7 +148,7 @@ export function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }
           </Do>
         </div>
       )}
-      {step === 'name' && one && <NameIt label="Name of the job" value={one.name} ok="Save" autoFocus onOk={(x) => and(() => run(renameJob(one, x)))()} />}
+      {step === 'name' && one && <NameIt label="Name of the build" value={one.name} ok="Save" autoFocus onOk={(x) => and(() => run(renameJob(one, x)))()} />}
       {step === 'move' && (
         <div className="col gap16">
           <NameIt label="In a new folder" placeholder="Such as a client, a year or a place" ok={`Put ${them} there`} onOk={(x) => and(() => moveToNew(list, x))()} />
@@ -194,7 +194,7 @@ export function NewFolder({ into, loose, onClose }: { into?: ID; loose: readonly
             <div className="section-title" style={{ margin: 0 }}>
               Or have them made for you
             </div>
-            <p className="small muted">For the {loose.length} jobs that are not in a folder. You can undo it, and change it afterwards.</p>
+            <p className="small muted">For the {loose.length} builds that are not in a folder. You can undo it, and change it afterwards.</p>
             <div className="do-list one">
               {ways.map((w) => (
                 <Do
@@ -259,20 +259,20 @@ export function FolderMenu({ id, onClose }: { id: ID; onClose: () => void }) {
           </Do>
           {!!jobs.length && (
             <Do icon={<Archive size={18} />} onClick={() => and(() => archive(jobs, true))}>
-              Put the {jobs.length === 1 ? 'job' : `${jobs.length} jobs`} in it in the archive
+              Put the {jobs.length === 1 ? 'build' : `${jobs.length} builds`} in it in the archive
             </Do>
           )}
           <Do
             icon={<Trash2 size={18} />}
             bad
-            small="The jobs in it are kept"
+            small="The builds in it are kept"
             onClick={() =>
               and(() =>
                 run(
                   (async () => {
-                    if (jobs.length && !(await confirmDialog(`Delete the folder “${x.name}”?`, `Only the folder goes. ${jobs.length === 1 ? 'The job in it is' : `The ${jobs.length} jobs in it are`} kept, and will be ${parentOf(f, id) ? `in ${pathName(f, parentOf(f, id))}` : 'with the ones that are not in a folder'}.`))) return
+                    if (jobs.length && !(await confirmDialog(`Delete the folder “${x.name}”?`, `Only the folder goes. ${jobs.length === 1 ? 'The build in it is' : `The ${jobs.length} builds in it are`} kept, and will be ${parentOf(f, id) ? `in ${pathName(f, parentOf(f, id))}` : 'with the ones that are not in a folder'}.`))) return
                     const up = parentOf(f, id)
-                    changeSettings(`${x.name} deleted. ${jobs.length ? 'The jobs in it are still here' : 'It was empty'}`, (s) => dropFolder(s, id))
+                    changeSettings(`${x.name} deleted. ${jobs.length ? 'The builds in it are still here' : 'It was empty'}`, (s) => dropFolder(s, id))
                     if (here === id) showJobs(up)
                   })(),
                 ),

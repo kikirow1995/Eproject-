@@ -149,7 +149,7 @@ function Earlier({ open, setOpen, onPick }: { open: boolean; setOpen: (on: boole
   return (
     <section className="col gap8">
       <button type="button" className="btn cx-self" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Copy size={15} /> Start from one already on this job
+        <Copy size={15} /> Start from one already on this build
       </button>
       {open && (
         <div className="cx-forms">
@@ -293,7 +293,7 @@ function ForWhom({ form, tpl, onForm, onForms, onBack, onClose, who: v, setWho: 
             </button>
             <button type="button" className={`card click kind-card ${way === 'job' ? 'sel' : ''}`} aria-pressed={way === 'job'} onClick={() => setWay('job')}>
               <Building2 size={20} />
-              <span className="bold">For a job</span>
+              <span className="bold">For a build</span>
               <span className="small muted">Choose one of yours.</span>
             </button>
           </div>
@@ -306,14 +306,14 @@ function ForWhom({ form, tpl, onForm, onForms, onBack, onClose, who: v, setWho: 
             {same && (
               <div className="note-line soft" role="status">
                 <span className="small">
-                  There is a job at this address: <b>{same.name}</b>
+                  There is a build at this address: <b>{same.name}</b>
                 </span>
                 <button type="button" className="btn sm" disabled={busy} onClick={() => on(same)}>
                   Put it on that one
                 </button>
               </div>
             )}
-            <p className="tiny faint">All of it can be left for later, and the job can be drawn at any time.</p>
+            <p className="tiny faint">All of it can be left for later, and the building can be drawn at any time.</p>
           </>
         )}
       </div>
@@ -374,9 +374,9 @@ function ForWhat({ form, tpl, onForm, onForms, onBack, onClose, scope: asked, ab
         {drawn && <ScopePicker value={scope} onChange={setScope} one={one} />}
         {repeat && (
           <div className="card tight">
-            <Toggle label="Leave off the readings already in the job" checked={afresh} onChange={setAfresh} />
+            <Toggle label="Leave off the readings already in the build" checked={afresh} onChange={setAfresh} />
             <p className="tiny muted" style={{ marginTop: 4 }}>
-              {tested.length ? `There ${tested.length === 1 ? 'is 1 circuit' : `are ${tested.length} circuits`} with readings` : 'The supply has been measured'}, and this job has been certified before. Leave them off for a new inspection.{tested.length ? ' Anything you type on the Test tab from now on can still be brought in.' : ''}
+              {tested.length ? `There ${tested.length === 1 ? 'is 1 circuit' : `are ${tested.length} circuits`} with readings` : 'The supply has been measured'}, and this build has been certified before. Leave them off for a new inspection.{tested.length ? ' Anything you type on the Test tab from now on can still be brought in.' : ''}
             </p>
           </div>
         )}

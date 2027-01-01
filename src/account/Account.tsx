@@ -117,7 +117,7 @@ function Money({ me }: { me: Standing }) {
           </div>
           <p className="small muted">
             {me.role === 'engineer'
-              ? `Unlimited jobs and certificates, with your own badge on them.${prices ? ` Each other engineer in your company is ${pounds(prices.engineer_extra)} a month.` : ''} Until you start, you can look at and print anything you have, but not add to it.`
+              ? `Unlimited builds and certificates, with your own badge on them.${prices ? ` Each other engineer in your company is ${pounds(prices.engineer_extra)} a month.` : ''} Until you start, you can look at and print anything you have, but not add to it.`
               : 'Look round your builds, and see your certificates.'}
             {me.role === 'engineer' && !m && prices?.trial_days ? ` The first ${prices.trial_days} days are free.` : ''}
           </p>
@@ -227,7 +227,7 @@ function Team({ me }: { me: Standing }) {
   const cost = me.free || !prices ? '' : `${pounds(prices.engineer_extra)} a month is added to what you pay. `
   const set = async (x: Mate, on: boolean) => {
     if (on && cost && !(await confirmDialog(`Let ${x.name || x.email} back in?`, cost, 'Let them in', false))) return
-    if (!on && !(await confirmDialog(`Take ${x.name || x.email} off?`, `They can no longer open EProject or see your jobs. Everything they made stays with your company.${byHand ? ' If they have Certiphase as well, they keep that: it has a switch of its own, under Access on the People page.' : ''}`, 'Take them off'))) return
+    if (!on && !(await confirmDialog(`Take ${x.name || x.email} off?`, `They can no longer open EProject or see your builds. Everything they made stays with your company.${byHand ? ' If they have Certiphase as well, they keep that: it has a switch of its own, under Access on the People page.' : ''}`, 'Take them off'))) return
     await tryTo(() => ask('billing', { do: 'engineer', id: x.id, on }))
     await check()
     load()
@@ -242,7 +242,7 @@ function Team({ me }: { me: Standing }) {
           </button>
         )}
       </div>
-      <p className="small muted">You all work on the same jobs, under the same badge. The badge and company details are the ones in your Settings.</p>
+      <p className="small muted">You all work on the same builds, under the same badge. The badge and company details are the ones in your Settings.</p>
       {list?.map((x) => (
         <div key={x.id} className="who-line has-it">
           <HardHat size={17} color="var(--muted)" />
@@ -313,7 +313,7 @@ function Team({ me }: { me: Standing }) {
             <Text label="Email" type="email" value={email} onChange={setEmail} />
             <p className="small muted">
               {cost}
-              {byHand ? 'You get a link to send them, by text, WhatsApp or email. They choose a password' : 'They get an email with a link to choose a password'}, and then see all of your company’s jobs.
+              {byHand ? 'You get a link to send them, by text, WhatsApp or email. They choose a password' : 'They get an email with a link to choose a password'}, and then see all of your company’s builds.
             </p>
             {byHand && (
               <>
@@ -344,7 +344,7 @@ function You({ me }: { me: Standing }) {
   const out = async () => {
     await syncNow()
     const n = me.role === 'customer' ? 0 : (await unsentIds()).length
-    if (n && !(await confirmDialog('Sign out?', `${n === 1 ? 'One job here has' : `${n} jobs here have`} not been saved to your account yet, as there is no connection or no membership. ${n === 1 ? 'It stays' : 'They stay'} on this device, and ${n === 1 ? 'goes' : 'go'} up when you next sign in on it.`, 'Sign out', false))) return
+    if (n && !(await confirmDialog('Sign out?', `${n === 1 ? 'One build here has' : `${n} builds here have`} not been saved to your account yet, as there is no connection or no membership. ${n === 1 ? 'It stays' : 'They stay'} on this device, and ${n === 1 ? 'goes' : 'go'} up when you next sign in on it.`, 'Sign out', false))) return
     await leave()
   }
   return (

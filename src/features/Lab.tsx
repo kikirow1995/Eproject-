@@ -480,7 +480,7 @@ export function LabCanvas({ labId }: { labId: string }) {
           <button
             className="btn"
             data-edit
-            title="Keep a copy in this job that you can change"
+            title="Keep a copy in this build that you can change"
             onClick={() => {
               const copy: Schematic = { ...structuredClone(s), id: uid(), name: s.name, created: new Date().toISOString() }
               // a copy is its own drawing from then on: it no longer follows the job
@@ -489,7 +489,7 @@ export function LabCanvas({ labId }: { labId: string }) {
               act().mutate((d) => void (d.schematics ??= []).push(copy))
               drawFirst = copy.id
               act().setUi({ labId: copy.id })
-              act().toast('Copied into this job — it is yours to change')
+              act().toast('Copied into this build — it is yours to change')
             }}
           >
             <Copy size={16} /> <span className="desk-only">Copy to change</span>
@@ -769,7 +769,7 @@ export function LabHome() {
           {lighting.length > 0 && (
             <div className="col gap8">
               <div className="section-title" style={{ margin: 0 }}>
-                This job’s lighting
+                This build’s lighting
               </div>
               <div className="grid cards">
                 {lighting.map(({ c, sets }) => {
@@ -793,7 +793,7 @@ export function LabHome() {
           {mine.length > 0 && (
             <div className="col gap8">
               <div className="section-title" style={{ margin: 0 }}>
-                Kept in this job
+                Kept in this build
               </div>
               <div className="grid cards">
                 {mine.map((s) => (
@@ -813,7 +813,7 @@ export function LabHome() {
                       aria-label={`Delete ${s.name}`}
                       onClick={async (e) => {
                         e.stopPropagation()
-                        if (await confirmDialog('Delete this diagram?', `“${s.name}” will be removed from this job. You can undo this.`)) {
+                        if (await confirmDialog('Delete this diagram?', `“${s.name}” will be removed from this build. You can undo this.`)) {
                           mutate((d) => void (d.schematics = (d.schematics ?? []).filter((x) => x.id !== s.id)))
                           useStore.getState().toastUndo(`“${s.name}” deleted`)
                         }
@@ -848,7 +848,7 @@ export function LabHome() {
               </div>
             </div>
           ))}
-          {!ro && <p className="tiny faint">Open a ready-made one and press “Copy to change” to make it your own, or draw one from nothing. What you keep is saved with the job, and Find finds it.</p>}
+          {!ro && <p className="tiny faint">Open a ready-made one and press “Copy to change” to make it your own, or draw one from nothing. What you keep is saved with the build, and Find finds it.</p>}
         </div>
       </div>
     </>

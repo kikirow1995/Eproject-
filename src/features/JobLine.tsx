@@ -1,6 +1,6 @@
 // A job in a list of them: as one line, or as a card.
 
-import { Archive, CalendarDays, Check, Clock, Ellipsis, Eye, Folder, NotebookText, Pin, Send, TriangleAlert } from 'lucide-react'
+import { Archive, CalendarDays, Check, ClipboardCheck, Clock, Ellipsis, Eye, Folder, NotebookText, Pin, Send, TriangleAlert } from 'lucide-react'
 import type { DragEvent } from 'react'
 import { accountsOn } from '../account/config'
 import { kindsOn, sideOf } from '../certs/kinds'
@@ -79,6 +79,11 @@ function Marks({ m, f, where, notes = true }: { m: ProjectMeta; f: Filing; where
           <Clock size={12} /> {late} late
         </span>
       )}
+      {notes && !m.sharedBy && !!m.jobs?.length && (
+        <span className="chip accent" title={`${m.jobs.length} job${m.jobs.length === 1 ? '' : 's'} still to do here`}>
+          <ClipboardCheck size={12} /> {m.jobs.length}
+        </span>
+      )}
       {notes && !m.sharedBy && !!m.open && (
         <span className="chip warn" title={`${m.open} note${m.open === 1 ? '' : 's'} still to deal with`}>
           <NotebookText size={12} /> {m.open}
@@ -107,7 +112,7 @@ export function JobLine({ m, f, where, said, picking, on, onPick, onDrag, draggi
   const now = today()
   const next = picking || said ? undefined : nextStep(m, now)
   const under = underName(m)
-  const marks = kindsShown(m).length > 0 || !!m.sharedBy || !!m.status || !!dayOn(m, now) || lateOn(m, now) > 0 || !!m.open || !!m.look || (where && (!!folderOf(f, m.id) || isAway(f, m.id)))
+  const marks = kindsShown(m).length > 0 || !!m.sharedBy || !!m.status || !!dayOn(m, now) || lateOn(m, now) > 0 || !!m.jobs?.length || !!m.open || !!m.look || (where && (!!folderOf(f, m.id) || isAway(f, m.id)))
   return (
     <div className={`job-line ${on ? 'on' : ''} ${picking ? 'picking' : ''} ${dragging ? 'drag' : ''}`} data-job={m.id} draggable={!!onDrag} onDragStart={onDrag} onDragEnd={onDragEnd}>
       <button className="job-main" onClick={() => (picking ? onPick?.() : open(m))} role={picking ? 'checkbox' : undefined} aria-checked={picking ? !!on : undefined}>
@@ -192,8 +197,8 @@ export function JobCard({ m, f, where, picking, on, onPick, onDrag, dragging, on
         <Marks m={m} f={f} where={where} />
       </div>
       {m.progress !== undefined && (
-        <div className="proj-bar" title="Progress on the job">
-          <ProgressBar value={m.progress} label={`${m.name}: progress on the job`} />
+        <div className="proj-bar" title="Progress on the build">
+          <ProgressBar value={m.progress} label={`${m.name}: progress on the build`} />
           <span className="tiny muted nowrap">
             <b style={{ color: 'var(--text)' }}>{m.progress}%</b> done
           </span>

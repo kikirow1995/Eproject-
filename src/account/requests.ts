@@ -69,8 +69,13 @@ async function then(work: PromiseLike<{ data: unknown; error: { message: string 
   await lookForRequests()
 }
 
-export const answerIt = (r: Request, outcome: 'sent' | 'visit' | 'accepted' | 'declined', o: { words?: string; visit?: number; visited?: string } = {}): Promise<void> =>
-  then(db.rpc('answer_request', { request: r.id, outcome, words: o.words?.trim() ?? '', visit: o.visit ?? null, visited: o.visited ?? null }))
+export async function answerIt(r: Request, outcome: 'sent' | 'visit' | 'accepted' | 'declined', o: { words?: string; visit?: number; visited?: string } = {}): Promise<void> {
+  await then(db.rpc('answer_request', { request: r.id, outcome, words: o.words?.trim() ?? '', visit: o.visit ?? null, visited: o.visited ?? null }))
+  if (outcome !== 'declined' || !r.job_id || !useStore.getState().index.some((m) => m.id === r.job_id && !m.from)) return
+  // what was put on the build for it to be looked at there is not one of the jobs to do on it
+  const [{ changeJob }, { dropAsked }] = await Promise.all([import('../features/jobs'), import('../model/explain')])
+  await changeJob(r.job_id, (d) => dropAsked(d, r.id)).catch((e) => console.warn('It is on the build still:', e))
+}
 
 /** The day somebody is coming, others that they could, that it stays as it is, what to tell them, that it is done, or the job it is on now. */
 export const moveIt = (r: Pick<Request, 'id'>, what: { day?: string | null; half?: Half; offers?: Suit[]; stay?: true; words?: string; done?: boolean; job?: ID; name?: string }): Promise<void> => then(db.rpc('move_request', { request: r.id, what }))
@@ -86,13 +91,30 @@ export async function sawPicks(): Promise<void> {
   if (fresh.length) await countAsks()
 }
 
+/** Said on the build to be done, or not to be after all, it is so for whoever asked for it as well. */
+export async function askedDone(id: ID, done: boolean, by = ''): Promise<void> {
+  if (!useAccount.getState().me?.may) return
+  if (!useRequests.getState().list) await lookForRequests()
+  const r = useRequests.getState().list?.find((x) => x.id === id)
+  // one that has not been said yes to is not for the build to settle
+  if (!r || r.status !== 'accepted' || !!r.done_at === done) return
+  const { toast } = useStore.getState()
+  const name = by.trim() || 'The customer'
+  try {
+    await moveIt(r, { done })
+    toast(done ? `Done. ${name} will see that.` : `${name} will see that it is not done yet.`)
+  } catch {
+    toast(`That is kept here, but ${by.trim() || 'the customer'} could not be told just now. It can be said on Requests later.`, 7000)
+  }
+}
+
 /** It is on this job now. The account has to have the job before it can be told so: that may take a moment, and is no reason to wait. */
 export function putOnJob(r: Pick<Request, 'id'>, job: ID, name: string): void {
   void allUp([job])
     .then(() => moveIt(r, { job, name }))
     .catch((e: unknown) => {
-      console.warn('The request could not be joined to its job:', e)
-      useStore.getState().toast('The job is made, but it is not joined to the request: there is no connection just now.', 7000)
+      console.warn('The request could not be joined to its build:', e)
+      useStore.getState().toast('The build is made, but it is not joined to the request: there is no connection just now.', 7000)
     })
 }
 
@@ -137,7 +159,7 @@ export interface Asking {
   details?: string
   /** What they have shown on their build. */
   wants?: Want[]
-  /** And what they have explained there step by step. */
+  /** And the job they have shown there, scene by scene. */
   explain?: Explain
   /** One that has been asked already, to be put right or finished. */
   was?: Request

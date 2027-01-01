@@ -23,7 +23,7 @@ import { boards, boxesFollow, type FormDef } from './schema'
 export const CALLED: Record<string, string> = {
   gaps: 'Certificates to finish',
   'number-twice': 'Certificate numbers used twice',
-  whose: 'For another client than the job',
+  whose: 'For another client than the build',
   calibration: 'Testers out of calibration',
   'said-no': 'Recorded as not right',
   'na-rcd': 'Tests down as N/A that are needed',
@@ -137,8 +137,8 @@ export const CALLED: Record<string, string> = {
   'over-g98': 'More power than the form is for',
   'for-ni': 'Forms for another network operator',
   // the lists, held to the job
-  'item-none': 'Items that differ from the job',
-  'item-there': 'Items that differ from the job',
+  'item-none': 'Items that differ from the build',
+  'item-there': 'Items that differ from the build',
 }
 /** Which rule it is, whichever column of a line it is about. */
 const ruleOf = (code: string): string => (code.startsWith('unread-') ? 'unread' : code.startsWith('low-ir') ? 'low-ir' : code)

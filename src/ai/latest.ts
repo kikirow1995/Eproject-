@@ -33,12 +33,12 @@ export function toLatest(d: Project, list: unknown, made: readonly LibThing[]): 
     }
     const t = byRef(id, made)
     if (!t) out.wrong.push(`There is nothing in the library called "${id}": make { do: "list" } gives what there is.`)
-    else if (set?.latest !== true) out.wrong.push(`${t.name} is in the library, and not on the job: make { do: "change" } changes it there, and what stands on the job goes by its own reference.`)
+    else if (set?.latest !== true) out.wrong.push(`${t.name} is in the library, and not on the build: make { do: "change" } changes it there, and what stands on the build goes by its own reference.`)
     else if (t.kind === 'part') out.wrong.push(`${t.name}: one that is put up is altered where it stands, by the reference of the room, the door or the window that it is there, and not from the library.`)
     else {
       const n = bringNewer(d, t, made)
-      if (n) out.done.push(`${t.name} is as it is in the library now, ${n === 1 ? 'where it is' : `all ${n} of them`} on the job`)
-      else out.wrong.push(`${t.name}: this job has it as it is in the library, or has none of it.`)
+      if (n) out.done.push(`${t.name} is as it is in the library now, ${n === 1 ? 'where it is' : `all ${n} of them`} on the build`)
+      else out.wrong.push(`${t.name}: this build has it as it is in the library, or has none of it.`)
     }
   }
   return out

@@ -117,7 +117,7 @@ describe('what the check has to say', () => {
     // with a figure of its own on the job there is something to offer
     say(p.supply, 'ze')
     p.supply.ze = 85
-    expect(on().find((r) => r.field === 'ze')).toMatchObject({ text: 'Ze is empty. The job has 85 Ω.', fix: { label: 'Use 85 Ω' } })
+    expect(on().find((r) => r.field === 'ze')).toMatchObject({ text: 'Ze is empty. The build has 85 Ω.', fix: { label: 'Use 85 Ω' } })
   })
 
   it('is on no page of what is printed, while it is a draft and once it is issued', async () => {

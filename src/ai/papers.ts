@@ -262,7 +262,7 @@ export function certificate(p: Project, x: Bag, locked?: string): Told {
     const two = asked.map(({ said }) => (refTo(p, said, ['circuit']) ? [] : p.circuits.filter((c) => nameKey(c.name) === nameKey(said)))).find((same) => same.length > 1)
     if (two) return no(`Nothing was started: there are ${two.length} circuits called ${two[0].name}: ${two.map((c) => `${refsOf(p)('circuit', c.id)} on way ${c.way} of ${p.boards.find((b) => b.id === c.boardId)?.name}`).join('; ')}. Say which by its reference.`)
     const lost = asked.filter((c) => !c.id).map((c) => `"${c.said}"`)
-    if (lost.length) return no(`Nothing was started: there is no circuit ${inWords(lost)} on this job. read_job { part: "electrics" } has them, with their references.`)
+    if (lost.length) return no(`Nothing was started: there is no circuit ${inWords(lost)} on this build. read_job { part: "electrics" } has them, with their references.`)
     const only = asked.flatMap((c) => c.id ?? [])
     const had = new Set(p.certificates.map((c) => c.id))
     st().jump({ screen: 'project', tab: 'certs' })
@@ -275,13 +275,13 @@ export function certificate(p: Project, x: Bag, locked?: string): Told {
     const wrong = x.set ? put(made.id, form, bag(x.set), false).wrong : []
     if (only.length && !takesCircuits(form.id)) wrong.push('the circuits: that form is for the whole of something, and not for some of the circuits')
     const c = st().project!.certificates.find((q) => q.id === made.id)!
-    return { text: `Started, and open on their screen. Filled in with what the job knows; not signed and not issued.${wrong.length ? `\nNot put in: ${wrong.join('; ')}.` : ''}\n${told(st().project!, c)}`, did: 'Started a certificate', changed: true }
+    return { text: `Started, and open on their screen. Filled in with what the build knows; not signed and not issued.${wrong.length ? `\nNot put in: ${wrong.join('; ')}.` : ''}\n${told(st().project!, c)}`, did: 'Started a certificate', changed: true }
   }
   // the only one there is, or the one that they have open, is meant where none is said, and not where one is that is not there
   const said = text(x.id)?.toLowerCase()
   const id = said ? (refTo(p, said, ['certificate'])?.id ?? p.certificates.find((q) => str(q.number).toLowerCase() === said)?.id) : p.certificates.length === 1 ? p.certificates[0].id : st().ui.certId
   const c = p.certificates.find((q) => q.id === id)
-  if (!c) return no(p.certificates.length ? `${said ? 'There is no certificate by that reference. ' : ''}Say which: ${p.certificates.map((q) => `${refsOf(p)('certificate', q.id)} ${certShort(q)} ${q.number}`).join('; ')}.` : 'There are no certificates on this job.')
+  if (!c) return no(p.certificates.length ? `${said ? 'There is no certificate by that reference. ' : ''}Say which: ${p.certificates.map((q) => `${refsOf(p)('certificate', q.id)} ${certShort(q)} ${q.number}`).join('; ')}.` : 'There are no certificates on this build.')
   if (what === 'read') return { text: told(p, c) }
   if (what !== 'set') return no('do is start, read or set.')
   if (locked) return no(locked)
@@ -368,7 +368,7 @@ export async function quote(p: Project, x: Bag, locked?: string): Promise<Told> 
   const says = text(x.id)?.toLowerCase()
   const numberOf = (o: Quote) => (o.direct ? o.invoice?.number : o.number) ?? ''
   const q = says ? (all.find((o) => paperId(o) === refTo(p, says, ['quote'])?.id) ?? all.find((o) => numberOf(o).toLowerCase() === says)) : all.length === 1 ? all[0] : undefined
-  if (!q) return no(all.length ? `${says ? 'There is none by that reference. ' : ''}Say which: ${all.map((o) => `${refsOf(p)('quote', paperId(o))} ${numberOf(o)} ${o.title ?? ''}`).join('; ')}.` : 'There are no quotes or invoices on this job.')
+  if (!q) return no(all.length ? `${says ? 'There is none by that reference. ' : ''}Say which: ${all.map((o) => `${refsOf(p)('quote', paperId(o))} ${numberOf(o)} ${o.title ?? ''}`).join('; ')}.` : 'There are no quotes or invoices on this build.')
   if (what === 'read') return { text: toldPaper(p, q) }
   if (what !== 'set') return no('do is start, read or set.')
   if (locked) return no(locked)

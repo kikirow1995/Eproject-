@@ -134,8 +134,8 @@ describe('what is in the hands', () => {
 
 describe('the app’s own buttons', () => {
   it('are on the app, by the words that are on them', () => {
-    const src = ['src/App.tsx', 'src/features/Dock.tsx', 'src/features/ModelTab.tsx', 'src/certs/CertEditor.tsx'].map((f) => readFileSync(f, 'utf8')).join('\n')
-    const on = new Set([...src.matchAll(/\blabel: '([^']+)'/g), ...src.matchAll(/^\s*(?:<[^>]+>[^<]*<\/span>)?([A-Z][A-Za-z ]+)\s*$/gm), ...src.matchAll(/: '([A-Z][a-z]+ [a-z]+)'\}/g)].map((m) => m[1].trim()))
+    const src = ['src/App.tsx', 'src/features/Dock.tsx', 'src/features/ModelTab.tsx', 'src/features/ScenePanel.tsx', 'src/certs/CertEditor.tsx'].map((f) => readFileSync(f, 'utf8')).join('\n')
+    const on = new Set([...src.matchAll(/\blabel: '([^']+)'/g), ...src.matchAll(/^\s*(?:<[^>]+>[^<]*<\/span>)?([A-Z][A-Za-z ]+)\s*$/gm), ...src.matchAll(/<span>([A-Z][A-Za-z ]+)<\/span>/g), ...src.matchAll(/: '([A-Z][a-z]+ [a-z]+)'\}/g)].map((m) => m[1].trim()))
     expect(BUTTONS.filter((b) => !on.has(b))).toEqual([])
   })
   it('have the picture that is on them, but for the three that are only a word', () => {

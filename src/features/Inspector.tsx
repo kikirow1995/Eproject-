@@ -58,6 +58,7 @@ import { ThingRows } from './ThingRows'
 import { Furnish, FurnishRoom } from './Furnish'
 import { UsualPoints } from './Usual'
 import { WishIcon, WishPanel } from './Wishes'
+import { ShowThis } from './ShowThis'
 import { holdWalls, moveWalls } from '../model/carry'
 import { keepOpenings } from '../model/openings'
 import { copyRoom } from '../model/copying'
@@ -1578,6 +1579,7 @@ export function Inspector() {
   return (
     <Sheet key={`${sel.t}:${sel.id}:${sel.t === 'roof' ? sel.part : ''}:${tourFolds}`} title={title} icon={icon} startShut={sel.t !== 'wish' && (tourFolds || ui.mode !== '2d' || ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground')}>
       {'id' in sel && !ro && <OpenHere t={sel.t} id={sel.id} />}
+      <ShowThis sel={sel} />
       {ro && sel.t !== 'wish' ? <InfoBody sel={sel} /> : body}
     </Sheet>
   )

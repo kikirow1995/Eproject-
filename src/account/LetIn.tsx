@@ -177,7 +177,7 @@ export function ChangePerson({ who, firm, onClose, onDone }: { who: Person; firm
             <p className="small muted">
               {role === 'engineer'
                 ? 'They get the whole app, as a company of their own, and no longer see what was shared with them as a customer.'
-                : 'They only see what is shared with them. An engineer with jobs of their own cannot be made a customer.'}{' '}
+                : 'They only see what is shared with them. An engineer with builds of their own cannot be made a customer.'}{' '}
               You can change it back.
             </p>
           )}

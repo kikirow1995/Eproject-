@@ -267,7 +267,7 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
           who: [
             ['Client', p.client.name],
             // a job is mostly called by its address, and is not said twice
-            ['Job', isOnlyWhere(p.name, address) ? '' : p.name],
+            ['Build', isOnlyWhere(p.name, address) ? '' : p.name],
             ['Site', address],
           ],
           title: sh.title,

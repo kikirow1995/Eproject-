@@ -253,7 +253,7 @@ describe('the people, and what there is to try', () => {
       if (p.example || /^Example/.test(p.name)) out.push(`${p.name} is still called an example`)
       const meant = p.id === JOBS.half ? /^Kitchen worktop 2/ : p.id === JOBS.una ? /Workbench socket|Garage sockets/ : /^$/
       if (!p.only) for (const f of siteFaults(p)) if (f.level !== 'info' && !meant.test(f.title)) out.push(`${p.name}: ${f.title}, ${f.text}`)
-      for (const c of p.certificates) if (c.status === 'issued') for (const x of checkCertificate(formOf(c)!, c, p, today)) if (!meant.test(x.text) && !(p.id === JOBS.work && /^Something in the job has changed|: one has been tested since it was filled in\.$/.test(x.text))) out.push(`${p.name}: ${c.number} ${x.text}`)
+      for (const c of p.certificates) if (c.status === 'issued') for (const x of checkCertificate(formOf(c)!, c, p, today)) if (!meant.test(x.text) && !(p.id === JOBS.work && /^Something in the build has changed|: one has been tested since it was filled in\.$/.test(x.text))) out.push(`${p.name}: ${c.number} ${x.text}`)
       // where a note says that a board is, there it is
       for (const n of p.notebook ?? []) {
         const [, room] = /board is in the (.*?)\./.exec(n.text) ?? []

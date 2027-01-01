@@ -28,7 +28,7 @@ it('says that the job has moved on by what the check found, which waits, and lea
     return renderToStaticMarkup(createElement(CertsTab)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
   }
   const { isStale, attention, registerRow } = vi.mocked(register)
-  expect(says(p.certificates[0].id)).toMatch(/The job has moved on\. .*Bring it up to date/)
+  expect(says(p.certificates[0].id)).toMatch(/The build has moved on\. .*Bring it up to date/)
   expect([isStale, attention, registerRow].map((f) => f.mock.calls.length)).toEqual([0, 0, 0])
   // the list says it of both of them, once it is the list that is looked at
   expect(says()).toContain('Needs attention')

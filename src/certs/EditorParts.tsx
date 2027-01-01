@@ -488,7 +488,7 @@ export function Observations({ form, sec, cert, set, bare, locked, only }: { for
         )}
         {waiting.length > 0 && (
           <button type="button" className="btn sm" onClick={() => set((d) => bringIn(d, newObservations(p, d)))}>
-            <DatabaseZap size={14} /> Bring in {waiting.length} from the job
+            <DatabaseZap size={14} /> Bring in {waiting.length} from the build
           </button>
         )}
       </div>

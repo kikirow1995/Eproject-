@@ -93,9 +93,9 @@ export interface AccountState {
   news?: number
   /** Jobs that engineers in other companies have sent, waiting to be added or turned down. */
   offers?: Offer[]
-  /** Notes and explained jobs that somebody has shared with whoever is signed in, and that have not been looked at. */
+  /** Notes and jobs that somebody has shared with whoever is signed in, and that have not been looked at. */
   shown?: number
-  /** For the creator: notes and explained jobs that somebody else has written since they last looked at everybody's. */
+  /** For the creator: notes and jobs that somebody else has written since they last looked at everybody's. */
   written?: number
   /** For the creator, how many things out of somebody's library everybody is to have, if the creator says so. For anybody else, how many of theirs there is an answer about that they have not read. */
   things?: number

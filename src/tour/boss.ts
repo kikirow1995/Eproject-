@@ -8,11 +8,11 @@ const SECTIONS: Section[] = [
   {
     id: 'see-to',
     title: 'What wants seeing to',
-    blurb: 'One list, with your own jobs and everybody else’s questions in it',
+    blurb: 'One list, with your own builds and everybody else’s questions in it',
     steps: [
       { title: 'Welcome', say: 'This one is only for you: the people who use your app, and what they pay. Everybody in it is made up, so have a go at anything.', at: T('today') },
-      { title: 'One list to work down', say: 'It starts with today, then whoever is waiting for you: a customer with a fault, a job another electrician has sent, a test that is due.', at: T('today') },
-      { title: 'Deal with it there', say: 'Each line has its own button. Jo has sent you a job: Add to my jobs, and it is one of yours, drawing and all.', at: `${T('today')} button{Add to my jobs}`, act: (h) => h.tap(`${T('today')} button{Add to my jobs}`), then: T('home-jobs') },
+      { title: 'One list to work down', say: 'It starts with today, then whoever is waiting for you: a customer with a fault, a build another electrician has sent, a test that is due.', at: T('today') },
+      { title: 'Deal with it there', say: 'Each line has its own button. Jo has sent you a build: Add to my builds, and it is one of yours, drawing and all.', at: `${T('today')} button{Add to my builds}`, act: (h) => h.tap(`${T('today')} button{Add to my builds}`), then: T('home-jobs') },
     ],
   },
   {
@@ -23,7 +23,7 @@ const SECTIONS: Section[] = [
     set: async () => ({ screen: 'people' }),
     steps: [
       { title: 'People', say: 'Every company of electricians that uses your app, how many engineers it has, and whether it pays.', at: T('firms') },
-      { title: 'All about one of them', say: 'Press a company for how to reach them, what they pay, their engineers and their jobs.', at: REED, act: (h) => h.tap(REED), then: '.modal' },
+      { title: 'All about one of them', say: 'Press a company for how to reach them, what they pay, their engineers and their builds.', at: REED, act: (h) => h.tap(REED), then: '.modal' },
       {
         title: 'Free or paying is up to you',
         say: 'Change it whenever you like. Let somebody in free and their payments stop that day, and they keep everything.',
@@ -101,11 +101,11 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'jobs',
-    title: 'Anybody’s jobs',
-    blurb: 'Open any job of any company, to help or to check',
+    title: 'Anybody’s builds',
+    blurb: 'Open any build of any company, to help or to check',
     set: async () => ({ screen: 'people' }),
     steps: [
-      { title: 'Their jobs', say: 'Every job of every company, by name, address or who made it. Nobody else can do this.', at: '.page .seg{Their jobs}', act: (h) => h.tap('.page .seg button{Their jobs}'), then: T('their-jobs') },
+      { title: 'Their builds', say: 'Every build of every company, by name, address or who made it. Nobody else can do this.', at: '.page .seg{Their builds}', act: (h) => h.tap('.page .seg button{Their builds}'), then: T('their-jobs') },
       { title: 'Open one', say: 'You see all of it, as they do. Anything you change is saved to their company, so you can put something right for them.', at: '[data-job]{Mill Lane Business Park}', act: (h) => h.tap('[data-job]{Mill Lane Business Park}'), then: T('theirs') },
     ],
   },
@@ -144,7 +144,7 @@ const SECTIONS: Section[] = [
   {
     id: 'films',
     title: 'Films and builds',
-    blurb: 'A film to send to each sort of customer, and the job that is in it',
+    blurb: 'A film to send to each sort of customer, and the build that is in it',
     pages: ['screen:films'],
     set: async () => ({ screen: 'films' }),
     steps: [
@@ -159,7 +159,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'And the build in each',
-        say: 'Under each film is the job that is in it, finished: a home, a street of new houses, a block of offices, and one half way for engineers. Open the build to walk round it. Nothing that you change there is saved.',
+        say: 'Under each film is the build that is in it, finished: a home, a street of new houses, a block of offices, and one half way for engineers. Open the build to walk round it. Nothing that you change there is saved.',
         at: '[data-build="home"]',
         act: async (h) => {
           await h.tap('[data-build="home"] button{Open the build}')
@@ -169,7 +169,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'As they see it',
-        say: 'This is what that customer would have in front of them, to show on your own screen. Keep a copy puts one with your own jobs, to try things on.',
+        say: 'This is what that customer would have in front of them, to show on your own screen. Keep a copy puts one with your own builds, to try things on.',
         at: `${T('example')} button{As they see it}`,
         act: async (h) => {
           await h.tap(`${T('example')} button{As they see it}`)
@@ -186,7 +186,7 @@ const SECTIONS: Section[] = [
     pages: ['screen:things'],
     set: async () => ({ screen: 'things' }),
     steps: [
-      { title: 'All there is to put in', say: 'Nearly two thousand things, each with a picture: items, assets that plug in, finishes and building parts. Open one to put it in a job, or to make one like it in another size or other colours.', at: '.lib-bar .seg' },
+      { title: 'All there is to put in', say: 'Nearly two thousand things, each with a picture: items, assets that plug in, finishes and building parts. Open one to put it in a build, or to make one like it in another size or other colours.', at: '.lib-bar .seg' },
       { title: 'What waits for you', say: 'What another company makes is only theirs, until they want everybody to have it. Then it comes to you, under To look at. Jo has sent you one.', at: '.lib-which button{To look at}', act: (h) => h.tap('.lib-which button{To look at}'), then: '.lib-ask' },
       { title: 'Look at it first', say: 'Turn it round, and see how big it is and whose it is. Nobody else has it before you say yes.', at: '.lib-ask', act: (h) => h.tap('.lib-ask'), then: '.lib-see' },
       {

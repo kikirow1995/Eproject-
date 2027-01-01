@@ -95,7 +95,7 @@ const SECTIONS: Section[] = [
   {
     id: 'start',
     title: 'Getting started',
-    blurb: 'A new job, and where everything is on the screen',
+    blurb: 'A new build, and where everything is on the screen',
     pages: ['tab:model'],
     steps: [
       {
@@ -104,8 +104,8 @@ const SECTIONS: Section[] = [
         ui: scene(),
       },
       {
-        title: 'A new job',
-        say: 'Every job starts empty: one building with a ground floor, ready to draw on. This button holds its buildings and storeys.',
+        title: 'A new build',
+        say: 'Every build starts empty: one building with a ground floor, ready to draw on. This button holds its buildings and storeys.',
         at: '.level-btn',
       },
       {
@@ -115,11 +115,11 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Plan, 3D and Walk',
-        say: 'Three ways to look at the job: the drawing, a 3D model you can turn, and walking through it on foot.',
+        say: 'Three ways to look at the build: the drawing, a 3D model you can turn, and walking through it on foot.',
         at: '.topbar .seg',
       },
       {
-        title: 'The rest of the job',
+        title: 'The rest of it',
         say: 'The tabs hold everything else: circuits, test results, certificates, assets and progress. We will visit each one.',
         at: '.nav',
       },
@@ -592,7 +592,7 @@ const SECTIONS: Section[] = [
     steps: [
       {
         title: 'The 3D model',
-        say: '3D shows the whole job at once. Drag to turn it, pinch or scroll to zoom, and drag with two fingers — or the right mouse button — to slide it.',
+        say: '3D shows the whole build at once. Drag to turn it, pinch or scroll to zoom, and drag with two fingers — or the right mouse button — to slide it.',
         ui: scene('g', { mode: '3d', layers: { ...defaultLayers, allLevels: true } }),
         shot: { from: [22, 15, -17], to: [5.5, 1.5, 5] },
       },
@@ -668,7 +668,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Pictures and showing round',
-        say: 'The three dots hold the rest: take a picture for the job, see what is behind the wall in front of you, walk through walls, or show someone round room by room.',
+        say: 'The three dots hold the rest: take a picture for the build, see what is behind the wall in front of you, walk through walls, or show someone round room by room.',
         at: T('more-3d'),
         ui: { selection: null },
       },
@@ -1206,7 +1206,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'One thing at a time',
-        say: 'It opens filled in from the job. Quick fill asks only for what is still empty: what is said on nearly every one is in it already, and one press says that the rest of a list is fine. Whole form shows you all of it again.',
+        say: 'It opens filled in from the build. Quick fill asks only for what is still empty: what is said on nearly every one is in it already, and one press says that the rest of a list is fine. Whole form shows you all of it again.',
         at: first('.modal .pk-tile{EIC, one signature}', '.modal .cx-form{EIC, one signature}'),
         run: (p, c) => {
           const cert = newCertificate('eic:one', p, c.settings)
@@ -1286,7 +1286,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Bring in the ones you have',
-        say: 'Import takes other software’s PDFs and photos of paper ones, reads what it can for you to check, and puts each on the right job. Any of Tysoft EasyCert’s forty forms becomes one of your own, box for box.',
+        say: 'Import takes other software’s PDFs and photos of paper ones, reads what it can for you to check, and puts each on the right build. Any of Tysoft EasyCert’s forty forms becomes one of your own, box for box.',
         at: T('cert-import'),
         ui: scene('g', { tab: 'certs' }),
       },
@@ -1436,12 +1436,12 @@ const SECTIONS: Section[] = [
   {
     id: 'progress',
     title: 'Progress, notes, finding and sharing',
-    blurb: 'The job day by day, notes, Find, and a copy for the client',
+    blurb: 'The work day by day, jobs, notes, Find, and a copy for the client',
     pages: ['tab:progress', 'tab:notes', 'more:drawings', 'more:share'],
     steps: [
       {
         title: 'Keep progress',
-        say: 'Progress splits the job into stages. Log each day — who, how long, what was done, what held you up — and it works out how far along you are and when you will finish. Wrong kind of job? Tap it at the top to change it or stop.',
+        say: 'Progress splits the work into stages. Log each day — who, how long, what was done, what held you up — and it works out how far along you are and when you will finish. Wrong kind of work? Tap it at the top to change it or stop.',
         at: nav('progress'),
         ui: scene('g', { tab: 'progress' }),
         run: (p) => {
@@ -1464,13 +1464,13 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Materials and prices',
-        say: 'More counts everything the drawing takes: cable, accessories, devices and boards. Put in what you pay for each, once, and it is remembered for every job. Send the list to the wholesaler from here.',
+        say: 'More counts everything the drawing takes: cable, accessories, devices and boards. Put in what you pay for each, once, and it is remembered for every build. Send the list to the wholesaler from here.',
         at: T('nav-more'),
         ui: scene('g', { tab: 'more', moreView: 'prices', pricePage: 'materials' }),
       },
       {
         title: 'A quote and an invoice',
-        say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it, with your bank details on. Quotes, on the main menu, has them all, and starts one for a client with no job.',
+        say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it, with your bank details on. Quotes, on the main menu, has them all, and starts one for a client with no build.',
         ui: { pricePage: 'quote' },
         settings: (s, p) => void (s.trade = { ...tradeOf(s), prices: { ...pricesFor(p), ...tradeOf(s).prices } }),
         run: (p, c) => {
@@ -1486,14 +1486,14 @@ const SECTIONS: Section[] = [
         ui: { moreView: 'drawings' },
       },
       {
-        title: 'Everything on the job in one place',
-        say: 'Files has the certificates, quotes, photos, drawings and asset register of this job, each a tap away. Every job is on the Jobs page: keep them in folders, pin the ones you are on, and archive the old ones.',
+        title: 'Everything on the build in one place',
+        say: 'Files has the certificates, quotes, photos, drawings and asset register of this build, each a tap away. Every build is on the Builds page: keep them in folders, pin the ones you are on, and archive the old ones.',
         at: '.job-line',
         ui: { moreView: 'files' },
       },
       {
         title: 'Backups and settings',
-        say: 'Also under More: a backup of the job, and Settings, for your company, engineers, instruments and prices. Your name, address, registration number and logo go in once, and onto every certificate, quote and printout.',
+        say: 'Also under More: a backup of the build, and Settings, for your company, engineers, instruments and prices. Your name, address, registration number and logo go in once, and onto every certificate, quote and printout.',
         at: T('tile-settings'),
         ui: { moreView: 'menu' },
       },
@@ -1509,36 +1509,41 @@ const SECTIONS: Section[] = [
         },
       },
       {
-        title: 'Explain a job step by step',
-        say: 'Tap Explain, then a cable, a wall, anything, on the plan, in 3D or on foot. It takes a picture with a ring round it, and you say what needs doing. Then the next. Share the steps, or go through them on the spot.',
-        at: T('tool-explain'),
-        ui: scene('g', { dockGroup: 'more' }),
+        title: 'A new job, scene by scene',
+        say: 'Press New job, tap what it is about and say what needs doing. Then a new scene: on the plan, in 3D or on foot. Whoever does the job goes from one scene to the next, and ticks each as it is done.',
+        at: first(T('job-pill'), T('job-new')),
+        ui: scene('g'),
         act: async (h, c) => {
-          await h.tap(T('tool-explain'))
-          await h.wait(400)
+          await h.tap(first(T('job-pill'), T('job-new')))
           await pointOut(h, { t: 'board', id: c.id.cu })
-          await h.type(T('step-words'), 'Fit an RCBO here for the new circuit to the garden room')
-          await h.wait(700)
-          await h.tap('.step-sheet button{Finish}')
-          await h.find('.explain-play')
+          await h.type(T('scene-words'), 'Fit an RCBO here for the new circuit to the garden room')
+          await h.wait(900)
+          await h.tap(T('explain-finish'))
+          await h.find(T('explain-go'))
         },
-        then: '.explain-play .modal',
+        then: '.modal',
+      },
+      {
+        title: 'The jobs on a build',
+        say: 'They are all under Jobs, in folders if you like, each with who is to do it and when it is wanted. Share one with another engineer, or print it as a job sheet.',
+        at: nav('jobs'),
+        ui: scene('g', { tab: 'jobs' }),
       },
       {
         title: 'Find anything',
-        say: 'Find looks through the whole job: rooms, circuits, items, cables, notes and certificates. Type a word or two, then go to it on the plan or walk straight to it in 3D.',
+        say: 'Find looks through the whole build: rooms, circuits, items, cables, notes and certificates. Type a word or two, then go to it on the plan or walk straight to it in 3D.',
         at: T('find-input'),
         ui: scene('g', { explorer: true, findQuery: 'bathroom light' }),
       },
       {
         title: 'Share it with the client',
-        say: 'Share makes a copy the client can look round, search and read, but not change. You choose what goes in it, and one file can hold several jobs. Preview it to see what they will see.',
+        say: 'Share makes a copy the client can look round, search and read, but not change. You choose what goes in it, and one file can hold several builds. Preview it to see what they will see.',
         at: first(T('share-account'), T('share-preview')),
         ui: scene('g', { tab: 'more', moreView: 'share' }),
       },
       {
         title: 'That is the tour',
-        say: 'Press Finish, and you can keep this house as a job of your own, to explore and change. The demos are always there, on the menu and under More. Something wrong with the app, or an idea for it? Say so in Feedback.',
+        say: 'Press Finish, and you can keep this house as a build of your own, to explore and change. The demos are always there, on the menu and under More. Something wrong with the app, or an idea for it? Say so in Feedback.',
         ui: scene('g', { mode: '3d', layers: { ...defaultLayers, allLevels: true } }),
         shot: { from: [-9, 11, -15], to: [5.5, 1.6, 6] },
       },

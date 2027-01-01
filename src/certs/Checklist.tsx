@@ -391,7 +391,7 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare, copy, on
       )}
       {absent.length > 0 && (
         <button type="button" className="btn sm cx-edit" style={{ marginBottom: 8 }} onClick={() => setAsking(true)}>
-          Mark N/A what the job does not have…
+          Mark N/A what the build does not have…
         </button>
       )}
       {asking && (
@@ -427,7 +427,7 @@ function AbsentModal({ list, onClose, onDone }: { list: Absent[]; onClose: () =>
   const items = list.filter((x) => on.has(x.what)).flatMap((x) => x.items)
   return (
     <Modal
-      title="What does the job not have?"
+      title="What does the build not have?"
       onClose={onClose}
       footer={
         <>
@@ -441,7 +441,7 @@ function AbsentModal({ list, onClose, onDone }: { list: Absent[]; onClose: () =>
       }
     >
       <div className="cx-root col gap4">
-        <p className="small muted">Ticked ones are not in this job. Untick anything that is really there. Items already recorded are left alone.</p>
+        <p className="small muted">Ticked ones are not in this build. Untick anything that is really there. Items already recorded are left alone.</p>
         {list.map((x) => (
           <label key={x.what} className="cx-tickrow">
             <input
@@ -459,7 +459,7 @@ function AbsentModal({ list, onClose, onDone }: { list: Absent[]; onClose: () =>
               No {x.what}
               <span className="tiny faint" style={{ display: 'block' }}>
                 {x.items.length === 1 ? 'Item' : 'Items'} {x.says.filter(Boolean).join(', ')}
-                {x.sure ? '' : ' · the job does not say'}
+                {x.sure ? '' : ' · the build does not say'}
               </span>
             </span>
           </label>

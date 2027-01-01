@@ -66,7 +66,8 @@ export function emptyPages(p: Project): string[] {
     !p.certificates.length && 'certs',
     !p.assets.length && 'assets',
     !p.progress?.stages.length && 'progress',
-    !p.notebook?.length && !p.observations.length && !p.explains?.length && 'notes',
+    !p.notebook?.length && !p.observations.length && 'notes',
+    !p.explains?.length && 'jobs',
   ].filter((x) => x !== false)
 }
 

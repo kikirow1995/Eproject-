@@ -40,7 +40,7 @@ describe('the strip over an example', () => {
 
   it('takes one line over a copy that was kept, on a phone as well: the rest is said where there is room for it', () => {
     useStore.setState((s) => ({ index: [metaOf(s.project!)] }))
-    expect(said()).toEqual({ all: 'A copy of an example. It stays on this device, and nothing on it counts as yoursStart a job from it', short: 'A copy of an exampleStart a job' })
+    expect(said()).toEqual({ all: 'A copy of an example. It stays on this device, and nothing on it counts as yoursStart a build from it', short: 'A copy of an exampleStart a build' })
     expect(css).not.toMatch(/flex-wrap/)
   })
 })

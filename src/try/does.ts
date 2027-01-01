@@ -34,7 +34,7 @@ import { loadShelf, onRegister, shelfNow } from '../model/library'
 import { readLesson, type Sort, type Written } from '../model/lessons'
 import { placeAuto } from '../model/auto'
 import { fillReadings } from '../model/demo'
-import { addStep } from '../model/explain'
+import { addStep, light } from '../model/explain'
 import { CARDS } from '../tour/cards'
 import { noJob } from '../model/jobstart'
 import { addNote } from '../model/notes'
@@ -159,7 +159,7 @@ const somebody = async (id: ID) => the(fine(await db.from('profiles').select('*'
 async function open(id: ID): Promise<Project> {
   await S().openProject(id)
   const p = S().project
-  if (p?.id !== id) throw new Error('That job could not be opened.')
+  if (p?.id !== id) throw new Error('That build could not be opened.')
   return p
 }
 const change = (fn: (p: Project) => void): void => {
@@ -347,7 +347,7 @@ const DOES: Record<string, () => unknown> = {
       bringWants(d, r.id, readWants(r.wants))
       shown = wishesOf(d).flatMap((w) => (w.ask === r.id ? [w.id] : []))
     })
-    so(shown.length, 'What they showed is not on the job.')
+    so(shown.length, 'What they showed is not on the build.')
     const at = the(await startPaper('quote', { job: r.job_id!, title: r.title, details: r.details, shown }), 'quote')
     const sum = sumOf(S().project!, papersOf(S().project!).find((q) => paperId(q) === at.paper)!)
     so(sum.total > 0, 'It comes to nothing.')
@@ -359,11 +359,20 @@ const DOES: Record<string, () => unknown> = {
     await ask('people', { do: 'waive', request: r.id })
     await answerIt(await asks(WHO.customer, 'add'), 'visit', { visit: 4500, words: 'I shall have to see it before it goes on.' })
   },
+  'boss/new-job': async () => {
+    const p = await open(JOBS.half)
+    const id = uid()
+    const sockets = p.points.filter((x) => x.kind.startsWith('socket'))
+    await putPicture('try-scene', PIC)
+    for (const [i, words] of ['Change this one for a double with USB.', 'Test this one while you are there: it has been loose.'].entries())
+      change((d) => addStep(d, id, light(d, { id: uid(), pic: 'try-scene', w: 1, h: 1, view: 'plan', marks: [], words }, [{ id: uid(), t: 'thing', on: { t: 'point', id: the(sockets[i], 'socket').id } }]), { by: me().name }))
+    so(S().project!.explains?.find((e) => e.id === id)?.steps.length === 2, 'It does not have both of its scenes.')
+  },
   'boss/take': async () => {
     await lookForOffers()
-    const o = the(useAccount.getState().offers?.[0], 'job that was sent')
+    const o = the(useAccount.getState().offers?.[0], 'build that was sent')
     await takeOffer(o)
-    so(S().index.some((m) => m.id === o.id), 'It is not among their jobs.')
+    so(S().index.some((m) => m.id === o.id), 'It is not among their builds.')
   },
   'boss/share': async () => {
     const { id, email, name } = await somebody(WHO.package)
@@ -408,7 +417,7 @@ const DOES: Record<string, () => unknown> = {
 
   // ───────── a company that pays ─────────
   'owner/job': async () => {
-    the(await newJob('9 Mill Lane', TONI), 'new job')
+    the(await newJob('9 Mill Lane', TONI), 'new build')
     const [b] = S().project!.buildings
     change((d) => void addRoom(d, b.id, b.levels[0].id, [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 4 }, { x: 0, y: 4 }], 'living'))
   },
@@ -479,7 +488,7 @@ const DOES: Record<string, () => unknown> = {
   },
   'owner/ai-paid': async () => {
     const was = await spent()
-    await tell(JOBS.weir, 'What is still to be done on this job?')
+    await tell(JOBS.weir, 'What is still to be done on this build?')
     const now = await spent()
     so(was.kind === 'pays' && now.kind === 'pays' && now.paid!.length === was.paid!.length + 1, 'Nothing has been taken for it.')
     so((await aiSaid()).includes('has been taken from your card'), 'The chat does not say that it has been.')
@@ -506,7 +515,7 @@ const DOES: Record<string, () => unknown> = {
   // ───────── somebody who works for it ─────────
   'staff/theirs': async () => {
     const known: readonly string[] = Object.values(JOBS)
-    await open(the(S().index.find((m) => !known.includes(m.id)), 'job that Sam has started').id)
+    await open(the(S().index.find((m) => !known.includes(m.id)), 'build that Sam has started').id)
     change((d) => void addNote(d, { text: 'The meter is in the garage.', on: { t: 'job' }, by: me().name }))
   },
   'staff/assets': async () => {
@@ -573,22 +582,22 @@ const DOES: Record<string, () => unknown> = {
   },
   'staff/note': () => shareNote(JOBS.weir, 'The main fuse is an old one. Have it changed before the board goes in.', 'alex@carter.example', 'Alex Carter'),
   'staff/no-pay': () => turnedDown(() => toPay({ do: 'start' }), 'Your membership is paid by whoever set up your company’s account.'),
-  'staff/feedback': () => feedback('A list of what is left to do on every job at once would save a lot of looking.'),
+  'staff/feedback': () => feedback('A list of what is left to do on every build at once would save a lot of looking.'),
 
   // ───────── a company let in free ─────────
   'free/no': async () => {
     await lookForOffers()
-    await answerOffer(the(useAccount.getState().offers?.find((o) => o.by_email !== 'sam@reed.example'), 'job from Alex'), false)
+    await answerOffer(the(useAccount.getState().offers?.find((o) => o.by_email !== 'sam@reed.example'), 'build from Alex'), false)
   },
   'free/take': async () => {
     await lookForOffers()
-    const o = the(useAccount.getState().offers?.[0], 'job from Sam')
+    const o = the(useAccount.getState().offers?.[0], 'build from Sam')
     await takeOffer(o)
-    so(S().index.some((m) => m.id === o.id), 'It is not among their jobs.')
+    so(S().index.some((m) => m.id === o.id), 'It is not among their builds.')
   },
   'free/hand-back': async () => {
     await hand([JOBS.walk], { email: 'alex@carter.example', name: 'Alex Carter' })
-    await takeBack(the((await sentOf(JOBS.walk))[0], 'job that is waiting').id)
+    await takeBack(the((await sentOf(JOBS.walk))[0], 'build that is waiting').id)
   },
   'free/note': async () => {
     await shareNote(JOBS.walk, 'The loft hatch sticks. Push it from the hinge side.', 'alex@carter.example', 'Alex Carter')
@@ -596,14 +605,14 @@ const DOES: Record<string, () => unknown> = {
   },
   'free/steps': async () => {
     await lookForShown()
-    await openShown(the(useShown.getState().mine?.find((x) => x.kind === 'steps'), 'explained job'), false)
+    await openShown(the(useShown.getState().mine?.find((x) => x.kind === 'steps'), 'job that has been shared'), false)
     so(S().project?.explains?.some((e) => e.steps.length > 1), 'What there is to do is not there.')
   },
   'free/customer': async () => {
     const { client } = await open(JOBS.walk)
     await invite(client.email, client.name)
   },
-  'free/ask': () => tell(JOBS.walk, 'What is still to be done on this job?'),
+  'free/ask': () => tell(JOBS.walk, 'What is still to be done on this build?'),
   'free/answer': async () => {
     const f: FeedbackItem = the((await listFeedback()).find((x) => x.talk.at(-1)?.by === 'creator'), 'answer from Alex')
     await sayFeedback(f.id, 'That would be a help. Thank you.')
@@ -616,7 +625,7 @@ const DOES: Record<string, () => unknown> = {
     so(S().project === p, 'It could be changed.')
     const n = S().index.length
     await newJob('Not to be made', TONI)
-    so(S().index.length === n, 'A job could be made.')
+    so(S().index.length === n, 'A build could be made.')
   },
   'unpaid/back': () => pay({ do: 'start' }, false),
   'unpaid/pay': async () => {
@@ -628,11 +637,11 @@ const DOES: Record<string, () => unknown> = {
     const now = await spent()
     so(now.kind === 'pays' && now.card_on, 'It has not been started.')
   },
-  'unpaid/job': () => newJob('9 Mill Lane', TONI).then((x) => the(x, 'new job')),
+  'unpaid/job': () => newJob('9 Mill Lane', TONI).then((x) => the(x, 'new build')),
   'unpaid/stopped': async () => {
     await card('stopped')
-    so(S().locked, 'It has stopped, and jobs can still be changed.')
-    so(S().index.length, 'Their jobs are not there to look at.')
+    so(S().locked, 'It has stopped, and builds can still be changed.')
+    so(S().index.length, 'Their builds are not there to look at.')
   },
 
   // ───────── a customer who pays ─────────
@@ -841,7 +850,7 @@ const DOES: Record<string, () => unknown> = {
   'trade/answer': async () => {
     await lookForPapers()
     const p = await open(JOBS.church)
-    await until(() => papersOf(S().project ?? p).some((q) => quoteStep(q) === 'accepted'), 'Their answer has not come through to the job.')
+    await until(() => papersOf(S().project ?? p).some((q) => quoteStep(q) === 'accepted'), 'Their answer has not come through to the build.')
   },
   'trade/invoice': async () => {
     const p = await open(JOBS.church)
@@ -852,7 +861,7 @@ const DOES: Record<string, () => unknown> = {
   'trade/job': async () => {
     const r = await asks(WHO.customer, 'fault')
     const { name, email, phone } = asker(r)
-    const made = the(await newJob(r.title, { name, email, phone, address: '', postcode: '' }), 'new job')
+    const made = the(await newJob(r.title, { name, email, phone, address: '', postcode: '' }), 'new build')
     await allUp([made.id])
     await moveIt(r, { job: made.id, name: made.name })
   },
@@ -873,7 +882,7 @@ const DOES: Record<string, () => unknown> = {
     const pdf = fine(await db.storage.from(FILES).download(the(file, 'certificate with it').path))!
     await open(job)
     const got = await bringIn([{ key: uid(), name: file.name, pdf: { blob: pdf, pages: 1, mark: markOf(new Uint8Array(await pdf.arrayBuffer())), read: false }, said: { ...noDetails(), by: r.done_by, issued: r.done_on ?? '' }, job }])
-    so(got.done.length, 'The certificate did not go on the job.')
+    so(got.done.length, 'The certificate did not go on the build.')
     await give([job], asker(r).email)
     await moveIt(r, { done: true })
   },
@@ -887,7 +896,7 @@ const DOES: Record<string, () => unknown> = {
     await doneLesson(x.id, x.v)
   },
   'trade/steps': async () => {
-    const e = the((await open(JOBS.half)).explains?.[0], 'explained job')
+    const e = the((await open(JOBS.half)).explains?.find((x) => x.name === 'Two sockets to move'), 'job to share')
     // it is done for them before they go through it as Jo, so it has a picture that is worth looking at: the same wall once more
     const { pic, w, h, view } = e.steps[0]
     await putPicture('try-explained', (await getPicture(pic)) ?? PIC)

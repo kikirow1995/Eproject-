@@ -20,7 +20,7 @@ export function Deleted() {
   }
   return (
     <div className="card col gap8" data-tour="deleted">
-      <Fold icon={<Trash2 size={18} color="var(--muted)" />} title="Recently deleted" say={`${bin.length === 1 ? '1 job' : `${bin.length} jobs`}, each kept on this device for ${BIN_DAYS} days`}>
+      <Fold icon={<Trash2 size={18} color="var(--muted)" />} title="Recently deleted" say={`${bin.length === 1 ? '1 build' : `${bin.length} builds`}, each kept on this device for ${BIN_DAYS} days`}>
         {bin.map((b) => (
           <div key={b.key} className="bin-row">
             <span className="paper-words">
@@ -29,7 +29,7 @@ export function Deleted() {
                 {[`${b.replaced ? 'An earlier copy, replaced' : 'Deleted'} ${fmtDate(b.at)}`, whoWhere(b.meta)].filter(Boolean).join(' · ')}
               </span>
             </span>
-            <button className="btn sm primary" disabled={!!busy} onClick={() => void back(b.key, b.meta.name || 'The job')}>
+            <button className="btn sm primary" disabled={!!busy} onClick={() => void back(b.key, b.meta.name || 'The build')}>
               <RotateCcw size={15} /> {busy === b.key ? 'One moment…' : 'Bring back'}
             </button>
             <button

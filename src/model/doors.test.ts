@@ -121,11 +121,11 @@ describe('coming in', () => {
       it('in a file of one job, in a backup, and in what an electrician has shared', async () => {
         const text = (raw: object) => JSON.stringify(raw)
         const one = await app(ready)
-        expect(await one.takeIn(text({ app: 'eproject', version: 1, project: harmed() }))).toBe('Job brought in.')
+        expect(await one.takeIn(text({ app: 'eproject', version: 1, project: harmed() }))).toBe('Build brought in.')
         await sound(one)
         const all = await app(ready)
         const p = harmed()
-        expect(await all.takeIn(text({ app: 'eproject', kind: 'backup', version: 1, projects: [p] }))).toBe('Backup restored: 1 job added.')
+        expect(await all.takeIn(text({ app: 'eproject', kind: 'backup', version: 1, projects: [p] }))).toBe('Backup restored: 1 build added.')
         await all.S().openProject(p.id)
         await sound(all)
         const theirs = await app(ready)

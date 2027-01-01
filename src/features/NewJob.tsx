@@ -1,4 +1,4 @@
-// Starting a job: a new one, or a copy of one for another place.
+// Starting a build: a new one, or a copy of one for another place.
 
 import { useState } from 'react'
 import { isSamePlace, splitAddress } from '../model/address'
@@ -31,7 +31,7 @@ export function NewJob({ into, client, who, at, onMade, onClose }: { into?: ID; 
   }
   return (
     <Modal
-      title="New job"
+      title="New build"
       onClose={onClose}
       draft
       footer={

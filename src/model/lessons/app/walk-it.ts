@@ -52,7 +52,7 @@ export default {
     },
     {
       title: 'Work the switches',
-      words: 'Press the bulb, and every light goes off. Now tap a light switch, and see which ones come on. Tap a board, and you can turn its circuits off. Press Done when you have finished. Nothing on the job is changed.',
+      words: 'Press the bulb, and every light goes off. Now tap a light switch, and see which ones come on. Tap a board, and you can turn its circuits off. Press Done when you have finished. Nothing on the build is changed.',
       look: { view: 'room', ...HOUSE, room: 'Utility', towards: 'left' },
       on: [{ t: 'item', name: 'Utility switch' }],
     },
@@ -62,7 +62,7 @@ export default {
       look: { view: 'plan', ...HOUSE, room: 'Living room' },
       ask: {
         q: 'What is the quickest way?',
-        answers: ['Tap the small map, and then the kitchen', 'Close the job and open it again', 'Go back to the plan and draw a door'],
+        answers: ['Tap the small map, and then the kitchen', 'Close the build and open it again', 'Go back to the plan and draw a door'],
         right: 1,
         why: 'The map puts you in any room of that floor with two taps. There is also Walk through walls, under the three dots.',
       },

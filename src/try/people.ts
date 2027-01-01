@@ -19,9 +19,9 @@ export interface Somebody {
 }
 
 export const PEOPLE: Somebody[] = [
-  { id: 'boss', group: 'Yours', name: 'Alex Carter', is: 'The creator, as you are', pays: 'Nothing: the app is theirs', say: 'Runs Carter Electrical and lets everybody else in. Has requests to answer, a job sent by another company, and everybody’s notes.' },
+  { id: 'boss', group: 'Yours', name: 'Alex Carter', is: 'The creator, as you are', pays: 'Nothing: the app is theirs', say: 'Runs Carter Electrical and lets everybody else in. Has requests to answer, a build sent by another company, and everybody’s notes.' },
   { id: 'owner', group: 'Electricians', name: 'Sam Reed', is: 'Owns a company that pays', pays: '£20 a month for two', say: 'Reed Electrical, with one engineer. Has a business park to look after, and the team and the card to see to.' },
-  { id: 'staff', group: 'Electricians', name: 'Lee Novak', is: 'Engineer in another firm', pays: 'Nothing: the company pays', say: 'Works for Sam Reed. Has all of the company’s jobs, and no page for the team or for paying.' },
+  { id: 'staff', group: 'Electricians', name: 'Lee Novak', is: 'Engineer in another firm', pays: 'Nothing: the company pays', say: 'Works for Sam Reed. Has all of the company’s builds, and no page for the team or for paying.' },
   { id: 'free', group: 'Electricians', name: 'Jo Marsh', is: 'Owns a company let in free', pays: 'Nothing', say: 'Marsh & Co. Passes jobs and notes to Alex, and is sent some back.' },
   { id: 'unpaid', group: 'Electricians', name: 'Nina Spark', is: 'Has not paid yet', pays: 'Nothing yet. It would be £15 a month', say: 'Spark & Co. Can look and print, but not make or change anything until the membership is started.' },
   { id: 'customer', group: 'Customers', name: 'Dee Walsh', is: 'A customer who pays', pays: '£10 a month', say: 'Has reported a fault, and has an invoice for the kitchen.' },

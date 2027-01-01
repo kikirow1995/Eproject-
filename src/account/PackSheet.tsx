@@ -76,7 +76,7 @@ export function PackSheet({ who, pack, last, onClose, onDone }: { who: Person; p
         <div className="grid c2">
           {!pack && <Num label="Price a month" unit="£" value={price} min={1} onChange={setPrice} />}
           <Num label="Test every" unit="years" value={years} min={0} onChange={setYears} />
-          <Field label="Next test due" hint={from ? `They were last tested on ${fmtDate(from.on)}: ${from.job.meta.name || 'one of their jobs'}.` : undefined}>
+          <Field label="Next test due" hint={from ? `They were last tested on ${fmtDate(from.on)}: ${from.job.meta.name || 'one of their builds'}.` : undefined}>
             <input type="date" value={next} onChange={(e) => setNext(e.target.value)} />
           </Field>
         </div>

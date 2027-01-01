@@ -98,7 +98,7 @@ export function SignIn() {
           <button className="card click kind-card" onClick={() => go('engineer')} data-tour="as-engineer">
             <HardHat size={22} />
             <div className="bold">An engineer</div>
-            <div className="small muted">Build, wire, test and certify as many jobs as you like, with your own badge on the certificates, and share them with your customers.</div>
+            <div className="small muted">Draw, wire, test and certify as many builds as you like, with your own badge on the certificates, and share them with your customers.</div>
             {prices && (
               <div className="small">
                 <b>{pounds(prices.engineer_first)} a month</b>, and {pounds(prices.engineer_extra)} for each other engineer in your company
@@ -320,7 +320,7 @@ function Agree({ on, set, open, engineer }: { on: boolean; set: (v: boolean) => 
         <button type="button" className="as-link" onClick={() => open('privacy')}>
           details are used
         </button>
-        {engineer ? ', and that the creator of the app can see the jobs I make' : ''}.
+        {engineer ? ', and that the creator of the app can see the builds I make' : ''}.
       </span>
     </label>
   )

@@ -138,7 +138,7 @@ describe('a job on its way on to the screen', () => {
   it('is not left named there when it cannot be opened', async () => {
     const app = await openApp()
     await app.getState().openProject('nowhere')
-    expect(app.getState().said?.text).toBe('That job could not be loaded.')
+    expect(app.getState().said?.text).toBe('That build could not be loaded.')
     expect(page).toEqual([])
     await expect(app.getState().importProject({ ...big('Broken'), buildings: [null] } as unknown as Project)).rejects.toThrow()
     expect(page).toEqual([])

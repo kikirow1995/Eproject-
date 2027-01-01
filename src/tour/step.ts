@@ -175,6 +175,10 @@ export const CLEAR: Partial<UI> = {
   explainId: undefined,
   explaining: undefined,
   through: undefined,
+  lighting: undefined,
+  legFrom: undefined,
+  only: undefined,
+  focus: undefined,
 }
 
 export const resolve = (u: UiPatch | undefined, c: Ctx, p: Project): Partial<UI> => (typeof u === 'function' ? u(c, p) : (u ?? {}))

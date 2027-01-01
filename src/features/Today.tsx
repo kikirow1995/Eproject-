@@ -1,7 +1,7 @@
 // What there is to do today, for every job at once: each thing on a line of its own, with one button that does what
 // comes next. A line that is not wanted is put away, and does not come back.
 
-import { CalendarCheck, CalendarClock, CalendarPlus, CalendarX, ChevronRight, ClipboardList, FileText, ListTodo, Package, PoundSterling, ReceiptText, ThumbsUp, X, type LucideIcon } from 'lucide-react'
+import { CalendarCheck, CalendarClock, CalendarPlus, CalendarX, ChevronRight, ClipboardCheck, ClipboardList, FileText, ListTodo, Package, PoundSterling, ReceiptText, ThumbsUp, X, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, type ComponentType, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { kindOfForm } from '../certs/kinds'
@@ -35,6 +35,7 @@ export function doNext(m: ProjectMeta, x: Next, line?: string): void {
   if (x.does === 'send') return sendPaper(at!)
   if (x.does === 'ask' || x.does === 'remind') return sendPaper({ ...at!, again: true })
   if (x.does === 'done') return run(noteDone(m, x.note!))
+  if (x.does === 'job') return run(openAt(m.id, { tab: 'jobs', explainId: x.job, explainAt: undefined }))
   if (x.does === 'assets') return run(openAt(m.id, { tab: 'assets' }))
   return archive([m], true)
 }
@@ -44,10 +45,11 @@ function goTo({ m, about, next }: DayLine): void {
   if (next.paper) return run(openPaper({ job: m.id, paper: next.paper.id, kind: next.paper.kind }))
   if (next.cert) return run(openCert(m.id, next.cert))
   if (next.note) return run(openAt(m.id, { tab: 'notes', noteId: `n:${next.note}` }))
+  if (next.job) return doNext(m, next)
   return run(openAt(m.id, about === 'kit' ? { tab: 'assets' } : {}))
 }
 
-const ICON: Record<DayLine['about'], LucideIcon> = { booked: CalendarCheck, week: CalendarClock, missed: CalendarX, yes: ThumbsUp, late: PoundSterling, bill: PoundSterling, note: ListTodo, draft: FileText, quote: ReceiptText, unsent: ReceiptText, test: ClipboardList, kit: Package }
+const ICON: Record<DayLine['about'], LucideIcon> = { booked: CalendarCheck, week: CalendarClock, missed: CalendarX, yes: ThumbsUp, late: PoundSterling, bill: PoundSterling, job: ClipboardCheck, note: ListTodo, draft: FileText, quote: ReceiptText, unsent: ReceiptText, test: ClipboardList, kit: Package }
 
 export function putLineAway(key: string): void {
   useStore.getState().changeSettings('Put away', (s) => void (s.putBy = putAwayToo(s.putBy, key)))

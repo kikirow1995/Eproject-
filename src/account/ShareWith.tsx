@@ -124,7 +124,7 @@ export default function ShareWith() {
                     {!late && <span className="chip ok">Up to date</span>}
                   </div>
                   <div className="tiny muted">
-                    {late ? 'The job has changed since' : 'As it was on'} {fmtDate(c.shared_at)}
+                    {late ? 'The build has changed since' : 'As it was on'} {fmtDate(c.shared_at)}
                     {c.o ? `. ${sayShare(c.o)}` : ''}.
                   </div>
                 </div>
@@ -162,7 +162,7 @@ export default function ShareWith() {
                   <button
                     className="btn sm ghost danger"
                     disabled={!!busy}
-                    onClick={async () => (await confirmDialog(`Stop sharing with ${name}?`, 'They will not be able to see this job any more. You can share it with them again.', 'Stop sharing')) && void doing(c.id, () => stopSharing(c), 'No longer shared.')}
+                    onClick={async () => (await confirmDialog(`Stop sharing with ${name}?`, 'They will not be able to see this build any more. You can share it with them again.', 'Stop sharing')) && void doing(c.id, () => stopSharing(c), 'No longer shared.')}
                   >
                     Stop
                   </button>
@@ -176,7 +176,7 @@ export default function ShareWith() {
               <div className="grow">
                 <div className="row wrap" style={{ gap: 6 }}>
                   <span className="bold two-lines">{x.to_name || x.to_email}</span>
-                  <span className={`chip ${x.status === 'taken' ? 'ok' : x.status === 'waiting' ? 'warn' : 'bad'}`}>{x.status === 'taken' ? 'Added to their jobs' : x.status === 'waiting' ? 'Waiting for them to add it' : 'Turned down'}</span>
+                  <span className={`chip ${x.status === 'taken' ? 'ok' : x.status === 'waiting' ? 'warn' : 'bad'}`}>{x.status === 'taken' ? 'Added to their builds' : x.status === 'waiting' ? 'Waiting for them to add it' : 'Turned down'}</span>
                 </div>
                 <div className="tiny muted two-lines">
                   {x.to_name ? `${x.to_email} · ` : ''}sent {fmtDate(x.sent_at)}
@@ -198,7 +198,7 @@ export default function ShareWith() {
           <div>
             <div className="section-title">{copies?.length || sent.length ? 'Send it to somebody else' : 'Who is it for?'}</div>
             <p className="small muted" style={{ marginTop: 4 }}>
-              Tap a name to send it. A customer can look round it but not change it. An engineer gets the job to carry on with. Prices are never sent.
+              Tap a name to send it. A customer can look round it but not change it. An engineer gets the build to carry on with. Prices are never sent.
             </p>
           </div>
           {everyone ? (
@@ -260,11 +260,11 @@ function People({ list, client, creator, hasIt, off, onPick, onNew }: { list: Co
                     <span className="tiny muted two-lines">{[c.name && c.email, c.company].filter(Boolean).join(' · ') || (c.kind === 'engineer' ? 'Engineer' : 'Customer')}</span>
                   </span>
                   {c.ours ? (
-                    <span className="chip">Has all your jobs</span>
+                    <span className="chip">Has all your builds</span>
                   ) : hasIt(c.email) ? (
                     <span className="chip ok">{hasIt(c.email)}</span>
                   ) : c.email === tidy(client) ? (
-                    <span className="chip accent">This job’s client</span>
+                    <span className="chip accent">This build’s client</span>
                   ) : c.joined === false ? (
                     <span className="chip">Not joined yet</span>
                   ) : null}
@@ -275,7 +275,7 @@ function People({ list, client, creator, hasIt, off, onPick, onNew }: { list: Co
           </Some>
         </div>
       )}
-      {!found.length && <p className="small muted">{q.trim() ? `Nobody in your list matches “${q.trim()}”.` : creator ? 'There is nobody in your list yet.' : 'There is nobody in your list yet. Customers you share with, and clients whose email is on a job, are kept here.'}</p>}
+      {!found.length && <p className="small muted">{q.trim() ? `Nobody in your list matches “${q.trim()}”.` : creator ? 'There is nobody in your list yet.' : 'There is nobody in your list yet. Customers you share with, and clients whose email is on a build, are kept here.'}</p>}
       <button className="btn sm" style={{ alignSelf: 'flex-start' }} disabled={off} onClick={() => onNew(q)} data-tour="pick-new">
         <UserPlus size={15} /> Somebody who is not here
       </button>

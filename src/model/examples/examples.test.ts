@@ -238,7 +238,7 @@ function amiss(p: Project, today: string, meant: (text: string) => boolean = () 
     // nor is one thing on a list, where a new one in its place was tested after that day
     const again = rows(c.data, 'items').filter((r) => (p.assets.find((a) => a.id === r.rid)?.pat?.[0]?.date ?? '') > c.issued!).length
     const since = again ? new RegExp(`: ${again === 1 ? 'one has' : `${again} have`} been tested since it was filled in\\.$`) : undefined
-    for (const [when, list] of [['before it was issued', before], ['since', checkCertificate(form, c, p, today, CARTER)]] as const) for (const { text } of list) if (!meant(text) && !since?.test(text) && !(later && /^Something in the job has changed/.test(text))) out.push(`${c.number} ${when}: ${text}`)
+    for (const [when, list] of [['before it was issued', before], ['since', checkCertificate(form, c, p, today, CARTER)]] as const) for (const { text } of list) if (!meant(text) && !since?.test(text) && !(later && /^Something in the build has changed/.test(text))) out.push(`${c.number} ${when}: ${text}`)
     say(!c.issued || weekday(c.issued), `${c.number} was issued on ${c.issued}, a weekend`)
     // whoever has to turn it off can find it: it is in a room that has a name or, out of doors, beside something
     for (const at of [...boards(c.data).map(({ f }) => f.location), ...('mainLocation' in c.data ? [String(c.data.mainLocation)] : [])]) say(!/^((ground|first|second) floor|site grounds)$/i.test(at), `${c.number} says no more of where a board is than “${at}”`)

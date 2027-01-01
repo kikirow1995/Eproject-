@@ -199,56 +199,44 @@
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-/* in the list of what has been explained */
+/* ───────── The jobs on a build ───────── */
+.jobs-at {
+  align-items: flex-start;
+  gap: 12px;
+}
+.jobs-at h1 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.jobs-at > .btn {
+  flex: 0 0 auto;
+}
 .explain-list {
   display: grid;
   gap: 8px;
 }
+/* one of them: most of it opens it, and the arrow goes straight through it on the drawing */
 .explain-card {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 8px 10px 8px 8px;
+  flex-wrap: wrap;
+  align-items: stretch;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  overflow: hidden;
 }
-.explain-card > .grow {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+.explain-card:hover {
+  border-color: var(--line-2);
 }
-.explain-card > svg {
-  flex: 0 0 auto;
-}
-.explain-card .marked {
-  flex: 0 0 auto;
-  width: 84px;
-  max-height: 64px;
-  margin: 0;
-}
-.explain-card.done {
-  opacity: 0.72;
-}
-.marked.small img {
-  object-fit: cover;
-}
-/* going from step to step in the building */
-.through-bar {
+.explain-main {
+  flex: 1 1 0;
+  display: flex;
   align-items: center;
-  padding: 5px 6px;
-  gap: 4px;
-}
-.through-say {
-  display: grid;
-  gap: 1px;
+  gap: 12px;
   min-width: 0;
-  padding: 2px 6px;
+  padding: 8px 6px 8px 8px;
   border: 0;
   background: none;
   color: inherit;
@@ -256,26 +244,833 @@
   text-align: left;
   cursor: pointer;
 }
-.through-what {
+.explain-main .marked {
+  flex: 0 0 auto;
+  width: 96px;
+  max-height: 72px;
+  margin: 0;
+}
+.explain-say {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.explain-say .chip {
+  max-width: 100%;
+}
+.explain-play-it {
+  flex: 0 0 auto;
+  width: 48px;
+  height: auto;
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+  color: var(--accent-text);
+}
+.explain-card.done .explain-main {
+  opacity: 0.72;
+}
+.explain-unsent {
+  flex: 1 0 100%;
+  gap: 8px;
+  padding: 7px 9px 7px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-2);
+}
+.jobs-folder {
+  gap: 2px;
+  margin-top: 4px;
+}
+.jobs-folder-name {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.jobs-folder-name > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.jobs-folder-name > svg:first-child {
+  transition: rotate 0.15s;
+}
+.jobs-folder-name > svg.away {
+  rotate: -90deg;
+}
+.jobs-loose {
+  margin: 8px 0 0;
+}
+/* which build it is to be on */
+.job-which {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.job-which > button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 54px;
+  padding: 7px 10px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.job-which > button:first-child {
+  border-top: 0;
+}
+.job-which > button:hover {
+  background: var(--panel-2);
+}
+.job-which > button > svg {
+  flex: 0 0 auto;
+}
+.job-which > p {
+  margin: 0;
+  padding: 14px 12px;
+}
+/* ───────── One job by itself ───────── */
+.job-on > .modal.wide {
+  width: min(1080px, 100%);
+}
+.job-on-title {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.job-on-title .tiny {
+  font-weight: 500;
+}
+.job-on-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(230px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.job-about {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.job-scenes {
+  display: grid;
+  gap: 8px;
+}
+.job-scene {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.job-scene.on {
+  border-color: var(--accent);
+}
+.job-scene-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 4px 8px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.job-scene-main > .marked {
+  flex: 0 0 auto;
+  width: 124px;
+  max-height: 96px;
+  margin: 0;
+}
+.job-scene-say {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-scene-of {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.job-scene-n {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11.5px;
+}
+.job-scene.done .job-scene-n {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.job-scene-words {
+  font-size: 13.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+.job-scene-photos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.job-scene-photos .marked {
+  width: 46px;
+  max-height: 40px;
+  margin: 0;
+  border-radius: 7px;
+}
+.job-scene-acts {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 8px 4px;
+}
+.scene-tick {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1.5px solid var(--line-2);
+  border-radius: 9px;
+  background: none;
+  color: transparent;
+  cursor: pointer;
+}
+.scene-tick:hover {
+  color: var(--faint);
+}
+.scene-tick.on {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: #06130c;
+}
+.job-scene > .step-more {
+  grid-column: 1 / -1;
+  margin: 0 8px 8px;
+}
+.job-on-by {
+  gap: 4px 10px;
+  margin-top: 14px;
+}
+@media (max-width: 760px) {
+  .job-on-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+@media (max-width: 519px) {
+  .job-scene-main > .marked {
+    width: 96px;
+    max-height: 84px;
+  }
+  .explain-main .marked {
+    width: 84px;
+    max-height: 64px;
+  }
+}
+/* from the drawing itself: along the top where there is the width, and otherwise over the foot of it */
+.job-top {
+  display: none;
+}
+.job-pill {
+  position: absolute;
+  z-index: 19;
+  left: var(--past, var(--dock-l, 10px));
+  bottom: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px 0 11px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+/* under the tools, where they leave the height for it: beside them it is over the building */
+.workspace[data-free] .job-pill {
+  left: 10px;
+  bottom: 10px;
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  /* between the stick and the buttons where somebody is walking, and in the same place wherever else they look from */
+  .job-pill {
+    left: 50%;
+    bottom: calc(var(--dock-b, 70px) + 8px);
+    translate: -50% 0;
+  }
+}
+@media (min-width: 761px) and (min-height: 521px) {
+  .job-top {
+    display: inline-flex;
+  }
+  .job-pill {
+    display: none;
+  }
+}
+.show-this {
+  gap: 6px;
+}
+.marked.small img {
+  object-fit: cover;
+}
+/* ───────── A scene of a job, on the drawing ───────── */
+/* its words: over the drawing wherever they have been put, as big as they have been pulled to */
+.scene-panel {
+  --lit: #ff2d2d;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  container-type: inline-size;
+}
+.scene-panel.folded {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 5px;
+  cursor: grab;
+  touch-action: none;
+}
+.scene-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  padding: 3px 4px 3px 5px;
+  border-bottom: 1px solid var(--line);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.scene-name {
+  display: grid;
+  min-width: 0;
+  padding-inline: 2px 4px;
+  line-height: 1.25;
+}
+.scene-build {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 11px;
+  color: var(--muted);
 }
-.through-words {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+.scene-called {
   overflow: hidden;
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.35;
-}
-.explain-n {
-  flex: 0 0 auto;
-  padding-inline: 8px 2px;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: left;
+}
+button.scene-called {
+  cursor: pointer;
+  touch-action: none;
+}
+.folded > .scene-called {
+  padding: 6px 4px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.scene-name .input {
+  height: 28px;
+  padding: 2px 7px;
+}
+.scene-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.scene-body > * {
+  flex: 0 0 auto;
+}
+.scene-body > .scene-words {
+  flex: 1 1 52px;
+  min-height: 52px;
+  padding: 7px 9px;
+  resize: none;
+  line-height: 1.4;
+}
+.scene-shot {
+  --tall: 220px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.scene-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.scene-chips > * {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.scene-chips .chip {
+  height: 26px;
+}
+/* what is lit up is red on the drawing, and has the same mark here */
+.lit-chip {
+  padding: 0 3px 0 9px;
+  gap: 2px;
+  border-color: color-mix(in srgb, var(--lit) 55%, var(--line-2));
+}
+.lit-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.lit-what {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 2px;
+}
+.lit-do {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.lit-do:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.scene-shots {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.scene-thumb {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.scene-thumb .marked {
+  width: auto;
+  height: 54px;
+  min-width: 40px;
+  max-width: 96px;
+  border-radius: 8px;
+}
+.scene-moved {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--accent-soft);
+}
+.scene-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+}
+.scene-step {
+  flex: 0 0 auto;
+}
+.scene-at {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: center;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.scene-at b {
+  color: var(--text);
+}
+/* where there is not the height for more than a line of each, the rest of them are a push along */
+.scene-panel.low .scene-body {
+  gap: 6px;
+  padding-block: 6px;
+}
+.scene-panel.low .scene-words {
+  flex-basis: 40px;
+  min-height: 40px;
+}
+.scene-panel.low .scene-chips {
+  flex-wrap: nowrap;
+  margin-inline: -10px;
+  padding-inline: 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.scene-panel.low .scene-chips::-webkit-scrollbar {
+  display: none;
+}
+@container (max-width: 330px) {
+  .scene-word,
+  .scene-done > span {
+    display: none;
+  }
+}
+@container (max-width: 268px) {
+  .scene-step > span {
+    display: none;
+  }
+}
+.scene-panel .float-grip {
+  position: relative;
+  z-index: 1;
+}
+/* what it is made bigger or smaller by: most of each is outside it, clear of what there is to press */
+.scene-edge {
+  position: absolute;
+  touch-action: none;
+}
+.scene-edge.n,
+.scene-edge.s {
+  left: 14px;
+  right: 14px;
+  height: 12px;
+  cursor: ns-resize;
+}
+.scene-edge.e,
+.scene-edge.w {
+  top: 14px;
+  bottom: 14px;
+  width: 12px;
+  cursor: ew-resize;
+}
+.scene-edge.n {
+  top: -8px;
+}
+.scene-edge.s {
+  bottom: -8px;
+}
+.scene-edge.e {
+  right: -8px;
+}
+.scene-edge.w {
+  left: -8px;
+}
+.scene-edge:is(.ne, .nw, .se, .sw) {
+  width: 24px;
+  height: 24px;
+}
+.scene-edge:is(.ne, .nw) {
+  top: -14px;
+}
+.scene-edge.sw {
+  bottom: -14px;
+}
+.scene-edge.ne {
+  right: -14px;
+}
+.scene-edge:is(.nw, .sw) {
+  left: -14px;
+}
+.scene-edge.se {
+  right: -9px;
+  bottom: -9px;
+}
+.scene-edge:is(.nw, .se) {
+  cursor: nwse-resize;
+}
+.scene-edge:is(.ne, .sw) {
+  cursor: nesw-resize;
+}
+/* a mark to take hold of: over the top one, where a finger looks for it, and in the corner that a mouse goes to */
+.scene-edge.n::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  width: 34px;
+  height: 4px;
+  translate: -50% 0;
+  border-radius: 2px;
+  background: var(--line-2);
+  box-shadow: 0 0 0 1px var(--panel);
+}
+.scene-edge.se::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 9px;
+  height: 9px;
+  border: solid var(--faint);
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: 6px;
+}
+.scene-panel.under .scene-edge.se::after {
+  display: none;
+}
+@media (pointer: coarse) {
+  .scene-edge.n {
+    top: -14px;
+    height: 20px;
+  }
+  .scene-edge.n::after {
+    top: 9px;
+  }
+  .scene-edge.s {
+    bottom: -14px;
+    height: 20px;
+  }
+  .scene-edge.e {
+    right: -14px;
+    width: 20px;
+  }
+  .scene-edge.w {
+    left: -14px;
+    width: 20px;
+  }
+  .lit-do::after {
+    content: '';
+    position: absolute;
+    inset: -7px -4px;
+  }
+}
+/* along the bottom while it is being made: what a tap on the drawing does, and the next scene */
+.scene-bar {
+  --lit: #ff2d2d;
+  gap: 2px;
+  padding: 4px 5px;
+}
+.scene-bar .tool {
+  position: relative;
+  width: auto;
+  min-width: 48px;
+  padding: 0 6px;
+  font-size: 10px;
+  gap: 2px;
+}
+.scene-bar .tool.on {
+  background: color-mix(in srgb, var(--lit) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--lit);
+  color: var(--text);
+}
+.scene-bar .tool.scene-new {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.scene-sep {
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: 1px;
+  margin: 5px 4px;
+  background: var(--line);
+}
+/* the drawing has the page while a scene is up: what moves it about comes back once the scene is put away */
+.workspace.has-scene > .wirebar.scene-bar {
+  bottom: 8px;
+}
+.workspace.has-scene > .hint {
+  z-index: 23;
+}
+/* what is along the top goes beside the words where they are in a corner of a wide screen: the storeys first, and the rest after them.
+   Whatever 3D says of it for the tool in hand comes second to this, hence the name three times over */
+.app .workspace.has-scene.has-scene.has-scene {
+  --clear-l: var(--scene-l, 10px);
+  --clear-r: var(--scene-r, 10px);
+}
+.app .workspace.has-scene.has-scene.has-scene:has(> .levelpills) {
+  --clear-l: calc(var(--scene-l, 10px) + 52px);
+}
+.app .workspace.has-scene.has-scene.has-scene > .hint {
+  right: var(--clear-r);
+}
+.app .workspace.has-scene > .levelpills {
+  left: var(--scene-l, 10px);
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px), (max-height: 520px) {
+  .workspace.has-scene :is(.zoombar, .diagram-fab, .hud-actions, .minimap) {
+    display: none;
+  }
+  /* nor is there anything to be changed on it by whoever is only going through it */
+  .workspace.has-scene:not(.making-scene) > :is(.facebar, .levelpills) {
+    display: none;
+  }
+  /* what has been picked on the drawing comes up where the words are: they wait under it */
+  .workspace.has-scene:has(> .inspector) > .scene-panel {
+    visibility: hidden;
+  }
+}
+/* beside the words on the narrowest phone on its side there is room to go from wall to wall, and no more */
+@media (max-height: 520px) and (min-width: 520px) and (max-width: 660px) {
+  .workspace.has-scene .elev-head > :is(.elev-thumb, .elev-title, .elev-flip) {
+    display: none;
+  }
+}
+/* a phone on its side: all of them within the width that is left beside the stick */
+@media (max-height: 520px) and (min-width: 520px) {
+  .scene-bar .tool {
+    min-width: 42px;
+    padding: 0 4px;
+  }
+  .scene-sep {
+    margin-inline: 2px;
+  }
+}
+/* across a narrow screen, each as wide as what it says */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  /* the menu along the bottom is not wanted until the scene is put away: the drawing and its words have the room */
+  .app:has(.workspace.has-scene) {
+    grid-template-rows: minmax(0, 1fr) 0;
+  }
+  .app:has(.workspace.has-scene) > .nav {
+    display: none;
+  }
+  .workspace.has-scene {
+    margin-bottom: var(--safe-b);
+  }
+  .workspace.has-scene > .wirebar.scene-bar {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    justify-content: space-between;
+  }
+  .scene-bar .tool {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 3px;
+  }
+  .scene-sep {
+    margin-inline: 1px;
+  }
+}
+/* with the keyboard up it is the words that are wanted, right over it from side to side */
+.kb .scene-panel:not(.folded) {
+  left: 0 !important;
+  right: 0;
+  top: auto !important;
+  bottom: 0;
+  width: auto !important;
+  height: min(100%, 196px) !important;
+  border-radius: 14px 14px 0 0;
+}
+.kb .scene-bar,
+.kb .scene-edge {
+  display: none;
+}
+/* which readings are to be shown, and what is to go in a place */
+.read-list {
+  display: grid;
+  gap: 2px;
+}
+.read-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.read-row:hover {
+  background: var(--panel-2);
+}
+.read-row input {
+  flex: 0 0 auto;
+  width: 19px;
+  height: 19px;
+  accent-color: var(--accent);
+}
+.read-row.should {
+  color: var(--muted);
+}
+.read-row.bad > span {
+  color: var(--bad);
+}
+.kind-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 6px;
+}
+.kind-grid .tray-item {
+  width: auto;
 }
 @media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .step-say .row > .btn {
@@ -296,10 +1091,6 @@
   }
   .explain-play .step-work {
     --tall: calc(var(--app-h) - 128px);
-  }
-  .through-words {
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
   }
 }
 /* with the keyboard up it is the words that are wanted */

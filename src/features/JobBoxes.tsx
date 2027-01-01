@@ -47,7 +47,7 @@ export function JobBoxes({ value: v, onChange, kinds, job }: { value: JobStart; 
         <Text label="Postcode" value={v.postcode} onChange={(postcode) => onChange(job ? { ...v, postcode } : atPlace(v, { postcode }), 'postcode')} />
         <Toggle label="The client lives there" checked={v.there} onChange={(there) => onChange({ ...v, there })} />
       </div>
-      {!job && <Text label="Name of the job" value={v.name} placeholder={startName(v) || 'Named after the address'} onChange={(name) => onChange({ ...v, name })} />}
+      {!job && <Text label="Name of the build" value={v.name} placeholder={startName(v) || 'Named after the address'} onChange={(name) => onChange({ ...v, name })} />}
     </div>
   )
 }

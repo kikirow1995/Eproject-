@@ -33,7 +33,7 @@ async function tell(words: string): Promise<string> {
 async function open(id: string): Promise<Project> {
   await (await store()).openProject(id)
   const { project } = await store()
-  if (project?.id !== id) throw new Error('The job could not be opened.')
+  if (project?.id !== id) throw new Error('The build could not be opened.')
   return project
 }
 /** Done as the one it is for, and as nobody else. With nobody made up there it would be the creator's own jobs that it is done to, so it is not done at all. */
@@ -52,13 +52,13 @@ export const AI_TASKS: Task[] = [
     say: 'Press the plus under the box, then Build a property. Say anything about it, choose A new one, and press Build it. It is made up here, so nothing goes to anybody and nothing is paid for: whatever it is told, it puts up the same bungalow. Then write: put a double socket in the kitchen. Undo it all takes that out again.',
     worked: (now, was) => {
       const made = now.jobs.filter((j) => j.firm_id === FIRMS.carter && !j.deleted_at && !was.jobs.some((x) => x.firm_id === j.firm_id && x.id === j.id))
-      if (!made.some((j) => (j.data as Project).buildings.some((b) => b.levels.some((l) => l.rooms.length > 3))) || !had(now, WHO.boss, 'build')) return made.length ? 'There is a new job, but the AI has not built a house on it.' : 'There is no new job.'
+      if (!made.some((j) => (j.data as Project).buildings.some((b) => b.levels.some((l) => l.rooms.length > 3))) || !had(now, WHO.boss, 'build')) return made.length ? 'There is a new build, but the AI has not built a house on it.' : 'There is no new build.'
       return had(now, WHO.boss, 'build') > 1 ? undefined : 'The house is there. It has not been asked to put anything in it yet.'
     },
     run: as(WHO.boss, async () => {
       const [{ startJob }, { noJob }, { buildWords, firstWish }, { newChat, canUndo, undoAll }] = await Promise.all([import('../features/jobs'), import('../model/jobstart'), import('./buildWords'), import('./chat')])
       newChat()
-      if (!(await startJob({ ...noJob('house'), name: 'A house by the AI' }))) throw new Error('The job could not be started.')
+      if (!(await startJob({ ...noJob('house'), name: 'A house by the AI' }))) throw new Error('The build could not be started.')
       await tell(buildWords({ ...firstWish(), more: 'A small bungalow.' }, { pics: 0 }))
       const n = sockets((await store()).project)
       if (!n) throw new Error('It was built, but there is not a socket in it that is wired.')
@@ -71,12 +71,12 @@ export const AI_TASKS: Task[] = [
   },
   {
     id: 'owner/ai', who: 'owner', part: 'The AI', name: 'Have the AI make a note', go: beside(JOBS.weir),
-    say: 'Write: remind me to order the isolator. Then press the arrow. It is on the Notes page of the job, as something to do.',
+    say: 'Write: remind me to order the isolator. Then press the arrow. It is on the Notes page of the build, as something to do.',
     worked: (now) => (had(now, WHO.owner, 'note') ? undefined : 'It has not made a note yet.'),
     run: as(WHO.owner, async () => {
       const n = (await open(JOBS.weir)).notebook?.length ?? 0
       await tell('Remind me to order the isolator')
-      if (((await store()).project!.notebook?.length ?? 0) !== n + 1) throw new Error('There is no new note on the job.')
+      if (((await store()).project!.notebook?.length ?? 0) !== n + 1) throw new Error('There is no new note on the build.')
     }),
   },
   {
@@ -93,14 +93,14 @@ export const AI_TASKS: Task[] = [
   },
   {
     id: 'staff/ai', who: 'staff', part: 'The AI', name: 'Ask the AI what is wrong with a circuit', go: beside(JOBS.weir),
-    say: 'Press Check the circuits on this job against BS 7671, then the arrow. Then put a breaker on one of them that is too big for its cable, on the Circuits page, and ask it again: it says which, and what is wrong with it.',
-    worked: (now) => (had(now, WHO.staff, 'read_job') ? undefined : 'It has not read the job yet.'),
+    say: 'Press Check the circuits on this build against BS 7671, then the arrow. Then put a breaker on one of them that is too big for its cable, on the Circuits page, and ask it again: it says which, and what is wrong with it.',
+    worked: (now) => (had(now, WHO.staff, 'read_job') ? undefined : 'It has not read the build yet.'),
     run: as(WHO.staff, async () => {
       const c = (await open(JOBS.weir)).circuits.find((x) => x.kind === 'lighting')
       if (!c) throw new Error('There is no circuit to try this with.')
-      const before = await tell('Check the circuits on this job against BS 7671')
+      const before = await tell('Check the circuits on this build against BS 7671')
       ;(await store()).mutate((d) => void (d.circuits.find((x) => x.id === c.id)!.ocpd.rating = 63))
-      const after = await tell('Check the circuits on this job against BS 7671')
+      const after = await tell('Check the circuits on this build against BS 7671')
       ;(await store()).undo()
       if (after === before || !after.includes(`**${c.name}**`)) throw new Error('It did not say what is wrong with it.')
     }),

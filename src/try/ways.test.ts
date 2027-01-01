@@ -95,7 +95,7 @@ describe('being somebody made up, and themselves again', () => {
 
   it('says why, where it could not be done, and leaves them with a page', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    world.wrong = 'Your jobs are still being saved to your account. Try again in a moment.'
+    world.wrong = 'Your builds are still being saved to your account. Try again in a moment.'
     await be('customer')
     expect(useHere.getState()).toMatchObject({ wrong: world.wrong, coming: false, been: false })
     expect(useTry.getState()).toMatchObject({ on: undefined, busy: undefined })

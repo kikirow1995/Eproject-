@@ -44,7 +44,7 @@ export function DiffersLine({ cert, list }: { cert: Certificate; list: readonly 
   return (
     <div className="cx-differs cx-edit" role="note">
       <span className="cx-grow">
-        The job says:{' '}
+        The build says:{' '}
         {shown.map((x, i) => (
           <span key={x.id}>
             {i > 0 && ', '}
@@ -61,11 +61,11 @@ export function DiffersLine({ cert, list }: { cert: Certificate; list: readonly 
         )}
       </span>
       <span className="row wrap" style={{ gap: 6 }}>
-        <button type="button" className="btn sm" onClick={() => change((d, c) => void putOnJob(d, c, ids), (n) => (n ? `Put on the job, and on ${n === 1 ? 'the other certificate' : `${n} other certificates`} being written` : 'Put on the job'))}>
-          Put {list.length === 1 ? 'this' : 'these'} on the job
+        <button type="button" className="btn sm" onClick={() => change((d, c) => void putOnJob(d, c, ids), (n) => (n ? `Put on the build, and on ${n === 1 ? 'the other certificate' : `${n} other certificates`} being written` : 'Put on the build'))}>
+          Put {list.length === 1 ? 'this' : 'these'} on the build
         </button>
-        <button type="button" className="btn sm" onClick={() => change((d, c) => takeFromJob(d, c, ids), () => 'Taken from the job')}>
-          Use the job’s
+        <button type="button" className="btn sm" onClick={() => change((d, c) => takeFromJob(d, c, ids), () => 'Taken from the build')}>
+          Use the build’s
         </button>
         <button type="button" className="icon-btn sm" aria-label="Leave it like this, and do not say so again" title="Leave it like this" onClick={() => change((_, c) => leaveApart(c, ids), () => 'Left as it is')}>
           <X size={15} />

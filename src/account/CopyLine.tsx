@@ -47,9 +47,9 @@ export default function CopyLine({ p, now, certs, onGo }: { p: Project; now: str
   if (!got.length)
     return p.client.name.trim() || p.client.email.trim() ? (
       <div className="card tight row wrap" style={{ gap: 8 }}>
-        <span className="small grow">{p.client.name.trim() || 'The customer'} can have this in an account of their own, with the job to look round.</span>
+        <span className="small grow">{p.client.name.trim() || 'The customer'} can have this in an account of their own, with the build to look round.</span>
         <button className="btn" onClick={share}>
-          <Send size={16} /> Send them the job
+          <Send size={16} /> Send them the build
         </button>
       </div>
     ) : null
@@ -59,7 +59,7 @@ export default function CopyLine({ p, now, certs, onGo }: { p: Project; now: str
       {old.map(({ copy, name, joined }) => (
         <div key={copy.id} className="card tight row wrap" style={{ gap: 8 }}>
           <span className="small grow">
-            <b>{name}</b> has a copy of this job from before this.
+            <b>{name}</b> has a copy of this build from before this.
           </span>
           <button
             className="btn"

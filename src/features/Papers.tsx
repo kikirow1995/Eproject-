@@ -32,7 +32,7 @@ const BY: { value: By; label: string }[] = [
   { value: 'when', label: 'Month' },
   { value: 'client', label: 'Client' },
   { value: 'state', label: 'Where it has got to' },
-  { value: 'job', label: 'Job' },
+  { value: 'job', label: 'Build' },
   { value: 'folder', label: 'Folder' },
   { value: 'none', label: 'One long list' },
 ]
@@ -54,7 +54,7 @@ function headingOf(r: PaperRow, by: Exclude<By, 'none'>, f: Filing): Heading {
   if (by === 'state') return { label: STATE_WORD[r.state], at: STATES.indexOf(r.state) }
   if (by === 'job') return { label: r.job.name || 'No name', key: r.job.id }
   const at = folderOf(f, r.job.id)
-  return at ? { label: pathName(f, at) } : isAway(f, r.job.id) ? { label: 'Jobs in the archive', at: 2 } : { label: 'Not in a folder', at: 1 }
+  return at ? { label: pathName(f, at) } : isAway(f, r.job.id) ? { label: 'Builds in the archive', at: 2 } : { label: 'Not in a folder', at: 1 }
 }
 const sorted = (rows: readonly PaperRow[], order: Order): PaperRow[] => {
   // they come newest first
@@ -137,7 +137,7 @@ function PaperMenu({ r, twice, onClose }: { r: PaperRow; twice: boolean; onClose
           </Do>
         )}
         {(r.kind === 'quote' || r.line.direct) && !r.line.of && (
-          <Do icon={<Copy size={18} />} small="To be changed for the same job" onClick={and(() => run(sameAgain(x)))}>
+          <Do icon={<Copy size={18} />} small="To be changed for the same build" onClick={and(() => run(sameAgain(x)))}>
             Make another like it
           </Do>
         )}
@@ -148,7 +148,7 @@ function PaperMenu({ r, twice, onClose }: { r: PaperRow; twice: boolean; onClose
         )}
         {!onlyPaper(r.job) && (
           <Do icon={<House size={18} />} onClick={and(() => run(openAt(r.job.id)))}>
-            Go to the job
+            Go to the build
           </Do>
         )}
         <Do icon={<Trash2 size={18} />} bad onClick={and(() => run(deletePaper(x)))}>
@@ -263,7 +263,7 @@ export function PapersScreen() {
               </button>
             </div>
           )}
-          {all.length > 3 && <FindBox value={typed} onChange={setTyped} placeholder="A name, a number, a job…" label="Find a quote or an invoice" />}
+          {all.length > 3 && <FindBox value={typed} onChange={setTyped} placeholder="A name, a number, a build…" label="Find a quote or an invoice" />}
           {all.length > 1 && <Chips label="Which to show" value={on} onChange={setShow} all={chips.map((c) => ({ ...c, n: n(c.id) }))} />}
           {all.length > 3 && (
             <div className="arr" data-tour="papers-arrange">
@@ -271,7 +271,7 @@ export function PapersScreen() {
               <Pick label="Order" value={order} onChange={setOrder} options={ORDER} />
             </div>
           )}
-          {!all.length && <Empty icon={<ReceiptText size={28} />} title="No quotes or invoices yet" text="Make one for a job, priced from its drawing if there is one, or just type in what it is for and send it straight to somebody." />}
+          {!all.length && <Empty icon={<ReceiptText size={28} />} title="No quotes or invoices yet" text="Make one for a build, priced from its drawing if there is one, or just type in what it is for and send it straight to somebody." />}
           {all.length > 0 && !rows.length && <p className="small muted">Nothing here matches that.</p>}
           {groups ? (
             <Heads groups={groups} every={`${by}:${on}`}>
@@ -376,13 +376,13 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
           <div className="grid c2 kind-two">
             <button className={`card click kind-card ${way === 'job' ? 'sel' : ''}`} aria-pressed={way === 'job'} onClick={() => setWay('job')}>
               <Building2 size={20} />
-              <span className="bold">For a job</span>
+              <span className="bold">For a build</span>
               <span className="small muted">Choose one of yours.</span>
             </button>
             <button className={`card click kind-card ${way === 'client' ? 'sel' : ''}`} aria-pressed={way === 'client'} onClick={() => setWay('client')}>
               <UserRound size={20} />
               <span className="bold">Straight to a client</span>
-              <span className="small muted">No job and no account needed.</span>
+              <span className="small muted">No build and no account needed.</span>
             </button>
           </div>
         )}
@@ -391,18 +391,18 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
             {the && !looking ? (
               <>
                 <div className="pick-jobs">
-                  <button className="pick-job on" onClick={() => setLooking(true)} title="Choose another job">
+                  <button className="pick-job on" onClick={() => setLooking(true)} title="Choose another build">
                     <JobWords m={the} />
                     <span className="chip accent">Change</span>
                   </button>
                 </div>
-                <Text label="What it is for" value={title} placeholder={`Leave empty to use ${shown.length && forShown ? 'what is shown on the drawing' : 'the name of the job'}`} onChange={setTitle} />
+                <Text label="What it is for" value={title} placeholder={`Leave empty to use ${shown.length && forShown ? 'what is shown on the drawing' : 'the name of the build'}`} onChange={setTitle} />
                 {shown.length > 0 && <Toggle label={`Price the ${shown.length === 1 ? 'thing' : `${shown.length} things`} proposed on the drawing`} checked={forShown} onChange={setForShown} />}
               </>
             ) : (
               <>
-                {jobs.length > 5 && <FindBox value={typed} onChange={setTyped} placeholder="Its name, address or client" label="Find a job" />}
-                <div className="pick-jobs" aria-label="Which job">
+                {jobs.length > 5 && <FindBox value={typed} onChange={setTyped} placeholder="Its name, address or client" label="Find a build" />}
+                <div className="pick-jobs" aria-label="Which build">
                   <Some rows={found} first={8} every={typed}>
                     {(rows) =>
                       rows.map((m) => (
@@ -421,7 +421,7 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
                       ))
                     }
                   </Some>
-                  {!found.length && <p className="small muted">No job matches that.</p>}
+                  {!found.length && <p className="small muted">No build matches that.</p>}
                 </div>
               </>
             )}

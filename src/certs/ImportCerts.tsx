@@ -164,7 +164,7 @@ function Sheet({ at }: { at: Asked }) {
         setUi({ screen: 'project', tab: 'certs', certId: cert, from: inside ? st.ui.from : from })
       } else if (inside) setUi({ tab: 'certs', certId: undefined })
       else setUi({ screen: 'library', libView: undefined })
-      const where = places.length === 1 ? ` ${got.made.length ? 'on a new job,' : 'on'} ${got.done[0].name}` : ` on ${places.length} jobs`
+      const where = places.length === 1 ? ` ${got.made.length ? 'on a new build,' : 'on'} ${got.done[0].name}` : ` on ${places.length} builds`
       const added = whole.length ? undefined : goesWith(going[0])
       toastWith(added ? `Added to ${added}` : `${n === 1 ? 'Certificate' : `${n} certificates`} imported${where}${got.missed ? `. There was no room for ${got.missed} more` : ''}`, {
         label: 'Undo',
@@ -232,7 +232,7 @@ function Sheet({ at }: { at: Asked }) {
                   {more ? (onto ? `Goes with ${onto}` : canGo(x) ? <b>{moreSaid(x.copy!.formId)} for a certificate. Open it to say which one.</b> : `${moreSaid(x.copy!.formId)} for a certificate that is not here. It is kept by itself.`) : (
                     <>
                       {turnsHere(x) ? '' : x.stays ? 'Stays a PDF. ' : x.copy && !x.asPdf ? 'Becomes your own certificate. ' : ''}
-                      {turnsHere(x) ? `Here as a PDF, on ${x.again!.name}. It becomes your own certificate there.` : job ? `Goes on ${job.name}` : `Goes on a new job: ${newName(x)}`}
+                      {turnsHere(x) ? `Here as a PDF, on ${x.again!.name}. It becomes your own certificate there.` : job ? `Goes on ${job.name}` : `Goes on a new build: ${newName(x)}`}
                     </>
                   )}
                 </div>
@@ -370,9 +370,9 @@ function Sheet({ at }: { at: Asked }) {
               <p className="small muted">It is here as a PDF already, on {x.again!.name}. That one is turned into the certificate, so there is only one of it.</p>
             ) : (
               <div className="field">
-                <label htmlFor={`in-job-${x.key}`}>Which job it goes on</label>
+                <label htmlFor={`in-job-${x.key}`}>Which build it goes on</label>
                 <select id={`in-job-${x.key}`} value={x.job} onChange={(e) => change(x.key, { job: e.target.value })}>
-                  <option value="">A new job: {newName(x)}</option>
+                  <option value="">A new build: {newName(x)}</option>
                   {jobs.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name}
@@ -417,7 +417,7 @@ function Sheet({ at }: { at: Asked }) {
           </p>
         )}
         {!waiting && leftOut(list) && <p className="small">{leftOut(list)}</p>}
-        {list.length > 1 && going.length > 0 && <p className="small muted">Open any of them to check it, or to choose another job. They can all be changed afterwards.</p>}
+        {list.length > 1 && going.length > 0 && <p className="small muted">Open any of them to check it, or to choose another build. They can all be changed afterwards.</p>}
         {some && !waiting && (
           <button type="button" className="btn sm" style={{ alignSelf: 'flex-start' }} aria-pressed={few} onClick={() => setFew(!few)}>
             {few ? `Show all ${list.length}` : `Show only the ${asking === 1 ? 'one' : asking} to look at`}

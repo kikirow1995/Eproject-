@@ -528,7 +528,7 @@ const PICS = {
   'board-mill': [1400, 1050],
   'plan-ground': [1600, 1100],
   'plan-first': [1600, 1100],
-  // taken in the app, for the jobs that are explained
+  // taken in the app, for the scenes of the jobs
   'step-power': [1280, 800],
   'step-worktop': [1280, 800],
   'step-bedroom': [1280, 800],
@@ -543,7 +543,7 @@ export type PicFile = keyof typeof PICS
 /** One goes by the name of its file, so that it is on the device once however often a build is opened. */
 const picId = (file: PicFile): ID => `demo-${file}`
 const sized = (file: PicFile) => ({ w: PICS[file][0], h: PICS[file][1] })
-/** Which file each of the pictures on a build is, its photos and those of the steps that are explained: for `Made`. */
+/** Which file each of the pictures on a build is, its photos and those of the scenes of its jobs: for `Made`. */
 export const picsOf = (p: Project): Record<ID, string> => Object.fromEntries(pictureIds(p).map((id) => [id, `${id.slice(5)}.jpg`]))
 
 export type Pic = [file: PicFile, on: Photo['on'], caption: string, ago: number]
@@ -557,7 +557,7 @@ export function tracedFrom(level: Project['buildings'][number]['levels'][number]
   level.underlay = { photoId: picId(file), ...at, scale: 1 / dots, opacity: 0.6, ...sized(file), scaled: true, name }
 }
 
-/** A job explained one step at a time. */
+/** A job, a scene at a time. */
 export function explained(p: Project, name: string, ago: number, steps: readonly Step[], more: Partial<Explain> = {}): void {
   const at = thatDay(workday(ago))
   p.explains = [...(p.explains ?? []), { id: uid(), name, by: ALEX.name, created: at, updated: at, steps: steps.map(({ file, ...s }) => ({ id: uid(), pic: picId(file), ...sized(file), ...s })), ...more }]

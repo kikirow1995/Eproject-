@@ -62,7 +62,7 @@ const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
 export const placeOf = (id: ID) => {
   const m = useStore.getState().index.find((x) => x.id === id)
   const firm = useAccount.getState().me?.firm?.id
-  if (!m || !firm) throw new Error('That job could not be found.')
+  if (!m || !firm) throw new Error('That build could not be found.')
   return addressOf(m, firm)
 }
 
@@ -141,7 +141,7 @@ export async function give(ids: ID[], email: string, o?: ShareOpts, called = '')
   const to = tidy(email)
   for (const id of ids) {
     const p = await buildOf(id)
-    if (!p) throw new Error('One of the jobs could not be read.')
+    if (!p) throw new Error('One of the builds could not be read.')
     const at = placeOf(id)
     const by = sharedBy(settingsOn(p, useStore.getState().settings))
     const job = migrate(p)
@@ -171,7 +171,7 @@ export async function hand(ids: ID[], to: { email: string; name: string }): Prom
   const email = tidy(to.email)
   for (const id of ids) {
     const p = await buildOf(id)
-    if (!p) throw new Error('One of the jobs could not be read.')
+    if (!p) throw new Error('One of the builds could not be read.')
     const at = placeOf(id)
     const { quote: _quote, quotes: _quotes, from: _from, shared: _shared, share: _share, booked: _booked, status: _status, ...job } = migrate(p)
     const data = clean({ ...job, id: at.id })
@@ -192,7 +192,7 @@ export async function takeBack(id: ID): Promise<void> {
 export async function takeOffer(o: Pick<Offer, 'id'>): Promise<void> {
   if (!useStore.getState().index.some((m) => m.id === o.id)) {
     const job = (fine(await db.from('handed').select('data').eq('id', o.id).eq('status', 'waiting').maybeSingle()) as { data: Project | null } | null)?.data
-    if (!job) throw new Error('That job has been taken back, or added already.')
+    if (!job) throw new Error('That build has been taken back, or added already.')
     // straight to where the photos of one's own jobs are kept: a full phone loses none of them, and they are fetched as they are looked at
     const firm = useAccount.getState().me!.firm!.id
     for (const f of fine(await db.storage.from(FILES).list(`handed/${o.id}`, { limit: 1000 })) ?? []) {
@@ -226,9 +226,9 @@ export async function sendTo(ids: ID[], to: SendTo, o: ShareOpts): Promise<{ sai
   ids.forEach((id) => placeOf(id))
   const creator = useAccount.getState().me?.role === 'creator'
   const who = to.name.trim() || tidy(to.email)
-  const it = ids.length > 1 ? `${ids.length} jobs` : 'the job'
+  const it = ids.length > 1 ? `${ids.length} builds` : 'the build'
   const names = ids.map((id) => useStore.getState().index.find((m) => m.id === id)?.name).filter(Boolean)
-  const what = names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? 'Your job')
+  const what = names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? 'Your build')
   const look = `${what} ${ids.length > 1 ? 'are' : 'is'} in your account on EProject now, to look round, with the certificates.`
   /** For the creator: theirs to join with, saying what is waiting for them there. */
   const link = (about: string) => linkFor({ ...to, role: to.kind, free: !!to.free, about })
@@ -236,7 +236,7 @@ export async function sendTo(ids: ID[], to: SendTo, o: ShareOpts): Promise<{ sai
     // somebody new is added first: an address that will not do is found out before anything is sent to it
     const join = creator && !to.joined ? await link(`I have sent you ${what} on EProject, to carry on with as your own.`) : undefined
     await hand(ids, to)
-    const tell = `I have sent you ${what} on EProject. ${ids.length > 1 ? 'They are' : 'It is'} at the top of your Home page, to add to your jobs.`
+    const tell = `I have sent you ${what} on EProject. ${ids.length > 1 ? 'They are' : 'It is'} at the top of your Home page, to add to your builds.`
     return { said: to.joined ? `Sent. ${who} will find ${it} at the top of their Home page.` : `Sent. If ${who} has an engineer’s account with that address, ${it} will be at the top of their Home page.`, link: join, tell }
   }
   if (creator && to.joined) {

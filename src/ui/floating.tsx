@@ -43,6 +43,41 @@ export function share(px: { left: number; top: number }, size: { w: number; h: n
 /** What is pressed for itself, not to drag the panel by. */
 const BUSY = 'button:not(.float-grip), select, input, textarea, a, [role=button]:not(.float-grip)'
 
+/** Follow a finger from where it went down on a panel until it comes up. `done` only once it has gone far enough to be a drag. */
+export function followDrag(el: HTMLElement, e: Press, step: (dx: number, dy: number, from: { left: number; top: number; w: number; h: number }) => void, done: () => void): void {
+  const from = { left: el.offsetLeft, top: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }
+  const [x, y] = [e.clientX, e.clientY]
+  const id = e.pointerId
+  let going = false
+  const move = (m: PointerEvent) => {
+    if (m.pointerId !== id) return
+    if (!going && Math.hypot(m.clientX - x, m.clientY - y) < 5) return
+    if (!going) el.classList.add('held')
+    going = true
+    m.preventDefault()
+    step(m.clientX - x, m.clientY - y, from)
+  }
+  const up = (m: PointerEvent) => {
+    if (m.pointerId !== id) return
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointercancel', up)
+    el.classList.remove('held')
+    if (!going) return
+    done()
+    // letting go is not also a press on what it was let go over
+    const eat = (c: MouseEvent) => {
+      c.stopPropagation()
+      c.preventDefault()
+    }
+    window.addEventListener('click', eat, { capture: true, once: true })
+    setTimeout(() => window.removeEventListener('click', eat, true), 60)
+  }
+  window.addEventListener('pointermove', move, { passive: false })
+  window.addEventListener('pointerup', up)
+  window.addEventListener('pointercancel', up)
+}
+
 /** `small`: there is no room to spare, so it starts as no more than its heading each time, and is opened out for as long as it is there. */
 export function useFloating(key: string, o: { off?: boolean; whole?: boolean; small?: boolean } = {}) {
   const [place, setPlace] = useState<Place | undefined>(() => all()[key])
@@ -101,41 +136,7 @@ export function useFloating(key: string, o: { off?: boolean; whole?: boolean; sm
   }, [fit])
   useLayoutEffect(fit, [fit, place, shut])
 
-  /** Follow a finger from where it went down until it comes up. True once it has gone far enough to be a drag. */
-  const follow = (e: Press, step: (dx: number, dy: number, from: { left: number; top: number; w: number; h: number }) => void, done: () => void) => {
-    const el = ref.current!
-    const from = { left: el.offsetLeft, top: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }
-    const [x, y] = [e.clientX, e.clientY]
-    const id = e.pointerId
-    let going = false
-    const move = (m: PointerEvent) => {
-      if (m.pointerId !== id) return
-      if (!going && Math.hypot(m.clientX - x, m.clientY - y) < 5) return
-      if (!going) el.classList.add('held')
-      going = true
-      m.preventDefault()
-      step(m.clientX - x, m.clientY - y, from)
-    }
-    const up = (m: PointerEvent) => {
-      if (m.pointerId !== id) return
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', up)
-      el.classList.remove('held')
-      if (!going) return
-      done()
-      // letting go is not also a press on what it was let go over
-      const eat = (c: MouseEvent) => {
-        c.stopPropagation()
-        c.preventDefault()
-      }
-      window.addEventListener('click', eat, { capture: true, once: true })
-      setTimeout(() => window.removeEventListener('click', eat, true), 60)
-    }
-    window.addEventListener('pointermove', move, { passive: false })
-    window.addEventListener('pointerup', up)
-    window.addEventListener('pointercancel', up)
-  }
+  const follow = (e: Press, step: Parameters<typeof followDrag>[2], done: () => void) => followDrag(ref.current!, e, step, done)
   const room = () => ({ w: ref.current!.offsetParent!.clientWidth, h: ref.current!.offsetParent!.clientHeight })
   const size = () => ({ w: ref.current!.offsetWidth, h: ref.current!.offsetHeight })
   const settle = (more: Partial<Place> = {}) => {

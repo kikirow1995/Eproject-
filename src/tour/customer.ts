@@ -112,30 +112,34 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'explain',
-    title: 'Explain a job',
+    title: 'Show a job',
     blurb: 'Go from place to place, point at each thing and say what you would like',
     steps: [
-      { title: 'Step by step', say: 'Hard to put in one message? Request a job, then Explain it step by step, and your home opens in 3D.', at: T('ask-job'), act: async (h) => {
+      { title: 'Scene by scene', say: 'Hard to put in one message? Request a job, then Show a job, scene by scene. Your home opens in 3D, with the first scene ready.', at: T('ask-job'), act: async (h) => {
           await h.tap(T('ask-job'))
           await h.tap(T('ask-explain'))
-          await h.find(T('explain-view'))
-        }, then: T('explain-view'), shot: OVER },
-      { title: 'Tap what you mean', say: 'Tap a wall, a light, a door, anything at all. A picture is taken there and then, with a ring round it.', at: '.workspace', act: async (h) => {
-          const l = useStore.getState().project!.buildings[0].levels[0]
-          await pointOut(h, { t: 'room', id: l.rooms.find((r) => r.name === 'Living room')?.id ?? l.rooms[0].id, side: 'wall' })
-        }, then: '.step-sheet .modal' },
-      { title: 'Say what you would like', say: 'In your own words. You can put an arrow, a letter or a line on the picture too, to show the way a cable might go.', at: T('step-words'), act: async (h) => {
-          await h.type(T('step-words'), 'A double socket here for the television. The cable could come round from the one by the door')
-        }, then: '.pen-row' },
-      { title: 'Then the next place', say: 'Next step takes you back for another. Walk to it, turn to the plan, or use a photo off your phone instead.', at: '.step-sheet button{Next step}', act: async (h) => {
-          await h.tap('.step-sheet button{Next step}')
-          await h.find(T('explain-finish'))
-        }, then: '.wirebar' },
-      { title: 'Look it over and send it', say: 'Finish goes back to the start of it. Send it, and your electrician goes through the same steps, in the same places on their own drawing.', at: T('explain-finish'), act: async (h) => {
+          await h.find(T('scene-words'))
+        }, then: T('through-bar'), shot: OVER },
+      { title: 'Tap what you mean', say: 'Tap a light, a socket or a room, and it shows in red. For a spot with nothing there yet, press Place first and then the wall. The picture of it takes itself.', at: T('scene-place'), act: async (h) => {
+          await h.tap(T('scene-place'))
+          const [b] = useStore.getState().project!.buildings
+          const r = b.levels[0].rooms.find((x) => x.name === 'Living room') ?? b.levels[0].rooms[0]
+          await pointOut(h, { t: 'room', id: r.id }, lounge(4.5, 2.7, 0.45, Math.PI))
+        }, then: T('through-bar') },
+      { title: 'Say what you would like', say: 'In your own words, in the box. Photo puts one from your phone with it. The box can be dragged to wherever it suits you, and made bigger or smaller.', at: T('scene-words'), act: async (h) => {
+          await h.type(T('scene-words'), 'A double socket here for the television. The cable could come round from the one by the door')
+        }, then: T('through-bar') },
+      { title: 'Then the next scene', say: 'New scene keeps this one, and you go on to the next place: walk to it, or turn to the plan. Back and Next go between them, and any of them can be changed.', at: T('scene-new'), act: async (h) => {
+          await h.tap(T('scene-new'))
+          await h.type(T('scene-words'), 'And an outside light over the back door')
+          await h.wait(500)
+          await h.tap(T('scene-back'))
+        }, then: '.scene-bar' },
+      { title: 'Look it over and send it', say: 'Finish shows all of it. Send it, and your electrician goes through the same scenes, in the same places on their own drawing.', at: T('explain-finish'), act: async (h) => {
           await h.tap(T('explain-finish'))
-          await h.find('.explain-play')
+          await h.find('.modal ' + T('explain-send'))
           await h.wait(900)
-          await h.tap('.explain-play button{Send to your electrician}')
+          await h.tap('.modal ' + T('explain-send'))
           await h.tap(T('ask-send'))
         }, then: '' },
     ],

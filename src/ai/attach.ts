@@ -3,7 +3,7 @@
 // device with what is said about it until it has gone: closing the app in the middle of it loses nothing.
 
 import { clean } from '../../supabase/functions/_shared/chatSay'
-import { pictureOf } from '../features/explaining'
+import { pictureOf } from '../features/camera'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
 import { ask, whichAccount } from '../account/api'

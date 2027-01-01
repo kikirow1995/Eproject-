@@ -3,8 +3,8 @@
 
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
-import { goThrough, startExplaining } from '../features/explaining'
-import { notSent, putWith, settleExplains } from '../model/explain'
+import { goThrough, showJob } from '../features/explaining'
+import { putWith, settleExplains } from '../model/explain'
 import type { ID, ProjectMeta } from '../model/types'
 import { answerOffers, bringWants, readWants, settleWishes, wishesOf } from '../model/wishes'
 import { keep } from '../platform/kept'
@@ -47,7 +47,7 @@ export function answersInStep(list: readonly PaperSent[]): void {
   if (p?.shared) settle((d) => answerOffers(d, (o) => list.some((x) => sameQuote(x, o) && x.answer === 'no' && (!x.by_name || x.by_name === d.shared!.by.name))))
 }
 
-/** Open a build in 3D with something in hand to put where they would like it; or with what they sent before, to look at or to change. `explain`: to go on explaining it step by step. */
+/** Open a build in 3D with something in hand to put where they would like it; or with what they sent before, to look at or to change. `explain`: with a job to be shown there, scene by scene. */
 export async function propose(copy: ID, o: { was?: Request; change?: boolean; at?: ID; explain?: boolean } = {}): Promise<void> {
   const st = useStore.getState
   if (!(await openTheirs(copy))) return
@@ -61,13 +61,13 @@ export async function propose(copy: ID, o: { was?: Request; change?: boolean; at
   if (o.change) useStore.setState({ past: [], future: [], undone: [], coalesceKey: undefined })
   const { ui, setUi, goTo, project } = st()
   setUi({ tab: 'model', mode: ui.tab === 'model' && ui.mode === 'walk' ? 'walk' : '3d', round: false, panel: 'none', selection: null, operate: false, wishFor: was && o.change ? was.id : undefined, ...(was ? { tool: 'select' as const } : inHand()) })
-  if (o.explain) return startExplaining({ id: notSent(project!, was?.id)?.id })
+  if (o.explain) return showJob(was && o.change ? was.id : undefined)
   const those = was ? wishesOf(project!).filter((w) => w.ask === was.id) : []
   const first = those.find((w) => w.id === o.at) ?? those[0]
   if (first) goTo({ t: 'wish', id: first.id })
 }
 
-/** What they explained, gone through on the build itself from that step on. */
+/** The job they have shown, gone through on the build itself from that scene on. */
 export async function seeSteps(copy: ID, r: Request, i: number): Promise<void> {
   await propose(copy, { was: r })
   const e = useStore.getState().project?.explains?.find((x) => x.sent === r.id)

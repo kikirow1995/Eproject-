@@ -12,7 +12,7 @@ import { money } from './basics'
 import { paperRows, type PaperKind, type PaperRow } from './paperrows'
 import type { CertLine, Filing, ID, ProjectMeta } from './types'
 
-export type Does = 'open' | 'materials' | 'book' | 'log' | 'cert' | 'certs' | 'bill' | 'send' | 'ask' | 'remind' | 'tell' | 'done' | 'assets' | 'archive'
+export type Does = 'open' | 'materials' | 'book' | 'log' | 'cert' | 'certs' | 'bill' | 'send' | 'ask' | 'remind' | 'tell' | 'done' | 'job' | 'assets' | 'archive'
 
 export interface Next {
   does: Does
@@ -20,6 +20,8 @@ export interface Next {
   paper?: { id: ID; kind: PaperKind }
   cert?: ID
   note?: ID
+  /** One of the jobs on it. */
+  job?: ID
 }
 
 /** What a certificate in the list is called: its form, or what was said of one from outside, and its number. */
@@ -65,7 +67,7 @@ export interface DayLine {
   /** What is put away when it is not wanted: the thing, and the day it is about, so that something new about it still shows. */
   key: string
   m: ProjectMeta
-  about: 'booked' | 'yes' | 'note' | 'late' | 'missed' | 'bill' | 'draft' | 'quote' | 'week' | 'test' | 'kit' | 'unsent'
+  about: 'booked' | 'yes' | 'job' | 'note' | 'late' | 'missed' | 'bill' | 'draft' | 'quote' | 'week' | 'test' | 'kit' | 'unsent'
   title: string
   say: string
   tone?: 'bad' | 'warn' | 'ok'
@@ -73,7 +75,7 @@ export interface DayLine {
 }
 
 /** What matters most comes first. */
-const ORDER: DayLine['about'][] = ['booked', 'yes', 'late', 'note', 'missed', 'week', 'draft', 'bill', 'quote', 'unsent', 'test', 'kit']
+const ORDER: DayLine['about'][] = ['booked', 'yes', 'late', 'job', 'note', 'missed', 'week', 'draft', 'bill', 'quote', 'unsent', 'test', 'kit']
 
 const ofJob = (m: ProjectMeta) => m.name || m.clientName || 'No name'
 
@@ -159,6 +161,18 @@ export function toDo(index: readonly ProjectMeta[], f: Filing, today: string, pu
       else if (to > 0 && to <= 7 && !over) add(m.booked.day, { key: `week:${m.id}:${m.booked.day}`, m, about: 'week', title: ofJob(m), say: [dayTitle(m.booked.day, today) + bookedWord(m.booked, today).slice(dayWord(m.booked.day, today).length), whoWhere(m, true)].filter(Boolean).join(' · '), next: m.counts.points ? { does: 'materials', label: 'Materials' } : { does: 'open', label: 'Open' } })
       else if (days[days.length - 1] < today && notStarted(m) && (m.logged ?? '') < m.booked.day) add(m.booked.day, { key: `missed:${m.id}:${m.booked.day}`, m, about: 'missed', title: ofJob(m), say: [`Was booked in for ${bookedWord(m.booked, today)}`, whoWhere(m, true)].filter(Boolean).join(' · '), tone: 'warn', next: { does: 'book', label: 'Change the day' } })
     }
+    for (const j of m.jobs ?? [])
+      if (j.urgent || (j.due && daysTo(today, j.due) <= 7))
+        add(j.urgent ? '' : j.due!, {
+          key: `job:${j.id}:${j.due ?? ''}`,
+          m,
+          about: 'job',
+          title: j.name,
+          // the build it is on comes first: it may be any of them
+          say: [ofJob(m), j.urgent && 'Urgent', j.due && (j.due < today ? `Was wanted ${dayWord(j.due, today)}` : `Wanted ${dayWord(j.due, today)}`), j.who].filter(Boolean).join(' · '),
+          tone: j.urgent || (j.due && j.due < today) ? 'bad' : undefined,
+          next: { does: 'job', label: 'Look at it', job: j.id },
+        })
     for (const n of m.todo ?? [])
       if (daysTo(today, n.due) <= 7)
         add(n.due, { key: `note:${n.id}:${n.due}`, m, about: 'note', title: n.text || 'A note with no words yet', say: [n.due < today ? `Was for ${dayWord(n.due, today)}` : `For ${dayWord(n.due, today)}`, ofJob(m)].join(' · '), tone: n.due < today ? 'bad' : n.due === today ? 'warn' : undefined, next: { does: 'done', label: 'Done', note: n.id } })

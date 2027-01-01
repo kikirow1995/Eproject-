@@ -32,24 +32,24 @@ type Draft = Pick<Feedback, 'kind' | 'words' | 'place' | 'pics'>
 /** The sheet to write it on: up or not, and what has been written on it and not sent. That stays if it is put away, to go and get a picture. */
 export const useTelling = create<{ up: boolean; trouble?: string; draft?: Draft }>(() => ({ up: false }))
 
-const TABS: Record<string, string> = { circuits: 'Circuits', test: 'Test', certs: 'Certificates', assets: 'Assets', progress: 'Progress', notes: 'Notes' }
+const TABS: Record<string, string> = { jobs: 'Jobs on a build', circuits: 'Circuits', test: 'Test', certs: 'Certificates', assets: 'Assets', progress: 'Progress', notes: 'Notes' }
 const MORE: Record<string, string> = {
-  project: 'Job details',
-  files: 'Files on a job',
+  project: 'Build details',
+  files: 'Files on a build',
   photos: 'Photos',
   prices: 'Materials and prices',
   materials: 'Materials and prices',
   drawings: 'Drawings to print',
-  share: 'Sending a job to somebody',
+  share: 'Sending a build to somebody',
 }
 const SCREENS: Partial<Record<UI['screen'], string>> = {
   home: 'Home',
-  jobs: 'Jobs and folders',
+  jobs: 'Builds and folders',
   settings: 'Settings',
   tools: 'Calculators',
   library: 'Certificates',
   things: 'Library',
-  shared: 'Shared notes',
+  shared: 'Shared jobs and notes',
   films: 'Films and builds',
   try: 'Try it out',
   papers: 'Quotes and invoices',
@@ -69,10 +69,11 @@ export const pageOf = (place: string): string => place.replace(/^Certiphase(: |$
 /** Every page there is to choose from. `theirs`: the ones a customer has. `boss`: only whoever runs the app has it. */
 export const PLACES: { name: string; theirs?: boolean; boss?: boolean }[] = [
   { name: 'Home', theirs: true },
-  { name: 'Jobs and folders' },
+  { name: 'Builds and folders' },
   { name: 'Plan', theirs: true },
   { name: '3D', theirs: true },
   { name: 'Walk', theirs: true },
+  { name: 'Jobs on a build', theirs: true },
   { name: 'Circuits', theirs: true },
   { name: 'Working diagrams' },
   { name: 'Test', theirs: true },
@@ -80,15 +81,15 @@ export const PLACES: { name: string; theirs?: boolean; boss?: boolean }[] = [
   { name: 'Assets', theirs: true },
   { name: 'Progress', theirs: true },
   { name: 'Notes', theirs: true },
-  { name: 'Files on a job', theirs: true },
+  { name: 'Files on a build', theirs: true },
   { name: 'Photos', theirs: true },
-  { name: 'Job details', theirs: true },
+  { name: 'Build details', theirs: true },
   { name: 'Materials and prices' },
   { name: 'Quotes and invoices', theirs: true },
   { name: 'Drawings to print', theirs: true },
-  { name: 'Sending a job to somebody' },
+  { name: 'Sending a build to somebody' },
   { name: 'Library' },
-  { name: 'Shared notes' },
+  { name: 'Shared jobs and notes' },
   { name: 'Learning' },
   { name: 'Calculators' },
   { name: 'Settings' },

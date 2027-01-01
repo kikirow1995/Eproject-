@@ -91,7 +91,7 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
   if (up === 'quote') return <NewPaper kind="quote" who={who} onClose={() => setUp(undefined)} />
   if (up === 'send')
     return (
-      <Modal title={`Which job for ${name}?`} onClose={() => setUp(undefined)}>
+      <Modal title={`Which build for ${name}?`} onClose={() => setUp(undefined)}>
         <JobPick jobs={ours.filter((x) => !builds.some((b) => b.copy && here(b.job) === x))} onPick={(x) => onSend(x.id)} />
       </Modal>
     )
@@ -107,7 +107,7 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
           {!off && (
             <div className="row wrap" style={{ gap: 8 }}>
               <button className="btn" onClick={() => setUp('job')}>
-                <Plus size={16} /> New job for them
+                <Plus size={16} /> New build for them
               </button>
               <button className="btn" onClick={() => setUp('quote')}>
                 <ReceiptText size={16} /> New quote
@@ -117,11 +117,11 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
           )}
         </div>
         <Part
-          title="Jobs"
+          title="Builds"
           side={
             !off && (
               <button className="btn sm" onClick={() => setUp('send')}>
-                <Send size={15} /> Send a job
+                <Send size={15} /> Send a build
               </button>
             )
           }
@@ -284,7 +284,7 @@ export function CompanyCard({ f, all, doing, again, onJobs, onClose }: Omit<Card
             <div className="row wrap" style={{ gap: 8 }}>
               {jobs > 0 && (
                 <button className="btn" onClick={onJobs}>
-                  <FileText size={16} /> Their {jobs === 1 ? 'job' : `${jobs} jobs`}
+                  <FileText size={16} /> Their {jobs === 1 ? 'build' : `${jobs} builds`}
                 </button>
               )}
               {!off && owner && !owner.agreed_at && <LinkButton p={owner} free={f.free} primary />}
@@ -319,7 +319,7 @@ export function CompanyCard({ f, all, doing, again, onJobs, onClose }: Omit<Card
                           <Pencil size={15} /> Change
                         </button>
                       )}
-                      <Out off={p.status === 'removed'} name={p.name || p.email} text="They can no longer open EProject or see the company’s jobs. Everything they made stays with the company. You can let them back in later." onDo={() => doing({ do: 'access', id: p.id, eproject: p.status === 'removed' }, p.status === 'removed' ? 'They can sign in again.' : 'They have been removed.')} />
+                      <Out off={p.status === 'removed'} name={p.name || p.email} text="They can no longer open EProject or see the company’s builds. Everything they made stays with the company. You can let them back in later." onDo={() => doing({ do: 'access', id: p.id, eproject: p.status === 'removed' }, p.status === 'removed' ? 'They can sign in again.' : 'They have been removed.')} />
                     </div>
                   )}
                 </div>
@@ -337,11 +337,11 @@ export function CompanyCard({ f, all, doing, again, onJobs, onClose }: Omit<Card
           <Out
             off={off}
             name={name}
-            text="Everyone in the company is signed out and cannot get back in, and their payments stop. Their jobs are kept, and you can still open them. You can let them back in later."
+            text="Everyone in the company is signed out and cannot get back in, and their payments stop. Their builds are kept, and you can still open them. You can let them back in later."
             onDo={() => doing({ do: off ? 'restore' : 'remove', firm: f.id }, off ? 'They can sign in again, and so can everybody who was signed out with them.' : 'They have been removed.')}
           />
         </div>
-        <p className="tiny faint">Here since {fmtDate(f.created_at)}{jobs ? '' : ', with no jobs yet'}.</p>
+        <p className="tiny faint">Here since {fmtDate(f.created_at)}{jobs ? '' : ', with no builds yet'}.</p>
       </div>
       {change && <ChangePerson who={change} firm={change.id === f.owner_id ? f : undefined} onClose={() => setChange(undefined)} onDone={again} />}
     </Modal>

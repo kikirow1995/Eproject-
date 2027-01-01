@@ -56,12 +56,12 @@ const DAY: Section = {
 
 const START: Section = {
   id: 'start',
-  title: 'A new job',
+  title: 'A new build',
   blurb: 'Who it is for and where, typed once',
   steps: [
     {
       title: 'Somebody rings',
-      say: 'Press New job and start with who it is for. Anybody you have worked for before comes up as you type.',
+      say: 'Press New build and start with who it is for. Anybody you have worked for before comes up as you type.',
       ui: { screen: 'home' },
       at: T('new-job'),
       act: async (h) => {
@@ -77,7 +77,7 @@ const START: Section = {
       at: '.modal .kind-row',
       act: async (h) => {
         await h.tap('.modal .kind-pick{No drawing}')
-        await h.type(box('Name of the job'), 'New shower')
+        await h.type(box('Name of the build'), 'New shower')
         await h.tap(B('Create', '.modal'))
       },
       then: '',
@@ -87,18 +87,18 @@ const START: Section = {
 
 const FIND: Section = {
   id: 'find',
-  title: 'Jobs, folders and finding things',
-  blurb: 'Every job in its place, and one box that looks through all of them',
+  title: 'Builds, folders and finding things',
+  blurb: 'Every build in its place, and one box that looks through all of them',
   pages: ['screen:jobs'],
   set: async () => ({ screen: 'jobs' }),
   steps: [
-    { title: 'Every job', say: 'Each one says where it has got to and has the next thing to do beside it. List them by folder, by client, or by what they are waiting for.', at: T('jobs-arrange') },
+    { title: 'Every build', say: 'Each one says where it has got to and has the next thing to do beside it. List them by folder, by client, or by what they are waiting for.', at: T('jobs-arrange') },
     { title: 'Builds and certificates apart', say: 'What has a drawing is under Builds. What is a certificate and nothing more is under Certs only, with the kind of certificate on it. Look at both, or at one of them.', at: first(T('jobs-sides'), T('jobs-arrange')) },
     { title: 'Folders', say: 'Keep your landlords together, or a site, or a year. Pin the ones you open most, and put the finished ones in the archive.', at: T('jobs-folders'), act: (h) => h.tap(`${T('jobs-folders')} button{Landlords}`), then: '' },
     {
       title: 'Find anything',
       say: 'One box looks through all of it at once: people, addresses, circuits, certificates, quotes and notes. Tap what comes up and you are there.',
-      at: first(T('nav-find'), T('nav-find-phone')),
+      at: first(T('nav-find'), T('nav-more')),
       act: async (h) => {
         h.ui({ screen: 'home', explorer: true, findFocus: true })
         await h.type(T('find-input'), 'mill')
@@ -117,7 +117,7 @@ const QUOTE: Section = {
   steps: [
     {
       title: 'Start one',
-      say: 'For a job you have, or straight to somebody with no job at all. Say what it is for and who, and the rest fills itself in.',
+      say: 'For a build you have, or straight to somebody with no build at all. Say what it is for and who, and the rest fills itself in.',
       at: T('new-quote'),
       act: async (h) => {
         await h.tap(T('new-quote'))
@@ -211,7 +211,7 @@ const SHOWN: Section = {
     { title: 'What it is for', say: 'Each thing is there, with the room it is in. Untick one and see what comes off the price, or go back and propose more.', at: T('price-from') },
     {
       title: 'They see where it goes',
-      say: accountsOn ? 'The PDF ends with a drawing of where it all goes. A customer with the job in their account can see it in 3D too, on their own home.' : 'The PDF ends with a drawing of where it all goes, so that you have both agreed to the same thing.',
+      say: accountsOn ? 'The PDF ends with a drawing of where it all goes. A customer with the build in their account can see it in 3D too, on their own home.' : 'The PDF ends with a drawing of where it all goes, so that you have both agreed to the same thing.',
       at: B('See the PDF', '.page'),
       act: async (h) => {
         await h.tap(B('See the PDF', '.page'))
@@ -245,7 +245,7 @@ const PAID: Section = {
     { title: 'Remind them', say: 'The words are written for you. Change them as you like, and send them by text, WhatsApp or email.', at: `${LATE} button{Remind them}`, act: (h) => h.tap(`${LATE} button{Remind them}`), then: '.modal' },
     {
       title: 'And when it comes in',
-      say: 'They have paid takes it off the list, and the job is marked as paid as well.',
+      say: 'They have paid takes it off the list, and the build is marked as paid as well.',
       ui: { screen: 'papers' },
       at: `${LATE} button{They have paid}`,
       act: (h) => h.tap(`${LATE} button{They have paid}`),
@@ -264,7 +264,7 @@ const DRAWN: Section = {
     return { screen: 'project', tab: 'more', moreView: 'prices', pricePage: 'materials' }
   },
   steps: [
-    { title: 'All of it counted', say: 'When a job is drawn, the cable, the accessories and the boards are counted for you. Put in what you pay for each, once, and every job after knows it.', at: '.page .card' },
+    { title: 'All of it counted', say: 'When a build is drawn, the cable, the accessories and the boards are counted for you. Put in what you pay for each, once, and every build after knows it.', at: '.page .card' },
     { title: 'Your list for the wholesaler', say: 'Send it as it is, or save it as a spreadsheet. Add what is not on the drawing, and mark what you have ordered and what has come.', at: B('Send the list', '.page') },
     { title: 'The price follows the drawing', say: 'Add two sockets, and the quote goes up by two sockets. One that you have already sent stays at the price you sent.', ui: { pricePage: 'quote', paperId: undefined }, at: '.page :has(> .price-big)' },
   ],
@@ -289,7 +289,7 @@ const CERTS: Section = {
   pages: ['screen:library'],
   set: async () => ({ screen: 'library' }),
   steps: [
-    { title: 'A drawer for each kind', say: 'Every certificate from every job is here, and each kind has its own drawer, picture and colour: EICRs in one, Minor Works in another. The colour is the same on every page. Tap one to see what is in it.', at: T('lib-drawers') },
+    { title: 'A drawer for each kind', say: 'Every certificate from every build is here, and each kind has its own drawer, picture and colour: EICRs in one, Minor Works in another. The colour is the same on every page. Tap one to see what is in it.', at: T('lib-drawers') },
     { title: 'All of them', say: 'Each has its result and when the next one is due. Search by number, client or address, or list them by date or by client instead.', at: T('lib-arrange') },
     { title: 'What is due', say: 'A test that is due is work waiting to be asked for. Tell the client from here, or put all the dates in your calendar.', at: '.page .find-chip{Due soon}', act: (h) => h.tap('.page .find-chip{Due soon}'), then: '.page .job-line' },
     {
@@ -370,10 +370,10 @@ const CUSTOMERS: Section = {
   set: async () => ({ screen: 'requests' }),
   steps: [
     { title: 'They can ask you', say: 'A customer can ask for work, or tell you that something has gone wrong, from their own phone. It comes here, with their photos and the days that suit them.', at: '[data-request]' },
-    { title: 'Straight to a quote', say: 'Make a quote or a job from it, or give them a day. Their name, their address and what they wrote are already in it.', at: T('request-quote'), act: (h) => h.tap(T('request-quote')), then: '.page .card{What the client sees}' },
+    { title: 'Straight to a quote', say: 'Make a quote or a build from it, or give them a day. Their name, their address and what they wrote are already in it.', at: T('request-quote'), act: (h) => h.tap(T('request-quote')), then: '.page .card{What the client sees}' },
     {
       title: 'They can show you',
-      say: 'Or they put what they would like on their home in 3D. Show it in 3D opens the job with each thing where they want it.',
+      say: 'Or they put what they would like on their home in 3D. Show it in 3D opens the build with each thing where they want it.',
       ui: { screen: 'requests' },
       at: T('request-3d'),
       act: async (h) => {
@@ -385,7 +385,7 @@ const CUSTOMERS: Section = {
     { title: 'Put it on, or leave it out', say: 'One press puts it on the drawing, wired like anything else you put there. Go through them one by one, or put them all on together.', at: T('wish-on'), act: (h) => h.tap(T('wish-on')), then: T('wish-bar') },
     {
       title: 'Let them look round',
-      say: 'Give them a job and they have it in 3D, with their certificates. You choose what goes: the readings, the notes, the photos. They can change nothing.',
+      say: 'Give them a build and they have it in 3D, with their certificates. You choose what goes: the readings, the notes, the photos. They can change nothing.',
       act: async (h) => {
         await open('8 Orchard Road')
         h.ui({ screen: 'project', tab: 'more', moreView: 'share' })
@@ -410,7 +410,7 @@ const once = (as: As | undefined): Section => ({
       : []),
     ...(as === 'engineer' || as === 'creator'
       ? [
-          { title: 'Your engineers', say: 'Add somebody and they have all of the company’s jobs on their own phone, and can sign certificates in their own name.', ui: { screen: 'account' as const }, at: T('add-engineer') },
+          { title: 'Your engineers', say: 'Add somebody and they have all of the company’s builds on their own phone, and can sign certificates in their own name.', ui: { screen: 'account' as const }, at: T('add-engineer') },
         ]
       : []),
     { title: 'Put in once', say: 'Your name, address, registration and logo go in Settings, and from there onto every certificate, quote and printout. So do your prices, your instruments and your signature.', ui: { screen: 'settings' }, at: '.page' },

@@ -116,7 +116,7 @@ export const BOARDS: SectionDef = {
   kind: 'boards',
   id: 'boards',
   title: 'Schedule of circuit details and test results',
-  screenNote: 'One schedule for each consumer unit or distribution board. Bring the circuits and your recorded readings straight in from the job, or add the usual circuits, then adjust anything by hand.',
+  screenNote: 'One schedule for each consumer unit or distribution board. Bring the circuits and your recorded readings straight in from the build, or add the usual circuits, then adjust anything by hand.',
 }
 
 /** What the person who has the installation is told to do with it, on both of the forms that go with one. */

@@ -23,7 +23,7 @@ import { SUMS } from './sums'
 
 // what is seen has to be drawn, and there is nothing to draw on here
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
-vi.mock('../features/explaining', async (real) => ({ ...(await real<typeof import('../features/explaining')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
 
 type Schema = { type?: string; enum?: string[]; properties?: Record<string, Schema>; items?: Schema; required?: string[]; description?: string; anyOf?: Schema[] }
 type Tool = { name: string; description: string; input_schema: Schema }
@@ -260,7 +260,7 @@ describe('the tools, on a job', () => {
     const [go, ui] = [async (page: string) => await runTool('open_page', { page }), () => useStore.getState().ui]
     expect(await go('Faults')).toMatchObject({ text: 'Faults is on their screen now.', did: 'Opened Faults' })
     expect(ui()).toMatchObject({ tab: 'notes', noteShow: 'fault' })
-    expect((await go('Explain')).did).toBe('Opened Explain')
+    expect((await go('New job')).did).toBe('Opened New job')
     expect(ui()).toMatchObject({ tab: 'model', tool: 'explain' })
     // by what is in the name of one and of no other
     expect((await go('volt drop')).did).toBe('Opened Volt drop and longest run')
@@ -274,7 +274,8 @@ describe('the tools, on a job', () => {
     useAccount.setState({ me: { role: 'creator' } as never })
     expect((await go('To look at')).did).toBe('Opened To look at')
     await vi.waitFor(() => expect(ui()).toMatchObject({ screen: 'things' }))
-    expect((await go('New job')).did).toBe('Opened Home')
+    // a build is begun from the first page
+    expect((await go('New build')).did).toBe('Opened Home')
   })
   it('write feedback under what somebody has begun to write themselves', async () => {
     const draft = () => useTelling.getState().draft!
@@ -298,7 +299,7 @@ describe('the tools, on a job', () => {
     const circuit = refsOf(now())('circuit', now().circuits[0].id)
     useStore.setState({ mutate: (...a) => { mutate(...a); throw new TypeError('x is not a function') } })
     const r = await runTool('change', { changes: [{ id: circuit, set: { name: 'Something else' } }] })
-    expect(r).toMatchObject({ wrong: true, changed: true, text: expect.stringContaining('the job was changed before that') })
+    expect(r).toMatchObject({ wrong: true, changed: true, text: expect.stringContaining('the build was changed before that') })
     expect(now().circuits[0].name).toBe('Something else')
     useStore.setState({ mutate: () => { throw new TypeError('x is not a function') } })
     const none = await runTool('change', { changes: [{ id: circuit, set: { name: 'Another' } }] })
@@ -331,7 +332,7 @@ describe('the tools, on a job', () => {
     expect(r.pics).toHaveLength(1)
     expect(r.text).toMatch(/lit up/)
     expect(useStore.getState().ui).toMatchObject({ mode: 'walk', selection: null })
-    expect((await runTool('look', { id: 'i:nope' })).text).toMatch(/nothing on the job with the reference i:nope/)
+    expect((await runTool('look', { id: 'i:nope' })).text).toMatch(/nothing on the build with the reference i:nope/)
     const circuit = /\b(c:\w+)/.exec((await runTool('read_job', { part: 'electrics' })).text)![1]
     expect((await runTool('look', { id: circuit })).text).toMatch(/not one thing that can be stood in front of/)
   })
@@ -352,7 +353,7 @@ describe('the tools, on a job', () => {
     expect(now().notebook!.filter((x) => /^Order the/.test(x.text)).map((x) => [x.text, x.due]).sort()).toEqual([['Order the cooker', undefined], ['Order the hob', '2027-01-08']])
     useAccount.setState({ me: { role: 'customer' } as never })
     const was = now()
-    expect((await runTool('job', { do: 'new', name: 'Mine' })).text).toMatch(/ask_for_job asks for one/)
+    expect((await runTool('job', { do: 'new', name: 'Mine' })).text).toMatch(/ask_for_job asks for work to be done/)
     expect(now()).toBe(was)
   })
   it('fill in the form for asking again where it is up, and leave what it is about besides as it is', async () => {

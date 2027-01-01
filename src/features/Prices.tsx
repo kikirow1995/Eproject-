@@ -567,7 +567,7 @@ function FromLog({ q, t }: { q: Quote; t: Trade }) {
       {used.length > 0 && (
         <div className="note-line soft">
           <span>
-            Used on the job: {used.slice(0, 3).map((x) => x.text).join(', ')}
+            Used on the build: {used.slice(0, 3).map((x) => x.text).join(', ')}
             {used.length > 3 ? ` and ${used.length - 3} more` : ''}.
           </span>
           <button
@@ -685,7 +685,7 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
               })
             }
           >
-            {inv.total === undefined ? `Your quote was ${money(told + less)}. The job now comes to ${money(sum.total)}.` : `This was ${money(told)} when you sent it, and now comes to ${money(bill.total)}.`}
+            {inv.total === undefined ? `Your quote was ${money(told + less)}. It now comes to ${money(sum.total)}.` : `This was ${money(told)} when you sent it, and now comes to ${money(bill.total)}.`}
           </Moved>
         )}
         <Behind q={q} sum={sum} now={now} t={t} kind="invoice" />

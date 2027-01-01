@@ -1,8 +1,8 @@
-import { Activity, Armchair, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, FlaskConical, Folders, GraduationCap, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, Armchair, ArrowLeft, CirclePlay, CircuitBoard, ClipboardCheck, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, FlaskConical, Folders, GraduationCap, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobSheets } from './features/JobSheets'
-import { emptyPages, openCount, overall } from './model/job'
+import { emptyPages, jobsToDo, openCount, overall } from './model/job'
 import { besidePage, closeAi, openAi, putAway, unfinished, useAi, useAsk } from './ai/state'
 import { lookedAt, readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary, PopUp } from './ui/ErrorBoundary'
@@ -48,6 +48,7 @@ const CircuitsTab = soon(() => import('./features/CircuitsTab').then((m) => m.Ci
 const TestTab = soon(() => import('./features/TestTab').then((m) => m.TestTab))
 const CertsTab = soon(() => import('./certs/CertsTab').then((m) => m.CertsTab))
 const NotesTab = soon(() => import('./features/NotesTab').then((m) => m.NotesTab))
+const JobsTab = soon(() => import('./features/JobsTab').then((m) => m.JobsTab))
 const MoreTab = soon(() => import('./features/MoreTab').then((m) => m.MoreTab))
 const JobsScreen = soon(() => import('./features/Jobs').then((m) => m.JobsScreen), undefined, worksHere)
 const PapersScreen = soon(() => import('./features/Papers').then((m) => m.PapersScreen), undefined, worksHere)
@@ -89,12 +90,13 @@ const SendCertHost = lazy(() => twice(() => import('./certs/SendCert')))
 let opening = false
 
 /** With nothing drawn, the ones there is a use for: only certificates, or only a quote or an invoice. */
-const CERTS_ONLY: Tab[] = ['certs', 'notes', 'more']
+const CERTS_ONLY: Tab[] = ['jobs', 'certs', 'notes', 'more']
 
 /** The tabs of a job. On a phone some are along the bottom; the rest are reached from More. */
 const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. */ client?: ReactNode; icon: ReactNode; phone?: boolean }[] = [
   // both words do not fit along the bottom of a phone
   { id: 'model', label: 'Model', client: <span>Look<span className="desk-only"> round</span></span>, icon: <DraftingCompass size={20} />, phone: true },
+  { id: 'jobs', label: 'Jobs', icon: <ClipboardCheck size={20} />, phone: true },
   { id: 'circuits', label: 'Circuits', client: <span><span className="desk-only">Fuse board</span><span className="phone-only">Fuses</span></span>, icon: <CircuitBoard size={20} />, phone: true },
   { id: 'test', label: 'Test', client: 'Readings', icon: <Activity size={20} />, phone: true },
   { id: 'certs', label: 'Certs', icon: <FileText size={20} />, phone: true },
@@ -109,13 +111,13 @@ const TOP: Partial<Record<UI['screen'], Partial<UI>>> = { tools: { calc: undefin
 
 /** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
 const SCREENS: { id: UI['screen']; label: ReactNode; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
-  { id: 'jobs', label: 'Jobs', icon: <Folders size={20} />, not: ['customer'], phone: true },
+  { id: 'jobs', label: 'Builds', icon: <Folders size={20} />, not: ['customer'], phone: true },
   { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
   { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
   { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'], phone: true },
   { id: 'things', label: 'Library', icon: <Armchair size={20} />, not: ['customer'] },
   { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
-  { id: 'shared', label: <span><span className="desk-only">Shared</span><span className="phone-only">Shared notes</span></span>, icon: <Share2 size={20} />, who: ['creator', 'engineer'] },
+  { id: 'shared', label: <span><span className="desk-only">Shared</span><span className="phone-only">Shared jobs and notes</span></span>, icon: <Share2 size={20} />, who: ['creator', 'engineer'] },
   { id: 'learning', label: 'Learning', icon: <GraduationCap size={20} />, who: ['creator', 'engineer'] },
   { id: 'tools', label: 'Calculators', icon: <Wrench size={20} />, not: ['customer'] },
   { id: 'films', label: <span>Films<span className="phone-only"> and builds</span></span>, icon: <Film size={20} />, who: ['creator'] },
@@ -179,6 +181,7 @@ function Inside() {
   const toDo = useStore((s) => (s.project ? openCount(s.project) : 0))
   const seen = useSeen((s) => s.n)
   const todo = toDo + (ro ? 0 : seen)
+  const jobs = useStore((s) => (s.project && !readOnly(s) ? jobsToDo(s.project) : 0))
   const shared = useStore((s) => s.project?.shared)
   const viewAs = useStore((s) => !!s.own)
   const bare = useStore((s) => (s.project && (s.project.shared || s.own) ? emptyPages(s.project).join() : ''))
@@ -316,7 +319,9 @@ function Inside() {
   const leave = () => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))
   // on a phone, what is reached through More lights More up
   const underMore = tab === 'assets' || tab === 'progress'
-  const tabs = TABS.filter((t) => t.id === tab || ((!only || CERTS_ONLY.includes(t.id)) && !bare.split(',').includes(t.id)))
+  // a customer puts jobs of their own on a copy of theirs: that page is there before there is one
+  const asksFor = customer && !!shared && !shared.look && !only
+  const tabs = TABS.filter((t) => t.id === tab || ((!only || CERTS_ONLY.includes(t.id)) && (!bare.split(',').includes(t.id) || (t.id === 'jobs' && asksFor))))
   // at the foot of the side menu, on every page
   const demos = (
     <>
@@ -341,7 +346,7 @@ function Inside() {
           {company.logo ? <img src={company.logo} alt="" /> : <Zap size={22} />}
         </button>
         {company.name.trim() && <div className="brand-name desk-only">{company.name}</div>}
-        <button className={`nav-item nav-home ${screen === 'home' || (screen === 'project' && !hasProject) ? 'on' : ''}`} onClick={leave} title={customer ? 'Home: all your builds' : 'Home: all your jobs'} data-tour="nav-home">
+        <button className={`nav-item nav-home ${screen === 'home' || (screen === 'project' && !hasProject) ? 'on' : ''}`} onClick={leave} title={customer ? 'Home: all your builds' : 'Home: all your builds'} data-tour="nav-home">
           <HomeIcon size={20} />
           Home
           {!!offers && <span className="badge">{offers}</span>}
@@ -371,8 +376,13 @@ function Inside() {
                 {t.icon}
                 {(ro && t.client) || t.label}
                 {t.id === 'progress' && done !== undefined && (
-                  <span className="nav-bar" title={`${done}% of the job done`}>
+                  <span className="nav-bar" title={`${done}% of the build done`}>
                     <i style={{ width: `${done}%` }} />
+                  </span>
+                )}
+                {t.id === 'jobs' && jobs > 0 && (
+                  <span className="badge" title={`${jobs} still to be done`}>
+                    {jobs}
                   </span>
                 )}
                 {t.id === 'notes' && todo > 0 && (
@@ -382,10 +392,6 @@ function Inside() {
                 )}
               </button>
             ))}
-            <button className="nav-item phone-only nav-find" onClick={() => openFind()} data-tour="nav-find-phone">
-              <Search size={20} />
-              Find
-            </button>
             {!ro && demos}
           </>
         ) : (
@@ -433,7 +439,7 @@ function Inside() {
           <div className="ro-bar" role="status" data-tour="theirs">
             <Users size={15} />
             <span className="grow ellipsis">
-              {from}’s job<span className="desk-only">. What you change is saved to it</span>
+              {from}’s build<span className="desk-only">. What you change is saved to it</span>
             </span>
             <button className="btn sm" onClick={closeTheirs}>
               Close it
@@ -474,6 +480,7 @@ function Inside() {
             {inProject ? (
               <>
                 {tab === 'model' && <ModelTab />}
+                {tab === 'jobs' && <JobsTab />}
                 {tab === 'circuits' && (lab ? <Lab /> : <CircuitsTab />)}
                 {tab === 'test' && <TestTab />}
                 {tab === 'certs' && <CertsTab />}

@@ -44,7 +44,7 @@ export function BuildAsk({ onClose, onSend }: { onClose: () => void; onSend: () 
       if (!here) {
         const a = splitAddress(address)
         const made = await startJob({ ...noJob('house'), name, address: a.address, postcode: a.postcode })
-        if (!made) return setBad('The job could not be started. Try again.')
+        if (!made) return setBad('The build could not be started. Try again.')
       }
       say(buildWords(v, { pics: pics.length, more: here && drawn }))
       onSend()
@@ -132,7 +132,7 @@ export function BuildAsk({ onClose, onSend }: { onClose: () => void; onSend: () 
             <p className="small muted">{v.scale ? 'One known size on each floor is enough to work the rest out from. What it has to judge by eye, it says.' : 'It is laid out right, with sizes that look about right.'}</p>
           </section>
           <section className="col gap8">
-            <h3>Which job</h3>
+            <h3>Which build</h3>
             {job && (
               <Seg<'here' | 'new'>
                 value={here ? 'here' : 'new'}

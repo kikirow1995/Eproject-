@@ -1,9 +1,9 @@
-// Notes, and jobs explained step by step, that go between engineers: what has been shared with whoever is signed in, and what
+// Notes, and jobs, that go between engineers: what has been shared with whoever is signed in, and what
 // their company has shared. The creator has everybody's here as well, without being sent them. Each has a way to the place itself.
 
 import { Footprints, ListVideo, MapPin, Share2, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { explainName } from '../model/explain'
+import { explainName, stepsOf } from '../model/explain'
 import { ago, NOTE_KIND, writer } from '../model/notes'
 import { useStore } from '../model/store'
 import type { ID, NoteKind } from '../model/types'
@@ -118,7 +118,7 @@ export default function SharedScreen() {
   const everyRow = (x: EveryLine) => {
     const n = x.item
     const steps = x.kind === 'steps'
-    const kind = steps ? { label: `Explained in ${n.steps?.length ?? 0} step${n.steps?.length === 1 ? '' : 's'}`, color: STEPS } : tagOf(n.kind)
+    const kind = steps ? { label: `Job, ${stepsOf({ steps: n.steps ?? [] })}`, color: STEPS } : tagOf(n.kind)
     return <Line key={`${x.firm_id}:${x.job_id}:${n.id}`} kind={x.kind} color={kind.color} text={steps ? explainName(n) : (n.text?.trim() ?? '')} tag={kind.label} place={n.place} meta={[x.job, x.of_mine ? (n.by ?? 'You') : [n.by, x.firm === n.by ? '' : x.firm].filter(Boolean).join(', '), ago(x.made)]} fresh={!!before && !n.ask && new Date(x.made) > new Date(before) && !(x.of_mine && (!n.by || n.by === self))} done={n.done} busy={busy} go={(walk) => void go(() => openEvery(x, walk))} />
   }
   const mineRow = (x: ShownLine) => (
@@ -127,7 +127,7 @@ export default function SharedScreen() {
       kind={x.kind}
       color={x.kind === 'steps' ? STEPS : NOTE_KIND.note.color}
       text={x.title}
-      tag={x.kind === 'steps' ? `Explained in ${x.place}` : `From ${fromWho(x)}`}
+      tag={x.kind === 'steps' ? `Job, ${x.place}` : `From ${fromWho(x)}`}
       place={x.kind === 'steps' ? undefined : x.place}
       meta={[x.kind === 'steps' ? `From ${fromWho(x)}` : '', x.job_name, fmtDate(x.sent_at)]}
       fresh={!x.seen_at}
@@ -147,7 +147,7 @@ export default function SharedScreen() {
         kind={x.kind}
         color={x.kind === 'steps' ? STEPS : NOTE_KIND.note.color}
         text={x.title}
-        tag={x.kind === 'steps' ? `Explained in ${x.place}` : x.job_name}
+        tag={x.kind === 'steps' ? `Job, ${x.place}` : x.job_name}
         place={x.kind === 'steps' ? undefined : x.place}
         meta={[x.kind === 'steps' ? x.job_name : '', x.by_name === me.name ? '' : `Shared by ${x.by_name}`]}
         busy={busy}
@@ -170,14 +170,14 @@ export default function SharedScreen() {
     )
   }
   const NONE: Record<Which, [string, string]> = {
-    every: ['No notes yet', 'Every note that you or your engineers write on a job is listed here, with a way straight to the place it is about.'],
-    mine: ['Nothing has been shared with you yet', 'When another engineer shares a note, or explains a job step by step, it is here with the drawing it is on.'],
-    sent: ['You have not shared any yet', 'Open a note on a job and press Share. Whoever you choose gets the drawing with that note on it, and nothing else of the job.'],
+    every: ['Nothing yet', 'Every note and every job that you or your engineers put on a build is listed here, with a way straight to the place it is about.'],
+    mine: ['Nothing has been shared with you yet', 'When another engineer shares a job or a note, it is here with the drawing it is on.'],
+    sent: ['You have not shared any yet', 'Open a job or a note on a build and press Share. Whoever you choose gets the drawing with that on it, and nothing else of the build.'],
   }
   return (
     <>
       <div className="topbar">
-        <div className="title">Shared notes</div>
+        <div className="title">Shared jobs and notes</div>
         <div className="grow" />
       </div>
       <div className="page">
@@ -192,7 +192,7 @@ export default function SharedScreen() {
             ]}
           />
           {wrong && <div className="issue warn">This page cannot be brought up to date just now.</div>}
-          {(ready?.length ?? 0) > 5 && <FindBox value={q} onChange={setQ} placeholder="Words, a job, a name…" label="Search these notes" mark="shared-search" />}
+          {(ready?.length ?? 0) > 5 && <FindBox value={q} onChange={setQ} placeholder="Words, a build, a name…" label="Search what has been shared" mark="shared-search" />}
           {!ready ? (
             !wrong && <p className="small muted">One moment…</p>
           ) : !ready.length ? (

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildDemo } from './demo'
 import { addNote } from './notes'
-import { jobCalled, lookCopy, lookedAt, placeOfNote } from './shown'
+import { jobCalled, lookCopy, lookedAt, placeOfNote, whereIs } from './shown'
 import type { Project } from './types'
 
 const by = { name: 'Bright Sparks', phone: '01632 960001', email: 'office@example.com', website: '', logo: '' }
@@ -100,9 +100,33 @@ describe('where a note is, in words', () => {
     expect(placeOfNote(p, { on: { t: 'room', id: r.id } })).toContain(r.name)
     expect(placeOfNote(p, { on: { t: 'job' } })).toBe('')
   })
-  it('a job is called by its name, or by the first line of its address', () => {
+  it('a build is called by its name, or by the first line of its address', () => {
     expect(jobCalled({ name: ' Rewire ', siteAddress: '' })).toBe('Rewire')
     expect(jobCalled({ name: '', siteAddress: '4 Any Road\nTown' })).toBe('4 Any Road')
-    expect(jobCalled({ name: '', siteAddress: '' })).toBe('A job')
+    expect(jobCalled({ name: '', siteAddress: '' })).toBe('A build')
+  })
+})
+
+describe('where a build is, after its name', () => {
+  it('has nothing in it that the name has said already', () => {
+    expect(whereIs({ name: 'Rewire', siteAddress: '4 Any Road\nTown', sitePostcode: 'AB1 2CD' })).toBe('4 Any Road, Town, AB1 2CD')
+    expect(whereIs({ name: '4 Any Road', siteAddress: '4 Any Road\nTown', sitePostcode: 'AB1 2CD' })).toBe('Town, AB1 2CD')
+    // it goes by its address where it has no name
+    expect(whereIs({ name: '', siteAddress: '4 Any Road\nTown', sitePostcode: '' })).toBe('Town')
+    expect(whereIs({ name: 'Rewire', siteAddress: '', sitePostcode: '' })).toBe('')
+  })
+  it('goes to another engineer with a job only where it is said to', () => {
+    const p = job()
+    p.explains = [{ id: 'e', name: 'Move the board', created: '', by: 'Us', ask: 'r1', client: true, steps: [{ id: 's', pic: 'x', w: 4, h: 3, view: 'plan', marks: [], words: 'This one', came: 'abc' }] }]
+    const plain = lookCopy(p, { kind: 'steps', id: 'e' }, by)!
+    expect([plain.siteAddress, plain.sitePostcode]).toEqual(['', ''])
+    const told = lookCopy(p, { kind: 'steps', id: 'e' }, by, { address: true })!
+    expect([told.siteAddress, told.sitePostcode]).toEqual(['9 Hidden Road', 'ZZ9 9ZZ'])
+    // and nothing of who asked for it, either way
+    for (const x of [plain, told]) {
+      expect(JSON.stringify(x)).not.toContain('Mrs Private')
+      expect(x.explains![0]).not.toHaveProperty('ask')
+      expect(x.explains![0].steps[0]).not.toHaveProperty('came')
+    }
   })
 })

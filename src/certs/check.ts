@@ -152,7 +152,7 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
 
   // ── the number ──
   if (blank(cert.number)) gap('no-number', 'error', 'There is no certificate number.', first, 'number')
-  else if (isDuplicate(cert, duplicateNumbers(p.certificates))) gap('number-twice', 'error', `The number ${cert.number} is already used by another certificate in this job. Give this one a number of its own.`, first, 'number')
+  else if (isDuplicate(cert, duplicateNumbers(p.certificates))) gap('number-twice', 'error', `The number ${cert.number} is already used by another certificate in this build. Give this one a number of its own.`, first, 'number')
 
   // ── what an extra sheet goes with ──
   const goes = isSheet(form.id) && !cert.from && !blank(data.belongsTo) ? p.certificates.find((c) => !c.file && !isSheet(c.formId) && certNo(c) === str(data.belongsTo).trim()) : undefined
@@ -178,7 +178,7 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   if (!p.only && !cert.from && !cert.rev && whose && at && job.name && job.address.trim() && !cert.apart?.some((id) => id === 'clientName' || id === 'siteAddress') && !alike(whose, job.name) && !isSamePlace({ address: at }, job)) {
     const [says, is] = [jobSays(p, form.id, cert.covers), inOneLine(job.address, job.postcode)]
     const values = Object.fromEntries([...WHOSE].filter((id) => where.has(id)).map((id) => [id, str(says[id])]))
-    add('whose', 'warn', `It is for ${whose} at ${inOneLine(at)}, and this job is for ${job.name} at ${is}.`, where.get('clientName')?.section ?? first, 'clientName', { mark: { of: [whose, at, job.name, is] }, fix: { label: 'Use the job’s', values, alone: true } })
+    add('whose', 'warn', `It is for ${whose} at ${inOneLine(at)}, and this build is for ${job.name} at ${is}.`, where.get('clientName')?.section ?? first, 'clientName', { mark: { of: [whose, at, job.name, is] }, fix: { label: 'Use the build’s', values, alone: true } })
   }
 
   // ── what a new job starts with, which nobody has said is what is there ──
@@ -189,7 +189,7 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   const u = bare || cert.rev ? undefined : unsaidFor(p, cert)
   if (u?.text.length) {
     const box = u.supply.length ? FORM_BOX[u.supply[0]]! : 'mainBs'
-    gap('unsaid', 'warn', `The job starts with these, and nobody has said yet that they are what is there: ${u.text.join('; ')}.`, where.get(box)?.section ?? first, where.has(box) ? box : undefined, { say: u, ...all('job', 'unsaid', u.text) })
+    gap('unsaid', 'warn', `The build starts with these, and nobody has said yet that they are what is there: ${u.text.join('; ')}.`, where.get(box)?.section ?? first, where.has(box) ? box : undefined, { say: u, ...all('job', 'unsaid', u.text) })
   }
 
   // ── boxes that have to be filled in ──
@@ -218,16 +218,16 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   const sec = (id: string) => where.get(id)?.section ?? first
   const orUse = (fix: CheckRow['fix']): Partial<CheckRow> => (bare ? {} : { fix })
   // said once for all of them, where there is one press for all of them
-  const unconfirmed = st.known || bare || u?.text.length ? '' : ' The job still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
+  const unconfirmed = st.known || bare || u?.text.length ? '' : ' The build still holds the figures a new build starts with, which nobody has confirmed: use them only if they are what you found.'
   const reading2 = (id: 'ze' | 'ipf', name: string, unit: string, known: boolean) => {
     if (!ids.has(id)) return
     // what a new job starts with is for a supplier's earth, and says nothing about a rod in the ground
     const rod = id === 'ze' && !known && /^TT\b/.test(str(data.earthing) || str(offer.earthing))
     const said = rod || bare || u?.supply.includes(id === 'ze' ? 'ze' : 'pfc')
-    const has = known && !bare ? ` The job has ${offer[id]} ${unit}.` : said ? '' : ` The job only holds the figure a new job starts with (${offer[id]} ${unit}); use it only if it is what you measured or were told.`
+    const has = known && !bare ? ` The build has ${offer[id]} ${unit}.` : said ? '' : ` The build only holds the figure a new build starts with (${offer[id]} ${unit}); use it only if it is what you measured or were told.`
     if (blank(data[id])) gap('empty', 'warn', `${name} is empty.${has}`, sec(id), id, rod ? {} : orUse({ label: `Use ${offer[id]} ${unit}`, values: { [id]: offer[id] }, alone: true }))
     // a certificate from before unconfirmed figures were held back may be carrying one
-    else if (!known && !cert.pulled && takesCircuits(form.id) && str(data[id]) === offer[id]) gap('start-figure', 'warn', `${name} ${offer[id]} ${unit} is the figure a new job starts with. Check it is what you measured or were told.`, sec(id), id)
+    else if (!known && !cert.pulled && takesCircuits(form.id) && str(data[id]) === offer[id]) gap('start-figure', 'warn', `${name} ${offer[id]} ${unit} is the figure a new build starts with. Check it is what you measured or were told.`, sec(id), id)
   }
   if (cert.rev && blank(cert.reason)) gap('no-reason', 'warn', 'This is an amendment. Say why it was made: the reason is printed under the revision.', first, 'rev-reason')
   // a Minor Works asks for what was read at the board, and there is nothing to offer for that. On several boards each has its own on its schedule
@@ -239,18 +239,18 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   if (empty('polaritySupply')) gap('empty', 'warn', 'Supply polarity is not confirmed.', sec('polaritySupply'), 'polaritySupply', { fix: { label: 'Confirmed', values: { polaritySupply: 'Yes' }, alone: true } })
   if (empty('supplyBs') || empty('supplyRating'))
     gap('supply-device', 'warn', `The supply protective device is not filled in.${unconfirmed}`, sec('supplyBs'), empty('supplyBs') ? 'supplyBs' : 'supplyRating',
-      { ...orUse({ label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating }, alone: !st.known, says: 'The supply protective device, as in the job' }), ...all('supplyBs', 'supply-device') },
+      { ...orUse({ label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating }, alone: !st.known, says: 'The supply protective device, as in the build' }), ...all('supplyBs', 'supply-device') },
     )
   if (empty('earthCsa') || empty('bondCsa'))
     gap('sizes', 'warn', `The earthing and main bonding conductor sizes are not filled in.${unconfirmed}`, sec('earthCsa'), empty('earthCsa') ? 'earthCsa' : 'bondCsa',
-      { ...orUse({ label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) }, alone: !st.known, says: 'Earthing and bonding conductor sizes, as in the job' }), ...all('earthCsa', 'sizes') },
+      { ...orUse({ label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) }, alone: !st.known, says: 'Earthing and bonding conductor sizes, as in the build' }), ...all('earthCsa', 'sizes') },
     )
   if (ids.has('bondWater')) {
     const ticks = ['bondWater', 'bondGas', 'bondOil', 'bondSteel', 'bondLightning'].filter((k) => ids.has(k))
     if (!ticks.some((k) => data[k] === true || data[k] === 'Yes') && blank(data.bondOther)) {
       const mine = ticks.filter((k) => offer[k] === true)
       const names: Record<string, string> = { bondWater: 'water', bondGas: 'gas', bondOil: 'oil', bondSteel: 'structural steel' }
-      gap('bonding', 'warn', 'No main protective bonding is ticked. Tick what is bonded, or write under “other” that there is nothing to bond.', sec('bondWater'), 'bondWater', mine.length ? { fix: { label: `Tick ${list(mine.map((k) => names[k]))}, as in the job`, values: Object.fromEntries(mine.map((k) => [k, true])), says: `Bonded: ${list(mine.map((k) => names[k]))}, as in the job` } } : {})
+      gap('bonding', 'warn', 'No main protective bonding is ticked. Tick what is bonded, or write under “other” that there is nothing to bond.', sec('bondWater'), 'bondWater', mine.length ? { fix: { label: `Tick ${list(mine.map((k) => names[k]))}, as in the build`, values: Object.fromEntries(mine.map((k) => [k, true])), says: `Bonded: ${list(mine.map((k) => names[k]))}, as in the build` } } : {})
     }
   }
   /** Boxes that go together, asked about in one line: it names those that are empty, and goes to the first of them. */
@@ -555,14 +555,14 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
 
   // ── the project has moved on since the certificate was filled from it ──
   if (movedOn(p, cert))
-    gap('moved', 'warn', 'Something in the job has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true, ...all('job', 'moved', [readingsMark(p, cert.covers, cert.formId)]) })
+    gap('moved', 'warn', 'Something in the build has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true, ...all('job', 'moved', [readingsMark(p, cert.covers, cert.formId)]) })
   for (const { id, title, more, came, now, gone } of newOnLists(form, cert, p)) {
     const has = (x: readonly Row[], what: string) => (x.length ? [`${x.length === 1 ? 'one has' : `${x.length} have`} ${what}`] : [])
-    const says = [...(more.length ? [`${more.length === 1 ? 'one on the job is' : `${more.length} on the job are`} not on it`] : []), ...has(came, `been ${came.every((r) => r.result === 'Pass' || r.result === 'Fail') ? 'tested' : 'seen to'} since it was filled in`), ...has(now, 'changed on the job'), ...(gone.length ? [`${gone.length === 1 ? 'one is' : `${gone.length} are`} no longer on the job`] : [])]
+    const says = [...(more.length ? [`${more.length === 1 ? 'one on the build is' : `${more.length} on the build are`} not on it`] : []), ...has(came, `been ${came.every((r) => r.result === 'Pass' || r.result === 'Fail') ? 'tested' : 'seen to'} since it was filled in`), ...has(now, 'changed on the build'), ...(gone.length ? [`${gone.length === 1 ? 'one is' : `${gone.length} are`} no longer on the build`] : [])]
     gap('moved', 'warn', `${title}: ${list(says)}.`, id, undefined, { pull: true, ...all(id, 'moved', [...[...more, ...came, ...now].map((r) => `${r.rid} ${r.date ?? ''} ${r.result ?? ''}`.trim()), ...gone.map((r) => `${r.rid} gone`)]) })
   }
   for (const { id, was, now } of newCounts(form, cert, p).filter((x) => where.has(x.id)))
-    gap('moved', 'warn', `“${short(where.get(id)!.def.label)}” says ${was}, and the job has ${now} now.`, sec(id), id, { mark: { of: [was, now] }, fix: { label: `Make it ${now}`, values: { [id]: now }, alone: true } })
+    gap('moved', 'warn', `“${short(where.get(id)!.def.label)}” says ${was}, and the build has ${now} now.`, sec(id), id, { mark: { of: [was, now] }, fix: { label: `Make it ${now}`, values: { [id]: now }, alone: true } })
 
   return out
 }

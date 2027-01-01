@@ -1,7 +1,7 @@
 // The front page: what there is to do today, the jobs that are being worked on, and how to begin something. Everything
 // else is a page of its own on the menu.
 
-import { Archive, ChevronRight, CirclePlay, FileText, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
+import { Archive, ChevronRight, CirclePlay, ClipboardPlus, FileText, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
@@ -30,10 +30,12 @@ import { useImport } from './useImport'
 
 // what is begun from here. The first is what is pressed most by somebody new, and is small: it is fetched before anything else is
 const NewJob = soon(() => withFirst(import('./NewJob')).then((m) => m.NewJob), OnItsWay, worksHere)
+const JobOn = sheet(() => import('./JobOn').then((m) => m.JobOn), worksHere)
 const NewPaper = sheet(() => import('./Papers').then((m) => m.NewPaper), worksHere)
 const NewCertificate = sheet(() => import('../certs/NewCert').then((m) => m.default), worksHere)
 
-type Start = 'job' | 'cert' | PaperKind
+/** 'work' is a job on a build that there is already. */
+type Start = 'job' | 'work' | 'cert' | PaperKind
 
 export function Home() {
   const index = useStore((s) => s.index)
@@ -85,12 +87,12 @@ export function Home() {
 
   const job = (m: ProjectMeta) => <JobLine key={m.id} m={m} f={f} said={said.has(`${m.id}:${nextStep(m, localToday())?.does}`)} />
   // the way to look for something is beside the first of them
-  const first = builds.length ? SIDE.build : certs.length ? 'Certificates' : quoted.length ? SIDE.paper : 'Jobs'
+  const first = builds.length ? SIDE.build : certs.length ? 'Certificates' : quoted.length ? SIDE.paper : 'Builds'
   const head = (title: string, n?: number, onAll?: () => void) => (
     <div className="today-head">
       <h2 className="grow">{title}</h2>
       {phone && title === first && (
-        <button className="icon-btn" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find" aria-label="Find a job, or anything in one" title="Find a job, or anything in one">
+        <button className="icon-btn" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find" aria-label="Find a build, or anything in one" title="Find a build, or anything in one">
           <Search size={18} />
         </button>
       )}
@@ -105,15 +107,18 @@ export function Home() {
   const begin = (
     <div className="begin">
       <button className="btn primary" onClick={() => setStart('job')} data-tour="new-job">
-        <Plus size={17} /> New job
+        <Plus size={17} /> New build
+      </button>
+      <button className="btn" onClick={() => setStart('work')} data-tour="home-job" title="Something to be done on one of your builds, shown scene by scene">
+        <ClipboardPlus size={17} /> New job
       </button>
       <button className="btn" onClick={() => setStart('cert')} data-tour="cert-only" title="No drawing: just the certificate">
         <FileText size={17} /> Certificate
       </button>
-      <button className="btn" onClick={() => setStart('quote')} data-tour="home-quote" title="A quote or an invoice, for a job or straight to a client">
+      <button className="btn" onClick={() => setStart('quote')} data-tour="home-quote" title="A quote or an invoice, for a build or straight to a client">
         <ReceiptText size={17} /> Quote
       </button>
-      <button className="btn" onClick={pick} title="Bring in a job, a backup, or certificates as PDFs or photos" data-tour="home-import">
+      <button className="btn" onClick={pick} title="Bring in a build, a backup, or certificates as PDFs or photos" data-tour="home-import">
         <Upload size={17} /> Bring in files
       </button>
     </div>
@@ -160,11 +165,11 @@ export function Home() {
                 )}
                 {!mine.length && (
                   <section className="home-jobs">
-                    {head('Jobs')}
+                    {head('Builds')}
                     {archived ? (
-                      <Nothing icon={<Archive size={18} />} text="Every job is in the archive." onClick={() => showJobs('away')} />
+                      <Nothing icon={<Archive size={18} />} text="Every build is in the archive." onClick={() => showJobs('away')} />
                     ) : (
-                      <Nothing icon={<ReceiptText size={18} />} text="No jobs yet, only what is under Quotes." onClick={() => setUi({ screen: 'papers' })} />
+                      <Nothing icon={<ReceiptText size={18} />} text="No builds yet, only what is under Quotes." onClick={() => setUi({ screen: 'papers' })} />
                     )}
                   </section>
                 )}
@@ -174,7 +179,7 @@ export function Home() {
         )}
         {theirs.length > 0 && (
           <section className="col gap8">
-            <h2>Other companies’ jobs</h2>
+            <h2>Other companies’ builds</h2>
             <p className="small muted">What you changed is still on its way to them. They go from here once it is there.</p>
             {theirs.map((m) => (
               <JobLine key={m.id} m={m} f={f} />
@@ -187,7 +192,7 @@ export function Home() {
 
       {start && (
         <PopUp onGone={() => setStart(undefined)}>
-          {start === 'job' ? <NewJob onClose={() => setStart(undefined)} /> : start === 'cert' ? <NewCertificate apart onClose={() => setStart(undefined)} /> : <NewPaper kind={start} onClose={() => setStart(undefined)} />}
+          {start === 'job' ? <NewJob onClose={() => setStart(undefined)} /> : start === 'work' ? <JobOn onNew={() => setStart('job')} onClose={() => setStart(undefined)} /> : start === 'cert' ? <NewCertificate apart onClose={() => setStart(undefined)} /> : <NewPaper kind={start} onClose={() => setStart(undefined)} />}
         </PopUp>
       )}
     </div>
@@ -203,9 +208,9 @@ const Nothing = ({ icon, text, onClick }: { icon: ReactNode; text: string; onCli
 )
 
 const FIRST: { id: Start | 'demo'; title: string; short: string; say: string; icon: typeof House; tour: string }[] = [
-  { id: 'job', title: 'Draw a job', short: 'Draw a job', say: 'Rooms, sockets, lights and cables. Then test it and certify it.', icon: House, tour: 'new-job' },
+  { id: 'job', title: 'Draw a build', short: 'Draw a build', say: 'Rooms, sockets, lights and cables. Then test it and certify it.', icon: House, tour: 'new-job' },
   { id: 'cert', title: 'Fill in a certificate', short: 'Certificate', say: 'EICR, EIC, minor works and more, with nothing to draw.', icon: FileText, tour: 'cert-only' },
-  { id: 'quote', title: 'Write a quote', short: 'Quote', say: 'Or an invoice. For anybody, whether or not there is a job.', icon: ReceiptText, tour: 'home-quote' },
+  { id: 'quote', title: 'Write a quote', short: 'Quote', say: 'Or an invoice. For anybody, whether or not there is a build.', icon: ReceiptText, tour: 'home-quote' },
   { id: 'demo', title: 'Watch the demo', short: 'Demo', say: 'See how it is all done, and stop to have a go.', icon: CirclePlay, tour: 'demo' },
 ]
 
@@ -228,7 +233,7 @@ function First({ onStart, onFiles }: { onStart: (s: Start) => void; onFiles: () 
         ))}
       </div>
       <Examples>
-        Have jobs or certificates already?{' '}
+        Have builds or certificates already?{' '}
         <button className="link" onClick={onFiles} data-tour="home-import">
           Bring in files
         </button>

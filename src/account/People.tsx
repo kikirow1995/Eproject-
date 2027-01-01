@@ -115,11 +115,11 @@ export default function PeopleScreen() {
               { value: 'engineers', label: 'Engineers' },
               { value: 'customers', label: 'Customers' },
               { value: 'access', label: 'Access' },
-              { value: 'jobs', label: 'Their jobs' },
+              { value: 'jobs', label: 'Their builds' },
               { value: 'prices', label: 'Prices' },
             ]}
           />
-          {view !== 'prices' && <FindBox value={q} onChange={(v) => to({ q: v })} placeholder={view === 'jobs' ? 'A job, an address, a company…' : 'A name, a company, an email…'} label="Search" />}
+          {view !== 'prices' && <FindBox value={q} onChange={(v) => to({ q: v })} placeholder={view === 'jobs' ? 'A build, an address, a company…' : 'A name, a company, an email…'} label="Search" />}
           {view === 'engineers' && <Firms all={all} firms={firms} q={q} show={show} onShow={(v) => to({ show: v })} onOpen={setOpen} onAdd={() => setAdding({ role: 'engineer', ...startOf(q) })} />}
           {view === 'customers' && (
             <Customers all={all} list={buyers} q={q} show={show} onShow={(v) => to({ show: v })} onOpen={setOpen} onAdd={() => setAdding({ role: 'customer', ...startOf(q) })} onLone={(x) => setAdding({ role: 'customer', email: x.email, name: x.name, fixed: true })} />
@@ -208,7 +208,7 @@ function Firms({ all, firms, q, show, onShow, onOpen, onAdd }: List & { firms: F
                   <Building2 size={18} color="var(--muted)" />
                   <span className="grow" style={{ minWidth: 0 }}>
                     <span className="bold two-lines">{f.name || owner?.name || owner?.email || 'A company'}</span>
-                    <span className="tiny muted two-lines">{[f.name && (owner?.name || owner?.email), team.length > 1 && count(team.filter((p) => p.status === 'active').length, 'engineer'), jobs > 0 && count(jobs, 'job')].filter(Boolean).join(' · ')}</span>
+                    <span className="tiny muted two-lines">{[f.name && (owner?.name || owner?.email), team.length > 1 && count(team.filter((p) => p.status === 'active').length, 'engineer'), jobs > 0 && count(jobs, 'build')].filter(Boolean).join(' · ')}</span>
                   </span>
                   <Mark stand={stand} status={status} />
                   <ChevronRight size={17} color="var(--muted)" />
@@ -253,7 +253,7 @@ function Customers({ all, list: buyers, q, show, onShow, onOpen, onAdd, onLone }
         <div className="card who" data-tour="no-account">
           <div>
             <div className="section-title">Waiting for a link</div>
-            <p className="small muted">These have had a job shared with them, and have no account to see it with yet.</p>
+            <p className="small muted">These have had a build shared with them, and have no account to see it with yet.</p>
           </div>
           {lone.map((x) => (
             <div key={x.email} className="who-line">
@@ -278,7 +278,7 @@ function Customers({ all, list: buyers, q, show, onShow, onOpen, onAdd, onLone }
                   <UserRound size={18} color="var(--muted)" />
                   <span className="grow" style={{ minWidth: 0 }}>
                     <span className="bold two-lines">{p.name || p.email}</span>
-                    <span className="tiny muted two-lines">{[builds > 0 && count(builds, 'job'), pack && `${pack.name}${pack.status === 'offered' ? ' (offered)' : ''}`, p.name && p.email].filter(Boolean).join(' · ')}</span>
+                    <span className="tiny muted two-lines">{[builds > 0 && count(builds, 'build'), pack && `${pack.name}${pack.status === 'offered' ? ' (offered)' : ''}`, p.name && p.email].filter(Boolean).join(' · ')}</span>
                   </span>
                   {due ? <span className={`chip ${due < today ? 'bad' : 'warn'}`}>Test {due < today ? 'was due' : 'due'} {fmtDate(due)}</span> : <Mark stand={stand} status={status} />}
                   <ChevronRight size={17} color="var(--muted)" />
@@ -289,12 +289,12 @@ function Customers({ all, list: buyers, q, show, onShow, onOpen, onAdd, onLone }
         </div>
       ) : (
         // whoever there is work for is listed below: only a sign-in is what none of them has
-        (show !== 'all' || (!lone.length && !yours.length)) && <Nobody q={q} what="customer" icon={<UserRound size={28} />} text="Customers can sign themselves up, or you can add them. You can also share a job with somebody, and get their link there." onAdd={onAdd} />
+        (show !== 'all' || (!lone.length && !yours.length)) && <Nobody q={q} what="customer" icon={<UserRound size={28} />} text="Customers can sign themselves up, or you can add them. You can also share a build with somebody, and get their link there." onAdd={onAdd} />
       )}
       {show === 'all' && <Yours q={q} found={yours} />}
       {show === 'all' && !buyers.length && !lone.length && yours.length > 0 && (
         <p className="small muted">
-          None of them has a sign-in yet, to see their jobs and certificates with.{' '}
+          None of them has a sign-in yet, to see their builds and certificates with.{' '}
           <button className="link" onClick={onAdd}>
             Add one
           </button>
@@ -310,11 +310,11 @@ function Jobs({ all, jobs, q, firm, onFirm, onOpen }: { all: All; jobs: Job[]; q
   const firms = useMemo(() => new Map(all.firms.map((f) => [f.id, f.name || 'A company'])), [all.firms])
   const list = jobs.filter((j) => (!firm || j.firm_id === firm) && has(q, j.meta.name, j.meta.siteAddress, j.meta.clientName, j.meta.ref, firms.get(j.firm_id)))
   const each = [...new Set(jobs.map((j) => j.firm_id))].map((id) => ({ id: id as string, label: firms.get(id) ?? 'A company', n: jobs.filter((j) => j.firm_id === id).length })).sort((a, b) => b.n - a.n)
-  if (!jobs.length) return <Empty icon={<FileText size={28} />} title="No jobs yet" text="When an engineer in another company makes a job, it shows here. Your own are on the Jobs page." />
+  if (!jobs.length) return <Empty icon={<FileText size={28} />} title="No builds yet" text="When an engineer in another company makes a build, it shows here. Your own are on the Builds page." />
   return (
     <>
-      {each.length > 1 && <Chips label="Whose jobs to show" value={firm ?? 'all'} onChange={(v) => onFirm(v === 'all' ? undefined : v)} all={[{ id: 'all', label: 'All', n: jobs.length }, ...each]} />}
-      <p className="small muted">You can open any of them and see all of it, prices as well. What you change is saved to the company whose job it is.</p>
+      {each.length > 1 && <Chips label="Whose builds to show" value={firm ?? 'all'} onChange={(v) => onFirm(v === 'all' ? undefined : v)} all={[{ id: 'all', label: 'All', n: jobs.length }, ...each]} />}
+      <p className="small muted">You can open any of them and see all of it, prices as well. What you change is saved to the company whose build it is.</p>
       {list.length ? (
         <div className="pick-list" data-tour="their-jobs">
           <Some rows={list} first={40} every={`${q}:${firm}`}>
@@ -348,7 +348,7 @@ function Jobs({ all, jobs, q, firm, onFirm, onOpen }: { all: All; jobs: Job[]; q
           </Some>
         </div>
       ) : (
-        <p className="small muted">No job matches “{q.trim()}”.</p>
+        <p className="small muted">No build matches “{q.trim()}”.</p>
       )}
     </>
   )

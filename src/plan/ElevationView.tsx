@@ -34,7 +34,10 @@ import { wallOn } from '../three/parts'
 import { useShelfFor } from '../features/useShelf'
 import { menuUp, useMenu } from '../features/things'
 import { useSize } from '../ui/kit'
-import { beCamera, shoot } from '../features/explaining'
+import { beCamera } from '../features/camera'
+import { shoot } from '../features/explaining'
+import { useScene } from '../features/scene'
+import { useLights } from '../features/spotlight'
 import { clearOfOpenings, fitOpening } from '../model/openings'
 import { openingName } from '../model/openstyles'
 import { GlassFace } from './Glass'
@@ -43,6 +46,7 @@ import { PointerSet, isMouseWheel } from './pointers'
 import { useStepBack } from './stepBack'
 import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
 import { WallPlace, type Along } from './WallPlace'
+import { LitLine, LitMarks, onWall, seenOf } from './LitMarks'
 import { PLATE, plateOf } from './marks'
 import { NoteMark, WishItem } from './Items'
 import { snapPlan } from './snap'
@@ -58,6 +62,10 @@ const GUIDES = [
 const VOID = 0.24
 const snap = (n: number, step = 0.05) => Math.round(Math.round(n / step) * step * 1000) / 1000
 const mm = (m: number) => `${Math.round(m * 1000)} mm`
+/** With fewer dots to a metre than this, what is written round a wall would lie over what is on it. */
+const SMALL = 62
+/** Up is up: a drawing is measured downwards. */
+const Y = (z: number) => -z
 
 type Gesture =
   | { kind: 'pan'; sx: number; sy: number; view: View; moved: boolean; hit: string | null }
@@ -108,10 +116,13 @@ export function ElevationView() {
   const ptrs = useRef(new PointerSet())
   const gesture = useRef<Gesture | null>(null)
 
-  // a picture can be taken of it, for a step of a job that is being explained
+  // a picture can be taken of it, for a scene of a job
   const shown = useRef<Extract<Looked, { mode: 'wall' }>>(undefined)
   shown.current = wf && { mode: 'wall', buildingId: building.id, levelId: level.id, wall: wf }
-  useEffect(() => beCamera({ view: 'wall', size: () => sizeRef.current, take: () => (svgRef.current ? snapPlan(svgRef.current) : null), from: () => shown.current }), [])
+  const spare = () => roomLeft(sizeRef.current.w, sizeRef.current.h, svgRef.current ? whatIsOver(svgRef.current, '.scene-panel, .scene-bar') : [])
+  const spareNow = useRef(spare)
+  spareNow.current = spare
+  useEffect(() => beCamera({ view: 'wall', size: () => sizeRef.current, take: () => (svgRef.current ? snapPlan(svgRef.current) : null), from: () => shown.current, spare: () => spareNow.current() }), [])
 
   // a cable being drawn is kept from view to view, but not from tool to tool
   useEffect(() => {
@@ -120,6 +131,7 @@ export function ElevationView() {
 
   const menu = menuUp(ui)
   const folded = useMenu((s) => s.folded)
+  const words = useScene((s) => s.box)
   // Fit the wall to the screen whenever a different wall is looked at.
   const faceKey = wf ? `${wf.roomId ?? ''}:${wf.side ?? ''}:${wf.out ? 'o' : ''}:${wf.a.x.toFixed(2)},${wf.a.y.toFixed(2)},${wf.b.x.toFixed(2)},${wf.b.y.toFixed(2)}` : ''
   // on a narrow screen the wall fills the width: the heights are written just inside it rather than beside it
@@ -131,7 +143,7 @@ export function ElevationView() {
     // in what the tools, the wall's heading and the bar along the bottom leave of the screen, with room for the words above and below it
     const cabling = useStore.getState().ui.tool === 'connect'
     // the line of help goes once a cable is begun, and a bar comes up: the wall does not move under the finger that began it
-    const r = roomLeft(size.w, size.h, whatIsOver(svgRef.current, cabling ? '.float:not(.hint)' : '.float'))
+    const r = roomLeft(size.w, size.h, whatIsOver(svgRef.current, cabling || ui.through ? '.float:not(.hint)' : '.float'))
     if (cabling && !useStore.getState().ui.cableDraft) r.bottom += size.h < 420 ? 84 : size.w < 700 ? 118 : 64
     const above = 24
     const under = 38
@@ -139,10 +151,13 @@ export function ElevationView() {
     // and for the heights that are written beside it, clear of the tools
     const heights = narrow ? side : 64
     const across = size.w - r.left - r.right
-    const k = Math.max(6, Math.min(260, Math.min((across - heights - side) / (L + 0.2), (size.h - r.top - r.bottom - above - under) / (top + VOID * 2))))
+    const big = (words: number) => Math.max(6, Math.min(260, Math.min((across - heights - side) / (L + 0.2), (size.h - r.top - r.bottom - words) / (top + VOID * 2))))
+    // where the words of a job leave little of a phone, the wall has all of that, and what is written round it is left out
+    const small = !!ui.through && big(above + under) < SMALL
+    const k = small ? Math.min(SMALL - 0.1, big(16)) : big(above + under)
     // in the middle of what is left, unless that is too close to the tools
     const over = Math.max(0, heights - (across - (L + 0.2) * k) / 2)
-    const nv = { cx: L / 2 + ((r.right - r.left) / 2 - over) / k, cy: -top / 2 + (r.bottom + under - r.top - above) / 2 / k, k }
+    const nv = { cx: L / 2 + ((r.right - r.left) / 2 - over) / k, cy: -top / 2 + (r.bottom - r.top + (small ? 0 : under - above)) / 2 / k, k }
     const was = viewRef.current
     // what makes next to no difference is not worth moving everything for
     if (asFitted.current === was && Math.abs(nv.k / was.k - 1) < 0.05 && Math.hypot(nv.cx - was.cx, nv.cy - was.cy) * k < 12) return
@@ -165,7 +180,7 @@ export function ElevationView() {
       if (asFitted.current === viewRef.current && !gesture.current && !document.activeElement?.matches('input, textarea')) fitNow.current()
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceKey, size.w, size.h, L, top, ui.tool, !!ui.cableDraft, menu, folded])
+  }, [faceKey, size.w, size.h, L, top, ui.tool, !!ui.cableDraft, menu, folded, words, !!ui.through])
 
   // ── Screen ↔ wall ──
   const toWall = (sx: number, sy: number) => {
@@ -180,8 +195,15 @@ export function ElevationView() {
   const k = view.k
   const px = (n: number) => n / k
   const sym = Math.max(0.075, 10 / k)
+  const noted = !ui.through || k >= SMALL
 
   // ── What is on the wall ──
+  /** What the scene of a job points out is there whatever has been put out of sight; and where it is that alone, the rest is not, or is as faint as can be. */
+  const lights = useLights()
+  const alone = lights?.only
+  const faint = (t: 'points' | 'boards' | 'assets', id: ID) => !!alone && !alone[t].has(id)
+  const noCables = !ui.layers.cables && !lights?.cables.size
+  const litAssets = lights?.assets
   const here = <T extends { levelId: ID; x: number; y: number; angle: number }>(list: T[]) =>
     list.filter((it) => it.levelId === level.id).flatMap((it) => {
       const side = onFace(f, it)
@@ -194,7 +216,7 @@ export function ElevationView() {
   const assets = useMemo(
     () =>
       p.assets
-        .filter((a) => a.levelId === level.id && !isLinked(a) && showsAsset(a, { assets: equipment, furniture }))
+        .filter((a) => a.levelId === level.id && !isLinked(a) && (showsAsset(a, { assets: equipment, furniture }) || !!litAssets?.has(a.id)))
         .flatMap((a) => {
           const q = byWall(f, a)
           // anything standing against the wall, on the onlooker's side of it: what lies flat on the floor is only a line along the foot of it
@@ -203,7 +225,7 @@ export function ElevationView() {
         // what stands furthest out is in front of the rest
         .sort((a, b) => a.off + a.deep / 2 - b.off - b.deep / 2),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.assets, p.lib, shelf, f, level.id, L, equipment, furniture],
+    [p.assets, p.lib, shelf, f, level.id, L, equipment, furniture, litAssets],
   )
   /** Where something goes with its back to this wall and its middle so far along it, its foot `h` up: beside a door, and not in front of it. */
   const against = (s: number, h: number, a: { w: number; d: number }) => {
@@ -248,7 +270,7 @@ export function ElevationView() {
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
   const spread = k > 220 ? 0.035 : k > 140 ? 0.05 : 0.07
   const cables = useMemo(() => {
-    if (!ui.layers.cables) return []
+    if (noCables) return []
     const out: { id: ID; color: string; circuitId: ID; role: string; runs: FaceRun[]; to: string }[] = []
     for (const c of p.cables) {
       const circuit = p.circuits.find((q) => q.id === c.circuitId)
@@ -257,7 +279,12 @@ export function ElevationView() {
       if (runs.length) out.push({ id: c.id, color: circuit.color, circuitId: circuit.id, role: c.role, runs, to: circuit.name })
     }
     return out
-  }, [p, building, level, f, open, ui.layers.cables, spread])
+  }, [p, building, level, f, open, noCables, spread])
+  const lit = useMemo(
+    () => lights && onWall(p, lights, k, Y, { points: points.filter((q) => q.side === 'front'), boards: boards.filter((q) => q.side === 'front'), assets, openings }, (q, levelId) => (levelId === level.id ? by(q) : undefined), Math.max(0.075, 10 / k)),
+    [p, lights, k, points, boards, assets, openings, level.id, f], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const over = useMemo(() => (lit?.said.length ? spare() : undefined), [lit, size.w, size.h, words]) // eslint-disable-line react-hooks/exhaustive-deps
   const tails = useMemo(
     () =>
       (p.tails ?? []).flatMap((t) => {
@@ -727,7 +754,6 @@ export function ElevationView() {
       </div>
     )
 
-  const Y = (z: number) => -z
   const tagX = narrow ? px(5) : -0.1 - px(6)
   // over the ceiling line it is in the strip there, except where the wall itself goes on up to a roof
   const line = (r: FaceRun) => 'M' + r.pts.map((q) => `${q.s.toFixed(3)} ${Y(Math.max(-VOID * 0.55, open ? q.z : Math.min(H + VOID * 0.55, q.z))).toFixed(3)}`).join(' L')
@@ -804,12 +830,12 @@ export function ElevationView() {
             <rect x={-0.1} y={Y(0)} width={L + 0.2} height={VOID} className="elev-void" />
             <rect x={-0.1} y={Y(0)} width={L + 0.2} height={VOID} fill={solidFloor ? 'url(#elev-solid)' : 'url(#elev-joists)'} opacity={0.5} />
           </g>
-          <text x={L / 2} y={Y(top + VOID) - px(7)} textAnchor="middle" fontSize={px(11)} className="elev-note">
+          {noted && <text x={L / 2} y={Y(top + VOID) - px(7)} textAnchor="middle" fontSize={px(11)} className="elev-note">
             {slope ? (Math.max(...slope.map((q) => q.z)) < 0.3 ? 'The roof comes down to the floor here: there is no wall to fix to' : `The roof · ${mm(Math.max(...slope.map((q) => q.z)))} at its highest`) : 'Above the ceiling'}
-          </text>
-          <text x={L / 2} y={Y(-VOID) + px(15)} textAnchor="middle" fontSize={px(11)} className="elev-note">
+          </text>}
+          {noted && <text x={L / 2} y={Y(-VOID) + px(15)} textAnchor="middle" fontSize={px(11)} className="elev-note">
             {solidFloor ? 'Solid floor — nothing can be run under it' : 'Under the floor'}
-          </text>
+          </text>}
 
           {/* the wall itself, with the walls it meets at each end */}
           {slope ? (
@@ -823,6 +849,16 @@ export function ElevationView() {
           )}
 
           <GlassFace glass={glass} top={headOn} y={Y} />
+
+          {/* the wall itself pointed out, or as much of it as this is */}
+          {lights &&
+            level.walls
+              .filter((w) => lights.walls.has(w.id))
+              .map((w) => {
+                const [a, b] = [toFace(f, w.a), toFace(f, w.b)]
+                const [s0, s1] = [Math.max(0, Math.min(a.s, b.s)), Math.min(L, Math.max(a.s, b.s))]
+                return Math.abs(a.off) < 0.3 && Math.abs(b.off) < 0.3 && s1 - s0 > 0.05 ? <rect key={w.id} x={s0} y={Y(H)} width={s1 - s0} height={H} fill="#ff2d2d" fillOpacity={0.14} stroke="#ff2d2d" strokeWidth={3.5} vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null
+              })}
 
           {/* where a buried cable is expected: along the top, down the corners, and level with or above and below each accessory */}
           {!slope && (ui.tool === 'connect' || sel?.t === 'cable') && (
@@ -842,7 +878,7 @@ export function ElevationView() {
           )}
 
           {/* heights worth lining up with */}
-          {GUIDES.filter((g) => g.z < H).map((g) => (
+          {noted && GUIDES.filter((g) => g.z < H).map((g) => (
             <g key={g.z} pointerEvents="none">
               <line x1={0} y1={Y(g.z)} x2={L} y2={Y(g.z)} className="elev-guide" vectorEffect="non-scaling-stroke" />
               <text x={tagX} y={Y(g.z) - (narrow ? px(7) : 0)} textAnchor={narrow ? 'start' : 'end'} dominantBaseline="central" fontSize={px(10.5)} className="elev-note">
@@ -850,7 +886,7 @@ export function ElevationView() {
               </text>
             </g>
           ))}
-          {!slope && (
+          {!slope && noted && (
             <text x={tagX} y={Y(H) + (narrow ? px(9) : 0)} textAnchor={narrow ? 'start' : 'end'} dominantBaseline="central" fontSize={px(10.5)} className="elev-note">
               {mm(H)}
             </text>
@@ -905,7 +941,7 @@ export function ElevationView() {
           {/* cables in and on the wall */}
           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
             {cables.map((c) => {
-              if (hiddenCircuit(c.circuitId)) return null
+              if (!lights?.cables.has(c.id) && (alone || !ui.layers.cables || hiddenCircuit(c.circuitId))) return null
               const isSel = sel?.t === 'cable' && sel.id === c.id
               const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
               return (
@@ -915,6 +951,7 @@ export function ElevationView() {
                       {isSel && <path d={line(r)} stroke="#fff" strokeWidth={8} opacity={0.5} vectorEffect="non-scaling-stroke" />}
                       <path d={line(r)} stroke={c.color} strokeWidth={isSel ? 3.2 : 2.4} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
                       <path d={line(r)} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
+                      {lights?.cables.has(c.id) && <LitLine d={line(r)} />}
                       {endMark(r.pts[0], r.from, c.color, `a${i}`)}
                       {endMark(r.pts[r.pts.length - 1], r.to, c.color, `b${i}`)}
                     </g>
@@ -923,7 +960,7 @@ export function ElevationView() {
               )
             })}
             {/* runs left part-way */}
-            {tails.map(({ t, runs, end }) => {
+            {(alone ? [] : tails).map(({ t, runs, end }) => {
               const isSel = sel?.t === 'tail' && sel.id === t.id
               return (
                 <g key={t.id}>
@@ -968,7 +1005,7 @@ export function ElevationView() {
 
           {/* equipment standing against the wall */}
           {assets
-            .filter(({ it }) => !it.lib)
+            .filter(({ it }) => !it.lib && !faint('assets', it.id))
             .map(({ it: a, s, wide }) => {
               const isSel = sel?.t === 'asset' && sel.id === a.id
               const cat = catOf(a)
@@ -988,9 +1025,9 @@ export function ElevationView() {
             })}
 
           {/* accessories and boards on this wall */}
-          {ui.layers.points &&
+          {(ui.layers.points || !!lights?.points.size) &&
             points
-              .filter((q) => q.side === 'front')
+              .filter((q) => q.side === 'front' && (ui.layers.points || lights!.points.has(q.it.id)))
               .map(({ it: pt, s }) => {
                 const isSel = sel?.t === 'point' && sel.id === pt.id
                 const isFrom = cd?.from.t === 'p' && cd.from.id === pt.id
@@ -1005,7 +1042,7 @@ export function ElevationView() {
                     {/* its cables stop at the plate, seen or not */}
                     {plate && <rect x={-plate / 2} y={-PLATE / 2} width={plate} height={PLATE} rx={0.008} className="elev-plate" style={shown ? undefined : { stroke: 'none' }} vectorEffect="non-scaling-stroke" />}
                     <g transform={`scale(${mark})`}>
-                      <PointSymbol kind={pt.kind} color={color} selected={isSel} dim={hiddenCircuit(pt.circuitId)} way={ways.get(pt.id)} />
+                      <PointSymbol kind={pt.kind} color={color} selected={isSel} dim={alone ? faint('points', pt.id) : hiddenCircuit(pt.circuitId) && !lights?.points.has(pt.id)} way={ways.get(pt.id)} />
                     </g>
                     <circle r={px(16)} fill="transparent" />
                     {ui.layers.labels && k > 60 && pt.label && (
@@ -1023,7 +1060,7 @@ export function ElevationView() {
               const isFrom = cd?.from.t === 'b' && cd.from.id === b.id
               const bw = Math.min(0.9, 0.2 + b.ways * 0.018)
               return (
-                <g key={b.id} data-hit={`board:${b.id}`} transform={`translate(${s} ${Y(b.h)})`} style={{ cursor: 'pointer' }}>
+                <g key={b.id} data-hit={`board:${b.id}`} transform={`translate(${s} ${Y(b.h)})`} style={{ cursor: 'pointer' }} opacity={faint('boards', b.id) ? 0.3 : undefined}>
                   {(isSel || isFrom) && <rect x={-bw / 2 - px(6)} y={-0.14 - px(6)} width={bw + px(12)} height={0.28 + px(12)} rx={px(5)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
                   <rect x={-bw / 2} y={-0.14} width={bw} height={0.28} rx={0.015} className="elev-board" vectorEffect="non-scaling-stroke" />
                   <g transform={`scale(${Math.min(sym, 0.11)})`}>
@@ -1072,6 +1109,8 @@ export function ElevationView() {
               </text>
             </g>
           )}
+
+          {lit && <LitMarks on={lit} k={k} see={over && seenOf(view, k, size, over)} cables={lights ? cables.filter((c) => lights.cables.has(c.id)).flatMap((c) => c.runs.map((r) => r.pts.map((q) => v(q.s, Y(q.z))))) : undefined} />}
 
           {/* where the next item would go */}
           {ghost && ui.tool === 'asset' && ui.placeLib && lib && hover && (() => {
@@ -1230,7 +1269,7 @@ export function WallHead() {
       )}
       {behind && (
         <button
-          className="icon-btn sm"
+          className="icon-btn sm elev-flip"
           onClick={() => setUi({ elev: behind, selection: null })}
           aria-label="See this wall from the other side"
           title={`The other side of this wall${behindRoom ? ` — ${behindRoom.name}` : behind.out ? ' — from outside' : ''}`}

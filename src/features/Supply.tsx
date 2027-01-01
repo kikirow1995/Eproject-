@@ -252,7 +252,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
           <Text label="Supply number (MPAN)" value={s.mpan} onChange={(v) => set((x) => void (x.mpan = v), 'smpan')} />
           <Num label="Frequency" unit="Hz" value={s.frequency} required onChange={(v) => set((x) => void (x.frequency = v!), 'sf')} />
         </div>
-        <p className="tiny faint">Ze and Ipf feed every Zs and fault-current check in the job, and all of this goes on certificates by itself.</p>
+        <p className="tiny faint">Ze and Ipf feed every Zs and fault-current check in the build, and all of this goes on certificates by itself.</p>
       </div>
     </Modal>
   )

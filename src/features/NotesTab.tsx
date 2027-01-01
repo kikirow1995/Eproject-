@@ -17,7 +17,6 @@ import { Empty, Modal, Seg, fmtDate } from '../ui/kit'
 import type { Fault } from '../elec/faults'
 import { FaultList, FaultsDone, openOf, says, useLots } from './Faults'
 import { leaveRound } from './goRound'
-import { ExplainList } from './ExplainBits'
 import { ObsEditor } from './Inspector'
 import { NoteEditor, QuickNote, Remarks } from './NoteBits'
 import { SharedWith } from './SharedWith'
@@ -41,7 +40,7 @@ const toCert = (v: NoteView) => {
 function RemarkEditor({ v, onClose }: { v: NoteView; onClose: () => void }) {
   return (
     <Modal
-      title={`Remarks — ${v.about || 'the job'}`}
+      title={`Remarks — ${v.about || 'the build'}`}
       onClose={onClose}
       footer={
         <button className="btn primary" onClick={onClose}>
@@ -324,7 +323,6 @@ export function NotesTab() {
         <div className="page-inner col gap12" style={{ maxWidth: 900 }}>
           <CompanyStrip phone />
           {!ro && <QuickNote pick onAdded={(n) => act().setUi({ noteId: `n:${n.id}` })} />}
-          <ExplainList />
           <div className="row wrap" style={{ gap: 6 }} hidden={look}>
             <div className="find-box" style={{ flex: '1 1 180px' }}>
               <Search size={15} className="find-glass" />
@@ -383,7 +381,7 @@ export function NotesTab() {
             kind === 'fault' && !find ? (
               <Empty icon={<NotebookText size={26} />} title="Nothing looks wrong" text="The design checks pass, the readings agree with the cables, and nothing in the drawing or on a certificate looks odd. Whatever does is listed here as you work, each with the place to go to." />
             ) : all.length === 0 && !find ? (
-              <Empty icon={<NotebookText size={26} />} title="Nothing written down yet" text={`${drawn ? 'Leave a note on the job, or on any room, circuit, item or asset from its own panel.' : 'Leave a note on the job or on any of its certificates.'} Observations written on a certificate are listed here too. Whatever asks for something — a thing to do, something you are waiting on, a snag — stays on this list until it is ticked off.`} />
+              <Empty icon={<NotebookText size={26} />} title="Nothing written down yet" text={`${drawn ? 'Leave a note on the build, or on any room, circuit, item or asset from its own panel.' : 'Leave a note on the build or on any of its certificates.'} Observations written on a certificate are listed here too. Whatever asks for something — a thing to do, something you are waiting on, a snag — stays on this list until it is ticked off.`} />
             ) : (
               <div className="card muted">{find ? `Nothing here says “${q.trim()}”.` : show === 'open' && kind === 'any' && !who ? 'Nothing left to deal with.' : 'Nothing of that kind here.'}</div>
             )

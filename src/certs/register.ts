@@ -56,7 +56,7 @@ export function attention(p: Project, c: Certificate, today = localToday(), dup 
   // in a client's copy only the dates matter: the rest is for whoever wrote it
   if (!p.shared) {
     if (isDuplicate(c, dup)) out.push(`Number ${c.number} is used twice`)
-    if (c.status !== 'issued' && isStale(p, c)) out.push('The job has changed since this was filled in')
+    if (c.status !== 'issued' && isStale(p, c)) out.push('The build has changed since this was filled in')
     const form = c.status === 'complete' && FORM[c.formId] ? formOf(c) : undefined
     if (form) {
       const n = checkCounts(checkCertificate(form, c, p, today)).errors
@@ -159,7 +159,7 @@ export function registerCsv(list: readonly RegisterRow[]): string {
     const t = String(v ?? '').replace(/\r?\n/g, ', ')
     return `"${(/^[=+\-@\t]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`
   }
-  const head = ['Number', 'Type', 'Standard', 'Status', 'Issued', 'First issued', 'Outcome', 'Covers', 'Next due', 'Due', 'Job', 'Job reference', 'Client', 'Site address', 'Issued by', 'Last edited', 'Notifiable', 'Notified', 'Notification reference']
+  const head = ['Number', 'Type', 'Standard', 'Status', 'Issued', 'First issued', 'Outcome', 'Covers', 'Next due', 'Due', 'Build', 'Job reference', 'Client', 'Site address', 'Issued by', 'Last edited', 'Notifiable', 'Notified', 'Notification reference']
   const rows = list.map(({ p, c, no, form, covers, outcome, due, state }) => [
     no,
     form.title,

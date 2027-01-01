@@ -66,7 +66,7 @@ export function MadeCard({ id }: { id: ID }) {
     return (
       <div className="ai-thing">
         <p>
-          <b>{was.name}</b> is out of your library. Jobs that have it keep their own copy.
+          <b>{was.name}</b> is out of your library. Builds that have it keep their own copy.
         </p>
         <div className="ai-made">
           <button type="button" className="btn sm" onClick={back}>

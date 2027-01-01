@@ -47,7 +47,7 @@ describe('backups', () => {
 
     fakeDevice()
     const b = await app()
-    expect(await b.takeIn(text)).toBe('Backup restored: 1 job added.')
+    expect(await b.takeIn(text)).toBe('Backup restored: 1 build added.')
     expect(await b.getPicture('one')).toBe(jpg('one'))
     expect(await b.getPicture('plan')).toBe(jpg('plan'))
     expect(b.S().settings.company.name).toBe('Example Electrical')
@@ -98,7 +98,7 @@ describe('backups', () => {
 
     fakeDevice()
     const b = await app()
-    expect(await b.takeIn(text)).toBe('Backup restored: 1 job added.')
+    expect(await b.takeIn(text)).toBe('Backup restored: 1 build added.')
     await b.S().openProject(was.id)
     const now = JSON.parse(JSON.stringify(b.S().project)) as Project
     expect(now.assets).toEqual(was.assets)
@@ -114,7 +114,7 @@ describe('backups', () => {
     const text = await sent[0].blob.text()
     fakeDevice()
     const b = await app()
-    expect(await b.takeIn(text)).toBe('Job brought in.')
+    expect(await b.takeIn(text)).toBe('Build brought in.')
     expect(b.S().project?.name).toBe('Job')
     expect(await b.getPicture('mine')).toBe(jpg('mine'))
     await a.exportProject(a.S().project!.id)
@@ -144,11 +144,11 @@ describe('backups', () => {
     const { photos: _none, ...old } = a.S().project!
     const file = JSON.stringify({ app: 'eproject', version: 1, project: old }, null, 1)
     await a.S().deleteProject(old.id)
-    expect(await a.takeIn(file)).toBe('Job brought in.')
+    expect(await a.takeIn(file)).toBe('Build brought in.')
     expect(await a.takeIn(file)).toContain('already here')
     expect(await a.takeIn('{"app":"eproject","projects":[{"id"')).toContain('damaged')
     expect(await a.takeIn('hello')).toContain('not an EProject backup')
-    expect(await a.takeIn(JSON.stringify({ kind: 'backup', projects: [{ id: 'x' }, { ...old, id: 'y' }] }))).toBe('Backup restored: 1 job added. 1 job in the file is damaged and could not be brought in.')
+    expect(await a.takeIn(JSON.stringify({ kind: 'backup', projects: [{ id: 'x' }, { ...old, id: 'y' }] }))).toBe('Backup restored: 1 build added. 1 build in the file is damaged and could not be brought in.')
   })
 
   it('says so when it was saved while the app was being tried out, and never comes in as theirs', async () => {
@@ -173,7 +173,7 @@ describe('backups', () => {
     const b = await app()
     expect(await b.takeIn(text)).toContain('made up, so nothing has been brought in')
     expect(b.S().index).toEqual([])
-    expect(await b.takeIn(await blob.text())).toBe('Backup restored: 1 job added.')
+    expect(await b.takeIn(await blob.text())).toBe('Backup restored: 1 build added.')
   })
 
   it('is not saved, and theirs is not put down as backed up, when somebody made up asked for it and is gone by the time that it is ready', async () => {

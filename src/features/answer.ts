@@ -227,7 +227,7 @@ export function getRid(list: readonly Fault[], alike: readonly Fault[] = []): vo
   change((d) => hideFaults(d, list), list.length > 1 ? `${list.length} put away` : 'Put away', more ? { label: more === 1 ? 'The other one too' : `All ${more} others like it`, run: () => getRidOfKind(f, alike) } : undefined)
 }
 export function getRidOfKind(f: Fault, alike: readonly Fault[]): void {
-  change((d) => hideKind(d, f.kind, alike.length ? alike : [f]), 'Put away everywhere on this job')
+  change((d) => hideKind(d, f.kind, alike.length ? alike : [f]), 'Put away everywhere on this build')
 }
 
 /** Reasons that are a press away. */

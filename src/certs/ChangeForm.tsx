@@ -55,7 +55,7 @@ export function MoveCert({ cert, onClose }: { cert: Certificate; onClose: () => 
   const jobs = index.filter((m) => !m.sharedBy && !m.example && m.id !== here && (!s || `${m.name} ${m.siteAddress} ${m.clientName}`.toLowerCase().includes(s)))
   return (
     <Modal
-      title={<Named>{`Move ${nameAndNo(cert)} to another job`}</Named>}
+      title={<Named>{`Move ${nameAndNo(cert)} to another build`}</Named>}
       onClose={onClose}
       footer={
         <button className="btn" onClick={onClose}>
@@ -65,10 +65,10 @@ export function MoveCert({ cert, onClose }: { cert: Certificate; onClose: () => 
     >
       <div className="cx-root">
         <p className="small muted" style={{ marginBottom: 10 }}>
-          {cert.file ? 'It goes as it is, with its PDF.' : 'What you have typed on it goes with it. The client, the address and anything else it had from this job are taken from the right one.'}
+          {cert.file ? 'It goes as it is, with its PDF.' : 'What you have typed on it goes with it. The client, the address and anything else it had from this build are taken from the right one.'}
         </p>
-        {index.length > 6 && <Find q={q} setQ={setQ} say="Search jobs" />}
-        {jobs.length === 0 && <p className="small muted">{s ? 'No job matches that.' : 'There is no other job to move it to yet.'}</p>}
+        {index.length > 6 && <Find q={q} setQ={setQ} say="Search builds" />}
+        {jobs.length === 0 && <p className="small muted">{s ? 'No build matches that.' : 'There is no other build to move it to yet.'}</p>}
         <div className="col gap8">
           {jobs.map((m) => (
             <button

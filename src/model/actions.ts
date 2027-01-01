@@ -137,7 +137,7 @@ export async function deleteSelection(of?: Selection) {
       return
     }
     if (!b?.grounds && p.buildings.filter((x) => !x.grounds).length <= 1) {
-      toast('A job needs at least one building.')
+      toast('A build needs at least one building.')
       return
     }
     const go = b && (await askLevels(p, `Delete ${b.name}?`, b.levels, b.grounds ? laidOut(p) : []))

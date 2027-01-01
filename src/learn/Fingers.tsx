@@ -1,7 +1,7 @@
 // What is done with a finger on the app itself: the buttons that are pressed, in their order, and rooms as they are drawn on the plan. The
 // pictures on the buttons and the marks on the plan are the app's own, so that what is learned here is known again there.
 
-import { Activity, BrickWall, Box, CircuitBoard, Clapperboard, ClipboardList, DoorOpen, DraftingCompass, Ellipsis, FastForward, FileText, Hammer, HandHelping, House, Image, LandPlot, type LucideIcon, MousePointer2, NotebookText, Package, Pentagon, RectangleHorizontal, Ruler, Search, Sparkles, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Zap } from 'lucide-react'
+import { Activity, BrickWall, Box, Check, CircuitBoard, ClipboardCheck, ClipboardList, ClipboardPlus, DoorOpen, DraftingCompass, Ellipsis, FastForward, FileText, Hammer, HandHelping, House, Image, LandPlot, type LucideIcon, MousePointer2, NotebookText, Package, Pentagon, Plus, RectangleHorizontal, Ruler, Search, Sparkles, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Zap } from 'lucide-react'
 import { type Button, type Drawn, type Fit, FITS, type Show } from '../model/shows'
 import { turnOf } from '../plan/marks'
 import { BoardSymbol, PointSymbol } from '../plan/symbols'
@@ -9,10 +9,10 @@ import { H, lines, W, Words } from './draw'
 
 /** The ones that have words on them and no picture are left out. */
 export const PICTURE: Partial<Record<Button, LucideIcon>> = {
-  Home: House, AI: Sparkles, Model: DraftingCompass, Circuits: CircuitBoard, Test: Activity, Certs: FileText, Assets: Package, Progress: ClipboardList, Notes: NotebookText, Find: Search, More: Ellipsis,
+  Home: House, AI: Sparkles, Model: DraftingCompass, Circuits: CircuitBoard, Test: Activity, Certs: FileText, Assets: Package, Progress: ClipboardCheck, Jobs: ClipboardList, Notes: NotebookText, Find: Search, More: Ellipsis,
   Select: MousePointer2, Build: Hammer, Electrics: Zap, Garden: Trees, Undo: Undo2,
   Wall: BrickWall, Room: Square, Shape: Pentagon, Door: DoorOpen, Window: RectangleHorizontal, Area: SquareDashed, Label: Tag, Trace: Image,
-  Board: CircuitBoard, Cable: Spline, Propose: HandHelping, Asset: Box, Observation: TriangleAlert, Note: StickyNote, Explain: Clapperboard, Measure: Ruler, Site: LandPlot, 'Quick fill': FastForward,
+  Board: CircuitBoard, Cable: Spline, Propose: HandHelping, Asset: Box, Observation: TriangleAlert, Note: StickyNote, 'New job': ClipboardPlus, 'New scene': Plus, Finish: Check, Measure: Ruler, Site: LandPlot, 'Quick fill': FastForward,
 }
 
 /** A hand with a finger out, and the end of the finger at a place. */

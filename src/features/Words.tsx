@@ -50,7 +50,7 @@ export function SendWords({ name, text, onText, phone, email, subject, onSent, a
           <Copy size={16} /> Copy
         </button>
       </div>
-      {!to && !post && !anyone && <p className="tiny muted">Put their phone or email in Job details to send it straight from here.</p>}
+      {!to && !post && !anyone && <p className="tiny muted">Put their phone or email in Build details to send it straight from here.</p>}
       {children}
     </div>
   )

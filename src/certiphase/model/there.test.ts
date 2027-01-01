@@ -45,7 +45,7 @@ describe('which project is whose', () => {
     expect([drawn('b', { postcode: 'LS6 2BB' }), drawn('c', { client: 'Mrs Bell', postcode: 'LS21 1AA' }), drawn('d')].map((d) => jobOf(d, jobs, { c1: client() }))).toEqual([undefined, undefined, undefined])
   })
   it('has something to call one that has had its name taken off', () => {
-    expect([nameOf(drawn('Kitchen')), nameOf(drawn('p1', { name: ' ' }))]).toEqual(['Kitchen', 'Untitled job'])
+    expect([nameOf(drawn('Kitchen')), nameOf(drawn('p1', { name: ' ' }))]).toEqual(['Kitchen', 'Untitled project'])
   })
   it('knows what of a job its project says as well', () => {
     const was = job({ title: 'Rewire', kind: 'Rewire', about: '', client_id: 'c1', number: 'CP-27-0001', access: '' })

@@ -98,6 +98,6 @@ export async function keepCopy(): Promise<ID | undefined> {
   const p: Project = { ...outOfReach(structuredClone(at)), id: uid(), name: nameFor(at), created: now, updated: now }
   await s.importProject(p)
   // the strip over it has room for all of this only on a large screen
-  s.toast('This copy is among your own jobs, to try things on. It stays on this device, and nothing on it counts as yours.', 7000)
+  s.toast('This copy is among your own builds, to try things on. It stays on this device, and nothing on it counts as yours.', 7000)
   return p.id
 }

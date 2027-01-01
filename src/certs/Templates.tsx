@@ -69,7 +69,7 @@ export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: 
           <input id="tpl-new" value={name} placeholder="e.g. Rented flat, new build 3 bed, extra socket" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
         </div>
         <p className="small muted" style={{ margin: 0 }}>
-          You can also fill in a certificate on a job and press “Save as a template” on it.
+          You can also fill in a certificate on a build and press “Save as a template” on it.
         </p>
       </div>
     </Modal>
@@ -98,7 +98,7 @@ export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
     <>
       <div className="row wrap" style={{ gap: 8 }}>
         <p className="small muted cx-grow" style={{ margin: 0 }}>
-          Fill in once what is the same every time. A certificate started from a template has it in already, and you add the job.
+          Fill in once what is the same every time. A certificate started from a template has it in already, and you add the rest.
         </p>
         {list.length > 0 && (
           <button className="btn" onClick={() => void sendTemplates(list)} title="Save them as a file, for others in the firm to import">
@@ -298,7 +298,7 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
               </select>
             </div>
             <p className="small muted" style={{ margin: 0 }}>
-              Fill in only what is the same every time, and leave the rest. The client, the address, dates, readings and signatures are for each job, so they are not here. It saves as you type.
+              Fill in only what is the same every time, and leave the rest. The client, the address, dates, readings and signatures are different each time, so they are not here. It saves as you type.
             </p>
           </div>
           {sections.map((s) => (

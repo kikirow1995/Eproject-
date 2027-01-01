@@ -197,12 +197,12 @@ export function MoreSheet(props: {
           )}
           {can.pull && (
             <Do icon={<DatabaseZap size={18} />} small="What it has nothing for yet, and what is different" onClick={() => props.onGo('pull')}>
-              Bring in from the job
+              Bring in from the build
             </Do>
           )}
           {can.across && (
             <Do icon={<ArrowLeftRight size={18} />} small="Its results go in with the test results" onClick={() => props.onGo('across')}>
-              Put these readings on the job
+              Put these readings on the build
             </Do>
           )}
           <Do icon={<Copy size={18} />} small="Another that starts with what is on this one" onClick={() => props.onGo('from')}>
@@ -231,7 +231,7 @@ export function MoreSheet(props: {
           {(!issued || cert.from) && !cert.rev && !sample && (
             <>
               <Do icon={<FolderInput size={18} />} small="Move it to the right one" onClick={() => props.onGo('move')}>
-                Wrong job?
+                Wrong build?
               </Do>
             </>
           )}

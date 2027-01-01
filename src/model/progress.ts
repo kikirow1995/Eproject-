@@ -155,7 +155,7 @@ export function groups(p: Project): Group[] {
   }
   const known = new Set(p.buildings.map((b) => b.id))
   const rest = pr.stages.filter((s) => !s.buildingId || !known.has(s.buildingId))
-  if (rest.length) out.push({ key: 'site', label: out.length ? 'Site works' : 'The job', stages: rest, percent: percent(rest) })
+  if (rest.length) out.push({ key: 'site', label: out.length ? 'Site works' : 'The build', stages: rest, percent: percent(rest) })
   return out
 }
 
@@ -362,6 +362,6 @@ export function timesheet(pr: JobProgress | undefined, monday: string): SheetRow
 /** Every week of the job as rows for a spreadsheet. */
 export function timesheetRows(pr: JobProgress | undefined): (string | number)[][] {
   const out: (string | number)[][] = [['Week starting', 'Engineer', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Total hours', 'Note']]
-  for (const w of weeksLogged(pr).reverse()) for (const r of timesheet(pr, w)) out.push([w, r.engineer, ...r.days, r.total, r.shared ? 'Includes hours of others on the job' : ''])
+  for (const w of weeksLogged(pr).reverse()) for (const r of timesheet(pr, w)) out.push([w, r.engineer, ...r.days, r.total, r.shared ? 'Includes hours of others on the build' : ''])
   return out
 }

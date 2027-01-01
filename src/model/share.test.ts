@@ -120,9 +120,10 @@ describe('a copy for the client', () => {
   it('has a way to what was explained to them, where there is nothing else to read', () => {
     const p = job()
     Object.assign(p, { notebook: [], observations: [], explains: [{ id: 'e1', name: 'Turning it off', created: '', client: true, steps: [{ id: 's1', pic: 'a', w: 1, h: 1, view: 'plan', marks: [], words: 'This one' }] }] })
-    expect(emptyPages(clientCopy(p, by))).not.toContain('notes')
-    delete p.explains![0].client
+    expect(emptyPages(clientCopy(p, by))).not.toContain('jobs')
     expect(emptyPages(clientCopy(p, by))).toContain('notes')
+    delete p.explains![0].client
+    expect(emptyPages(clientCopy(p, by))).toContain('jobs')
   })
 
   it('never carries what the job is priced at, or where it has got to', () => {
@@ -199,7 +200,7 @@ describe('a copy for the client', () => {
 
   it('has nothing of what was put away either, not even that there was anything: only that the drawing is not to scale', () => {
     const p = job()
-    p.away = { one: { 'd:c1:zs': { title: 'Cooker', text: 'Zs 1.9 Ω is above the maximum of 1.37 Ω.', at: '2027-03-01T12:00:00.000Z' } }, kinds: { 'd:volt-drop': { title: 'Everywhere on this job', text: 'Volt drop is over.', at: '2027-03-01T12:00:00.000Z' } } }
+    p.away = { one: { 'd:c1:zs': { title: 'Cooker', text: 'Zs 1.9 Ω is above the maximum of 1.37 Ω.', at: '2027-03-01T12:00:00.000Z' } }, kinds: { 'd:volt-drop': { title: 'Everywhere on this build', text: 'Volt drop is over.', at: '2027-03-01T12:00:00.000Z' } } }
     expect(clientCopy(p, by)).not.toHaveProperty('away')
     p.away.loose = true
     expect(clientCopy(p, by).away).toEqual({ loose: true })

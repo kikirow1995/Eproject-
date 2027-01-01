@@ -1,4 +1,4 @@
-// Sharing one note, or one job explained step by step: which of them it is, for the sheet that asks who it is to go to.
+// Sharing one note, or one job: which of them it is, for the sheet that asks who it is to go to.
 
 import { create } from 'zustand'
 import type { What } from '../model/shown'

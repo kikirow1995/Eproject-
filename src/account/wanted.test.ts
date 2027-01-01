@@ -100,7 +100,7 @@ it('a real job begun from an example is not called one, and nothing real is put 
   const { noJob } = await import('../model/jobstart')
   await copyJob(line, noJob(), {})
   const made = one.st().index.find((m) => m.id !== id)!
-  expect([made.name, made.example]).toEqual(['Untitled job', undefined])
+  expect([made.name, made.example]).toEqual(['Untitled build', undefined])
 })
 
 it('the assistant is told that what is on an example is made up', async () => {

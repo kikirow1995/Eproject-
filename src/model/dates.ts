@@ -54,7 +54,7 @@ export function bookedDates(m: Pick<ProjectMeta, 'id' | 'name' | 'clientName' | 
   if (!m.booked) return []
   const days = daysOf(m.booked)
   const note = [m.clientName, m.client?.phone, inOneLine(m.siteAddress, m.postcode)].filter(Boolean).join('\n')
-  return days.map((date, i) => ({ uid: `booked-${m.id}-${i}@eproject`, date, title: `${m.name || 'Job'}${days.length > 1 ? `, day ${i + 1} of ${days.length}` : ''}`, ...(note ? { note } : {}) }))
+  return days.map((date, i) => ({ uid: `booked-${m.id}-${i}@eproject`, date, title: `${m.name || 'Build'}${days.length > 1 ? `, day ${i + 1} of ${days.length}` : ''}`, ...(note ? { note } : {}) }))
 }
 
 /** Notes still to deal with that have a date. */

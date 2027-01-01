@@ -7,17 +7,17 @@ import { fetched, fetchFirst } from '../ui/lazy'
 type Work = typeof import('./withjob')
 
 export let {
-  addBuilding, addLevel, allNotes, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, emptyPages, ensureGrounds, equipmentOf, findOpening, findRoofWindow, findWall, finishPictures, followFacings, followNotes, groundsOf,
-  isOpen, keepIssued, keepNotes, keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, noteAt, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, roofForm, setDone, setStage,
-  settleAttics, settleTicks, sharedBy, shortList, stairCount, stairLayout, stairRise, startAgain, stillTheirs, stillWished, subjectOf, sweepLib, typeName, upgradeStair, usesOf, wishesOf, withFurniture,
+  addBuilding, addLevel, allNotes, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, emptyPages, ensureGrounds, equipmentOf, finishPictures, followFacings, followNotes, isOpen, jobLines, jobsToDo, keepIssued, keepNotes,
+  keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, setDone, setStage, settleAttics, settleTicks, sharedBy, shortList,
+  stairRise, startAgain, stillStands, stillTheirs, stillWished, sweepLib, typeName, upgradeStair, usesOf, whereFor, withFurniture,
 } = {} as Work
 
 let here = false
 function take(m: Work) {
   ;({
-    addBuilding, addLevel, allNotes, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, emptyPages, ensureGrounds, equipmentOf, findOpening, findRoofWindow, findWall, finishPictures, followFacings, followNotes, groundsOf,
-    isOpen, keepIssued, keepNotes, keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, noteAt, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, roofForm, setDone, setStage,
-    settleAttics, settleTicks, sharedBy, shortList, stairCount, stairLayout, stairRise, startAgain, stillTheirs, stillWished, subjectOf, sweepLib, typeName, upgradeStair, usesOf, wishesOf, withFurniture,
+    addBuilding, addLevel, allNotes, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, emptyPages, ensureGrounds, equipmentOf, finishPictures, followFacings, followNotes, isOpen, jobLines, jobsToDo, keepIssued,
+    keepNotes, keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, setDone, setStage, settleAttics, settleTicks, sharedBy,
+    shortList, stairRise, startAgain, stillStands, stillTheirs, stillWished, sweepLib, typeName, upgradeStair, usesOf, whereFor, withFurniture,
   } = m)
   here = true
 }

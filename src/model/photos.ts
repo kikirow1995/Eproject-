@@ -1,10 +1,11 @@
 // Photos of the job, each pinned to what it is of — an item, a room, a board, an observation, a
 // note, a day in the log — in the same way as a note is.
 
+import { picturesOf } from './explain'
 import { finishPictures } from './library'
 import { obsWhere, subjectOf, type Subject } from './notes'
 import { nowIso } from './ops'
-import type { ID, Photo, Project } from './types'
+import type { Explain, ExplainStep, ID, Photo, Project } from './types'
 
 export const photosOn = (p: Project, on: Photo['on']): Photo[] => (p.photos ?? []).filter((x) => x.on.t === on.t && (x.on.id ?? '') === (on.id ?? '') && (on.t !== 'roof' || (x.on.part ?? 0) === (on.part ?? 0)))
 
@@ -13,6 +14,19 @@ export function addPhoto(p: Project, x: Pick<Photo, 'id' | 'w' | 'h' | 'on'> & P
   const photo: Photo = { created: nowIso(), ...x }
   p.photos.push(photo)
   return photo
+}
+
+/** What a photo that goes with a scene of a job is of, among the photos of the build. */
+export function photoOn(p: Project, s: Pick<ExplainStep, 'on' | 'at'>): Photo['on'] {
+  const on = s.on
+  return on && on.t !== 'job' && subjectOf(p, on, s.at) ? { t: on.t, ...(on.id ? { id: on.id } : {}) } : { t: 'job' }
+}
+/** The photos that a job came with are on the build as well, each on what it is of. */
+export function pinPhotos(p: Project, e: Pick<Explain, 'steps'>): void {
+  for (const s of e.steps) {
+    const its = [...(s.view === 'photo' && s.pic ? [{ id: s.pic, w: s.w, h: s.h }] : []), ...(s.photos ?? [])]
+    for (const { id, w, h } of its) if (!p.photos?.some((x) => x.id === id)) addPhoto(p, { id, w, h, on: photoOn(p, s) })
+  }
 }
 
 export function editPhoto(p: Project, id: ID, fn: (x: Photo) => void) {
@@ -69,8 +83,8 @@ export function pictureIds(p: Project): ID[] {
     if (c.from) out.push(c.from.pdf.id)
   }
   for (const b of p.buildings) for (const l of b.levels) if (l.underlay) out.push(l.underlay.photoId)
-  // and those of what has been explained on it, step by step
-  for (const e of p.explains ?? []) for (const s of e.steps) out.push(s.pic)
+  // and those of the jobs on it, scene by scene
+  for (const e of p.explains ?? []) out.push(...picturesOf(e))
   out.push(...finishPictures(p.lib))
   return [...new Set(out)]
 }

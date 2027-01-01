@@ -1,19 +1,23 @@
-// A job explained step by step, to be gone through, put right, shared, sent and worked from. From any step it is one press to the
-// place itself, on the plan, in 3D or on foot, just as it was looked at.
+// A job on a build, by itself: every scene of it with what needs doing, who is to do it and by when, and the folder that it is
+// in. It is given a name here, shared, sent, printed and ticked off; and from any scene of it, it is one press to the place itself on the
+// drawing. Where nothing is drawn its scenes are photos, and they are gone through here.
 
-import { ChevronsLeft, ChevronsRight, Ellipsis, Eye, FileText, Footprints, Pencil, Plus, Send, Share2, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ArrowDown, ArrowUp, Check, Ellipsis, Eye, FileText, Folder, MapPin, Pencil, Play, Plus, Send, Share2, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useRole } from '../account/state'
-import { editExplain, editStep, explainName, removeExplain, removeStep, sayIt, shiftStep, stepsOf } from '../model/explain'
-import { today } from '../model/ops'
+import { editExplain, editStep, explainName, foldersOf, isDone, removeExplain, removeStep, sayIt, shiftStep, stepName, stepsOf } from '../model/explain'
+import { jobCalled, whereIs } from '../model/shown'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
-import type { Explain } from '../model/types'
-import { Toggle, confirmDialog, fmtDate } from '../ui/kit'
-import { canChange, change, goThrough, hasPlace, sendExplain, shootFile, startExplaining } from './explaining'
+import type { Explain, ExplainStep, ID } from '../model/types'
+import { Field, Modal, Toggle, confirmDialog, fmtDate } from '../ui/kit'
+import { canChange, change, finishJob, goThrough, hasPlace, newJob, onDrawing, sendExplain, shootFile, tick } from './explaining'
 import { Frames, PhotoStep } from './Frames'
+import { StepPicture } from './Marks'
+import { DuePicks } from './NoteBits'
 import { SharedWith } from './SharedWith'
 import { shareIt } from './shareNote'
 import { EditStep } from './StepSheet'
+import './explain.css'
 
 export default function Explained() {
   const p = useProject()
@@ -24,177 +28,298 @@ export default function Explained() {
     // taken back with Undo, or gone from the copy
     if (!e) setUi({ explainId: undefined })
   }, [e, setUi])
-  return e?.steps.length ? <Player key={e.id} e={e} /> : null
+  return e?.steps.length ? <Job key={e.id} e={e} /> : null
 }
 
-function Player({ e }: { e: Explain }) {
+function Job({ e }: { e: Explain }) {
   const p = useProject()
   const ui = useUi()
   const ro = useStore(readOnly)
   const role = useRole()
   const { setUi, toastUndo } = useStore.getState()
-  const [editing, setEditing] = useState(false)
-  const [more, setMore] = useState(false)
+  /** The pictures themselves, one at a time and as large as they go: where nothing is drawn, or the scene is a photo. */
+  const [look, setLook] = useState<number>()
+  const [more, setMore] = useState<ID>()
+  const [editing, setEditing] = useState<ID>()
+  const list = useRef<HTMLDivElement>(null)
   const n = e.steps.length
-  const i = Math.max(0, Math.min(n - 1, ui.explainAt ?? 0))
-  const s = e.steps[i]
   const mine = canChange(p, ro, e)
-  const go = (to: number) => {
-    setMore(false)
-    setUi({ explainAt: Math.max(0, Math.min(n - 1, to)) })
-  }
-  /** One more, at that place among them. Where nothing is drawn it is a photo. */
-  const addAt = (at: number, file?: File) => {
-    setMore(false)
-    const where = { id: e.id, ...(at < n ? { at } : {}) }
-    if (file) {
-      setUi({ explaining: where })
-      return void shootFile(file)
-    }
-    // from where this one was looked at: the next thing is as likely as not beside it
-    if (hasPlace(p, s)) goThrough(e.id, i)
-    startExplaining(where)
+  const at = Math.max(0, Math.min(n - 1, ui.explainAt ?? 0))
+  // from a scene of it on the drawing: that is the one in sight here
+  useEffect(() => {
+    if (at) list.current?.children[at]?.scrollIntoView({ block: 'center' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const close = () => setUi({ explainId: undefined, explainAt: undefined })
+  /** To the place itself, or to the picture of it where there is no such place on this build. */
+  const go = (i: number, edit = false) => {
+    setMore(undefined)
+    const s = e.steps[i]
+    if (!onDrawing(p, s)) return edit ? setEditing(s.id) : setLook(i)
+    goThrough(e.id, i, edit)
   }
   const drop = async () => {
-    if (n > 1 && !(await confirmDialog('Delete all of it?', `“${explainName(e)}” and its ${stepsOf(e)} go from this job.`, 'Delete', true))) return
+    if ((n > 1 || e.steps[0].words.trim()) && !(await confirmDialog('Delete this job?', `“${explainName(e)}” and its ${stepsOf(e)} go from ${jobCalled(p)}. The building and everything on it stay as they are.`, 'Delete the job', true))) return
     change((d) => removeExplain(d, e.id))
-    toastUndo('Deleted')
+    toastUndo('Job deleted')
   }
-  // sending it is what a customer has explained it for: at the end that is the button, where it cannot be missed
-  const send = mine && role === 'customer' && (
-    <button className="btn primary" onClick={() => void sendExplain()} data-tour="explain-send">
-      <Send size={16} /> Send to your electrician
-    </button>
-  )
+  const put = (fn: (x: Explain) => void, key?: string) => change((d) => editExplain(d, e.id, fn), key)
+  const addPhoto = (f: File | undefined) => {
+    setUi({ explaining: { id: e.id } })
+    void shootFile(f)
+  }
+  const first = Math.max(0, e.steps.findIndex((s) => !s.done))
+  // sending it is what a customer has made it for
+  const send = mine && role === 'customer'
+  const edited = e.steps.find((s) => s.id === editing)
   return (
-    <>
-      <Frames
-        name={e.name}
-        steps={e.steps}
-        i={i}
-        go={go}
-        still={editing}
-        onClose={() => setUi({ explainId: undefined, explainAt: undefined })}
-        end={send}
-        acts={
-          <>
-            {!ro && <Toggle label={s.done ? `Done ${fmtDate(s.done)}` : 'Done'} checked={!!s.done} onChange={(on) => change((d) => editStep(d, e.id, s.id, ({ done: _, ...x }) => (on ? { ...x, done: today() } : x)))} />}
-            <div className="row wrap" style={{ gap: 8 }}>
-              {!p.only && hasPlace(p, s) && (
-                <button className="btn" onClick={() => goThrough(e.id, i)} data-tour="explain-go">
-                  <Footprints size={16} /> Take me there
+    <Modal
+      wide
+      className="job-on"
+      title={
+        <span className="job-on-title">
+          <span className="two-lines">{explainName(e)}</span>
+          <span className="tiny muted two-lines">{[jobCalled(p), whereIs(p)].filter(Boolean).join(' · ')}</span>
+        </span>
+      }
+      onClose={close}
+      footer={
+        <>
+          {mine && (
+            <button className="btn ghost danger" onClick={() => void drop()} aria-label="Delete this job" title="Delete this job">
+              <Trash2 size={16} />
+            </button>
+          )}
+          <span className="grow" />
+          <button className="btn" onClick={() => void import('../print/explainPdf').then((m) => m.showExplainPdf(e.id))} title="A PDF of it, to print or to send">
+            <FileText size={16} /> PDF
+          </button>
+          {!ro && (
+            <button className="btn" onClick={() => shareIt({ kind: 'steps', id: e.id })} data-tour="explain-share">
+              <Share2 size={16} /> Share
+            </button>
+          )}
+          <button className={`btn ${send ? '' : 'primary'}`} onClick={() => go(first)} data-tour="explain-go">
+            <Play size={16} /> Go through it
+          </button>
+          {send && (
+            <button className="btn primary" onClick={() => void sendExplain(e.id)} data-tour="explain-send">
+              <Send size={16} /> Send
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="job-on-cols">
+        <section className="col gap8">
+          {mine && <Name e={e} />}
+          {ro ? !!e.say?.trim() && <p className="small job-also">{e.say.trim()}</p> : <Also e={e} />}
+          <div className="job-scenes" ref={list} data-tour="explain-scenes">
+            {e.steps.map((s, i) => (
+              <div key={s.id} className={`job-scene ${s.done ? 'done' : ''} ${i === at && at > 0 ? 'on' : ''}`}>
+                <button className="job-scene-main" onClick={() => go(i)} title="Show me this on the drawing">
+                  <StepPicture s={s} small />
+                  <span className="job-scene-say">
+                    <span className="job-scene-of">
+                      <b className="job-scene-n">{i + 1}</b>
+                      <b className="two-lines">{stepName(s)}</b>
+                    </span>
+                    <span className={`job-scene-words ${s.words.trim() ? '' : 'faint'}`}>{s.words.trim() || 'Nothing written for this one yet.'}</span>
+                    {!!s.photos?.length && (
+                      <span className="job-scene-photos">
+                        {s.photos.slice(0, 6).map((x) => (
+                          <StepPicture key={x.id} s={{ pic: x.id, w: x.w, h: x.h, marks: x.marks ?? [] }} small />
+                        ))}
+                        {s.photos.length > 6 && <span className="tiny muted">and {s.photos.length - 6} more</span>}
+                      </span>
+                    )}
+                  </span>
                 </button>
-              )}
-              {mine && (
-                <button className="btn" onClick={() => setEditing(true)}>
-                  <Pencil size={15} /> Change
-                </button>
-              )}
-              {mine && (
-                <button className={`btn ${more ? 'on' : ''}`} aria-expanded={more} onClick={() => setMore(!more)}>
-                  <Ellipsis size={16} /> More
+                <span className="job-scene-acts">
+                  {!ro && (
+                    <button className={`scene-tick ${s.done ? 'on' : ''}`} role="checkbox" aria-checked={!!s.done} onClick={() => tick(e.id, s.id)} aria-label={`Scene ${i + 1} is done`} title={s.done ? `Done ${fmtDate(s.done)}` : 'Done'} data-tour={i ? undefined : 'explain-tick'}>
+                      <Check size={16} />
+                    </button>
+                  )}
+                  {mine && (
+                    <button className={`icon-btn sm ${more === s.id ? 'on' : ''}`} aria-expanded={more === s.id} aria-label={`Change scene ${i + 1}`} title="Change it, move it, delete it" onClick={() => setMore(more === s.id ? undefined : s.id)}>
+                      <Ellipsis size={17} />
+                    </button>
+                  )}
+                </span>
+                {more === s.id && (
+                  <div className="row wrap step-more">
+                    <button className="btn sm" onClick={() => go(i, true)}>
+                      <Pencil size={15} /> Change it
+                    </button>
+                    {!p.only && (
+                      <button className="btn sm" onClick={() => void newJob({ id: e.id, at: i + 1 })}>
+                        <Plus size={15} /> A scene after this
+                      </button>
+                    )}
+                    <button className="btn sm" disabled={!i} onClick={() => change((d) => shiftStep(d, e.id, s.id, -1))}>
+                      <ArrowUp size={15} /> Earlier
+                    </button>
+                    <button className="btn sm" disabled={i === n - 1} onClick={() => change((d) => shiftStep(d, e.id, s.id, 1))}>
+                      <ArrowDown size={15} /> Later
+                    </button>
+                    {n > 1 && (
+                      <button
+                        className="btn sm danger"
+                        onClick={() => {
+                          setMore(undefined)
+                          change((d) => removeStep(d, e.id, s.id))
+                          toastUndo(`Scene ${i + 1} deleted`)
+                        }}
+                      >
+                        <Trash2 size={15} /> Delete it
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          {mine && (
+            <div className="row">
+              {p.only ? (
+                <PhotoStep label="Another photo" className="btn" onFiles={([f]) => addPhoto(f)} />
+              ) : (
+                <button className="btn" onClick={() => void newJob({ id: e.id })} data-tour="explain-add">
+                  <Plus size={16} /> New scene
                 </button>
               )}
             </div>
-            {more && mine && (
-              <div className="row wrap step-more">
-                {p.only ? (
-                  <PhotoStep label="A photo after this" onFiles={([f]) => addAt(i + 1, f)} />
-                ) : (
-                  <button className="btn sm" onClick={() => addAt(i + 1)}>
-                    <Plus size={15} /> A step after this
-                  </button>
-                )}
-                <button className="btn sm" disabled={!i} onClick={() => (change((d) => shiftStep(d, e.id, s.id, -1)), setUi({ explainAt: i - 1 }))}>
-                  <ChevronsLeft size={15} /> Earlier
-                </button>
-                <button className="btn sm" disabled={i === n - 1} onClick={() => (change((d) => shiftStep(d, e.id, s.id, 1)), setUi({ explainAt: i + 1 }))}>
-                  <ChevronsRight size={15} /> Later
-                </button>
-                <button
-                  className="btn sm danger"
-                  onClick={() => {
-                    setMore(false)
-                    change((d) => removeStep(d, e.id, s.id))
-                    toastUndo(`Step ${i + 1} deleted`)
-                  }}
-                >
-                  <Trash2 size={15} /> Delete this step
-                </button>
-              </div>
-            )}
-          </>
-        }
-        add={
-          mine &&
-          (p.only ? (
-            <PhotoStep className="film-add" onFiles={([f]) => addAt(n, f)} />
-          ) : (
-            <button className="film-add" onClick={() => addAt(n)} title="Add a step" aria-label="Add a step" data-tour="explain-add">
-              <Plus size={20} />
-            </button>
-          ))
-        }
-      >
-        <div className="explain-all">
-          {mine && <Name e={e} />}
-          <div className="row wrap" style={{ gap: 8 }}>
-            {i < n - 1 && send}
-            {!ro && (
-              <button className="btn" onClick={() => shareIt({ kind: 'steps', id: e.id })} data-tour="explain-share">
-                <Share2 size={16} /> Share
-              </button>
-            )}
-            <button className="btn" onClick={() => void import('../print/explainPdf').then((m) => m.showExplainPdf(e.id))}>
-              <FileText size={16} /> PDF
-            </button>
-            {mine && (
-              <button className="btn danger" onClick={() => void drop()}>
-                <Trash2 size={15} /> Delete all
-              </button>
-            )}
-          </div>
-          {!ro && (
+          )}
+        </section>
+        {!ro && (
+          <section className="col gap12 job-about" data-tour="explain-about">
+            <Typed label="Who is to do it" value={e.who} names={peopleOn(p.explains)} placeholder="A name, or leave it open" onKeep={(x) => put((d) => void (x ? (d.who = x) : delete d.who))} />
+            <div className="col gap8">
+              <Field label="Wanted by">
+                <input type="date" value={e.due ?? ''} onChange={(x) => put((d) => void (x.target.value ? (d.due = x.target.value) : delete d.due))} />
+              </Field>
+              <DuePicks value={e.due} onChange={(x) => put((d) => void (x ? (d.due = x) : delete d.due))} />
+            </div>
+            <Toggle label="Urgent" checked={!!e.urgent} onChange={(x) => put((d) => void (x ? (d.urgent = true) : delete d.urgent))} />
+            <div className="col gap8">
+              <Typed label="Folder" value={e.folder} names={foldersOf(p)} placeholder="None" onKeep={(x) => put((d) => void (x ? (d.folder = x) : delete d.folder))} />
+              {foldersOf(p).length > 0 && (
+                <div className="due-picks" role="group" aria-label="Put it in one of these">
+                  {foldersOf(p).map((f) => (
+                    <button key={f} type="button" className={`find-chip ${e.folder?.trim() === f ? 'on' : ''}`} aria-pressed={e.folder?.trim() === f} onClick={() => put((d) => void (d.folder?.trim() === f ? delete d.folder : (d.folder = f)))}>
+                      <Folder size={13} /> {f}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <Toggle
               label={
                 <>
-                  <Eye size={15} style={{ verticalAlign: -3 }} /> Goes in the client’s copy of this job
+                  <Eye size={15} style={{ verticalAlign: -3 }} /> The client sees it on their copy
                 </>
               }
               checked={!!e.client}
-              onChange={(on) => change((d) => editExplain(d, e.id, (x) => (on ? (x.client = true) : delete x.client)))}
+              onChange={(on) => put((x) => void (on ? (x.client = true) : delete x.client))}
             />
-          )}
-          <div className="row wrap tiny faint">
-            <span>{[e.by, fmtDate(e.updated ?? e.created), e.ask && !ro && 'came with their request', e.sent && ro && 'sent'].filter(Boolean).join(' · ')}</span>
-            {!ro && <SharedWith id={e.id} />}
-          </div>
-        </div>
-      </Frames>
-      {editing && (
+            <Toggle label={e.closed ? `All of it is done, ${fmtDate(e.closed)}` : 'All of it is done'} checked={isDone(e)} onChange={(on) => finishJob(e.id, on)} />
+          </section>
+        )}
+      </div>
+      <div className="row wrap tiny faint job-on-by">
+        <span>{[e.by && `By ${e.by}`, fmtDate(e.updated ?? e.created), e.ask && !ro && 'came with their request', e.sent && ro && 'sent'].filter(Boolean).join(' · ')}</span>
+        {!ro && <SharedWith id={e.id} />}
+      </div>
+      {look !== undefined && <Frames name={explainName(e)} steps={e.steps} i={Math.min(look, n - 1)} go={setLook} still={!!edited} onClose={() => setLook(undefined)} acts={<Onward p={p.only ? undefined : e.steps[Math.min(look, n - 1)]} go={() => go(look)} can={!p.only && hasPlace(p, e.steps[Math.min(look, n - 1)])} />} />}
+      {edited && (
         <EditStep
-          key={s.id}
-          s={s}
-          title={`Step ${i + 1}`}
-          onClose={() => setEditing(false)}
+          key={edited.id}
+          s={edited}
+          title={`Scene ${e.steps.indexOf(edited) + 1}`}
+          onClose={() => setEditing(undefined)}
           onSave={(x) => {
-            setEditing(false)
-            change((d) => editStep(d, e.id, s.id, (y) => sayIt(y, x)))
+            setEditing(undefined)
+            change((d) => editStep(d, e.id, edited.id, (y) => sayIt(y, x)))
           }}
         />
       )}
-    </>
+    </Modal>
   )
 }
 
-/** What the whole of it is called: until it is given a name, how its first step begins. */
+/** From a photo that is up large, to the place it is of. */
+const Onward = ({ p, go, can }: { p?: ExplainStep; go: () => void; can: boolean }) =>
+  p && can ? (
+    <div className="row">
+      <button className="btn" onClick={go}>
+        <MapPin size={16} /> Show me on the drawing
+      </button>
+    </div>
+  ) : null
+
+/** Everybody that there is a job for on this build already, and whoever works here. */
+function peopleOn(all: readonly Explain[] | undefined): string[] {
+  const { engineers } = useStore.getState().settings
+  return [...new Set([...engineers.map((x) => x.name.trim()), ...(all ?? []).map((x) => x.who?.trim() ?? '')].filter(Boolean))]
+}
+
+const leave = (x: KeyboardEvent<HTMLInputElement>) => x.key === 'Enter' && x.currentTarget.blur()
+
+/** A box that is kept once it is left, and not letter by letter: half a name is not a folder. */
+function Typed({ label, value, names, placeholder, onKeep }: { label: string; value: string | undefined; names: readonly string[]; placeholder: string; onKeep: (x: string) => void }) {
+  const [text, setText] = useState(value ?? '')
+  const [was, setWas] = useState(value)
+  if (was !== value) {
+    setWas(value)
+    setText(value ?? '')
+  }
+  const id = `job-${label.toLowerCase().replace(/\W+/g, '-')}`
+  const keep = () => text.trim() !== (value ?? '') && onKeep(text.trim())
+  return (
+    <Field label={label}>
+      <input list={names.length ? id : undefined} value={text} maxLength={120} placeholder={placeholder} onChange={(x) => setText(x.target.value)} onBlur={keep} onKeyDown={leave} />
+      {names.length > 0 && (
+        <datalist id={id}>
+          {names.map((x) => (
+            <option key={x} value={x} />
+          ))}
+        </datalist>
+      )}
+    </Field>
+  )
+}
+
+/** What else there is to know before going, kept once it is left. */
+function Also({ e }: { e: Explain }) {
+  const [text, setText] = useState(e.say ?? '')
+  const [was, setWas] = useState(e.say)
+  if (was !== e.say) {
+    setWas(e.say)
+    setText(e.say ?? '')
+  }
+  const keep = () => text.trim() !== (e.say ?? '') && change((d) => editExplain(d, e.id, (x) => void (text.trim() ? (x.say = text.trim()) : delete x.say)))
+  return (
+    <label className="field">
+      <span>Anything else to know</span>
+      <textarea className="input" rows={text.length > 90 || text.includes('\n') ? 4 : 2} value={text} maxLength={4000} placeholder="How to get in, what to bring" onChange={(x) => setText(x.target.value)} onBlur={keep} data-tour="explain-say" />
+    </label>
+  )
+}
+
+/** What the job is called: until it is given a name, how its first scene begins. */
 function Name({ e }: { e: Explain }) {
   const [name, setName] = useState(e.name)
+  const [was, setWas] = useState(e.name)
+  if (was !== e.name) {
+    setWas(e.name)
+    setName(e.name)
+  }
   const keep = () => name.trim() !== e.name && change((d) => editExplain(d, e.id, (x) => void (x.name = name.trim())))
   return (
     <label className="field">
       <span>Call it</span>
-      <input className="input" value={name} maxLength={180} placeholder={explainName({ name: '', steps: e.steps })} onChange={(x) => setName(x.target.value)} onBlur={keep} onKeyDown={(x) => x.key === 'Enter' && x.currentTarget.blur()} />
+      <input className="input" value={name} maxLength={180} placeholder={explainName({ name: '', steps: e.steps })} onChange={(x) => setName(x.target.value)} onBlur={keep} onKeyDown={leave} data-tour="explain-name" />
     </label>
   )
 }

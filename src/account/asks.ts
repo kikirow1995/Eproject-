@@ -33,7 +33,7 @@ export interface Request {
   files: SentFile[]
   /** What they would like, shown in its place on their build (see model/wishes.ts). Not there until the database has been brought up to date. */
   wants?: unknown
-  /** What they have explained step by step, each with its picture (see model/explain.ts). The same goes for this. */
+  /** The job they have shown, scene by scene, each with its picture (see model/explain.ts). The same goes for this. */
   explain?: unknown
   fee_pence: number
   paid_at: string | null
@@ -125,7 +125,7 @@ export function whatIsOn(index: readonly ProjectMeta[], requests: readonly Reque
     if (m.booked && !m.sharedBy)
       for (const day of daysOf(m.booked)) {
         booked.add(`${m.id} ${day}`)
-        if (m.id !== not?.job_id) add(day, m.name || 'A job')
+        if (m.id !== not?.job_id) add(day, m.name || 'A build')
       }
   for (const r of requests) if (r.day && r.id !== not?.id && (toDo(r) || toChoose(r)) && !booked.has(`${r.job_id} ${r.day}`)) add(r.day, r.title)
   for (const v of visits) {

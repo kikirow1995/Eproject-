@@ -250,7 +250,7 @@ describe('changed on the job', () => {
     const said = () => checkCertificate(FORM.pat, c, p).find((r) => r.code === 'whose')
     expect(said()).toBeUndefined()
     Object.assign(c.data, { clientName: 'Alice Old', clientPhone: '01632 960 111', clientEmail: 'alice@example.com', clientAddress: '1 Old Road', siteAddress: '1 Old Road\nAA1 1AA' })
-    expect(said()).toMatchObject({ level: 'warn', field: 'clientName', text: 'It is for Alice Old at 1 Old Road, AA1 1AA, and this job is for Bob New at 2 New Street, BB2 2BB.', fix: { label: 'Use the job’s', alone: true } })
+    expect(said()).toMatchObject({ level: 'warn', field: 'clientName', text: 'It is for Alice Old at 1 Old Road, AA1 1AA, and this build is for Bob New at 2 New Street, BB2 2BB.', fix: { label: 'Use the build’s', alone: true } })
     // a landlord is another client, and one flat of a block another address: each of them by itself is as it should be
     for (const k of ['clientName', 'siteAddress'] as const) expect(checkCertificate(FORM.pat, { ...c, data: { ...c.data, [k]: k === 'clientName' ? 'bob new' : '2 new street, BB2 2BB' } }, p).some((r) => r.code === 'whose'), k).toBe(false)
     // left like that on purpose, on an amendment of what went out, or on a job that is only there for its certificates

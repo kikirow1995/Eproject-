@@ -97,6 +97,13 @@ export function sheet(regions: Region[]): THREE.BufferGeometry | null {
   return g
 }
 
+/** A flat sheet stood on its edge, along a line on plan and from one height up to another. */
+export function upright(a: Vec2, b: Vec2, y0: number, y1: number): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute([a.x, y0, a.y, b.x, y0, b.y, b.x, y1, b.y, a.x, y0, a.y, b.x, y1, b.y, a.x, y1, a.y], 3))
+  return g
+}
+
 /** A slab with the outline of an area on plan, its top at height 0 and `thick` deep. */
 export function deck(region: Region, thick: number): THREE.BufferGeometry {
   const g = new THREE.ExtrudeGeometry(toShape(region), { depth: thick, bevelEnabled: false })

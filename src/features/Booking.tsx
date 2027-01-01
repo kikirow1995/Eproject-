@@ -43,7 +43,7 @@ function Book({ m }: { m: ProjectMeta }) {
   const soon = [1, 2, 3, 4, 5, 6, 7].map((i) => addDays(today, i)).filter((d) => ![0, 6].includes(new Date(`${d}T12:00:00`).getDay()))
   return (
     <Modal
-      title={`Book in ${m.name || 'the job'}`}
+      title={`Book in ${m.name || 'the build'}`}
       onClose={shutJobSheet}
       footer={
         <>

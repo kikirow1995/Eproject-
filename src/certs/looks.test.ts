@@ -351,7 +351,7 @@ describe('what could not be tested, and what was not right', () => {
     p.points = p.points.filter((x) => x.kind !== 'battery')
     p.assets = []
     const r = found('eic', { [chkKey('insp', '15.0')]: '✓' }, p).find((x) => x.code === 'item-none')
-    expect(r).toMatchObject({ level: 'info', text: 'Item 15.0 is ticked, and the job has no battery on it.', fix: { label: 'Make it N/A', values: { [chkKey('insp', '15.0')]: 'N/A' } } })
+    expect(r).toMatchObject({ level: 'info', text: 'Item 15.0 is ticked, and the build has no battery on it.', fix: { label: 'Make it N/A', values: { [chkKey('insp', '15.0')]: 'N/A' } } })
     expect(says('item-none', 'eic', { [chkKey('insp', '15.0')]: 'N/A' }, p)).toBeUndefined()
   })
 })

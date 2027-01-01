@@ -16,9 +16,14 @@ export interface Name {
   rank: number
   /** How tall it is, metres. */
   size: number
-  /** A tag with a dark ground, the name of a room written straight over it, the tape, or a marker for something noted there. */
-  look: 'tag' | 'room' | 'tape' | 'obs' | 'note' | 'wish'
-  /** The colour of a marker. */
+  /**
+   * A tag with a dark ground, the name of a room written straight over it, the tape, or a marker for something noted there. And for
+   * what is pointed out in the scene of a job: a ring round it, a dot at it, a letter at a place, and what is said of it, a line for each.
+   */
+  look: 'tag' | 'room' | 'tape' | 'obs' | 'note' | 'wish' | 'ring' | 'dot' | 'letter' | 'said'
+  /** What is said of something stands clear of it: how far it reaches from there, metres. */
+  clear?: number
+  /** The colour of a marker, or of the ground of a tag where that is not dark. */
   colour?: string
   /** The building it is in. */
   of?: ID
@@ -30,6 +35,13 @@ export interface Name {
 const LEAST = 19
 /** And the most, however close by. */
 const MOST = 34
+/** What is pointed out is there to be seen from anywhere, however small it has come to be: the least and the most that it is drawn at. */
+const POINTED: Partial<Record<Name['look'], readonly [number, number]>> = { ring: [46, Infinity], dot: [13, 13], letter: [26, 44], said: [19, 30] }
+const rows = (n: Name) => (n.look === 'said' ? n.text.split('\n').length : 1)
+const heights = (n: Name): [number, number] => {
+  const [lo, hi] = POINTED[n.look] ?? [LEAST, MOST]
+  return [lo * rows(n), hi * rows(n)]
+}
 /** How far off something behind a wall can be and still be told of, to somebody walking round: metres. */
 const NEXT_DOOR = 5
 /** Once a name is written this tall over the site, metres, it is as big as the building it is in. */
@@ -111,8 +123,33 @@ function paper(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext
   return [c, g]
 }
 
+/** What is read at a place, a line for each, with the red of what is pointed out down the side of it. */
+function readOut(n: Name): HTMLCanvasElement {
+  const lines = n.text.split('\n')
+  const font = `700 42px ${FONT}`
+  const [, ruler] = paper(1, 1)
+  ruler.font = font
+  const [w, h] = [Math.ceil(Math.max(...lines.map((x) => ruler.measureText(x).width))) + 46, lines.length * 54 + 12]
+  const [c, g] = paper(w, h)
+  g.fillStyle = 'rgba(15,20,28,.94)'
+  g.beginPath()
+  g.roundRect(0, 0, w, h, 14)
+  g.fill()
+  g.save()
+  g.clip()
+  g.fillStyle = POINT
+  g.fillRect(0, 0, 12, h)
+  g.restore()
+  g.font = font
+  g.textBaseline = 'middle'
+  g.fillStyle = '#fff'
+  lines.forEach((x, i) => g.fillText(x, 28, 6 + 54 * i + 29))
+  return c
+}
+
 /** The words on their ground, or with a line round each letter where they have none. */
 function written(n: Name, light: boolean): HTMLCanvasElement {
+  if (n.look === 'said') return readOut(n)
   const pad = 14
   const font = `${n.look === 'room' ? 650 : 700} 44px ${FONT}`
   const [, ruler] = paper(1, 1)
@@ -127,7 +164,7 @@ function written(n: Name, light: boolean): HTMLCanvasElement {
     g.lineJoin = 'round'
     g.strokeText(n.text, pad, h / 2 + 2)
   } else {
-    g.fillStyle = 'rgba(15,20,28,.86)'
+    g.fillStyle = n.colour ?? 'rgba(15,20,28,.86)'
     g.beginPath()
     g.roundRect(0, 0, w, h, 16)
     g.fill()
@@ -138,10 +175,48 @@ function written(n: Name, light: boolean): HTMLCanvasElement {
 }
 
 /** Something marked at a place, whatever is in front of it. */
-const MARKS = new Set<Name['look']>(['obs', 'note', 'wish'])
+const MARKS = new Set<Name['look']>(['obs', 'note', 'wish', 'ring', 'dot', 'letter'])
+/** The colour of what is pointed out, on a white edge: it is seen on anything. The same as on the plan and on a photo. */
+const POINT = '#ff2d2d'
+/** The name of something that is pointed out is written on a red a little deeper than that, for white letters to be read on. */
+export const POINTED_AT = 'rgba(208,20,34,.95)'
+
+/** The line of a ring, white and then red, in parts of 128 of it: as thick to look at however big the ring has come to be. */
+const LINES = [[17, 10], [10.5, 6], [5.5, 3]] as const
+const lineAt = (high: number): number => (high < 80 ? 0 : high < 200 ? 1 : 2)
+
+/** What is pointed out: a ring that it is seen through, or a letter or a dot on a disc. */
+function pointed(n: Name, line = 1): HTMLCanvasElement {
+  // a ring may have half the screen in it, close to
+  const k = n.look === 'ring' ? 4 : 1
+  const [c, g] = paper(128 * k, 128 * k)
+  g.scale(k, k)
+  g.beginPath()
+  g.arc(64, 64, n.look === 'ring' ? 55 : 52, 0, Math.PI * 2)
+  if (n.look === 'ring') {
+    for (const [colour, wide] of [['#fff', LINES[line][0]], [POINT, LINES[line][1]]] as const) {
+      g.strokeStyle = colour
+      g.lineWidth = wide
+      g.stroke()
+    }
+    return c
+  }
+  g.fillStyle = POINT
+  g.fill()
+  g.strokeStyle = '#fff'
+  g.lineWidth = n.look === 'dot' ? 20 : 9
+  g.stroke()
+  g.fillStyle = '#fff'
+  g.font = `800 ${n.text.length > 1 ? 52 : 68}px ${FONT}`
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText(n.text, 64, 69)
+  return c
+}
 
 /** Something noted at a place: a triangle with its code for an observation, a slip of paper for a note, a plus in a ring for something a customer would like. */
 function marker(n: Name): HTMLCanvasElement {
+  if (POINTED[n.look]) return pointed(n)
   const [c, g] = paper(128, 128)
   g.strokeStyle = 'rgba(0,0,0,.6)'
   g.lineWidth = 6
@@ -205,12 +280,29 @@ function marker(n: Name): HTMLCanvasElement {
   return c
 }
 
+/** What is drawn over what: a ring under every name, and what is read there over them all. */
+const over = (n: Name) => (n.look === 'ring' ? 18 : n.look === 'said' ? 24 : MARKS.has(n.look) ? 22 : 20)
+/** How far over the place that it is about the middle of what is said of it goes, in dots: clear of it, and under it where there is not the room over it. */
+const lifted = (n: Name, k: number, far: number, high: number, y: number, half: number) => {
+  const up = Math.max(n.clear ? 20 : 9, ((n.clear ?? 0) * k) / far) + 5 + high / 2
+  return y + up + high / 2 > half && y - up - high / 2 > -half ? -up : up
+}
+
+function printed(c: HTMLCanvasElement): THREE.CanvasTexture {
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 4
+  return map
+}
+
 interface Label {
   n: Name
   /** Drawn the first time that it is to be shown. */
   s?: THREE.Sprite
   /** Its size in metres, once it has been drawn. */
   w: number
+  /** How thick the line of a ring has been drawn. */
+  line?: number
   /** How much of it shows, and how much of it is to. */
   a: number
   to: number
@@ -244,7 +336,7 @@ export class Names {
     this.light = light
     this.all = new Map()
     for (const said of list) {
-      const n = { ...said, text: brief(said.text) }
+      const n = { ...said, text: said.look === 'said' ? said.text : brief(said.text) }
       const key = `${n.look}|${n.key}|${n.text}|${n.size}|${n.colour ?? ''}`
       const l = had.get(key)
       had.delete(key)
@@ -267,13 +359,11 @@ export class Names {
   private drawn(l: Label): THREE.Sprite {
     const { n } = l
     const c = MARKS.has(n.look) ? marker(n) : written(n, this.light)
-    const map = new THREE.CanvasTexture(c)
-    map.colorSpace = THREE.SRGBColorSpace
-    map.anisotropy = 4
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, opacity: 0 }))
+    l.line = undefined
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: printed(c), depthTest: false, transparent: true, opacity: 0 }))
     l.w = (c.width / c.height) * n.size
     s.position.set(n.at.x, n.at.y, n.at.z)
-    s.renderOrder = MARKS.has(n.look) ? 22 : 20
+    s.renderOrder = over(n)
     this.group.add(s)
     l.s = s
     return s
@@ -305,11 +395,24 @@ export class Names {
       s.material.opacity = l.a
       const far = Math.max(0.2, s.position.distanceTo(cam.position))
       const px = (l.n.size * k) / far
-      const grow = px < LEAST ? LEAST / px : px > MOST ? MOST / px : 1
+      const [lo, hi] = heights(l.n)
+      const grow = px < lo ? lo / px : px > hi ? hi / px : 1
       // nearer ones over those further off
-      s.renderOrder = (MARKS.has(l.n.look) ? 22 : 20) + 1 / (1 + far)
+      s.renderOrder = over(l.n) + 1 / (1 + far)
       s.scale.set(l.w * grow, l.n.size * grow, 1)
-      if (picked(l.n)) {
+      if (l.n.look === 'ring') {
+        const line = lineAt(px * grow)
+        if (line !== (l.line ?? 1)) {
+          l.line = line
+          s.material.map?.dispose()
+          s.material.map = printed(pointed(l.n, line))
+        }
+      }
+      if (l.n.look === 'said') {
+        const high = (l.n.size * grow * k) / far
+        s.center.y = 0.5 - lifted(l.n, k, far, high, (v3.copy(s.position).project(cam).y * h) / 2, h / 2) / high
+      }
+      if (picked(l.n) || l.n.look === 'said') {
         const [x, wide] = [(v3.copy(s.position).project(cam).x * w) / 2, (l.w * grow * k) / far]
         s.center.x = 0.5 + (Math.sign(x) * Math.max(0, Math.min(wide / 2, Math.abs(x) + wide / 2 - w / 2 + EDGE))) / wide
       }
@@ -337,12 +440,27 @@ export class Names {
     const k = H / (2 * Math.tan((cam.fov * Math.PI) / 360))
     const v3 = new THREE.Vector3()
     const list: (Placed & { l: Label; show: number })[] = []
+    const said: Placed[] = []
     const here = new Set(namedFrom([...this.all.values()].map((l) => l.n), cam.position, k))
     for (const l of this.all.values()) {
       l.to = 0
-      if (!here.has(l.n)) continue
+      const sure = !!POINTED[l.n.look]
+      if (!here.has(l.n) && !sure) continue
       v3.set(l.n.at.x, l.n.at.y, l.n.at.z)
       const far = v3.distanceTo(cam.position)
+      if (sure) {
+        // there whatever is in front of it, and no name is written over what it says
+        v3.project(cam)
+        if (v3.z > 1) continue
+        l.to = 1
+        if (l.n.look === 'ring' || l.n.look === 'dot') continue
+        const [lo, hi] = heights(l.n)
+        const h = Math.max(lo, Math.min(hi, (l.n.size * k) / far))
+        const wide = l.w || (l.n.look === 'letter' ? l.n.size : (l.n.size / rows(l.n)) * (0.5 * Math.max(...l.n.text.split('\n').map((x) => x.length)) + 0.8))
+        const y = (v3.y * H) / 2
+        said.push({ x: (v3.x * W) / 2, y: l.n.look === 'said' ? y + lifted(l.n, k, far, h, y, H / 2) : y, w: (wide * h) / l.n.size, h, far: 0, rank: 0, mark: false })
+        continue
+      }
       const limit = behind ? (l.n.look === 'tag' ? 16 : 9) : Infinity
       if (l.n.look !== 'tape' && (far < 0.2 || far > limit)) continue
       v3.project(cam)
@@ -361,9 +479,11 @@ export class Names {
       else if (l.n.look !== 'tape' && !mark && out > (at.on ? at.w * 0.3 : 0)) continue
       list.push(at)
     }
-    chosen(list, namesFor(W, H)).forEach((on, i) => {
-      if (on) list[i].l.to = Math.max(0.15, list[i].show)
-    })
+    chosen([...said, ...list], namesFor(W, H) + said.length)
+      .slice(said.length)
+      .forEach((on, i) => {
+        if (on) list[i].l.to = Math.max(0.15, list[i].show)
+      })
   }
 
   dispose() {

@@ -763,13 +763,13 @@ export function looks(form: FormDef, cert: Certificate, p: Project, today: strin
       for (const x of mayBeAbsent(form, s, {}, p)) {
         const on = x.sure ? x.items.filter((i) => data[chkKey(s.id, i)] === '✓') : []
         const which = on.length ? itemsAre(on, itemsOf(s, data)) : ''
-        if (on.length) add('item-none', 'info', `${which.charAt(0).toUpperCase()}${which.slice(1)} ticked, and the job has no ${x.what} on it.`, s.id, chkKey(s.id, on[0]), { key: boxKey(cert, s.id, `item-none:${x.items[0]}`), mark: { of: on }, fix: { label: 'Make it N/A', values: Object.fromEntries(on.map((i) => [chkKey(s.id, i), 'N/A'])), alone: true } })
+        if (on.length) add('item-none', 'info', `${which.charAt(0).toUpperCase()}${which.slice(1)} ticked, and the build has no ${x.what} on it.`, s.id, chkKey(s.id, on[0]), { key: boxKey(cert, s.id, `item-none:${x.items[0]}`), mark: { of: on }, fix: { label: 'Make it N/A', values: Object.fromEntries(on.map((i) => [chkKey(s.id, i), 'N/A'])), alone: true } })
       }
   for (const s of parts) {
     if (s.kind !== 'checklist') continue
     const says = (nos: readonly string[], more: string) => itemsAre(nos, s.items).replace(/^i/, 'I') + more
     for (const x of saidNone(form, s, data, p))
-      add('item-there', 'info', says(x.items, ` down as N/A, and the job has this on it: ${x.what}.`), s.id, chkKey(s.id, x.items[0]), { key: boxKey(cert, s.id, `item-there:${x.items[0]}`), mark: { of: x.items } })
+      add('item-there', 'info', says(x.items, ` down as N/A, and the build has this on it: ${x.what}.`), s.id, chkKey(s.id, x.items[0]), { key: boxKey(cert, s.id, `item-there:${x.items[0]}`), mark: { of: x.items } })
     // what is not right at the intake is for whoever ordered the work to be told of
     const [told, bad] = [data[chkKey(s.id, 'told')], s.items.filter((x) => x.cross && (isCrossed(data[chkKey(s.id, x.no)]) || /^C[12]$/.test(str(data[chkKey(s.id, x.no)])))).map((x) => x.no)]
     if (bad.length && !blank(told) && none(told)) add('told', 'warn', says(bad, ' not right, and telling the person who ordered the work is down as N/A.'), s.id, chkKey(s.id, 'told'), { key: boxKey(cert, s.id, 'told'), mark: { of: bad } })

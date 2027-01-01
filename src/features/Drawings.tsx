@@ -111,7 +111,7 @@ export function DrawingsView() {
           <FileText size={22} style={{ color: 'var(--accent)', flex: '0 0 auto' }} />
           <div className="grow">
             <b>Floor plans</b>
-            <div className="small muted">Each floor on its own sheet, to scale, with a key to what is on it, the circuits, and the job and your name in the corner.</div>
+            <div className="small muted">Each floor on its own sheet, to scale, with a key to what is on it, the circuits, and the build and your name in the corner.</div>
           </div>
         </div>
         <Pick items={floors} off={offLevels} onChange={setOffLevels} />

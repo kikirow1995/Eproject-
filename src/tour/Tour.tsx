@@ -288,7 +288,7 @@ function Leave() {
   return (
     <Modal title="Keep what it built?" onClose={cancelLeave} className="tour-own">
       <div className="col gap12">
-        <div className="muted">It can go in with your own jobs, to explore and change as you like. Or let it go: the demo can always build another.</div>
+        <div className="muted">It can go in with your own builds, to explore and change as you like. Or let it go: the demo can always build another.</div>
         <div className="col gap8">
           <button className="btn primary lg" onClick={() => void leaveTour(true)}>
             Keep it and explore it

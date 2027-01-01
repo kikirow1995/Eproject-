@@ -21,7 +21,7 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
           <>
             <h3>What you get</h3>
             <p>
-              Engineers can draw, wire, test and certify as many jobs as they like, and share them with customers. Customers can look round the builds shared with them, and read the certificates for them.
+              Engineers can draw, wire, test and certify as many builds as they like, and share them with customers. Customers can look round the builds shared with them, and read the certificates for them.
             </p>
             <h3>What it costs</h3>
             <p>
@@ -36,7 +36,7 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
             </p>
             <h3>The AI</h3>
             <p>
-              Where it is switched on for you, you can ask Claude, made by Anthropic, questions, and have it build and change your jobs. It can get things wrong: check what it says and what it does before you rely on it, and before you sign anything it has filled in. If you pay for it, you put credit in first, and each thing you ask for is taken off that at what it came to, our fee included.
+              Where it is switched on for you, you can ask Claude, made by Anthropic, questions, and have it draw and change your builds. It can get things wrong: check what it says and what it does before you rely on it, and before you sign anything it has filled in. If you pay for it, what you use is added up at what it came to, our fee included, and £10 is taken from your card each time it reaches £10. You say how much can be used in a week, and can stop it at any time: what you have used by then is paid for first.
             </p>
             <h3>If your membership stops</h3>
             <p>Engineers can still open, print and download everything they have made. Customers cannot look at their builds again until it is restarted.</p>
@@ -46,10 +46,10 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
         ) : (
           <>
             <h3>What is kept</h3>
-            <p>Your name, email address and phone number; for engineers, your company’s details, your jobs, the photos on them and your certificates; for customers, what you have asked for and the certificates you have sent in. If you tell us something about the app, what you write, the pictures you add, the page you were on, and the kind of phone or computer you were using.</p>
+            <p>Your name, email address and phone number; for engineers, your company’s details, your builds, the photos on them and your certificates; for customers, what you have asked for and the certificates you have sent in. If you tell us something about the app, what you write, the pictures you add, the page you were on, and the kind of phone or computer you were using.</p>
             <h3>Who can see it</h3>
             <p>
-              <b>The creator of the app can see every job engineers make, with everything in it</b>, including the names and addresses of the people the work is for. Engineers: tell your customers this. Otherwise a job is seen only by the engineers in the company that made it, the customers it is shared with, who see a copy, and any engineer in another company that it is sent to, who gets a job of their own. Prices are left out of both. What you say about the app is seen only by you and the creator. Whoever is sent a job sees the name, company and email address of whoever sent it.
+              <b>The creator of the app can see every build engineers make, with everything in it</b>, including the names and addresses of the people the work is for. Engineers: tell your customers this. Otherwise a build is seen only by the engineers in the company that made it, the customers it is shared with, who see a copy, and any engineer in another company that it is sent to, who gets a build of their own. A job or a note on a build can also be sent to an engineer by itself: they see the drawing, what the build is called, and its address where whoever sends it says so. Prices are left out of all of these. What you say about the app is seen only by you and the creator. Whoever is sent a build sees the name, company and email address of whoever sent it.
             </p>
             {(team || door) && (
               <>
@@ -62,7 +62,7 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
             <h3>Who else handles it</h3>
             <p>It is stored for us by Supabase. Payments are taken by Stripe: your card number goes straight to them and never comes to us. We are told what kind of card it is, its last four numbers and when it runs out, so that you can see which one pays. If you have said that you will pay for the AI, £10 is taken from it each time that £10 has been used. You say how much can be used in a week, and can stop it at any time, on your Account page.</p>
             <p>
-              If you use the AI, or have a board read from a photo, it is done by Anthropic, in the United States. What you write to it, the pictures you send it, and what it reads of the job you are asking about go to them. A chat is seen only by you: not even the creator can read it. Deleting it deletes it there as well, and what they hold is deleted in any case once you have not used it for two months.
+              If you use the AI, or have a board read from a photo, it is done by Anthropic, in the United States. What you write to it, the pictures you send it, and what it reads of the build you are asking about go to them. A chat is seen only by you: not even the creator can read it. Deleting it deletes it there as well, and what they hold is deleted in any case once you have not used it for two months.
             </p>
             <h3>Your rights</h3>
             <p>You can ask to see what is held about you, to have it put right, or to have it deleted. Some certificates have to be kept for a time by law.</p>

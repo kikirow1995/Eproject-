@@ -78,6 +78,8 @@ export class Paint {
   glassware = this.indoor(new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.36, depthWrite: false }), true)
   /** Cables seen through whatever is in front of them, each as faintly as it was told to be. */
   ghost = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false })
+  /** The wash over a room or a wall that is pointed out in the scene of a job. */
+  lit = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide })
   /** The soft shadow where one surface meets another. */
   shade = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
   private facings = Object.fromEntries(WALL_FINISHES.map((f) => [f.id, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })])) as Record<WallFinish, Mat>

@@ -232,7 +232,7 @@ function TakeAway({ t, ways, theirs }: { t: LibThing; ways: Ways; theirs?: boole
     )
   return (
     <div className="col gap8" ref={box}>
-      <p className="small muted">Nobody can put it in any more. Jobs that have it keep their own copy{theirs ? ', and whoever made it keeps theirs' : ''}.</p>
+      <p className="small muted">Nobody can put it in any more. Builds that have it keep their own copy{theirs ? ', and whoever made it keeps theirs' : ''}.</p>
       {theirs && <Words value={said} onChange={setSaid} label="Why, for whoever made it" />}
       <div className="row wrap gap8">
         <button className="btn sm bad" disabled={busy} onClick={() => void run(() => ways.takeBack(t.id, said), `Nobody else has ${t.name} now.`)}>
@@ -284,7 +284,7 @@ function takeOut(t: LibThing): void {
   if (no) return act().toast(no, 6000)
   dropMine(t.id)
   act().setUi({ thingId: undefined })
-  act().toastWith(`${t.name} is out of your library. Jobs that have it keep their own copy.`, {
+  act().toastWith(`${t.name} is out of your library. Builds that have it keep their own copy.`, {
     label: 'Undo',
     run: () => {
       const full = cannotKeep()
@@ -322,15 +322,15 @@ function WhichJob({ t, tints }: { t: LibThing; tints?: string[] }) {
   const jobs = index.filter((m) => !m.example && !m.sharedBy)
   return (
     <Modal
-      title={`Put ${t.name} in which job?`}
+      title={`Put ${t.name} in which build?`}
       onClose={shut}
       footer={
         <button className={`btn ${jobs.length ? '' : 'primary'}`} disabled={busy} onClick={() => setFresh({ from: wayBack(act()) })}>
-          <Plus size={16} /> New job
+          <Plus size={16} /> New build
         </button>
       }
     >
-      {jobs.length ? <JobPick jobs={jobs} onPick={(m) => void pick(m)} busy={busy} /> : <p className="small">There is no job yet.</p>}
+      {jobs.length ? <JobPick jobs={jobs} onPick={(m) => void pick(m)} busy={busy} /> : <p className="small">There is no build yet.</p>}
     </Modal>
   )
 }
@@ -377,7 +377,7 @@ export function ThingPage({ id }: { id: ID }) {
   // one that everybody has is for whoever runs the app to change, as well as their own. Where it is their company's, it is still for nobody else in it
   const everybodys = x?.state === 'shared'
   const changes = own ? creator || !everybodys : creator && !!given
-  const from = own ? (t.made === 'ai' ? 'Made for you by the AI' : 'Your own') : given ? 'Everybody has it' : asked ? '' : there ? 'Comes with the app' : 'It is not in the library any more: this is the copy that the job has'
+  const from = own ? (t.made === 'ai' ? 'Made for you by the AI' : 'Your own') : given ? 'Everybody has it' : asked ? '' : there ? 'Comes with the app' : 'It is not in the library any more: this is the copy that the build has'
   return (
     <>
       {top(t.name)}

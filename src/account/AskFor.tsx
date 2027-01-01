@@ -1,7 +1,7 @@
 // A customer asking their electrician for something. What it is comes first; the rest of what is asked goes by that.
 // It comes up over any page, from wherever they thought of it.
 
-import { ArrowLeft, Clapperboard, ClipboardCheck, FileText, HandHelping, Paperclip, Phone, Plus, TriangleAlert, Wrench, X } from 'lucide-react'
+import { ArrowLeft, ClipboardCheck, ClipboardPlus, FileText, HandHelping, Paperclip, Phone, Plus, TriangleAlert, Wrench, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { today, uid } from '../model/ops'
 import { useStore } from '../model/store'
@@ -52,7 +52,7 @@ const useDrawn = () => useStore((s) => s.index).filter((m) => m.sharedBy && !m.o
 
 function AskFor({ start }: { start: Asking }) {
   const was = start.was
-  // pointed at and explained on their build: it can be something they want or something gone wrong, by what they have said of it, and is theirs to change
+  // pointed at and shown on their build: it can be something they want or something gone wrong, by what they have said of it, and is theirs to change
   const pointed = !was && !start.wants?.length ? start.explain : undefined
   const [kind, setKind] = useState<AskKind | undefined>(was?.kind ?? (pointed && soundsWrong(pointed) ? 'fault' : start.kind))
   const [from, setFrom] = useState(start)
@@ -99,9 +99,9 @@ function AskFor({ start }: { start: Asking }) {
               </span>
             </button>
             <button className="card click row ask-kind" onClick={() => onBuild('explain')} data-tour="ask-explain">
-              <Clapperboard size={20} />
+              <ClipboardPlus size={20} />
               <span className="grow" style={{ minWidth: 0 }}>
-                <span className="bold">Explain it step by step</span>
+                <span className="bold">Show a job, scene by scene</span>
                 <span className="small muted">Go from place to place: point at each thing and say what you would like done there.</span>
               </span>
             </button>
@@ -142,7 +142,7 @@ function TheRest({ kind, start, onBack, onKind }: { kind: AskKind; start: Asking
   const shown = wants.length > 0
   const wasTold = useMemo(() => was && toldIn(was), [was])
   const [told, setTold] = useState<Explain | undefined>(start.explain ?? wasTold)
-  // the same goes for one that they have explained on their build. A photo by itself does not say what is wanted until it has some words with it
+  // the same goes for one that they have shown on their build. A photo by itself does not say what is wanted until it has some words with it
   const said = told?.steps.some((s) => s.words.trim() || s.name) || told?.name ? explainName(told) : ''
   const onBuild = !!told?.steps.some((s) => s.view !== 'photo')
   // asked of one electrician, it is about a build of theirs if there is one. Work to be put on a build is always about one

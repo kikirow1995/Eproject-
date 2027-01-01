@@ -200,3 +200,24 @@ it('counts a quote with no job as a job once they have said yes', () => {
   expect(bare({ papers: [bill({}, { direct: true })] })).toBe(true)
   expect(bare({ booked: { day: T } })).toBe(false)
 })
+
+describe('the jobs on a build', () => {
+  const on = (jobs: ProjectMeta['jobs'], more: Partial<ProjectMeta> = {}) => toDo([job('a', { name: 'The mill', jobs, ...more })], NONE, T).filter((x) => x.about === 'job')
+  it('are there when they are urgent, or wanted within the week, and say which build they are on', () => {
+    const rows = on([
+      { id: '1', name: 'Loft sockets', due: '2026-03-27', who: 'Jo' },
+      { id: '2', name: 'No lights', urgent: true },
+      { id: '3', name: 'Some day' },
+      { id: '4', name: 'Next month', due: '2026-04-20' },
+      { id: '5', name: 'Late one', due: '2026-03-20' },
+    ])
+    expect(rows.map((x) => x.title)).toEqual(['No lights', 'Late one', 'Loft sockets'])
+    expect(rows.every((x) => x.say.startsWith('The mill · '))).toBe(true)
+    expect(rows.map((x) => x.tone)).toEqual(['bad', 'bad', undefined])
+    expect(rows[2].say).toBe('The mill · Wanted tomorrow · Jo')
+    expect(rows[0].next).toMatchObject({ does: 'job', job: '2' })
+  })
+  it('are not there for one that is only to be looked at', () => {
+    expect(on([{ id: '1', name: 'Loft sockets', urgent: true }], { sharedBy: 'Somebody' })).toEqual([])
+  })
+})

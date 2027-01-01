@@ -1,13 +1,16 @@
-import { Armchair, ArrowDown, ArrowUp, BrickWall, Camera, Clapperboard, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, SwatchBook, Trees, X } from 'lucide-react'
+import { Armchair, ArrowDown, ArrowUp, BrickWall, Camera, ClipboardPlus, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, SwatchBook, Trees, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { bbox, goingUp, levelPoints } from '../geom/geom'
 import { useRole } from '../account/state'
-import { chooseLayers, readOnly, useProject, useStore, useUi, type Target } from '../model/store'
+import { chooseLayers, readOnly, useProject, useStore, useUi, type Target, type UI } from '../model/store'
 import type { ID, Project, Selection } from '../model/types'
 import { DiagramHud } from '../features/Diagram'
 import { dress } from '../features/dress'
 import { OperateHud } from '../features/Operate'
-import { beCamera, startExplaining } from '../features/explaining'
+import { beCamera } from '../features/camera'
+import { mayMake, newJob } from '../features/explaining'
+import { useScene } from '../features/scene'
+import { useLights } from '../features/spotlight'
 import { groupsOfSwitch } from '../model/lighting'
 import { asItStands, tapDoor, useDoors } from '../model/doorway'
 import { type FinishOn, keyOf } from '../model/finishing'
@@ -40,6 +43,9 @@ import './three.css'
 let lastShot = 0
 /** The last place gone to because it was asked for from outside: once is enough, however often the view is opened again. */
 let lastGo: { nonce: number; target?: Target; project: ID } | undefined
+/** Whether somewhere has been asked for that has not been gone to yet. */
+const toGoTo = (u: UI, project: ID): boolean => !!u.target && u.teleportNonce > 0 && !(lastGo?.nonce === u.teleportNonce && lastGo.target === u.target && lastGo.project === project)
+const toShow = (u: UI): boolean => !!u.shot && u.shot.nonce !== lastShot
 /** Somebody who has walked about once knows how it is done. */
 let walked = false
 
@@ -167,10 +173,11 @@ export function View3D() {
   const shelf = useShelfFor(p)
   // what a customer would like has a mark of its own to find it by from above: on foot there is the way to it as well
   const aim = !walk && ui.target?.t === 'wish' ? undefined : ui.target
-  const goAsked = !!ui.target && ui.teleportNonce > 0 && !(lastGo?.nonce === ui.teleportNonce && lastGo.target === ui.target && lastGo.project === p.id)
-  const shotAsked = !!ui.shot && ui.shot.nonce !== lastShot
+  const goAsked = toGoTo(ui, p.id)
+  const shotAsked = toShow(ui)
   const doors = useDoors()
   const seen = useMemo(() => asItStands(p, doors), [p, doors])
+  const lights = useLights()
   useEffect(() => {
     viewer.current?.update(seen, {
       mode: walk ? 'walk' : '3d',
@@ -191,9 +198,10 @@ export function View3D() {
       floor,
       hold: goAsked || shotAsked,
       pins: ui.looking?.at,
+      lights,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tries, seen, shelf, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site', ui.looking?.at])
+  }, [tries, seen, shelf, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site', ui.looking?.at, lights])
 
   // somewhere asked for from outside — a search, an item's own panel: gone to once
   useEffect(() => {
@@ -208,17 +216,22 @@ export function View3D() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.teleportNonce, ui.target, p.id])
 
-  // a camera position asked for from outside (the guided demo): taken once, not again each time the view is opened
+  // a camera position asked for from outside (the guided demo, a scene of a job): taken once, not again each time the view is opened.
+  // From one scene to the next it is gone over to, for the eye to follow
+  const shownIn = useRef<Viewer | null>(null)
   useEffect(() => {
     if (!ui.shot || ui.shot.nonce === lastShot) return
-    const { nonce, from, to } = ui.shot
+    const { nonce, from, to, w, h } = ui.shot
     setTimeout(() => (lastShot = nonce))
-    viewer.current?.shot(from, to)
+    // the words of a scene come up with it: what is clear of them is known once they are there
+    if (ui.through) viewer.current?.leanFor()
+    viewer.current?.shot(from, to, ui.through && shownIn.current === viewer.current ? 0.6 : undefined, { w, h })
+    shownIn.current = viewer.current
     setHere(undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.shot?.nonce, walk])
 
-  // a picture can be taken of it, for a step of a job that is being explained
+  // a picture can be taken of it, for a scene of a job
   useEffect(
     () =>
       beCamera({
@@ -226,11 +239,16 @@ export function View3D() {
         size: () => ({ w: host.current?.clientWidth ?? 1, h: host.current?.clientHeight ?? 1 }),
         take: () => viewer.current?.picture() ?? null,
         arrive: () => viewer.current?.beThere(),
+        going: () => {
+          const { ui: u, project } = useStore.getState()
+          return toShow(u) || (!!project && toGoTo(u, project.id)) || !!viewer.current?.going
+        },
+        spare: () => viewer.current?.spare() ?? { left: 0, top: 0, right: 0, bottom: 0 },
         from: () => {
           const { from, to } = viewer.current?.looking() ?? {}
           const { buildingId, levelId, layers: l } = useStore.getState().ui
           const pose = walk ? useWalking.getState().pose : undefined
-          return from && to && { mode: walk ? 'walk' : '3d', eye: from, to, buildingId: pose?.buildingId ?? buildingId, levelId: pose?.levelId ?? levelId, ...(!walk && l.allLevels ? { whole: true } : {}) }
+          return from && to && { mode: walk ? 'walk' : '3d', eye: from, to, buildingId: pose?.buildingId ?? buildingId, levelId: pose?.levelId ?? levelId, ...(walk ? {} : viewer.current?.taken()), ...(!walk && l.allLevels ? { whole: true } : {}) }
         },
       }),
     [walk],
@@ -267,6 +285,10 @@ export function View3D() {
       ro?.disconnect()
     }
   }, [menu, folded, phone, sideways, walk])
+  // what is said in the scene of a job has been put somewhere else on the view, or has gone from it
+  const words = useScene((s) => s.box)
+  const making = !!ui.through?.edit
+  useEffect(() => whenSettled(() => viewer.current?.askAgain()), [words, making])
   // and what has been tapped is not to lie under its own details: the view is slid over as far as it takes, and back again afterwards
   const chosen = ui.panel === 'finishes' && ui.finishing ? keyOf(ui.finishing) : ui.selection ? `${ui.selection.t}:${ui.selection.id}` : ''
   useEffect(() => {
@@ -535,8 +557,8 @@ export function View3D() {
         {more && (
             <div className="float hud-more" role="menu">
               <MoreRow icon={<Camera size={17} />} label="Take a picture of this" onClick={() => (setMore(false), takePicture())} />
-              {/* it is among the tools, where there are any */}
-              {p.shared && !p.shared.look && role !== 'customer' && <MoreRow icon={<Clapperboard size={17} />} label="Explain a job step by step" onClick={() => (setMore(false), startExplaining())} />}
+              {/* an electrician has a button of its own for it, and a customer with an account has theirs along the bottom */}
+              {ro && !role && mayMake(p, ro, role) && <MoreRow icon={<ClipboardPlus size={17} />} label="New job" onClick={() => (setMore(false), void newJob())} />}
               <MoreRow icon={<PaintRoller size={17} />} label="As it will look" on={ui.layers.plain} onClick={() => (setMore(false), setLayers({ plain: !ui.layers.plain }))} />
               {p.assets.some(withFurniture) && <MoreRow icon={<Armchair size={17} />} label="Furniture" on={ui.layers.furniture} onClick={() => (setMore(false), chooseLayers({ furniture: !ui.layers.furniture }))} />}
               {walk && <MoreRow icon={<BrickWall size={17} />} label="What’s behind this wall" onClick={() => behind()} />}

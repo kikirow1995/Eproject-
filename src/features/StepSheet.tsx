@@ -1,4 +1,4 @@
-// One step of a job that is being explained: the picture that has just been taken, or that is there already, with what is meant
+// One scene of a job, on a build with nothing drawn: the picture that has just been taken, or that is there already, with what is meant
 // pointed out on it, and what needs doing put in words. It is kept the moment it is finished with, so that nothing said is lost
 // if the phone is put away half way through.
 

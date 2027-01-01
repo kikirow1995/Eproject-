@@ -46,7 +46,7 @@ export function SendSheet({ p, to, list, copies, sent, busy, onSend, onClose }: 
   const making = creator && !known?.id
   const price = usePrice(role)
   const ready = goodEmail(email) && !known?.ours && (!making || free !== undefined)
-  const it = also.length ? `these ${also.length + 1} jobs` : 'this job'
+  const it = also.length ? `these ${also.length + 1} builds` : 'this build'
   const send = () =>
     onSend({ email: tidy(email), name: known?.name || name.trim(), kind: role, joined: known?.joined ?? (creator ? false : null), id: known?.id ?? null, free: making ? free : (known?.free ?? false), company: company.trim() || undefined }, o, also)
   return (
@@ -86,7 +86,7 @@ export function SendSheet({ p, to, list, copies, sent, busy, onSend, onClose }: 
           </>
         )}
         {known?.ours ? (
-          <p className="small">{who} is in your company, so they have all of your jobs already.</p>
+          <p className="small">{who} is in your company, so they have all of your builds already.</p>
         ) : role === 'customer' ? (
           <>
             <p className="small">{copy ? `They have it as it was on ${fmtDate(copy.shared_at)}.` : `They get a copy of ${it} to look round. They cannot change it.`}</p>
@@ -99,7 +99,7 @@ export function SendSheet({ p, to, list, copies, sent, busy, onSend, onClose }: 
             </p>
             {job && (
               <p className="small muted">
-                {job.status === 'waiting' ? `You sent it to them on ${fmtDate(job.sent_at)}, and it is still waiting for them. This takes its place.` : job.status === 'taken' ? `They added it to their jobs after you sent it on ${fmtDate(job.sent_at)}. This gives them another, as it is now.` : 'They turned it down the last time.'}
+                {job.status === 'waiting' ? `You sent it to them on ${fmtDate(job.sent_at)}, and it is still waiting for them. This takes its place.` : job.status === 'taken' ? `They added it to their builds after you sent it on ${fmtDate(job.sent_at)}. This gives them another, as it is now.` : 'They turned it down the last time.'}
               </p>
             )}
           </>

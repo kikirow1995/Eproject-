@@ -47,7 +47,7 @@ const BY: { value: By; label: string }[] = [
   { value: 'type', label: 'Type' },
   { value: 'when', label: 'Date' },
   { value: 'client', label: 'Client' },
-  { value: 'job', label: 'Job' },
+  { value: 'job', label: 'Build' },
   { value: 'folder', label: 'Folder' },
   { value: 'status', label: 'Status' },
   { value: 'due', label: 'Next due' },
@@ -68,7 +68,7 @@ function headingOf(r: Listed, by: Exclude<By, 'none'>, f: Filing, kind?: CertKin
   if (by === 'status') return { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }
   if (by === 'due') return r.state === 'overdue' ? { label: 'Overdue', at: -1 } : monthOf(r.c.status === 'issued' ? r.c.due : undefined, true, 'Nothing due')
   const at = folderOf(f, r.m.id)
-  return at ? { label: pathName(f, at) } : isAway(f, r.m.id) ? { label: 'Jobs in the archive', at: 2 } : { label: 'Jobs that are not in a folder', at: 1 }
+  return at ? { label: pathName(f, at) } : isAway(f, r.m.id) ? { label: 'Builds in the archive', at: 2 } : { label: 'Builds that are not in a folder', at: 1 }
 }
 
 /** Certificates and templates, for every job on the device. */
@@ -275,7 +275,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
     setShow('all')
     toastWith(`${n === 1 ? 'One is' : `${n} are`} your own certificate${n === 1 ? '' : 's'} now.${rest}`, { label: 'Undo', run: () => void convertBack(got).then(() => useStore.getState().toast('Back to PDFs')) })
   }
-  const search = <FindBox value={q} onChange={setQ} placeholder={kind ? 'Search in here' : 'Number, client, address, job…'} label={kind ? `Search ${certKind(kind).name}` : 'Search certificates'} />
+  const search = <FindBox value={q} onChange={setQ} placeholder={kind ? 'Search in here' : 'Number, client, address, build…'} label={kind ? `Search ${certKind(kind).name}` : 'Search certificates'} />
 
   return (
     <>
@@ -315,7 +315,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
             <div className="muted">Loading…</div>
           ) : entries.length === 0 ? (
             <div className="card">
-              <Empty icon={<FileText size={26} />} title="No certificates stored yet" text="Every certificate you write in any job is kept here, so you can find it by number, client or address and open or download it again. You do not need to draw anything to write one.">
+              <Empty icon={<FileText size={26} />} title="No certificates stored yet" text="Every certificate you write in any build is kept here, so you can find it by number, client or address and open or download it again. You do not need to draw anything to write one.">
                 <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
                   <button className="btn primary" onClick={() => onNew({})}>
                     New certificate

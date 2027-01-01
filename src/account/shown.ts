@@ -1,12 +1,12 @@
-// Notes, and jobs explained step by step, shared with other engineers. What goes to them is the drawing with that one thing on
-// it, to look at and to go and stand in (see model/shown.ts). The creator has everybody's without being sent them.
+// Notes, and jobs, shared with other engineers. What goes to them is the drawing with that one thing on it, to look at and to go
+// and stand in (see model/shown.ts). The creator has everybody's without being sent them.
 
 import { create } from 'zustand'
 import { settingsOn } from '../model/company'
-import { explainName } from '../model/explain'
+import { explainName, stepsOf } from '../model/explain'
 import { pictureIds } from '../model/photos'
 import { sharedBy } from '../model/share'
-import { jobCalled, lookCopy, lookedAt, placeOfNote, type What } from '../model/shown'
+import { jobCalled, lookCopy, lookedAt, placeOfNote, type What, whereIs } from '../model/shown'
 import { useStore, wayBack } from '../model/store'
 import type { ID, Note, Project } from '../model/types'
 import { db } from './api'
@@ -80,7 +80,7 @@ export async function lookForShown(every = false): Promise<void> {
     ])
     useShown.setState({ mine: fine(to) as ShownLine[], sent: fine(by) as ShownLine[], ...(all ? { every: fine(all) as EveryLine[] } : {}), ...(seen ? { before: fine(seen)?.notes_seen ?? new Date(Date.now() - 14 * 86400000).toISOString() } : {}), wrong: false })
   } catch (e) {
-    console.warn('Shared notes could not be looked for:', e)
+    console.warn('Shared jobs and notes could not be looked for:', e)
     useShown.setState({ wrong: true })
   }
 }
@@ -98,11 +98,11 @@ export function wordsOf(p: Project, what: What): { title: string; place: string;
     return n && { title: n.text.trim().slice(0, 1000), place: placeOfNote(p, n).slice(0, 300), changed: n.updated ?? n.created }
   }
   const e = p.explains?.find((x) => x.id === what.id)
-  return e && { title: explainName(e).slice(0, 1000), place: `${e.steps.length} step${e.steps.length === 1 ? '' : 's'}`, changed: e.updated ?? e.created }
+  return e && { title: explainName(e).slice(0, 1000), place: stepsOf(e), changed: e.updated ?? e.created }
 }
 
-/** Share it with somebody, or bring what they have up to date. */
-export async function showTo(what: What, to: { email: string; name: string }): Promise<void> {
+/** Share it with somebody, or bring what they have up to date. `address`: they are to know where it is. */
+export async function showTo(what: What, to: { email: string; name: string }, address = false): Promise<void> {
   const open = () => useStore.getState().own ?? useStore.getState().project
   const id = open()?.id
   if (!id) return
@@ -110,11 +110,11 @@ export async function showTo(what: What, to: { email: string; name: string }): P
   const p = open()
   const words = p?.id === id ? wordsOf(p, what) : undefined
   const by = p && sharedBy(settingsOn(p, useStore.getState().settings))
-  const data = p && by && lookCopy(p, what, { ...by, name: by.name || useAccount.getState().me?.name || '' })
-  if (!data || !words) throw new Error('That is no longer on the job.')
+  const data = p && by && lookCopy(p, what, { ...by, name: by.name || useAccount.getState().me?.name || '' }, { address })
+  if (!data || !words) throw new Error('That is no longer on the build.')
   const at = placeOf(id)
   const email = tidy(to.email)
-  const row = { to_name: to.name.trim().slice(0, 200), job_name: jobCalled(p).slice(0, 300), title: words.title, place: words.place, data: clean({ ...data, id: at.id }) }
+  const row = { to_name: to.name.trim().slice(0, 200), job_name: [jobCalled(p), address && whereIs(p)].filter(Boolean).join(', ').slice(0, 300), title: words.title, place: words.place, data: clean({ ...data, id: at.id }) }
   const had = fine(await db.from('shown').select('id').eq('from_firm', at.firm).eq('job_id', at.id).eq('item_id', what.id).eq('to_email', email).maybeSingle()) as { id: ID } | null
   const one = had ?? (fine(await db.from('shown').insert({ ...row, kind: what.kind, from_firm: at.firm, job_id: at.id, item_id: what.id, to_email: email }).select('id').single()) as { id: ID })
   // the pictures first: they are told of it once it is all there
@@ -172,7 +172,12 @@ function toIt(kind: What['kind'], id: ID, walk: boolean): void {
   const st = useStore.getState()
   const p = st.project
   if (!p) return
-  if (kind === 'steps') return st.setUi({ screen: 'project', tab: 'notes', explainId: id })
+  if (kind === 'steps') {
+    st.setUi({ screen: 'project', tab: 'jobs', explainId: id })
+    // straight to the first scene that is not done, where there is a drawing to see it on: all of it is one press from there
+    void import('../features/explaining').then((m) => m.openJob(id))
+    return
+  }
   const n = p.notebook?.find((x) => x.id === id)
   // one about the job as a whole, or on a job with nothing drawn, is only to be read
   if (!n || p.only || (n.on.t === 'job' && !n.at)) st.setUi({ screen: 'project', tab: 'notes', noteId: `n:${id}` })

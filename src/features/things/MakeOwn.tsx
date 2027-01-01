@@ -342,7 +342,7 @@ export function MakeOwn() {
     keepMine(thing)
     put()
     toThing(thing.id)
-    if (same) act().toastWith(`${thing.name} is changed. Jobs that have it keep the one that they have.`, { label: 'Undo', run: () => keepMine({ ...from, v: thing.v + 1 }) })
+    if (same) act().toastWith(`${thing.name} is changed. Builds that have it keep the one that they have.`, { label: 'Undo', run: () => keepMine({ ...from, v: thing.v + 1 }) })
     else act().toast(`${thing.name} is in your library.`)
   }
   const drop = () => {

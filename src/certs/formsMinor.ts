@@ -101,7 +101,7 @@ export const MEIWC: FormDef = {
       kind: 'fields',
       id: 'circuit',
       title: 'Circuit details',
-      screenNote: '“Bring in from the job” fills this in from a circuit you choose, with the readings you have recorded.',
+      screenNote: '“Bring in from the build” fills this in from a circuit you choose, with the readings you have recorded.',
       fields: [
         t('dbRef', 'Distribution board reference', 4),
         t('dbWhere', 'Distribution board location and type', 8, { placeholder: 'e.g. Hall cupboard, consumer unit' }),

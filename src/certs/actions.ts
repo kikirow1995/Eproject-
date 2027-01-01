@@ -142,7 +142,7 @@ export function toCalendar(list: readonly RegisterRow[], name: string): void {
 /** Ask, then take a certificate out of the open job. True when it went. */
 export async function deleteCertificate(c: Certificate): Promise<boolean> {
   const no = called(c)
-  const text = c.file ? `${no} and its PDF will be taken off this job. You can undo this.` : c.from ? `${no} and the original it was copied from will be taken off this job. You can undo this.` : c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this job. You can undo this.` : `${no} will be removed from this job. You can undo this.`
+  const text = c.file ? `${no} and its PDF will be taken off this build. You can undo this.` : c.from ? `${no} and the original it was copied from will be taken off this build. You can undo this.` : c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this build. You can undo this.` : `${no} will be removed from this build. You can undo this.`
   if (!(await confirmDialog('Delete this certificate?', text))) return false
   const { mutate, setUi, ui, toastUndo } = useStore.getState()
   if (ui.certId === c.id) setUi({ certId: undefined })
@@ -209,7 +209,7 @@ export async function moveCert(cert: Certificate, to: ID, name: string): Promise
     landOn(d, onto(cert, form, from, original(d) ?? d, st.settings), found)
     goesAlong(cert, from, d)
   }
-  if (!(await st.changeOther(to, put))) return st.toast('That job could not be opened, so the certificate has stayed here.')
+  if (!(await st.changeOther(to, put))) return st.toast('That build could not be opened, so the certificate has stayed here.')
   st.setUi({ certId: undefined })
   st.mutate((d) => liftOff(d, cert.id))
   st.toastWith(
