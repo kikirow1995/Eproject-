@@ -8,7 +8,7 @@ import { type Bit, openPdf, type Pdf, Shut } from '../platform/pdf'
 import { BEFORE as FORM } from './before'
 import { NO_COMPANY } from './life'
 import { oldCopyIn } from './oldCopy'
-import { buildPdf } from './pdf'
+import { buildThird } from './pdfThird'
 import { type ReadBack, readBack } from './readBack'
 import { sigKey, str } from './schema'
 
@@ -53,7 +53,7 @@ async function drawn(x: ReadBack, old: Pdf): Promise<Blob> {
     snapshot: { company: { ...NO_COMPANY, name: company.name, logo: logo?.data ?? '' }, at: '' },
   }
   const form = { ...whole, standard: x.standard, sections: whole.sections.filter((s) => s.kind === 'boards' || (s.id === 'instruments' && x.instruments) || (s.kind === 'signatures' && by)) }
-  return (await buildPdf(cert, form, newProject(''), useStore.getState().settings, x)).output('blob')
+  return (await buildThird(cert, form, newProject(''), useStore.getState().settings, x)).output('blob')
 }
 
 /**

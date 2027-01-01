@@ -16,6 +16,7 @@ import { PAT } from './formsPat'
 import { frontOf, verdictOf } from './front'
 import { copyCert, issueCert, TABLE_RESULTS } from './life'
 import { catchUp, planPull } from './merge'
+import { LAID } from './names'
 import { keepInStep } from './quickOffers'
 import { quickSteps } from './quickSteps'
 import { askedFor, counted, rows, sigKey, tblKey, type FieldDef, type FormDef, type Row, type SectionDef } from './schema'
@@ -111,7 +112,7 @@ describe('the PAT certificate', () => {
     const line = { tag: 'A1', desc: 'Kettle Brightway KT-1700', location: 'Kitchen', cls: 'I', date: '2026-06-01', visual: '✓', earth: '0.08', ir: '>299', fuse: '13', result: 'Fail', notes: 'Scorched' }
     const data = { clientName: 'Mill Lane Studios', visitDate: '2026-06-01', nextVisit: '2027-06-01', instMft: '41', defects: 'Kettle: thrown away', [tblKey('items')]: [line] }
     const c: Certificate = { id: 'c', formId: 'pat', number: 'PAT-1', status: 'draft', created: '', updated: '', data: structuredClone(data) }
-    expect([layoutOf(c), onNewest(c), c.data]).toEqual([3, 0, data])
+    expect([layoutOf(c), onNewest(c), c.data]).toEqual([LAID, 0, data])
   })
 
   it('counts what was tested, what passed and what failed, and leaves out what could not be', () => {

@@ -27,7 +27,7 @@ import { Area } from './Area'
 import { lookOver, measuredAll } from './check'
 import { coverSummary, takesCircuits } from './covers'
 import { Checklist } from './Checklist'
-import { Boxes } from './DetailBoxes'
+import { Boxes, Sets } from './DetailBoxes'
 import { CheckBar, MoreSheet, NOTHING, PartDot, PartHead, PartLeft, PartsBar, useLooked, type PartLine } from './EditorBits'
 import { FieldInput, Fields, Observations, ToRead, type Data, type SetFn } from './EditorParts'
 import { CertPhotos, NewerForm, PartsOff } from './Ends'
@@ -36,13 +36,15 @@ import { onThisJob } from './absent'
 import { formOf } from './forms'
 import { CopiedFrom } from './CopiedFrom'
 import { IssuedModal } from './Issued'
-import { amendmentOf, changesIn, issueCert, issuer, photosWith } from './life'
+import { amendmentOf, certPhotos, changesIn, issueCert, issuer, photosWith } from './life'
 import { catchUp, planPull, startAfresh, type PullOpts } from './merge'
 import { followCert } from './both'
 import { dayInFull, frontOf, tellBy } from './front'
+import { groupsOf } from './groups'
 import { saveCertificate } from './bring'
 import { DiffersLine, useDiffers } from './Differs'
 import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel, seqOn } from './numbering'
+import { hasFirm, hasNumbers, inOrder, numbersOn } from './order'
 import { CompanyBlock, companyDone } from './CompanyBlock'
 import { broughtFor, gist, isFinished, stateOf, WANTED, type At } from './parts'
 import { gapsIn, workedOut } from './quick'
@@ -177,23 +179,30 @@ export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfre
                   </button>
                 )}
                 {details && (
-                  <Boxes locked={locked}>
-                    {askedFor(bare ? PLAIN_FIELDS : BOARD_FIELDS, b.f)
-                      .filter((f) => !only || b.f[f.id] !== undefined)
-                      .map((f) => (
-                      <div key={f.id} className={f.w ? `w${f.w}` : ''}>
-                        <FieldInput f={f} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), f.type === 'select' || f.type === 'choice' ? undefined : `b${i}${f.id}`)} />
+                  <Sets
+                    locked={locked}
+                    list={groupsOf({ id: '' }, { id: 'boards' }, askedFor(bare ? PLAIN_FIELDS : BOARD_FIELDS, b.f).filter((f) => !only || b.f[f.id] !== undefined))}
+                    more={
+                      // somebody else tested this one, or on another day
+                      (b.f.byName !== undefined || b.f.bySignature) && (
+                        <Boxes locked={locked}>
+                          {b.f.byName !== undefined &&
+                            TESTED_BY.map((f) => (
+                              <div key={f.id} className="w4">
+                                <FieldInput f={f} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), `b${i}${f.id}`)} />
+                              </div>
+                            ))}
+                          {b.f.bySignature && <img className="cx-signed w4" src={b.f.bySignature} alt={`Signature of ${b.f.byName || 'whoever tested it'}`} />}
+                        </Boxes>
+                      )
+                    }
+                  >
+                    {({ f, says, w }, how) => (
+                      <div key={f.id} className={`w${w} ${how}`}>
+                        <FieldInput level f={f} says={says} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), f.type === 'select' || f.type === 'choice' ? undefined : `b${i}${f.id}`)} />
                       </div>
-                    ))}
-                    {/* somebody else tested this one, or on another day */}
-                    {b.f.byName !== undefined &&
-                      TESTED_BY.map((f) => (
-                        <div key={f.id} className="w4">
-                          <FieldInput f={f} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), `b${i}${f.id}`)} />
-                        </div>
-                      ))}
-                    {b.f.bySignature && <img className="cx-signed w4" src={b.f.bySignature} alt={`Signature of ${b.f.byName || 'whoever tested it'}`} />}
-                  </Boxes>
+                    )}
+                  </Sets>
                 )}
                 <SchedGrid columns={bare ? PLAIN_COLS : CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" extra={bare ? undefined : <SpareWays board={b} onChange={(r) => upd(i, (x) => ({ ...x, circuits: r }))} />} mark={`b${i}`} split={bare ? undefined : FIRST_RESULT} gaps={bare ? undefined : gapsIn} work={bare ? undefined : (r, col) => workedOut(r, col, b.f)} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
               </>
@@ -354,8 +363,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     )
   const set: SetFn = (fn, key) => setCert((c) => fn(c.data), key)
 
-  /** The parts that are on it as it stands: some of them wait for what a box says. */
-  const on = useMemo(() => partsOn(form, data), [form, data])
+  /** The parts that are on it as it stands, in the order that they are printed in: some of them wait for what a box says. */
+  const on = useMemo(() => (hasNumbers(form, cert) ? inOrder(form, cert, partsOn(form, data)) : partsOn(form, data)), [form, cert, data])
   const hasObs = on.some((s) => s.kind === 'observations')
   const assessment = form.assess?.(data)
   const co = useSame(issuer(cert, p, settings))
@@ -402,10 +411,11 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   company.current = isOpen('company')
   const turnCompany = useCallback(() => setOpened((x) => ({ ...x, company: !company.current })), [])
   const pics = photosWith(p, cert).length
+  const numbers = useMemo(() => numbersOn(form, cert, { firm: hasFirm(cert, co), photos: certPhotos(p, cert).length > 0 }), [form, cert, co, p])
   const parts: PartLine[] = [
-    { id: 'company', title: 'Company details', state: closed ? undefined : finished.has('company') ? 'done' : 'none', left: left.get('company') },
-    ...sections.map((s): PartLine => ({ id: s.id, title: s.kind === 'observations' && observations(data).length ? `${s.title} (${observations(data).length})` : s.title, state: closed ? undefined : stateOf(s, data, finished.has(s.id)), left: left.get(s.id) })),
-    ...(closed ? [] : [{ id: 'photos', title: pics ? `Photos (${pics})` : 'Photos', state: pics ? ('done' as const) : ('none' as const) }]),
+    { id: 'company', no: numbers.get('company'), title: 'Company details', state: closed ? undefined : finished.has('company') ? 'done' : 'none', left: left.get('company') },
+    ...sections.map((s): PartLine => ({ id: s.id, no: numbers.get(s.id), title: s.kind === 'observations' && observations(data).length ? `${s.title} (${observations(data).length})` : s.title, state: closed ? undefined : stateOf(s, data, finished.has(s.id)), left: left.get(s.id) })),
+    ...(closed ? [] : [{ id: 'photos', no: numbers.get('photos'), title: pics ? `Photos (${pics})` : 'Photos', state: pics ? ('done' as const) : ('none' as const) }]),
   ]
 
   const openPull = (opts?: PullOpts) => {
@@ -621,6 +631,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               return (
                 <button key={x.id} className="list-item" style={{ minHeight: 38, padding: '6px 8px' }} onClick={() => jump(x.id)}>
                   <PartDot state={x.state} />
+                  {x.no !== undefined && <span className="cx-no">{x.no}</span>}
                   <span className="grow small" style={{ lineHeight: 1.25 }}>
                     {x.title}
                   </span>
@@ -833,11 +844,11 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
 
           {tight && <PartsBar parts={parts} onGo={jump} />}
 
-          <Company co={co} locked={closed} viewer={viewer} open={isOpen('company')} onOpen={turnCompany} />
+          <Company no={numbers.get('company')} co={co} locked={closed} viewer={viewer} open={isOpen('company')} onOpen={turnCompany} />
           <ToRead value={locked}>
           {sections.map((s) => {
             const on = isOpen(s.id, s.kind === 'text')
-            const head = <PartHead title={s.title} open={on} onOpen={() => turn(s.id, !on)} finished={!closed && s.kind !== 'text' && finished.has(s.id)} say={on ? undefined : !closed && odd(s) ? 'The job says something else' : gist(s, data)} />
+            const head = <PartHead no={numbers.get(s.id)} title={s.title} open={on} onOpen={() => turn(s.id, !on)} finished={!closed && s.kind !== 'text' && finished.has(s.id)} say={on ? undefined : !closed && odd(s) ? 'The job says something else' : gist(s, data)} />
             if (!on)
               return (
                 <section key={s.id} id={`sec-${s.id}`} className="cert-section card cx-folded">
@@ -873,7 +884,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                       )}
                     </div>
                   )}
-                  {s.kind === 'fields' && <Fields fields={s.fields} data={data} set={set} formId={form.id} issued={issued} only={!!cert.from && !mend} />}
+                  {s.kind === 'fields' && <Fields form={form} sec={s} data={data} set={set} issued={issued} only={!!cert.from && !mend} />}
                   {s.kind === 'fields' && <DiffersLine cert={cert} list={differs.filter((x) => s.fields.some((f) => f.id === x.id))} />}
                   {form.id === 'meiwc' && s.kind === 'fields' && s.fields.some((f) => f.id === 'r1r2') && <Carried data={data} set={set} />}
                   {s.kind === 'fields' && s.id === 'summary' && assessment && (
@@ -905,7 +916,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           })}
           </ToRead>
 
-          <CertPhotos cert={cert} closed={closed} />
+          <CertPhotos no={numbers.get('photos')} cert={cert} closed={closed} />
           {!closed && <PartsOff cert={cert} form={form} onBox={bring} />}
 
           {!closed && (

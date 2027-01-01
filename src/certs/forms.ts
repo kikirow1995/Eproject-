@@ -7,7 +7,8 @@
 //
 // A form is only ever changed by giving what goes out from then on a new layout (see `LAID`): the one it had is copied word
 // for word into a file of its own first, as second.ts was, because a certificate that has been issued is drawn again from
-// its form each time it is looked at, and has to come out as it was.
+// its form each time it is looked at, and has to come out as it was. The third and the fourth are the same forms, printed in
+// two ways: a change of what is on one of these would change what went out on the third as well, so that has to be kept first.
 
 import { STANDARD } from '../elec/bs7671'
 import type { Certificate } from '../model/types'
@@ -21,7 +22,7 @@ import { DANGER, EV, HANDOVER, ISOLATION, MEIWC, MEIWC_MANY, REMEDIAL, RISK, VIS
 import { PAT } from './formsPat'
 import { SHEET_BOARD, SHEET_COMMENTS, SHEET_DEVIATIONS, SHEET_OBSERVATIONS } from './formsSheets'
 import { PV, PV_ARRAY, PV_CHECK, PV_HANDOVER, PV_INSPECT, SSEG } from './formsSolar'
-import { certShort, certTitle, OTHER } from './names'
+import { certShort, certTitle, LAID, OTHER } from './names'
 import { blank, chkKey, holds, isItemKey, ITEM_KEYS, manyOf, mayBeUnsigned, notHere, str, type FormDef, type SectionDef } from './schema'
 import { SECOND } from './second'
 
@@ -70,17 +71,40 @@ const ticked = (c: Of) => !!DROPPED[c.formId]?.length && Object.entries(c.data ?
  * another app is on the one it was copied onto. One being written is on the newest, unless a list has been gone through on it
  * that the newest has another in place of: it can be finished as it was started, or put on the newest (`onNewest`).
  */
-export function layoutOf(c: Of): 1 | 2 | 3 {
-  if (c.file) return 3
+export function layoutOf(c: Of): 1 | 2 | 3 | 4 {
+  if (c.file) return LAID
   if (c.from) return c.laid ?? 2
   if (c.status === 'issued') return c.laid ?? 1
-  return ticked(c) ? 2 : 3
+  return ticked(c) ? 2 : LAID
+}
+/** The parts of these had the letters of BS 7671 before their titles up to the third layout, and one of them was pointed at by its letter. Now every part of every form has a number, in the order that they are printed in. */
+const LETTERED: Record<string, { parts: string[]; says?: [now: string, then: string] }> = {
+  eicr: { parts: ['client', 'reason', 'installation', 'extent', 'summary', 'recommendations', 'sign', 'schedules', 'supply', 'particulars', 'obs'] },
+  meiwc: { parts: ['client', 'works', 'earthing', 'circuit', 'readings', 'sign'], says: ['under “Description of the minor works”', 'in Section B'] },
+  'meiwc-many': { parts: ['client', 'works', 'work', 'earthing', 'sign'], says: ['under “Departures, completion and the existing installation”', 'in Section C'] },
+}
+const third = new Map<FormDef, FormDef>()
+/** A form of today as it was on the third layout. */
+function onThird(form: FormDef): FormDef {
+  const was = LETTERED[form.id]
+  if (!was) return form
+  let made = third.get(form)
+  if (!made) {
+    const [now, then] = was.says ?? ['', '']
+    const sections = form.sections.map((s): SectionDef => {
+      const at = was.parts.indexOf(s.id)
+      const title = at < 0 ? s.title : `${'ABCDEFGHIJK'[at]}. ${s.title}`
+      return s.kind === 'signatures' && now ? { ...s, title, roles: s.roles.map((r) => (r.declaration ? { ...r, declaration: r.declaration.replace(now, then) } : r)) } : { ...s, title }
+    })
+    third.set(form, (made = { ...form, sections }))
+  }
+  return made
 }
 const laidOut = (c: Of): FormDef | undefined => {
   const now = inCut(c.formId, c.data?.variant)
   if (!now) return undefined
   const at = layoutOf(c)
-  return at === 3 ? now : ((at === 1 ? BEFORE[c.formId] : undefined) ?? SECOND[c.formId] ?? now)
+  return at === LAID ? now : at === 3 ? onThird(now) : ((at === 1 ? BEFORE[c.formId] : undefined) ?? SECOND[c.formId] ?? now)
 }
 
 const words = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()

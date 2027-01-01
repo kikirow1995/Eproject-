@@ -16,6 +16,7 @@ import { itemHere } from './itemhere'
 import { formOf, pickOf } from './forms'
 import { recordRest } from './lists'
 import { beforeIssue } from './looked'
+import { LAID } from './names'
 import { buildPdf } from './pdf'
 import { OBS_LIBRARY } from './phrases'
 import { workedOut } from './quick'
@@ -67,7 +68,7 @@ function made(pick: string, circuits = 6, n = 1, data: Record<string, unknown> =
     if (sec.kind === 'signatures') for (const r of sec.roles) Object.assign(c.data, { [sigKey(r.id, 'name')]: 'Sam Carter', [sigKey(r.id, 'company')]: 'Carter Electrical', [sigKey(r.id, 'date')]: '2027-01-15' })
   }
   if (n) c.data.boards = boardsOf(circuits, n)
-  return { ...c, status: 'issued', issued: '2027-01-15', laid: 3, data: { ...c.data, ...data } }
+  return { ...c, status: 'issued', issued: '2027-01-15', laid: LAID, data: { ...c.data, ...data } }
 }
 /** What stands last on a page, over the line at the foot of it. */
 const lastOn = (x: { all: Said[] }): string => {
@@ -97,10 +98,12 @@ describe('the pages, with many circuits and with few', () => {
 
   it('has all that is said of a board in two rows over its circuits', async () => {
     const x = (await pages(made('eicr'))).at(-1)!
+    // what the board is and what was found at it, and under that what it is protected by: each of them by its name
     const at = (label: string) => x.all.find((t) => t.text === label)!.y
-    const rows = new Set(['Distribution board designation', 'Zdb', 'SPD type(s)', 'Supply polarity confirmed', 'Phase sequence confirmed'].map((l) => Math.round(at(l))))
-    expect(rows.size).toBe(2)
-    expect(at('Phase sequence confirmed')).toBeCloseTo(at('SPD type(s)'), 1)
+    const line = (labels: string[]) => new Set(labels.map((l) => Math.round(at(l))))
+    expect([line(['Designation', 'Location', 'Zdb', 'Ipf']).size, line(['BS (EN)', 'Idn', 'Type(s)']).size]).toEqual([1, 1])
+    expect(at('Designation') - at('BS (EN)')).toBeGreaterThan(10)
+    for (const name of ['Distribution', 'At the', 'Supply', 'RCD', 'SPD']) expect(texts(x), name).toContain(name)
   })
 
   it('shares the circuits of a large board out, so that the last page is not left with one', async () => {
@@ -144,7 +147,7 @@ describe('the pages, with many circuits and with few', () => {
     const people = { designShared: 'Yes', [sigKey('design2', 'name')]: 'Jo Fields', [sigKey('design', 'name')]: 'Pat Example', [sigKey('construction', 'name')]: 'Jo Fields' }
     let over = 0
     // where the page ends depends on how much there is before them
-    for (let n = 0; n < 24; n += 2) {
+    for (let n = 0; n < 60; n += 3) {
       const all = await pages(made('eic', 6, 1, { ...people, extent: 'A new consumer unit, and every circuit tested before it was put back on. '.repeat(n) }))
       const on = all.filter((x) => texts(x).some((t) => /^For the (design|construction|inspection)/.test(t)))
       if (on.length > 1) over++
@@ -170,7 +173,7 @@ describe('an extra sheet for a board', () => {
     const all = await pages(c)
     expect(all.map((x) => x.wide)).toEqual([true, true])
     for (const x of all) {
-      expect(texts(x).filter((t) => ['Belongs with certificate number', 'EICR-0007', 'Pat Lowe', '14 Example Street, Sampletown', 'Sam Carter'].includes(t))).toHaveLength(5)
+      expect(texts(x).filter((t) => ['Belongs with', 'EICR-0007', 'Pat Lowe', '14 Example Street, Sampletown', 'Sam Carter'].includes(t))).toHaveLength(5)
       expect(texts(x).some((t) => t.startsWith('This sheet is part of the certificate whose number is on it'))).toBe(true)
     }
     expect(all.map((x) => texts(x).filter((t) => /^Page/.test(t)))).toEqual([['Page 1 of 2'], ['Page 2 of 2']])
@@ -350,11 +353,9 @@ describe('a board that nobody has drawn', () => {
 describe('what is printed for what nobody filled in', () => {
   it('has the one tester against every test, and nothing measured of a rod that is not there', async () => {
     const at = async (c: Certificate) => {
-      const all = (await pages(c)).at(-1)!.all
-      return ['Continuity', 'Insulation resistance', 'Earth fault loop impedance', 'RCD', 'Earth electrode resistance'].map((l) => {
-        const box = all.map((x) => x.text).lastIndexOf(l)
-        return all[box + 1].text
-      })
+      const all = texts((await pages(c)).at(-1)!)
+      const boxes = all.slice(all.indexOf('TEST INSTRUMENTS USED (SERIAL OR ASSET NUMBERS)'), all.indexOf('TESTED BY') - 1).join(' ')
+      return /Continuity (.+) Insulation resistance (.+) Earth fault loop impedance (.+) RCD (.+) Earth electrode resistance (.+)$/.exec(boxes)?.slice(1)
     }
     const tester = { instMft: 'Tester 41', instContinuity: '', instInsulation: '', instLoop: '', instRcd: '', instElectrode: '' }
     for (const pick of ALL) {

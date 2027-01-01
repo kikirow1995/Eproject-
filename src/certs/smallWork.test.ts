@@ -54,7 +54,7 @@ describe('what the check says of one', () => {
   it('stops one that says nothing of what was done, and only asks about it on a record that certifies nothing', () => {
     const stopped = (f: FormDef, data: Data = {}) => said(f, data).filter((r) => r.level === 'error').map((r) => r.text).join(' ')
     expect(stopped(MEIWC, { extent: '' })).toMatch(/description of the minor works/i)
-    expect(stopped(MEIWC_MANY, { [tblKey('works')]: [{}, {}, {}] })).toMatch(/B\. Description of the minor works: nothing entered/)
+    expect(stopped(MEIWC_MANY, { [tblKey('works')]: [{}, {}, {}] })).toMatch(/(^|\. )Description of the minor works: nothing entered/)
     expect(stopped(MEIWC_MANY, { [tblKey('works')]: [{ what: 'Socket added' }, {}] })).not.toMatch(/nothing entered/)
     for (const f of [REMEDIAL, HANDOVER]) expect(stopped(f), f.id).not.toMatch(/nothing entered/)
   })

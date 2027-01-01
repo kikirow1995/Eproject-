@@ -47,13 +47,13 @@ const saidOf = (of: string): FieldDef[] => [
   a('existingComments', 'Comments on the existing installation, including any defects observed in it (Regulation 644.1.2)', { ask: true, need: 'should', placeholder: 'e.g. The other circuits on this board have no RCD: a condition report is advised' }),
 ]
 
-/** The declaration of both. `except`: where the departures from the standard are. */
-const minorSigned = (title: string, except: string): SectionDef => ({
+/** The declaration of both. `except`: the part that says where the work departs from the standard. */
+const minorSigned = (except: string): SectionDef => ({
   kind: 'signatures',
   id: 'sign',
-  title,
+  title: 'Declaration',
   roles: [
-    sign('declarant', 'Inspected, tested and certified by', `I certify that the work covered by this certificate does not impair the safety of the existing installation, has been designed, constructed, inspected and tested in accordance with ${STANDARD} and that the said work, to the best of my knowledge and belief, at the time of my inspection, complied with BS 7671 except as detailed in ${except}.`),
+    sign('declarant', 'Inspected, tested and certified by', `I certify that the work covered by this certificate does not impair the safety of the existing installation, has been designed, constructed, inspected and tested in accordance with ${STANDARD} and that the said work, to the best of my knowledge and belief, at the time of my inspection, complied with BS 7671 except as detailed under “${except}”.`),
     sign('authoriser', 'Authorised for issue by (where different)', 'Reviewed and authorised for issue on behalf of the contractor.'),
   ],
 })
@@ -86,21 +86,21 @@ export const MEIWC: FormDef = {
     {
       kind: 'fields',
       id: 'client',
-      title: 'A. Details of the client and installation',
+      title: 'Details of the client and installation',
       fields: [...clientBoxes(), a('siteAddress', 'Installation address', { need: 'must' })],
     },
     {
       kind: 'fields',
       id: 'works',
-      title: 'B. Description of the minor works',
+      title: 'Description of the minor works',
       note: NOT_NEW,
       fields: [a('extent', 'Description of the minor works', { ask: true, need: 'must', placeholder: 'e.g. One double socket added in the front bedroom, as a spur from the ring' }), ...saidOf('circuit altered or extended')],
     },
-    leansOn('C. Presence and adequacy of installation earthing and bonding arrangements', 'circuit'),
+    leansOn('Presence and adequacy of installation earthing and bonding arrangements', 'circuit'),
     {
       kind: 'fields',
       id: 'circuit',
-      title: 'D. Circuit details',
+      title: 'Circuit details',
       screenNote: '“Bring in from the job” fills this in from a circuit you choose, with the readings you have recorded.',
       fields: [
         t('dbRef', 'Distribution board reference', 4),
@@ -133,7 +133,7 @@ export const MEIWC: FormDef = {
     {
       kind: 'fields',
       id: 'readings',
-      title: 'E. Test results for the altered or extended circuit',
+      title: 'Test results for the altered or extended circuit',
       fields: [
         // on a row with others, so that one printed to be filled in by hand comes to two pages
         t('instMft', 'Test instrument serial number(s)', 4),
@@ -154,7 +154,7 @@ export const MEIWC: FormDef = {
         a('circuitRemarks', 'Remarks on the circuit and its readings', { quiet: true }),
       ],
     },
-    minorSigned('F. Declaration', 'Section B'),
+    minorSigned('Description of the minor works'),
     minorGuidance('It is for work on one circuit. Where more were worked on, each should have a certificate of its own, or one should cover them all with a schedule of the circuits.'),
   ],
 }
@@ -169,22 +169,22 @@ export const MEIWC_MANY: FormDef = {
   description: 'Several pieces of minor work at the one address on one certificate, with the circuits they are on listed on a schedule.',
   aka: ['multiple works', 'minor works multiple', 'MEIWC', 'minor electrical works', 'several circuits', 'extra sockets and lights'],
   sections: [
-    { kind: 'fields', id: 'client', title: 'A. Details of the client and installation', fields: [...clientBoxes(), a('siteAddress', 'Installation address', { need: 'must' })] },
+    { kind: 'fields', id: 'client', title: 'Details of the client and installation', fields: [...clientBoxes(), a('siteAddress', 'Installation address', { need: 'must' })] },
     {
       kind: 'table',
       id: 'works',
-      title: 'B. Description of the minor works',
+      title: 'Description of the minor works',
       note: NOT_NEW,
       columns: [{ id: 'n', label: 'No.', w: 2 }, { id: 'what', label: 'What was done', w: 16, ask: true, need: 'should' }, { id: 'where', label: 'Where', w: 7 }, { id: 'circuit', label: 'Circuit', w: 7 }],
       numbered: 'n',
       starts: [{}, {}, {}, {}, {}],
       addLabel: 'Add another piece of work',
     },
-    { kind: 'fields', id: 'work', title: 'C. Departures, completion and the existing installation', fields: saidOf('circuits altered or extended') },
-    leansOn('D. Presence and adequacy of installation earthing and bonding arrangements', 'circuits'),
+    { kind: 'fields', id: 'work', title: 'Departures, completion and the existing installation', fields: saidOf('circuits altered or extended') },
+    leansOn('Presence and adequacy of installation earthing and bonding arrangements', 'circuits'),
     BOARDS,
     INSTRUMENTS,
-    minorSigned('E. Declaration', 'Section C'),
+    minorSigned('Departures, completion and the existing installation'),
     minorGuidance('It is for several pieces of minor work at one address, and is only valid with the schedule that has the details and test results of every circuit worked on.'),
   ],
 }

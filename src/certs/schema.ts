@@ -223,7 +223,7 @@ export interface FormDef {
   sections: SectionDef[]
   assess?: (data: Record<string, unknown>) => Assessment
   /** Which layout of its form it is, for one that has been replaced: see `formOf`. */
-  laid?: 1 | 2 | 3
+  laid?: 1 | 2
   /** The same form in another cut, kept under `variant` on the certificate: which one this is, and what it is called where one is chosen. */
   variant?: string
   pick?: string

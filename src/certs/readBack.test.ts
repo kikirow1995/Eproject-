@@ -6,7 +6,7 @@ import type { Bit } from '../platform/pdf'
 import kept from './readBack.fixture.json'
 import { readBack } from './readBack'
 import { missing } from './rebuilt'
-import { spread } from './schedulePdf'
+import { spread } from './scheduleThird'
 import type { Row } from './schema'
 
 const pages = (which: 'one' | 'two'): Bit[][] => (kept[which] as unknown as [string, number, number, number, number][][]).map((bits) => bits.map(([s, x, y, w, h]) => ({ s, x, y, w, h })))

@@ -3,6 +3,7 @@
 // tests use it.
 
 import type { Certificate, CertLine } from '../model/types'
+import { LAID } from './names'
 
 export const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 
@@ -38,7 +39,7 @@ export function dueFrom(c: Certificate): string | undefined {
 }
 
 /** Which layout it is printed on: one that was issued stays on the one it went out on, and one from before there was a second says nothing of it. */
-export const laidOn = (c: Partial<Pick<Certificate, 'laid' | 'from' | 'status'>>): number => c.laid ?? (c.from ? 2 : c.status === 'issued' ? 1 : 3)
+export const laidOn = (c: Partial<Pick<Certificate, 'laid' | 'from' | 'status'>>): number => c.laid ?? (c.from ? 2 : c.status === 'issued' ? 1 : LAID)
 /** The last day that somebody signed for the work or the inspection. Whoever only received it may have signed long after. */
 const signedLast = (d: Certificate['data']): string | undefined => Object.entries(d).flatMap(([k, v]) => (/^sig:(?!customer:).*:date$/.test(k) && isDate(v) ? [v] : [])).sort().at(-1)
 
@@ -57,7 +58,7 @@ export function nextOfAll(c: Certificate): string | undefined {
     const months = intervalMonths(String(d.nextInspection ?? ''))
     const [out, seen] = [dueFrom(c), d['sig:inspection:date']]
     // it says "not more than" so long: from the day it was inspected, as on a report, where it only went out later. One that went out before that was so says what it said then
-    const now = laidOn(c) === 3
+    const now = laidOn(c) >= 3
     const from = now && out && isDate(seen) && seen < out ? seen : out
     return months && from ? addMonths(from, months) : undefined
   }
@@ -65,7 +66,7 @@ export function nextOfAll(c: Certificate): string | undefined {
   // or how long until then: from the day of the visit, where there was one
   const months = intervalMonths(String(d.nextInterval ?? ''))
   // or, as above, from the day it was signed for
-  const [out, seen] = [dueFrom(c), laidOn(c) === 3 ? signedLast(d) : undefined]
+  const [out, seen] = [dueFrom(c), laidOn(c) >= 3 ? signedLast(d) : undefined]
   const from = isDate(d.visitDate) ? d.visitDate : seen && out && seen < out ? seen : out
   return months && from ? addMonths(from, months) : undefined
 }

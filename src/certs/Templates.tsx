@@ -17,6 +17,7 @@ import { Fields, Observations, type SetFn } from './EditorParts'
 import { FORM, FORM_CATEGORIES, inCut, pickId, pickName, pickOf, pickOn, PICKS } from './forms'
 import { kindAt, kindOfForm } from './kinds'
 import { SchedGrid } from './SchedGrid'
+import { inOrder } from './order'
 import { partsOn, rowsOf, tblKey } from './schema'
 import { useOffered, useSteady } from './steady'
 import { newTemplate, saysTemplate, templateSection, upToDate } from './templates'
@@ -218,16 +219,16 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
     }
   }, [])
   const form = t && inCut(t.formId, t.data.variant)
+  // the parts of the editor take a certificate: this is one that never goes anywhere
+  const cert: Certificate | undefined = t && { id: t.id, formId: t.formId, number: '', status: 'draft', created: t.created, updated: t.updated, data: t.data }
   // each part made once, so that only what is typed in is drawn again
   const whole = useMemo(() => new Map(form?.sections.map((s) => [s, templateSection(s)])), [form])
-  const sections = form && t ? partsOn(form, t.data).flatMap((s) => whole.get(s) ?? []) : []
+  const sections = form && cert ? inOrder(form, cert, partsOn(form, cert.data)).flatMap((s) => whole.get(s) ?? []) : []
   const room = useRef<HTMLDivElement>(null)
   useSteady(room)
   useOffered(room)
-  if (!t || !form) return null
+  if (!t || !form || !cert) return null
   const set: SetFn = (fn, key) => change((x) => fn(x.data), key)
-  // the parts of the editor take a certificate: this is one that never goes anywhere
-  const cert: Certificate = { id: t.id, formId: t.formId, number: '', status: 'draft', created: t.created, updated: t.updated, data: t.data }
   const hasObs = sections.some((s) => s.kind === 'observations')
   const close = () => {
     if (wait.current !== undefined) write.current()
@@ -306,7 +307,7 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
                 <h2>{s.title}</h2>
               </header>
               {s.key && <p className="tiny muted cx-note">{s.key}</p>}
-              {s.kind === 'fields' && <Fields fields={s.fields} data={t.data} set={set} formId={form.id} issued={false} />}
+              {s.kind === 'fields' && <Fields form={form} sec={s} data={t.data} set={set} issued={false} />}
               {s.kind === 'boards' && <Boards bare data={t.data} set={set} locked={false} found={form.id === 'eicr'} />}
               {s.kind === 'table' && <SchedGrid columns={s.columns} rows={rowsOf(s, t.data)} addLabel={s.addLabel} fixed={s.fixed} numbered={s.numbered} groups={s.groups} mark={`t-${s.id}`} onChange={(r, key) => set((d) => void (d[tblKey(s.id)] = r), key && `t${s.id}${key}`)} />}
               {s.kind === 'checklist' && <Checklist bare form={form} sec={s} data={t.data} set={set} hasObs={hasObs} locked={false} />}

@@ -16,6 +16,7 @@ import { addedSince } from './covers'
 import { changeForm } from './life'
 import { MINOR } from './looks'
 import { applyPull, pickCircuit, pickedCircuit, planPull, rescope } from './merge'
+import { LAID } from './names'
 import { buildPdf } from './pdf'
 import { OBS_LIBRARY } from './phrases'
 import { isStale } from './register'
@@ -29,7 +30,7 @@ import { ALL_PARTS, newTemplate, templateData } from './templates'
 const S = defaultSettings()
 const made = (pick: string, data: Record<string, unknown> = {}): Certificate => {
   const c = newCertificate(pick, buildDemo(), S)
-  return { ...c, status: 'issued', issued: '2027-01-15', laid: 3, data: { ...c.data, ...data } }
+  return { ...c, status: 'issued', issued: '2027-01-15', laid: LAID, data: { ...c.data, ...data } }
 }
 /** What is on each page, line by line as it is printed. */
 async function pages(c: Certificate, f: FormDef = formOf(c)!): Promise<string[][]> {
@@ -158,7 +159,8 @@ describe('whoever puts the supply back on', () => {
       const c = made('isolation', { 'sig:engineer:name': 'Sam Carter', ...data })
       const doc = await buildPdf(c, formOf(c)!, { ...buildDemo(), certificates: [] }, firm)
       const all = [...(doc.internal.pages as unknown as (string[] | undefined)[]).flatMap((x) => x ?? []).join('\n').matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map((m) => m[1])
-      return all.flatMap((x, i) => (x === 'For and on behalf of' ? [all[i + 1].trim()] : []))
+      // an empty place has the next label straight after its own
+      return all.flatMap((x, i) => (x === 'behalf of' ? [all[i + 1] === 'Date' ? '' : all[i + 1]] : []))
     }
     expect(await from({})).toEqual(['Carter Electrical', ''])
     expect(await from({ 'sig:restored:name': 'Sam Carter' })).toEqual(['Carter Electrical', 'Carter Electrical'])
@@ -486,7 +488,7 @@ describe('putting right what a report found', () => {
     const p = buildDemo()
     const report = newCertificate('eicr', p, S)
     const found = [['C2', 'No RCD protection for socket-outlets', 'Kitchen'], ['C2', 'Main bonding to the gas installation is missing', 'Utility'], ['FI', 'Low insulation resistance: the cause is to be found', 'Garage'], ['C3', 'No label at the main switch', 'Hall']]
-    Object.assign(report, { status: 'issued', issued: '2027-01-11', laid: 3, data: { ...report.data, inspDateFrom: '2027-01-10', inspDateTo: '2027-01-10', obs: found.map(([code, text, where]) => ({ code, text, where, item: '' })) } })
+    Object.assign(report, { status: 'issued', issued: '2027-01-11', laid: LAID, data: { ...report.data, inspDateFrom: '2027-01-10', inspDateTo: '2027-01-10', obs: found.map(([code, text, where]) => ({ code, text, where, item: '' })) } })
     const mw: Certificate = { ...newCertificate('meiwc', p, S), number: 'MW-0009' }
     p.certificates = [report, mw]
     return { p, c: newCertificate('remedial', p, S, { about: report }), t: pickOf('remedial')!.sections.find((x): x is Table => x.kind === 'table')! }

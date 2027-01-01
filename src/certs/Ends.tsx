@@ -63,7 +63,7 @@ export function PartsOff({ cert, form, onBox }: { cert: Certificate; form: FormD
 }
 
 /** The photos of a certificate that is being written, and how many went out with one that has been issued. */
-export function CertPhotos({ cert, closed }: { cert: Certificate; closed: boolean }) {
+export function CertPhotos({ no, cert, closed }: { no?: number; cert: Certificate; closed: boolean }) {
   const p = useProject()
   const issued = cert.status === 'issued'
   const list = photosWith(p, cert)
@@ -82,7 +82,10 @@ export function CertPhotos({ cert, closed }: { cert: Certificate; closed: boolea
     )
   return (
     <section id="sec-photos" className="cert-section card">
-      <h2 className="cx-heading">Photos{n ? ` (${n})` : ''}</h2>
+      <h2 className="cx-heading">
+        {no !== undefined && <span className="cx-no">{no}</span>}
+        Photos{n ? ` (${n})` : ''}
+      </h2>
       {from && (
         <>
           <p className="small muted" style={{ margin: '0 0 6px' }}>

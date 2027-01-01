@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Certificate } from '../model/types'
 import { FORMS } from './forms'
 import { codesOn, coverText, daysInFull, fileName, frontOf, testedOn, verdictOf } from './front'
+import { LAID } from './names'
 import { chkKey, CODED } from './schema'
 
 const cert = (formId: string, data: Record<string, unknown>, more: Partial<Certificate> = {}): Certificate => ({ id: 'c1', formId, number: 'EICR-0001', status: 'issued', created: '', updated: '', data, ...more })
@@ -70,7 +71,7 @@ describe('what is said with a certificate when it is sent', () => {
   })
 
   it('says that a change of occupier comes before the day, where the certificate does', () => {
-    const said = (nextInspection: string) => coverText(cert('eic', { nextInspection }, { issued: '2026-03-06', firstIssued: '2026-03-06', laid: 3 }), p, 'EIC-0001', '')
+    const said = (nextInspection: string) => coverText(cert('eic', { nextInspection }, { issued: '2026-03-06', firstIssued: '2026-03-06', laid: LAID }), p, 'EIC-0001', '')
     expect(said('10 years')).toMatch(/It should next be inspected by 6 March 2036\.$/)
     expect(said('10 years or change of occupancy')).toMatch(/It should next be inspected by 6 March 2036, or when the occupier changes if that is sooner\.$/)
     // that somebody new moved in may be why it was looked at, and says nothing of the next time

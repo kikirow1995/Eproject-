@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FORM } from './forms'
-import { isFact, isPressed, mayBeToday, needsRow, onOneLine, pickMany, toneOf, withUnit } from './answers'
+import { isFact, isPressed, mayBeToday, needsRow, onOneLine, pickMany, standing, toneOf, withUnit } from './answers'
+import { groupsOf } from './groups'
 import { manyOf, type FieldDef } from './schema'
 
 const box = (id: string, form = 'eic'): FieldDef => FORM[form].sections.flatMap((s) => (s.kind === 'fields' ? s.fields : [])).find((f) => f.id === id)!
@@ -37,6 +38,27 @@ describe('answers to press', () => {
     // so that the one chosen from a list can be read to its end
     expect(needsRow({ type: 'select', options: ['', 'Self-contained', 'Central battery', 'Central power supply', 'Mixed'] })).toBe(true)
     expect(needsRow({ type: 'select', options: ['', '1-phase, 2-wire', '1-phase, 3-wire', '3-phase, 3-wire', '3-phase, 4-wire', 'Other'] })).toBe(false)
+  })
+})
+
+describe('the boxes of a group on the screen', () => {
+  const of = (sec: string, name: string, form = 'eic') => {
+    const s = FORM[form].sections.find((x) => x.id === sec)!
+    return groupsOf(FORM[form], s, s.kind === 'fields' ? s.fields : []).find((g) => (g.name ?? '') === name)!.boxes
+  }
+  it('share a line of a phone two by two where they are short, and none has half of one to itself', () => {
+    const boxes = of('supply', 'Supply parameters')
+    expect(boxes.map((b) => b.f.id)).toEqual(['u', 'u0', 'freq', 'ipf', 'ze', 'zeHow'])
+    expect(standing(boxes)).toEqual(['cx-half', 'cx-half', 'cx-half', 'cx-half', '', 'cx-row'])
+    // a name of more than two lines over it is too much for half
+    expect(standing([boxes[0], { ...boxes[1], says: 'Rated residual operating current IΔn of the main switch' }])).toEqual(['', ''])
+  })
+  it('have at least half of a wide line where words have one to themselves', () => {
+    const [u] = of('supply', 'Supply parameters')
+    const word = { f: { id: 'x', label: 'Weather', type: 'text', w: 3 } satisfies FieldDef, says: 'Weather', w: 3 }
+    expect(standing([word])).toEqual(['cx-alone'])
+    expect(standing([u])).toEqual([''])
+    expect(standing([word, { ...word, w: 12 }, word, word])).toEqual(['cx-half cx-alone', 'cx-half', 'cx-half', 'cx-half'])
   })
 })
 

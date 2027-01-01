@@ -11,13 +11,14 @@ import { photosOn } from '../model/photos'
 import { useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { Toggle } from '../ui/kit'
-import { answersOf, isFact, isPressed, mayBeToday, needsRow, onOneLine, pickMany, toneOf, withUnit } from './answers'
+import { answersOf, isFact, isPressed, mayBeToday, onOneLine, pickMany, toneOf, withUnit } from './answers'
 import { Area, Chips } from './Area'
 import './certs.css'
-import { Boxes } from './DetailBoxes'
+import { Sets } from './DetailBoxes'
 import { addMonths, intervalMonths } from './due'
 import './editor.css'
 import { dayInFull, daysInFull, testedOn } from './front'
+import { groupsOf } from './groups'
 import { itemHere } from './itemhere'
 import { bringIn, newObservations } from './merge'
 import { useOneOff } from './once'
@@ -81,24 +82,30 @@ function Answers({ f, value, onChange, by }: { f: FieldDef; value: unknown; onCh
   )
 }
 
-export function FieldInput({ f, value, onChange, mark, formId, quick, expected }: { /** Only the expected figure, not a reading. */ expected?: boolean; f: FieldDef; value: unknown; onChange: (v: unknown) => void; mark?: string; formId?: string; quick?: ReactNode }) {
+export function FieldInput({ f, says = f.label, level, value, onChange, mark, formId, quick, expected }: { /** What it goes by under the name of a group. Where that says all of it, its own name is only read out. */ says?: string; /** It is level with the others on its line, however many lines their names take: what is under the name is kept together for it. */ level?: boolean; /** Only the expected figure, not a reading. */ expected?: boolean; f: FieldDef; value: unknown; onChange: (v: unknown) => void; mark?: string; formId?: string; quick?: ReactNode }) {
   const id = useId()
   const read = use(ToRead)
   const v = str(value)
+  const named = says ? undefined : 'cx-unseen'
+  const under = (what: ReactNode) => (level ? <div className="cx-under">{what}</div> : what)
   const hint = f.hint && <span className="tiny faint cx-hint cx-edit">{f.hint}</span>
   if (f.type === 'check' && !f.na)
     return (
       <div className="field" data-f={mark ?? f.id}>
-        <Toggle label={f.label} checked={value === true || value === 'Yes'} onChange={onChange} />
-        {hint}
+        {under(
+          <>
+            <Toggle label={says || f.label} checked={value === true || value === 'Yes'} onChange={onChange} />
+            {hint}
+          </>,
+        )}
       </div>
     )
   const pressed = isPressed(f)
   if (read && !pressed)
     return (
       <div className="field" data-f={mark ?? f.id}>
-        <label id={id}>
-          {f.label}
+        <label id={id} className={named}>
+          {says || f.label}
           {expected && <span className="cx-exptag"> · expected, not measured</span>}
         </label>
         <div className="cx-read" role="group" aria-labelledby={id}>
@@ -141,19 +148,23 @@ export function FieldInput({ f, value, onChange, mark, formId, quick, expected }
   const chips = v || quick ? NONE : [...new Set([...(short ? [usual] : []), ...(QUICK[f.id] ?? NONE), ...(f.type === 'date' && mayBeToday(f) ? ['Today'] : []), ...(f.type === 'date' && f.na ? ['N/A'] : [])])]
   return (
     <div className={`field ${expected ? 'cx-expbox' : ''}`} data-f={mark ?? f.id}>
-      <label {...(pressed ? { id } : { htmlFor: id })}>
-        {f.label}
+      <label {...(pressed ? { id } : { htmlFor: id })} className={f.unit && !inBox ? undefined : named}>
+        {says || f.label}
         {f.unit && !inBox && <span className="cx-unit"> ({f.unit})</span>}
         {f.many && <span className="cx-unit cx-edit"> · one or more</span>}
         {expected && <span className="cx-exptag"> · expected, not measured</span>}
       </label>
-      {input}
-      {usual && !short && <Usual says={usual} onPick={onChange} />}
-      {usual && short && !!quick && <Chips options={[usual]} onPick={onChange} />}
-      {quick}
-      {!quick && f.type === 'date' && f.na && v === 'N/A' && <Chips options={['N/A']} on={v} onPick={() => onChange('')} />}
-      <Chips options={chips} onPick={(o) => onChange(o === 'Today' ? today() : o)} />
-      {hint}
+      {under(
+        <>
+          {input}
+          {usual && !short && <Usual says={usual} onPick={onChange} />}
+          {usual && short && !!quick && <Chips options={[usual]} onPick={onChange} />}
+          {quick}
+          {!quick && f.type === 'date' && f.na && v === 'N/A' && <Chips options={['N/A']} on={v} onPick={() => onChange('')} />}
+          <Chips options={chips} onPick={(o) => onChange(o === 'Today' ? today() : o)} />
+          {hint}
+        </>,
+      )}
     </div>
   )
 }
@@ -212,13 +223,15 @@ export function WhichTester({ value, onPick, all, pat, day }: { value: string; o
 }
 
 /** One box of a part, drawn again only when what is in it changes, or what is offered for it. What is typed is one thing to undo, and each answer that is pressed is one of its own, however soon after the last. */
-const OneBox = memo(function OneBox({ f, value, expected, formId, put, quick }: { f: FieldDef; value: unknown; expected: boolean; formId: string; put: (id: string, v: unknown, typed: boolean) => void; quick?: ReactNode }) {
+const OneBox = memo(function OneBox({ f, says, value, expected, formId, put, quick }: { f: FieldDef; says: string; value: unknown; expected: boolean; formId: string; put: (id: string, v: unknown, typed: boolean) => void; quick?: ReactNode }) {
   const typed = !isPressed(f) && f.type !== 'select' && f.type !== 'check'
-  return <FieldInput f={f} formId={formId} value={value} expected={expected} onChange={(v) => put(f.id, v, typed)} quick={quick} />
+  return <FieldInput level f={f} says={says} formId={formId} value={value} expected={expected} onChange={(v) => put(f.id, v, typed)} quick={quick} />
 })
 
 /** `only`: the boxes that have been given something to say, as one copied from another app never had the rest. */
-export function Fields({ fields, data, set, formId, issued, only }: { fields: FieldDef[]; data: Data; set: SetFn; formId: string; issued: boolean; only?: boolean }) {
+export function Fields({ form, sec, data, set, issued, only }: { form: FormDef; sec: Extract<SectionDef, { kind: 'fields' }>; data: Data; set: SetFn; issued: boolean; only?: boolean }) {
+  const { fields } = sec
+  const formId = form.id
   // the next inspection is so many years on from this one
   const base = [str(data.inspDateTo), str(data.inspDateFrom)].find((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)) ?? today()
   const years = data.variant === 'rented' ? [1, 3, 5] : [1, 3, 5, 10]
@@ -272,26 +285,24 @@ export function Fields({ fields, data, set, formId, issued, only }: { fields: Fi
   }
   const asked = new Set(askedFor(fields, data))
   return (
-    <Boxes>
-      {fields
-        .filter((f) => (asked.has(f) || f.id === held) && (!only || data[f.id] !== undefined))
-        .map((f) => {
-          const hold = f.when === undefined ? undefined : f.id
-          return (
-            <div key={f.id} className={`${f.w ? `w${f.w}` : ''} ${needsRow(f) ? 'cx-row' : ''}`} onPointerDownCapture={() => setHeld(hold)} onFocusCapture={() => setHeld(hold)} onBlurCapture={(e) => !e.currentTarget.contains(e.relatedTarget) && setHeld(undefined)}>
-              {f.auto && counted(f.id, data) !== undefined ? (
-                // counted from the certificate itself, so it cannot be left wrong
-                <div className="field" data-f={f.id}>
-                  <label>{f.label}</label>
-                  <div className="cx-counted">{str(boxValue(f, data, issued))}</div>
-                </div>
-              ) : (
-                <OneBox f={f} formId={formId} value={data[f.id]} expected={isExpectedIn(data, f.id)} put={put} quick={quick(f)} />
-              )}
-            </div>
-          )
-        })}
-    </Boxes>
+    <Sets list={groupsOf(form, sec, fields.filter((f) => (asked.has(f) || f.id === held) && (!only || data[f.id] !== undefined)))}>
+      {({ f, says, w }, how) => {
+        const hold = f.when === undefined ? undefined : f.id
+        return (
+          <div key={f.id} className={`w${w} ${how}`} onPointerDownCapture={() => setHeld(hold)} onFocusCapture={() => setHeld(hold)} onBlurCapture={(e) => !e.currentTarget.contains(e.relatedTarget) && setHeld(undefined)}>
+            {f.auto && counted(f.id, data) !== undefined ? (
+              // counted from the certificate itself, so it cannot be left wrong
+              <div className="field" data-f={f.id}>
+                <label className={says ? undefined : 'cx-unseen'}>{says || f.label}</label>
+                <div className="cx-counted">{str(boxValue(f, data, issued))}</div>
+              </div>
+            ) : (
+              <OneBox f={f} says={says} formId={formId} value={data[f.id]} expected={isExpectedIn(data, f.id)} put={put} quick={quick(f)} />
+            )}
+          </div>
+        )
+      }}
+    </Sets>
   )
 }
 

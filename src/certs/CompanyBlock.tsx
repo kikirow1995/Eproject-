@@ -24,7 +24,7 @@ const BOXES: { k: keyof Company; label: string; wide?: boolean; area?: boolean; 
 /** Everything a certificate is expected to say about who it is from. */
 export const companyDone = (co: Company): boolean => !!(co.name.trim() && co.address.trim() && co.registration.trim())
 
-export function CompanyBlock({ co, locked, viewer, open, onOpen }: { co: Company; locked: boolean; viewer: boolean; open: boolean; onOpen: () => void }) {
+export function CompanyBlock({ no, co, locked, viewer, open, onOpen }: { no?: number; co: Company; locked: boolean; viewer: boolean; open: boolean; onOpen: () => void }) {
   const set = (k: keyof Company, v: string) => useStore.getState().setSettings((s) => void (s.company[k] = v))
   // a job that belongs to another firm goes out in that firm's name; in a firm with an account, whoever set it up keeps the details.
   // On an example they are only shown, so that nothing that is tried there is at the top of a real one
@@ -34,6 +34,7 @@ export function CompanyBlock({ co, locked, viewer, open, onOpen }: { co: Company
   const shut = locked || !!theirs || kept || !!example
   const head = (
     <PartHead
+      no={no}
       title="Company details"
       open={open}
       onOpen={onOpen}

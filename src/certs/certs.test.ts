@@ -362,9 +362,11 @@ describe('bugs found in the review of certificates', () => {
     for (const f of FORMS) for (const x of f.sections) expect(`${f.id} ${x.id}: ${x.note ?? ''}`).not.toMatch(/pull|project|tap |press|sign all/i)
   })
 
-  it('11: the EICR runs A to K, with a letter to each part', () => {
-    const letters = FORM.eicr.sections.flatMap((x) => /^([A-Z])\. /.exec(x.title)?.[1] ?? [])
-    expect(letters.join('')).toBe('ABCDEFGHIJK')
+  it('11: the EICR has its parts in the order of the model form, and one that went out with a letter to each keeps them', () => {
+    const then = formOf({ ...newCertificate('eicr', job(), S), status: 'issued', laid: 3 })!
+    const letters = (f: FormDef) => f.sections.flatMap((x) => /^([A-Z])\. /.exec(x.title)?.[1] ?? []).join('')
+    expect([letters(FORM.eicr), letters(then)]).toEqual(['', 'ABCDEFGHIJK'])
+    expect(then.sections.map((x) => x.title.replace(/^[A-K]\. /, ''))).toEqual(FORM.eicr.sections.map((x) => x.title))
   })
 
   it('3: the number of schedules is counted, not kept', () => {

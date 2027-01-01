@@ -15,8 +15,9 @@ import { sendFile } from '../platform/send'
 import { whoAsked } from '../try/state'
 import { twice } from '../ui/lazy'
 import { jobName } from './jobs'
+import { laidOn } from './due'
 import { dropCert, issuer } from './life'
-import { called, formShort, LAID, nameAndNo, OTHER } from './names'
+import { called, formShort, nameAndNo, OTHER } from './names'
 import { parseNumber } from './numbering'
 import { readCertificate } from './reader'
 import { str } from './schema'
@@ -219,7 +220,7 @@ export async function alreadyHere(): Promise<{ marks: Map<string, Placed>; ids: 
       // one that others were put with has the mark of each
       for (const one of mark?.split('+') ?? []) marks.set(one, at)
       if (c.from) kinds.add(c.formId)
-      if (c.from && c.laid === LAID && !c.replacedBy) read.push({ ...at, formId: c.formId, variant: c.data.variant, what: nameAndNo(c) })
+      if (c.from && laidOn(c) >= 3 && !c.replacedBy) read.push({ ...at, formId: c.formId, variant: c.data.variant, what: nameAndNo(c) })
     }
   }
   return { marks, ids, numbers, read, kinds }

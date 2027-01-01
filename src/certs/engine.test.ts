@@ -201,8 +201,8 @@ describe('starting one in another cut', () => {
 
 describe('which layout one is on', () => {
   it('is the one it went out on, for good, and the newest for one being written', () => {
-    expect(LAID).toBe(3)
-    expect([layoutOf(cert('pat')), layoutOf(cert('pat', {}, { status: 'issued', laid: 3 })), layoutOf(cert('pat', {}, { status: 'issued', laid: 2 })), layoutOf(cert('eic', {}, { status: 'issued' }))]).toEqual([3, 3, 2, 1])
+    expect(LAID).toBe(4)
+    expect([layoutOf(cert('pat')), layoutOf(cert('pat', {}, { status: 'issued', laid: 3 })), layoutOf(cert('pat', {}, { status: 'issued', laid: 2 })), layoutOf(cert('eic', {}, { status: 'issued' }))]).toEqual([4, 3, 2, 1])
     expect(formOf(cert('pat', {}, { status: 'issued', laid: 2 }))).toBe(SECOND.pat)
     expect(formOf(cert('eic', {}, { status: 'issued' }))).toBe(BEFORE.eic)
     expect(formOf(cert('fire-service', {}, { status: 'issued' }))).toBe(SECOND['fire-service'])
@@ -213,7 +213,7 @@ describe('which layout one is on', () => {
     expect(c.laid).toBe(LAID)
     // and what stands in for one from before is on the newest
     c.laid = 2
-    expect(layoutOf(amendCert(p, c.id)!)).toBe(3)
+    expect(layoutOf(amendCert(p, c.id)!)).toBe(LAID)
   })
 
   it('leaves the verdict of one that has gone out as it was printed', () => {
@@ -235,7 +235,7 @@ describe('which layout one is on', () => {
     const p = buildDemo()
     const items = (...of: string[]) => ({ [tblKey('items')]: of.map((result, i) => ({ desc: `Lead ${i}`, result })) })
     const said = (id: string, data: Record<string, unknown>, more: Partial<Certificate> = {}) => {
-      const c = cert(id, data, { status: 'issued', issued: '2026-12-01', laid: 3, ...more })
+      const c = cert(id, data, { status: 'issued', issued: '2026-12-01', laid: LAID, ...more })
       const [line] = certLines({ ...p, certificates: [c] })
       expect(resultWord(line), id).toEqual(outcomeOf(formOf(c)!, c))
       return [verdictOf(c)?.label, resultWord(line)?.label, resultWord(line)?.cls]
@@ -276,10 +276,10 @@ describe('which layout one is on', () => {
       const lists = (f: FormDef) => new Set(f.sections.filter((s) => s.kind === 'checklist').map((s) => s.id))
       const gone = [...lists(old!)].filter((x) => !lists(FORM[id]).has(x))
       const c = cert(id, data)
-      expect(layoutOf(c), id).toBe(gone.length ? 2 : 3)
+      expect(layoutOf(c), id).toBe(gone.length ? 2 : LAID)
       const n = Object.keys(data).filter((k) => gone.includes(k.split(':')[1])).length
       const left = onNewest(c)
-      expect(layoutOf(c), id).toBe(3)
+      expect(layoutOf(c), id).toBe(LAID)
       expect(left, id).toBeLessThanOrEqual(n)
       // what is ticked now is on a list that is there
       const has = new Set(FORM[id].sections.flatMap((s) => (s.kind === 'checklist' ? s.items.map((i) => chkKey(s.id, i.no)) : [])))

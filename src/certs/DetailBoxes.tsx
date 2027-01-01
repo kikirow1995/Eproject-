@@ -1,8 +1,10 @@
 // What a certificate from outside goes by in the lists: the same boxes while it is being brought in and afterwards.
 
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
+import { standing } from './answers'
 import type { Details } from './bring'
 import { pickId } from './forms'
+import type { Grouped } from './groups'
 import { OTHER } from './names'
 import { picksIn, WORK } from './picking'
 
@@ -17,6 +19,29 @@ export function Boxes({ children, locked }: { children: ReactNode; locked?: bool
           {children}
         </fieldset>
       )}
+    </div>
+  )
+}
+
+/** The boxes of a part, with those that belong together in a frame of their own under the name of their group, as they are on paper. Each is drawn by what is between the tags, which is told how it stands. */
+export function Sets({ list, children, locked, more }: { list: readonly Grouped[]; children: (b: Grouped['boxes'][number], how: string) => ReactNode; locked?: boolean; /** What comes after them. */ more?: ReactNode }) {
+  const drawn = (boxes: Grouped['boxes']) => {
+    const how = standing(boxes)
+    return <Boxes locked={locked}>{boxes.map((b, i) => children(b, how[i]))}</Boxes>
+  }
+  return (
+    <div className="cx-sets">
+      {list.map(({ name, boxes }, i) =>
+        name ? (
+          <div key={name} className="cx-set" role="group" aria-label={name}>
+            <h3>{name}</h3>
+            {drawn(boxes)}
+          </div>
+        ) : (
+          <Fragment key={`loose ${list.slice(0, i).filter((g) => !g.name).length}`}>{drawn(boxes)}</Fragment>
+        ),
+      )}
+      {more}
     </div>
   )
 }

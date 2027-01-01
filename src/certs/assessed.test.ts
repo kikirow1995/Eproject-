@@ -14,6 +14,7 @@ import { toRegister } from './equipment'
 import { formOf, pickOf } from './forms'
 import { coverText, frontOf, tellBy } from './front'
 import { certLines } from './lines'
+import { LAID } from './names'
 import { buildPdf } from './pdf'
 import { attention, toNotify } from './register'
 import { chkKey, counted, remKey, rows, sigKey, tblKey, type Row } from './schema'
@@ -75,13 +76,13 @@ describe('emergency lighting', () => {
   it('gives the date of the next inspection after the test of a whole year, as a short test is due every month before that', () => {
     const c = made('el-periodic', { visitDate: '2026-12-29', testType: 'Annual full duration', nextInterval: '1 year' })
     expect(frontOf(c).facts.at(-1)).toEqual(['Next inspection by', '29 December 2027'])
-    expect(coverText({ ...c, status: 'issued', issued: '2026-12-31', laid: 3 }, place(), 'certificate', 'Carter Electrical')).toContain('It should next be inspected by 29 December 2027.')
+    expect(coverText({ ...c, status: 'issued', issued: '2026-12-31', laid: LAID }, place(), 'certificate', 'Carter Electrical')).toContain('It should next be inspected by 29 December 2027.')
   })
 
   it('counts "not more than a year" from the day that it was signed for, and not from the day that it was sent', () => {
     const signed = { [sigKey('verify', 'date')]: '2026-12-01', [sigKey('design', 'date')]: '2026-11-02', [sigKey('customer', 'date')]: '2026-12-20', nextInterval: '1 year' }
     const out = (x: Partial<Certificate>): string | undefined => nextDue({ ...made('el-completion', signed), status: 'issued', issued: '2026-12-31', firstIssued: '2026-12-31', ...x })
-    expect(out({ laid: 3 })).toBe('2027-12-01')
+    expect([out({ laid: 3 }), out({ laid: LAID })]).toEqual(['2027-12-01', '2027-12-01'])
     // one that went out before that was so says what it said then
     expect([out({}), out({ laid: 2 })]).toEqual(['2027-12-31', '2027-12-31'])
   })
@@ -169,7 +170,7 @@ describe('solar', () => {
 
   it('keeps everybody that it was sent to, and says how long there is while the network operator has not had it', async () => {
     const p = place()
-    const c: Certificate = { ...made('sseg', { gUnder: 'G98', dno: NGED, clientName: 'P Lowe', pvCommissioned: '2026-12-29' }, p), status: 'issued', issued: '2026-12-29', laid: 3 }
+    const c: Certificate = { ...made('sseg', { gUnder: 'G98', dno: NGED, clientName: 'P Lowe', pvCommissioned: '2026-12-29' }, p), status: 'issued', issued: '2026-12-29', laid: LAID }
     p.certificates = [c]
     useStore.setState({ project: p, save: async () => {} })
     const now = () => useStore.getState().project!.certificates[0]
@@ -226,8 +227,8 @@ describe('fire alarms and extinguishers', () => {
     const obs = [{ code: 'C2', text: 'The panel shows no fault when a detector is taken off', where: '', item: '2.6' }]
     for (const pick of ['fire-service', 'eicr', 'sheet-observations']) {
       const on = await says(made(pick, { obs }))
-      expect(on, pick).toMatch(/Urgent remedial action required for observations?/)
-      expect(on, pick).not.toMatch(/(required|recommended|advised) for items/)
+      expect(on, pick).toMatch(/Code What it means Observation numbers C1 .* C2 Potentially dangerous\. Urgent remedial action required 1 C3/)
+      expect(on, pick).not.toMatch(/(required|recommended|advised) for items|Item numbers/)
     }
     // one that has been out since before keeps the words that it went out with
     const old = { ...made('eicr', { obs }), status: 'issued' as const, issued: '2026-01-05', laid: 2 as const }
@@ -236,7 +237,7 @@ describe('fire alarms and extinguishers', () => {
 
   it('says that the occupier was given each of the written instructions', async () => {
     const on = await says(made('fire-domestic', { [chkKey('instructions', '1')]: '✓' }))
-    expect(on).toMatch(/WRITTEN USER INSTRUCTIONS Description Given\s+Description Given/)
+    expect(on).toMatch(/WRITTEN USER INSTRUCTIONS (.{0,80} )?Description Given\s+Description Given/)
   })
 
   it('names no part of a clause that nobody could look up', async () => {

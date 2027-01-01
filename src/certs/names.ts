@@ -6,7 +6,7 @@ import type { Certificate } from '../model/types'
 import { certNo } from './numbering'
 
 /** The layout that certificates go out on now. One that has gone out keeps the one it went out on: see `layoutOf` in forms.ts. */
-export const LAID = 3
+export const LAID = 4
 
 export const FORM_NAME: Record<string, { short: string; title: string }> = {
   eic: { short: 'EIC', title: 'Electrical Installation Certificate' },

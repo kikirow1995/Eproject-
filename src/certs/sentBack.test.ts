@@ -16,6 +16,7 @@ import { formOf, pickId, pickOf, PICKS } from './forms'
 import { frontOf } from './front'
 import { boardSays, circuitRow } from './gives'
 import { copyCert } from './life'
+import { LAID } from './names'
 import { isUnwritten } from './parts'
 import { buildPdf } from './pdf'
 import { keepInStep } from './quickOffers'
@@ -161,7 +162,7 @@ describe('an extra sheet', () => {
     expect(said('sheet-board', {}, { belongsTo: 'EICR-0099' })).toEqual([])
   })
   it('says what the one that went out without it goes on saying', () => {
-    const out = { status: 'issued', issued: '2026-12-01', laid: 3 } as const
+    const out = { status: 'issued', issued: '2026-12-01', laid: LAID } as const
     expect(said('sheet-board', out)).toEqual(['info: EICR-0007 has gone out, and counts its schedules without this one. An amendment of it can have the board on it.'])
     expect(said('sheet-observations', out, c2)).toEqual(['warn: EICR-0007 says that the installation is satisfactory, and with a C2 it is not.'])
     expect(said('sheet-observations', out, { obs: [{ ...c2.obs[0], code: 'C3' }] })).toEqual([])
@@ -178,7 +179,7 @@ describe('a form that is printed to be filled in by hand', () => {
   }
   const printed = async (c: Certificate) => {
     const pages = await wordsOf(c, place())
-    return { words: pages.flat(), last: pages.at(-1)!, pages: pages.length }
+    return { words: pages.flat(), first: pages[0], last: pages.at(-1)!, pages: pages.length }
   }
   const NOTHING = /^(Nothing recorded|None used|None listed|No schedule recorded on this certificate|No observations recorded|None|No circuits recorded)\.$/
 
@@ -186,7 +187,7 @@ describe('a form that is printed to be filled in by hand', () => {
     for (const usual of [false, true]) expect(PICKS.map((f) => [f, begun(pickId(f), {}, usual)] as const).filter(([f, c]) => !isUnwritten(f, c)).map(([f]) => pickId(f)), String(usual)).toEqual([])
     const f = pickOf('handover')!
     expect([{ extent: 'Two sockets changed' }, { 'tbl:materials': [{ item: 'Socket' }] }, { 'chk:handover:1': '✓' }].map((d) => isUnwritten(f, begun('handover', d)))).toEqual([false, false, false])
-    expect(isUnwritten(f, { ...begun('handover'), status: 'issued', laid: 3 })).toBe(false)
+    expect(isUnwritten(f, { ...begun('handover'), status: 'issued', laid: LAID })).toBe(false)
     // and one with the boards of the job on it, whose readings were left off for a new visit
     const again = newCertificate('eicr', buildDemo(), S, { afresh: true })
     expect([boards(again.data).length > 0, isUnwritten(pickOf('eicr')!, again)]).toEqual([true, true])
@@ -201,17 +202,17 @@ describe('a form that is printed to be filled in by hand', () => {
     }
     // the sheet for a board is one page, as it is with a board on it; nothing is counted on the front; and there is a box for what is often left out
     expect((await printed(begun('sheet-board'))).pages).toBe(1)
-    const { words, last } = await printed(begun('eicr'))
-    expect([words.includes('FI'), words.includes('Occupier'), words.includes('Telephone')]).toEqual([false, true, true])
+    const { words, first, last } = await printed(begun('eicr'))
+    expect([first.includes('FI'), words.includes('Occupier'), words.includes('Telephone')]).toEqual([false, true, true])
     // whoever looked signs under the list of what was looked at as well
     expect(words.filter((x) => x === 'Inspected by').length).toBe(1)
     // what it is tested with goes on the schedule and is asked for once, and the schedule comes last, as on one that is filled in
-    expect([words.filter((x) => x === 'Multifunction tester').length, last.includes('Multifunction tester'), last.includes('Circuit description')]).toEqual([1, true, true])
+    expect([words.join(' ').match(/Multifunction tester/g)?.length, last.join(' ').includes('Multifunction tester'), last.includes('Circuit description')]).toEqual([1, true, true])
   })
   it('says so once somebody has written on it, and when it goes out', async () => {
     // nobody has said that nothing was used, only that nothing is on the list
     expect((await printed(begun('handover', { extent: 'Consumer unit replaced' }))).words).toContain('None listed.')
-    expect((await printed({ ...begun('handover'), status: 'issued', laid: 3 })).words).toContain('None listed.')
+    expect((await printed({ ...begun('handover'), status: 'issued', laid: LAID })).words).toContain('None listed.')
   })
 })
 
@@ -220,13 +221,13 @@ describe('a part with many boxes', () => {
     const p = buildDemo()
     const began: number[] = []
     for (let lines = 5; lines <= 11; lines++) {
-      const c: Certificate = { ...newCertificate('eicr', p, S), status: 'issued', laid: 3 }
+      const c: Certificate = { ...newCertificate('eicr', p, S), status: 'issued', laid: LAID }
       c.data.generalCondition = Array(lines).fill('In good order.').join('\n')
       const pages = await wordsOf(c, p)
-      const at = pages.findIndex((x) => x.some((w) => /^J\. PARTICULARS OF THE INSTALLATION/.test(w)))
+      const at = pages.findIndex((x) => x.some((w) => /^PARTICULARS OF THE INSTALLATION/.test(w)))
       began.push(at + 1)
-      // the first row says what the earthing is, and this is in the second
-      expect(pages[at].includes('Maximum demand (load)'), `${lines} lines`).toBe(true)
+      // the first line says what the earthing is, and this is in the one under that
+      expect(pages[at].join(' '), `${lines} lines`).toContain('Maximum demand (load)')
     }
     // it is at the foot of one page, or at the head of the next
     expect(new Set(began)).toEqual(new Set([2, 3]))
@@ -284,7 +285,7 @@ describe('a new one from another, on another form', () => {
 })
 
 describe('when an installation is next to be inspected', () => {
-  const eic = (more: Partial<Certificate>, tested = '2026-12-11'): Certificate => ({ ...newCertificate('eic', buildDemo(), S), status: 'issued', laid: 3, issued: '2027-01-20', firstIssued: '2027-01-20', ...more, data: { nextInspection: '10 years', 'sig:design:date': '2026-11-02', 'sig:inspection:date': tested } })
+  const eic = (more: Partial<Certificate>, tested = '2026-12-11'): Certificate => ({ ...newCertificate('eic', buildDemo(), S), status: 'issued', laid: LAID, issued: '2027-01-20', firstIssued: '2027-01-20', ...more, data: { nextInspection: '10 years', 'sig:design:date': '2026-11-02', 'sig:inspection:date': tested } })
 
   it('is no longer after it was tested than the certificate says, however late that went out', () => {
     expect(nextDue(eic({}))).toBe('2036-12-11')

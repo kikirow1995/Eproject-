@@ -4,11 +4,12 @@
 
 import { describe, expect, it } from 'vitest'
 import { buildDemo } from '../model/demo'
+import { newProject } from '../model/ops'
 import { defaultSettings } from '../model/store'
 import type { Certificate, Project } from '../model/types'
 import { newCertificate, type Start } from './autofill'
 import { checkCertificate } from './check'
-import { FORM } from './forms'
+import { FORM, formOf } from './forms'
 import { DANGER, EV, HANDOVER, ISOLATION, MEIWC, MEIWC_MANY, REMEDIAL, REMEDIAL_PART, RISK, VISUAL } from './formsMinor'
 import { frontOf } from './front'
 import { copyCert } from './life'
@@ -149,10 +150,12 @@ describe('the forms for smaller work and what goes with a job', () => {
       ev: 'installer customer?',
     })
     // whoever signs for the work of a Minor Works certificate says where the departures are written down
-    expect(roles(MEIWC)[0].declaration).toMatch(/except as detailed in Section B\.$/)
-    expect(MEIWC.sections.find((s) => s.kind === 'fields' && s.fields.some((x) => x.id === 'departures'))!.title).toMatch(/^B\. /)
-    expect(roles(MEIWC_MANY)[0].declaration).toMatch(/except as detailed in Section C\.$/)
-    expect(MEIWC_MANY.sections.find((s) => s.kind === 'fields' && s.fields.some((x) => x.id === 'departures'))!.title).toMatch(/^C\. /)
+    for (const f of [MEIWC, MEIWC_MANY]) {
+      const at = f.sections.find((s) => s.kind === 'fields' && s.fields.some((x) => x.id === 'departures'))!.title
+      expect(roles(f)[0].declaration).toMatch(new RegExp(`except as detailed under “${at}”\\.$`))
+    }
+    // and one that went out with letters to its parts still gives the letter
+    expect([MEIWC, MEIWC_MANY].map((f) => /in Section .\.$/.exec(roles(formOf({ ...newCertificate(f.id, newProject('A job'), defaultSettings()), status: 'issued', laid: 3 })!)[0].declaration!)?.[0])).toEqual(['in Section B.', 'in Section C.'])
   })
 
   it('have a place for every box, tick and column of the other software’s that is said to be one of theirs', () => {

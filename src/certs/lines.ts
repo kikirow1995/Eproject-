@@ -32,7 +32,7 @@ export function certLines(p: Project): CertLine[] {
       ...(due ? { due } : {}),
       ...(result ? { result } : {}),
       // in its own words wherever those are others than its kind has: how many failed, which danger it is. One that went out before they were kept is listed as it was
-      ...(came && (laidOn(c) === 3 || c.formId === 'fire-service') && came.label !== resultWord({ formId: c.formId, result })!.label ? { says: came.label } : {}),
+      ...(came && (laidOn(c) >= 3 || c.formId === 'fire-service') && came.label !== resultWord({ formId: c.formId, result })!.label ? { says: came.label } : {}),
       ...(covers ? { covers } : {}),
       // only where they are not simply the job's
       ...(client && client !== p.client.name.trim() ? { client } : {}),

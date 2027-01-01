@@ -581,8 +581,9 @@ function oncePerBox(all: readonly Look[]): Look[] {
   return all.filter((r) => !(r.code === 'no-result' && why) && (r.gap ? !(r.code === 'empty' && best.has(r.field!)) : !r.field || best.get(r.field) === r))
 }
 
-/** Whether something put away by its words, before each had a name of its own, is what a row says now. Some of it was put in other words then. */
-export const saidThen = (then: string, now: string): boolean => {
+/** Whether something put away by its words, before each had a name of its own, is what a row says now. Some of it was put in other words then, and some parts had a letter before their title. */
+export const saidThen = (before: string, now: string): boolean => {
+  const then = before.replace(/^[A-K]\. /, '')
   if (then === now) return true
   if (/not signed on screen/.test(now)) return then === now.replace(', and not dated', '').replace('or on the printed copy', 'or accept this and sign the printed copy')
   if (now.endsWith(': no name.')) return then === 'Nothing entered for “Name”.'

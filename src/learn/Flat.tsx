@@ -509,9 +509,19 @@ export const pageOf = (p: Project, { form, find, read = [] }: Omit<Drawn<'certif
       const number = (x: string) => Number(/\d+(\.\d+)?/.exec(x)?.[0] ?? NaN)
       const key = find && plain(find).trim()
       let [at, hits]: [number, Spot[]] = [key ? pdf.pages : 1, []]
+      /** What is on it on one line, or else over the lines of a narrow box, which come one after another. */
+      const on = (words: Awaited<ReturnType<typeof pdf.words>>, over: boolean) => {
+        if (!key || !over) return words.filter((w) => !!key && plain(w.s).includes(key))
+        const starts: number[] = []
+        const all = words.reduce((said, w) => (starts.push(said.length), `${said}${plain(w.s).trim()} `), '')
+        const from = all.indexOf(key)
+        return from < 0 ? [] : words.filter((_, i) => starts[i] < from + key.length && (starts[i + 1] ?? all.length) > from)
+      }
+      let over = !!key
+      for (let n = 1; over && n <= pdf.pages; n++) over = !on(await pdf.words(n), false).length
       for (let n = 1; key && n <= pdf.pages; n++) {
         const words = await pdf.words(n)
-        const found = words.filter((w) => plain(w.s).includes(key))
+        const found = on(words, over)
         if (!found.length) continue
         if (!hits.length) [at, hits] = [n, found.slice(0, 3)]
         // a circuit is written down on more pages than one, and what it read is on one of them

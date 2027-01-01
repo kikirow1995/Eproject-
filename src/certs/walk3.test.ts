@@ -170,14 +170,15 @@ describe('what a fire alarm is designed for', () => {
 })
 
 describe('the size of a fire alarm and its panel', () => {
-  const boxes = ['Number of zones / loops', 'Number of detectors / call points / sounders', 'Control and indicating equipment (make / model)', 'Panel location']
+  const boxes = ['Number of zones / loops', 'Number of detectors / call points / sounders', 'Control and indicating equipment Make / model']
   it('are on the certificate where they were given, and leave no empty boxes where they were not', async () => {
     for (const pick of FIRE.slice(0, 8)) {
-      const none = (await pages(made(pick, { fireCategory: 'L1' }))).flat()
+      const none = (await pages(made(pick, { fireCategory: 'L1' }))).flat().join(' ')
       for (const x of boxes) expect(none, `${pick}: ${x}`).not.toContain(x)
-      expect(none).toContain('System category')
-      const all = (await pages(made(pick, { fireCategory: 'L1', zones: '4', devices: '24 / 6 / 12', panel: 'Example Fire', panelLocation: 'Reception' }))).flat()
+      expect(none).toContain('System Category L1')
+      const all = (await pages(made(pick, { fireCategory: 'L1', zones: '4', devices: '24 / 6 / 12', panel: 'Example Fire', panelLocation: 'Reception' }))).flat().join(' ')
       for (const x of boxes) expect(all, `${pick}: ${x}`).toContain(x)
+      expect(all, pick).toMatch(/Make \/ model Example Fire Location Reception/)
     }
   })
 })

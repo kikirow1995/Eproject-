@@ -3,6 +3,7 @@
 
 import type { Certificate } from '../model/types'
 import { formOf, layoutOf, onNewest } from './forms'
+import { LAID } from './names'
 import { askKey, blank, chkKey, manyOf, remKey, saidRows, str, type FormDef, type SectionDef } from './schema'
 
 export interface Moves {
@@ -20,11 +21,11 @@ const lists = (form: FormDef) => form.sections.filter((s): s is Extract<SectionD
 
 /** Undefined: it is on the newest already, or it is not one that can be moved. */
 export function moves(cert: Certificate): Moves | undefined {
-  if (cert.status === 'issued' || cert.from || cert.file || layoutOf(cert) === 3) return undefined
+  if (cert.status === 'issued' || cert.from || cert.file || layoutOf(cert) === LAID) return undefined
   const to: Certificate = { ...cert, data: structuredClone(cert.data) }
   const again = onNewest(to)
   const [old, now] = [formOf(cert), formOf(to)]
-  if (!old || !now || layoutOf(to) !== 3) return undefined
+  if (!old || !now || layoutOf(to) !== LAID) return undefined
   const given = lists(old)
     .filter((s) => !now.sections.some((x) => x.id === s.id))
     .reduce((n, s) => n + s.items.filter((x) => !x.head && str(cert.data[chkKey(s.id, x.no)])).length, 0)

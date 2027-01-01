@@ -4,6 +4,7 @@ import { defaultSettings } from '../model/store'
 import type { CertTemplate } from '../model/types'
 import { newCertificate } from './autofill'
 import { FORM, inCut, layoutOf, pickOn, PICKS } from './forms'
+import { LAID } from './names'
 import { chkKey, askKey, remKey, rows, sayKey, tblKey, type FormDef, type Row, type SectionDef } from './schema'
 import { SECOND } from './second'
 import { ALL_PARTS, listsAny, newTemplate, partsOf, putTemplate, saysTemplate, templateData, templateSection, templatesFor, upToDate } from './templates'
@@ -109,7 +110,7 @@ describe('a template and the layouts of its form', () => {
       expect(Object.keys(now.data).some((k) => k.startsWith(`chk:${list.id}:`)), id).toBe(false)
       const ticks = Object.keys(now.data).filter((k) => k.startsWith('chk:')).length
       const c = newCertificate(id, newProject('x'), defaultSettings(), { template: was })
-      expect(layoutOf(c), id).toBe(3)
+      expect(layoutOf(c), id).toBe(LAID)
       if (ticks) expect(saysTemplate(FORM[id], was.data), id).toContain('inspection outcome')
     }
   })

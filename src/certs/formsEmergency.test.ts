@@ -11,6 +11,7 @@ import { FORM, layoutOf, onNewest } from './forms'
 import { frontOf } from './front'
 import { copyCert, issueCert } from './life'
 import { nextDue } from './due'
+import { LAID } from './names'
 import { asksOn } from './quickLines'
 import { keepInStep } from './quickOffers'
 import { putUsual, quickSteps } from './quickSteps'
@@ -206,7 +207,7 @@ describe('what comes and goes', () => {
     const old: Certificate = { id: 'c', formId: 'el-completion', number: 'ELC-0001', status: 'draft', created: '', updated: '', data: { elType: 'Self-contained', deviations: 'No light over the loading bay', [chkKey('checks', '1')]: '✓' } }
     expect(layoutOf(old)).toBe(2)
     onNewest(old)
-    expect(layoutOf(old)).toBe(3)
+    expect(layoutOf(old)).toBe(LAID)
     expect(old.data.deviations).toBe('No light over the loading bay')
     expect(boxesOn('el-completion', 'system', old.data)).toContain('deviations')
     // nothing is said to have been looked at that was not
@@ -216,7 +217,7 @@ describe('what comes and goes', () => {
   it('keeps the list of what is looked at on a test as it always was, so that a draft goes on where it was', () => {
     expect(items('el-periodic', 'checks').map((x) => x.no)).toEqual(['1', '2', '3', '4', '5', '6', '7'])
     const draft: Certificate = { id: 'c', formId: 'el-periodic', number: 'ELP-0001', status: 'draft', created: '', updated: '', data: { [chkKey('checks', '6')]: 'N/A' } }
-    expect(layoutOf(draft)).toBe(3)
+    expect(layoutOf(draft)).toBe(LAID)
   })
 })
 

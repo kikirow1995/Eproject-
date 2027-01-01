@@ -18,7 +18,7 @@ const LET_LONG = '5 years is the most for a home that is let, and less where its
 const again = (hint: string): SectionDef => ({
   kind: 'fields',
   id: 'recommendations',
-  title: 'F. Recommendation for next inspection',
+  title: 'Recommendation for next inspection',
   note: 'Subject to the necessary remedial action being taken, I/we recommend that the installation is further inspected and tested before the date given here. The date takes into consideration the frequency and quality of maintenance that the installation can reasonably be expected to receive during its intended life, and the period should be agreed between the relevant parties.',
   fields: [d('nextInspectionDate', 'Next inspection and testing recommended before', 4, { hint }), a('nextReason', 'For the following reasons', { w: 8, ask: true, placeholder: 'e.g. The age and condition of the wiring, and that the home is let' })],
 })
@@ -187,11 +187,11 @@ export const EICR: FormDef = {
   description: 'Periodic inspection and testing of an existing installation, with classified observations, inspection schedule and schedules of test results.',
   assess: assessReport,
   sections: [
-    { kind: 'fields', id: 'client', title: 'A. Details of the person ordering the report', fields: [t('clientName', 'Name', 6), t('clientPhone', 'Telephone', 3), t('clientEmail', 'Email', 3), a('clientAddress', 'Address', { need: 'should' })] },
+    { kind: 'fields', id: 'client', title: 'Details of the person ordering the report', fields: [t('clientName', 'Name', 6), t('clientPhone', 'Telephone', 3), t('clientEmail', 'Email', 3), a('clientAddress', 'Address', { need: 'should' })] },
     {
       kind: 'fields',
       id: 'reason',
-      title: 'B. Reason for producing this report',
+      title: 'Reason for producing this report',
       fields: [
         a('reason', 'Reason for producing this report', { ask: true, placeholder: 'e.g. Landlord periodic inspection, change of occupancy, mortgage or insurance request' }),
         d('inspDateFrom', 'Date on which inspection and testing was carried out', 6),
@@ -201,7 +201,7 @@ export const EICR: FormDef = {
     {
       kind: 'fields',
       id: 'installation',
-      title: 'C. Details of the installation which is the subject of this report',
+      title: 'Details of the installation which is the subject of this report',
       fields: [
         t('occupier', 'Occupier', 6, { need: 'should' }),
         ...PREMISES,
@@ -216,7 +216,7 @@ export const EICR: FormDef = {
     {
       kind: 'fields',
       id: 'extent',
-      title: 'D. Extent and limitations of inspection and testing',
+      title: 'Extent and limitations of inspection and testing',
       note: `The inspection and testing detailed in this report and the accompanying schedules have been carried out in accordance with ${STANDARD}. Unless specifically agreed between the client and the inspector before the inspection, cables concealed within trunking and conduits, under floors, in roof spaces and generally within the fabric of the building or underground have not been inspected, and no checks have been made for safety alerts, corrective actions or product recalls for the electrical equipment that forms part of the installation. An inspection should be made within an accessible roof space housing other electrical equipment.`,
       fields: [
         a('extent', 'Extent of the electrical installation covered by this report', { ask: true }),
@@ -228,7 +228,7 @@ export const EICR: FormDef = {
     {
       kind: 'fields',
       id: 'summary',
-      title: 'E. Summary of the condition of the installation',
+      title: 'Summary of the condition of the installation',
       note: 'An unsatisfactory assessment indicates that dangerous (code C1) and/or potentially dangerous (code C2) conditions have been identified, and any observation with either of those codes should be acted upon as a matter of urgency. An observation classified as improvement recommended (code C3) or further investigation (code FI) is advisory and does not affect the overall assessment, but should be given due consideration.',
       fields: [a('generalCondition', 'General condition of the installation (in terms of electrical safety)', { ask: true }), sel('overall', 'Overall assessment of the installation in terms of its suitability for continued use', ['SATISFACTORY', 'UNSATISFACTORY'], 12, { ask: true })],
     },
@@ -236,7 +236,7 @@ export const EICR: FormDef = {
     {
       kind: 'signatures',
       id: 'sign',
-      title: 'G. Declaration',
+      title: 'Declaration',
       roles: [
         sign('inspector', 'Inspected and tested by', 'I/we, being the person(s) responsible for the inspection and testing of the electrical installation (as indicated by my/our signature below), particulars of which are described above, having exercised reasonable skill and care when carrying out the inspection and testing, hereby declare that the information in this report, including the observations and the attached schedules, provides an accurate assessment of the condition of the electrical installation taking into account the stated extent and limitations.'),
         sign('authoriser', 'Report authorised for issue by', 'Authorised for issue on behalf of the contractor.'),
@@ -245,16 +245,16 @@ export const EICR: FormDef = {
     {
       kind: 'fields',
       id: 'schedules',
-      title: 'H. Schedules',
+      title: 'Schedules',
       note: 'The attached schedules are part of this document, and this report is valid only when they are attached to it.',
       fields: [t('schedInspections', 'Inspection schedules attached (number)', 6, { auto: true }), { ...SCHED_TESTS, w: 6 }],
     },
-    { ...SUPPLY, title: `I. ${SUPPLY.title}` },
-    { ...PARTICULARS, title: 'J. Particulars of the installation referred to in this report' },
+    SUPPLY,
+    { ...PARTICULARS, title: 'Particulars of the installation referred to in this report' },
     {
       kind: 'observations',
       id: 'obs',
-      title: 'K. Observations',
+      title: 'Observations',
       note: 'Going by the attached inspection schedule and schedules of circuit details and test results, and subject to the limitations given under Extent and limitations of inspection and testing. C1 and C2 are recorded in the first part and make the report unsatisfactory. C3 and FI are recorded in the advisory part. Photographs and thermal images can be attached in support of them.',
       none: 'No remedial action is required.',
     },

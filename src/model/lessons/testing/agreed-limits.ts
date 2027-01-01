@@ -1,4 +1,4 @@
-// What goes in part D of a condition report: how far the inspection goes, what is left out by agreement, and what only came up on the day. That a limit is
+// What goes under “Extent and limitations” on a condition report: how far the inspection goes, what is left out by agreement, and what only came up on the day. That a limit is
 // agreed beforehand with whoever ordered the report, and written down with its reason and who agreed, is BS 7671 653.2 and the model report in Appendix 6.
 // How an inspection is agreed with a customer is the usual way of the trade: a firm has its own form for it.
 
@@ -15,7 +15,7 @@ export default {
   slides: [
     {
       title: 'What this is for',
-      words: 'Nobody can open every wall and turn off a whole building. So part D says how far you went. It keeps the customer from thinking that you saw all of it, and it keeps you from answering for what you never saw.',
+      words: 'Nobody can open every wall and turn off a whole building. So “Extent and limitations” says how far you went. It keeps the customer from thinking that you saw all of it, and it keeps you from answering for what you never saw.',
       look: { view: 'certificate', form: 'eicr', find: 'Extent of the electrical installation' },
     },
     {
@@ -91,12 +91,12 @@ export default {
     },
     {
       title: 'Hold it against the rest',
-      words: 'Every LIM in the schedules has its line in part D, and every line in part D has its LIM. If part D says that the servers were left on, there can be no insulation reading for them on the schedule.',
+      words: 'Every LIM in the schedules has its line under “Extent and limitations”, and every line there has its LIM. If it says that the servers were left on, there can be no insulation reading for them on the schedule.',
       look: { view: 'certificate', form: 'eicr', find: SERVER },
     },
     {
       title: 'Before you finish',
-      words: '- The extent says what you were asked to look at\n- Each limit was agreed before you began, and says what, why and who\n- What stopped you on the day is in its own box\n- Part D and every LIM say the same\n- Nothing that you saw to be dangerous is left out',
+      words: '- The extent says what you were asked to look at\n- Each limit was agreed before you began, and says what, why and who\n- What stopped you on the day is in its own box\n- “Extent and limitations” and every LIM say the same\n- Nothing that you saw to be dangerous is left out',
       look: { view: 'certificate', form: 'eicr', find: 'Agreed with' },
     },
   ],

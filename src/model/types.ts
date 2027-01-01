@@ -994,8 +994,8 @@ export interface Certificate {
   file?: CertFile
   /** Copied, box for box, from a certificate made in another app. */
   from?: CertFrom
-  /** Which layout of its form it went out on: 2 has the boxes and numbers of July 2026 (src/certs/second.ts), 3 those of January 2027. Not set: the first (src/certs/before.ts). Settled when it is issued. */
-  laid?: 2 | 3
+  /** Which layout of its form it went out on: 2 has the boxes and numbers of July 2026 (src/certs/second.ts), 3 and 4 those of January 2027, which 4 prints in numbered boxes (src/certs/pdf.ts) and 3 as it did before that (src/certs/pdfThird.ts). Not set: the first (src/certs/before.ts). Settled when it is issued. */
+  laid?: 2 | 3 | 4
   /** When its PDF last went to somebody, and to whom where that is known. `before`: the others that have had it, the last of them first. */
   sent?: { at: string; to?: string; before?: { at: string; to?: string }[] }
   /** While it is being written: the boxes the job took from this certificate, which it goes on taking from it. */

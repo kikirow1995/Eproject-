@@ -52,11 +52,12 @@ export const useLooked = (form: FormDef, cert: Certificate, p: Project, company:
 export const useCheck = (form: FormDef, cert: Certificate, p: Project, company: Settings['company'], on: boolean): CheckRow[] => useLooked(form, cert, p, company, { on, typing: true }).open
 
 /** The heading of a part. A tap folds the part away or opens it out, and while it is away it says what is in it. */
-export function PartHead({ title, open, onOpen, finished, say, extra }: { title: string; open: boolean; onOpen: () => void; finished?: boolean; say?: ReactNode; extra?: ReactNode }) {
+export function PartHead({ no, title, open, onOpen, finished, say, extra }: { /** The number that it has on paper. */ no?: number; title: string; open: boolean; onOpen: () => void; finished?: boolean; say?: ReactNode; extra?: ReactNode }) {
   return (
     <div className="cx-part">
       <h2>
         <button type="button" aria-expanded={open} onClick={onOpen}>
+          {no !== undefined && <span className="cx-no">{no}</span>}
           {finished && <Check size={16} className="cx-done" aria-label="Filled in" />}
           <span className="cx-grow">
             {title}
@@ -74,6 +75,8 @@ export function PartHead({ title, open, onOpen, finished, say, extra }: { title:
 export interface PartLine {
   id: string
   title: string
+  /** The number that it has on paper. None: it is not printed as it stands, or it went out before they had numbers. */
+  no?: number
   /** How far it has got. Left out of a certificate that can only be read: there is nothing more to put in it. */
   state?: 'done' | 'begun' | 'none'
   /** How many things the check found in it, once it has been asked for. */
@@ -119,7 +122,10 @@ export function PartsBar({ parts, onGo }: { parts: readonly PartLine[]; onGo: (i
     <>
       <button ref={ref} type="button" className="cx-jump" onClick={() => setOpen(true)} aria-label={`Go to another part${now ? `. This is ${now.title}` : ''}`} data-tour="cert-parts">
         <List size={17} />
-        <span className="cx-grow ellipsis">{now?.title ?? 'Go to a part'}</span>
+        <span className="cx-grow ellipsis">
+          {now?.no !== undefined && <span className="cx-no">{now.no}</span>}
+          {now?.title ?? 'Go to a part'}
+        </span>
         {now?.left && <PartLeft left={now.left} />}
         <ChevronDown size={17} />
       </button>
@@ -139,6 +145,7 @@ export function PartsBar({ parts, onGo }: { parts: readonly PartLine[]; onGo: (i
                 }}
               >
                 <PartDot state={x.state} />
+                {x.no !== undefined && <span className="cx-no">{x.no}</span>}
                 <span className="cx-grow">{x.title}</span>
                 {x.left && <PartLeft left={x.left} />}
               </button>

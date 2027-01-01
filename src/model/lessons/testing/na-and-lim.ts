@@ -59,7 +59,7 @@ export default {
     },
     {
       title: 'Say why, and who agreed',
-      words: 'LIM alone is half of it. What was left out, the reason, and the name of whoever agreed go in part D of the report. A few words go in the remarks of that circuit too, for anybody who reads only that page.',
+      words: 'LIM alone is half of it. What was left out, the reason, and the name of whoever agreed go under “Extent and limitations” on the report. A few words go in the remarks of that circuit too, for anybody who reads only that page.',
       look: { view: 'certificate', form: 'eicr', find: 'Agreed limitations including the reasons' },
     },
     {
@@ -85,12 +85,12 @@ export default {
         q: 'It is five o’clock, and two circuits have had no insulation test. What goes in the box?',
         answers: ['Nothing yet. Go back and test them', 'LIM', 'N/A'],
         right: 1,
-        why: 'Nobody agreed to leave them out, and the test does apply. Being short of time is not a limit. If the customer wants fewer circuits tested, that is agreed first, and goes in part D.',
+        why: 'Nobody agreed to leave them out, and the test does apply. Being short of time is not a limit. If the customer wants fewer circuits tested, that is agreed first, and goes under “Extent and limitations”.',
       },
     },
     {
       title: 'Before you finish',
-      words: '- No test has an empty box\n- N/A is only where there is none of it\n- Each LIM has its reason in part D, and the name of whoever agreed\n- Each N/V says what could not be seen\n- Nothing that you left out is hidden behind any of them',
+      words: '- No test has an empty box\n- N/A is only where there is none of it\n- Each LIM has its reason under “Extent and limitations”, and the name of whoever agreed\n- Each N/V says what could not be seen\n- Nothing that you left out is hidden behind any of them',
       look: { view: 'certificate', form: 'eicr', find: 'Agreed with' },
     },
   ],

@@ -338,9 +338,11 @@ describe('saying that something is right as it is', () => {
   it('says whose name is missing from a report, and knows it by its old words too', () => {
     const { c, look } = job('eicr', { clientName: '' })
     const open = () => look().open.find((r) => r.field === 'clientName')
-    expect(open()).toMatchObject({ code: 'empty', level: 'warn', text: 'A. Details of the person ordering the report: no name.' })
-    c.away = ['Nothing entered for “Name”.']
-    expect(open()).toBeUndefined()
+    expect(open()).toMatchObject({ code: 'empty', level: 'warn', text: 'Details of the person ordering the report: no name.' })
+    for (const then of ['Nothing entered for “Name”.', 'A. Details of the person ordering the report: no name.']) {
+      c.away = [then]
+      expect(open(), then).toBeUndefined()
+    }
     // whoever tested it is another matter
     expect(look().open.find((r) => r.code === 'no-name')).toMatchObject({ level: 'error', text: 'Inspected and tested by: no name.' })
   })

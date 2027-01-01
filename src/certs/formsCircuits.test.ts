@@ -91,11 +91,11 @@ describe('the certificate and the report for BS 7671', () => {
     for (const f of REPORTS) expect(boxesBy(f), pickId(f)).toEqual(eicr)
   })
 
-  it('have their parts in the order of the model forms, those of a report under its letters', () => {
+  it('have their parts in the order of the model forms, with no letter before any: they are numbered as they are printed', () => {
     for (const f of CERTS) expect(f.sections.map((s) => s.id).join(' '), pickId(f)).toBe('client installation design supply particulars insp boards instruments sign guidance')
     for (const f of REPORTS) {
       expect(f.sections.map((s) => s.id).join(' '), pickId(f)).toBe(`client reason installation extent summary recommendations sign schedules supply particulars obs ${list(f).id} boards instruments guidance`)
-      expect(f.sections.slice(0, 11).map((s) => s.title.slice(0, 3)), pickId(f)).toEqual([...'ABCDEFGHIJK'].map((x) => `${x}. `))
+      expect(f.sections.filter((s) => /^[A-Z]\. /.test(s.title)), pickId(f)).toEqual([])
       expect(box(f, 'overall')?.options, pickId(f)).toEqual(['SATISFACTORY', 'UNSATISFACTORY'])
     }
     for (const f of [...CERTS, ...REPORTS]) expect(f.standard, pickId(f)).toBe(STANDARD)

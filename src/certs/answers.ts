@@ -30,6 +30,26 @@ const HALF = 15
 export const needsRow = (f: Pick<FieldDef, 'type' | 'options' | 'na'>): boolean =>
   isPressed(f) ? answersOf(f).reduce((w, o) => w + Math.max(44, o.length * 7.5 + 24) + 6, -6) > 156 : f.type === 'select' && answersOf(f).some((o) => o.length > HALF)
 
+/**
+ * How the boxes of a group stand on the screen, one after another, as the names of what editor.css says of each. On a phone two that are
+ * short and come together share a line, and any other has one to itself: half of a line with nothing beside it looks like something
+ * left out. Where there is room for more, words that have a line to themselves have at least half of it.
+ */
+export function standing(boxes: readonly { f: Pick<FieldDef, 'type' | 'options' | 'na' | 'w' | 'unit'>; says: string; w: number }[]): string[] {
+  const short = boxes.map(({ f, says, w }) => Math.min(w, f.w ?? 6) <= 3 && !needsRow(f) && says.length <= 44)
+  const half = new Set<number>()
+  for (let i = 0; i + 1 < boxes.length; i++) if (short[i] && short[i + 1]) half.add(i).add(++i)
+  // which line each of them comes on where there are twelve parts to a line
+  let [line, used] = [0, 0]
+  const on = boxes.map(({ w }) => {
+    if (used + w > 12) [line, used] = [line + 1, 0]
+    used += w
+    return line
+  })
+  const words = ({ type, unit }: Pick<FieldDef, 'type' | 'unit'>) => type !== 'date' && type !== 'number' && !unit
+  return boxes.map(({ f, w }, i) => [needsRow(f) && 'cx-row', half.has(i) && 'cx-half', w < 6 && words(f) && on.filter((n) => n === on[i]).length === 1 && 'cx-alone'].filter(Boolean).join(' '))
+}
+
 /** An answer that is none of the others. */
 const ALONE = /^(none|n\/a|not applicable|not known|unknown)$/i
 /** Put one more answer in a box that takes several, or take it out again. They are kept in the order the form has them, then whatever else was there. */
