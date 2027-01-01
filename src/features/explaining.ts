@@ -9,8 +9,8 @@ import { subjectOf } from '../model/notes'
 import { today, uid } from '../model/ops'
 import { addPhoto, photoOn } from '../model/photos'
 import { hasPlaces } from '../model/quotefor'
-import { canLight, isStale, legBetween, litOf, nextPlace, nodeCalled, planOf, sameLook, showsOf, turned } from '../model/scenes'
-import { readOnly, useStore, type Target } from '../model/store'
+import { canLight, isMarked, isStale, legBetween, litOf, nextPlace, nodeCalled, planOf, sameLook, showsOf, turned } from '../model/scenes'
+import { readOnly, useStore, type Target, type UI } from '../model/store'
 import type { About, Explain, ExplainStep, ID, Lit, Looked, NodeRef, Note, PanelAt, PanelPlaces, Project, Selection } from '../model/types'
 import { OTHER, isMine, wantOf, wishesOf, type Want } from '../model/wishes'
 import { whoIsHere } from '../platform/me'
@@ -61,12 +61,13 @@ export async function sendExplain(id?: ID): Promise<void> {
 }
 
 /** A job that a customer makes while they are putting right something that they sent goes with that, where it has none yet. */
-const goesWith = (p: Project, e: Explain): void => {
+export const goesWith = (p: Project, e: Explain): void => {
   const { wishFor } = useStore.getState().ui
   if (e.own && wishFor && !notSent(p, wishFor)) e.sent = wishFor
 }
 
-const byMe = (): string | undefined => useAccount.getState().me?.name || whoIsHere(useStore.getState().settings)?.name || undefined
+/** Whoever is making one, by name. */
+export const byMe = (): string | undefined => useAccount.getState().me?.name || whoIsHere(useStore.getState().settings)?.name || undefined
 
 // ───────────────────────── going to where a scene is ─────────────────────────
 
@@ -113,8 +114,9 @@ export function goToStep(p: Project, s: ExplainStep): void {
   const target = s.on ? subjectOf(p, s.on, s.at)?.target : undefined
   // one that nobody has been to yet is looked at with all that is pointed out in it in sight
   if (lookFrom(p, s.from ?? (s.view === 'plan' && !s.pic ? planOf(p, litOf(s)) : undefined)) || !target) return
-  goTo(target)
-  setUi({ selection: useStore.getState().ui.through ? null : picks(target) })
+  // and where nobody has said where to stand for it, it is from where the app itself would
+  goTo(target, s.view === 'walk')
+  setUi({ selection: useStore.getState().ui.through ? null : picks(target), ...(s.view === '3d' && !s.pic ? { mode: '3d' as const } : {}) })
 }
 
 /** Nothing else is in the way of a job on the drawing, and nothing is left of what was being done there. */
@@ -152,13 +154,15 @@ function comeTo(id: ID, i: number, making: boolean, before?: ExplainStep): void 
   setUi({ tool: making ? 'explain' : 'select', lighting: making ? 'thing' : undefined })
 }
 
-/** Go to a job, at the first scene of it that is not done: on the drawing, where that is there to be seen. Otherwise it is its page that is open. */
-export function openJob(id: ID): void {
-  const p = useStore.getState().project
+/** Go to a job, at the first scene of it that is not done, or the one that is said: on the drawing, where that is there to be seen, and otherwise on the page of the job. Gives back which scene that is. */
+export function openJob(id: ID, at?: number): number {
+  const { project: p, jump } = useStore.getState()
   const e = p?.explains?.find((x) => x.id === id)
-  const i = Math.max(0, e?.steps.findIndex((s) => !s.done) ?? 0)
+  const i = at ?? Math.max(0, e?.steps.findIndex((s) => !s.done) ?? 0)
   const s = e?.steps[i]
   if (p && s && onDrawing(p, s)) goThrough(id, i, false)
+  else if (p && s) jump({ screen: 'project', tab: 'jobs', explainId: id, explainAt: i })
+  return i
 }
 
 /** The view has been moved from where the scene is looked at: back to that. */
@@ -384,6 +388,8 @@ export function shoot(o: { on?: About; hit?: string | null; at?: Note['at']; x?:
 
 /** The pictures that are still being made: whatever is to be sent waits for them. */
 let pictures: Promise<unknown> = Promise.resolve()
+/** All the pictures there are to be so far have been put by, each with its scene. */
+export const picturesIn = (): Promise<unknown> => pictures
 
 /**
  * Take the picture of the scene that is up, as it is this instant. `from`: and it is looked at from here from now on. What was
@@ -406,8 +412,7 @@ function takePicture(from?: Looked): void {
     if (useStore.getState().project?.id !== p.id) return
     useStore.getState().quietly((d) =>
       editStep(d, id, s.id, ({ photos, ...x }) => {
-        const marked = x.marks.length > 1 || x.marks.some((m) => m.t !== 'ring')
-        const all = [...(photos ?? []), ...(marked ? [{ id: x.pic, w: x.w, h: x.h, marks: x.marks }] : [])]
+        const all = [...(photos ?? []), ...(x.pic && isMarked(x) ? [{ id: x.pic, w: x.w, h: x.h, marks: x.marks }] : [])]
         return { ...x, pic: picId, w: pic.w, h: pic.h, marks: [], shows, ...(all.length ? { photos: all } : {}) }
       }),
     )
@@ -542,6 +547,17 @@ useStore.subscribe((s, was) => {
 
 // ───────────────────────── finishing ─────────────────────────
 
+/** What goes off the drawing with the scene that is up. */
+const OFF = (ui: UI) => ({ through: undefined, legFrom: undefined, lighting: undefined, selection: null, ...(ui.tool === 'explain' ? { tool: 'select' as const } : {}) })
+/** What is up is put down for something else to be looked at. Nothing of it goes, though there is nothing in it yet: it may be come back to. */
+export function setAside(): void {
+  const { ui, setUi } = useStore.getState()
+  if (!ui.through) return
+  leaveScene()
+  clearScene()
+  setUi(OFF(ui))
+}
+
 /** Put the job down. One that nothing was said or pointed out in was begun by a slip of the finger, and is gone. */
 export function closeJob(o: { sheet?: boolean } = {}): void {
   const { ui, setUi } = useStore.getState()
@@ -552,7 +568,7 @@ export function closeJob(o: { sheet?: boolean } = {}): void {
   const bare = !!t.edit && !!e && isBare(e)
   if (bare) useStore.getState().quietly((d) => removeExplain(d, t.id))
   clearScene()
-  setUi({ through: undefined, legFrom: undefined, lighting: undefined, selection: null, ...(ui.tool === 'explain' ? { tool: 'select' as const } : {}), ...(o.sheet && e && !bare ? { explainId: t.id, explainAt: 0 } : {}) })
+  setUi({ ...OFF(ui), ...(o.sheet && e && !bare ? { explainId: t.id, explainAt: 0 } : {}) })
 }
 
 // ───────────────────────── where nothing is drawn ─────────────────────────

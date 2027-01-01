@@ -1005,6 +1005,16 @@ button.lit-what {
   .workspace.has-scene {
     margin-bottom: var(--safe-b);
   }
+  /* what the AI is doing has a line of its own under the words, and is not over the buttons that go from one scene to the next */
+  .app:has(.workspace.has-scene):has(> .ai-strip) {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .app:has(.workspace.has-scene) > .ai-strip {
+    padding-bottom: calc(6px + var(--safe-b));
+  }
+  .app:has(> .ai-strip) .workspace.has-scene {
+    margin-bottom: 0;
+  }
   .workspace.has-scene > .wirebar.scene-bar {
     left: 8px;
     right: 8px;

@@ -262,7 +262,7 @@ export function certificate(p: Project, x: Bag, locked?: string): Told {
     const two = asked.map(({ said }) => (refTo(p, said, ['circuit']) ? [] : p.circuits.filter((c) => nameKey(c.name) === nameKey(said)))).find((same) => same.length > 1)
     if (two) return no(`Nothing was started: there are ${two.length} circuits called ${two[0].name}: ${two.map((c) => `${refsOf(p)('circuit', c.id)} on way ${c.way} of ${p.boards.find((b) => b.id === c.boardId)?.name}`).join('; ')}. Say which by its reference.`)
     const lost = asked.filter((c) => !c.id).map((c) => `"${c.said}"`)
-    if (lost.length) return no(`Nothing was started: there is no circuit ${inWords(lost)} on this build. read_job { part: "electrics" } has them, with their references.`)
+    if (lost.length) return no(`Nothing was started: there is no circuit ${inWords(lost)} on this build. read_build { part: "electrics" } has them, with their references.`)
     const only = asked.flatMap((c) => c.id ?? [])
     const had = new Set(p.certificates.map((c) => c.id))
     st().jump({ screen: 'project', tab: 'certs' })

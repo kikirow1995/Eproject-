@@ -44,6 +44,7 @@ export function keepDraft(now = false): Promise<void> {
 /** What was being written when the app was last closed. */
 export async function findDraft(): Promise<void> {
   const kv = await storage()
+  void keepSent([]).catch(() => {})
   const was = await kv.get<Draft>(DRAFT).catch(() => undefined)
   const { draft } = useAi.getState()
   if (was && !draft.words && !draft.pics.length) useAi.setState({ draft: { words: was.words ?? '', pics: was.pics ?? [] } })
@@ -59,12 +60,36 @@ export async function drop(keys: readonly string[]): Promise<void> {
 }
 /** All of it has gone, and nothing is waiting to. */
 export async function clearDraft(): Promise<void> {
-  const keys = useAi.getState().draft.pics.map((p) => p.key)
+  const { pics } = useAi.getState().draft
   useAi.setState({ draft: { words: '', pics: [] } })
   await keepDraft(true)
-  const kv = await storage()
-  for (const k of keys) await kv.del(KEY(k)).catch(() => {})
+  await keepSent(pics).catch(() => {})
 }
+
+/** A picture that has gone to the AI, by the number that it has for that: from 1, in each message. */
+export interface SentPic extends Pick<Att, 'key' | 'label' | 'note' | 'kind' | 'name' | 'w' | 'h'> {
+  n: number
+}
+interface SentOnes {
+  at: number
+  pics: SentPic[]
+}
+const SENT = 'ai-sent'
+/** They stay on the device for a while after they have gone, as nobody gets them back from there: a photo of what wants doing may be asked to go in a job. */
+const LATELY = 2 * 24 * 3600_000
+async function keepSent(pics: readonly Att[]): Promise<void> {
+  const kv = await storage()
+  const had = (await kv.get<SentOnes[]>(SENT).catch(() => undefined)) ?? []
+  const now = Date.now()
+  const all = [...(pics.length ? [{ at: now, pics: pics.map(({ key, label, note, kind, name, w, h }, i) => ({ key, label, note, kind, name, w, h, n: i + 1 })) }] : []), ...had]
+  let left = MOST
+  const stay = all.filter((m) => now - m.at < LATELY && (left -= m.pics.length) >= 0)
+  if (stay.length === had.length && !pics.length) return
+  await (stay.length ? kv.set(SENT, stay) : kv.del(SENT))
+  for (const m of all) if (!stay.includes(m)) for (const x of m.pics) await kv.del(KEY(x.key)).catch(() => {})
+}
+/** What has gone to the AI lately, each message's together, the last of them first. */
+export const sentLately = async (): Promise<SentPic[][]> => ((await (await storage()).get<SentOnes[]>(SENT).catch(() => undefined)) ?? []).map((m) => m.pics)
 /** The picture itself, as it will go. */
 export const pictureFor = async (key: string): Promise<string | undefined> => (await storage()).get<string>(KEY(key))
 

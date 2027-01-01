@@ -2,7 +2,7 @@
 // Type a few words, or browse the building room by room; tap to see it on the
 // plan, tap the footprints to be stood next to it in 3D.
 
-import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, DoorOpen, Footprints, Grid2x2, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
+import { Building2, Cable, ChevronDown, ChevronRight, ClipboardCheck, ClipboardList, CornerDownLeft, DoorOpen, Footprints, Grid2x2, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from '../account/state'
 import { type Put, goingUp, roomForItem } from '../geom/geom'
@@ -109,7 +109,8 @@ export async function goFound(f: Found, walk?: boolean) {
     if (from.ui.tab !== 'model' || from.ui.screen !== 'project' || from.project !== (s.own ?? s.project)?.id) s.setUi({ from })
     // walking a circuit is done with its wiring diagram in hand
     if (f.type === 'circuit') useStore.getState().setUi({ diagram: true })
-  } else if (f.type === 'note' || f.type === 'issue') s.setUi({ screen: 'project', tab: 'notes', noteId: f.id, explorer: false, from })
+  } else if (f.type === 'work') s.setUi({ screen: 'project', tab: 'jobs', explainId: f.id, explainAt: undefined, explorer: false, from })
+  else if (f.type === 'note' || f.type === 'issue') s.setUi({ screen: 'project', tab: 'notes', noteId: f.id, explorer: false, from })
   else if (f.type === 'building' || f.type === 'level') s.setUi({ screen: 'project', tab: 'model', explorer: false, from })
 }
 
@@ -146,6 +147,8 @@ function FoundIcon({ f }: { f: Found }) {
       return <Route size={16} color="var(--muted)" />
     case 'note':
       return <StickyNote size={16} color={col} />
+    case 'work':
+      return <ClipboardCheck size={16} color="var(--accent)" />
     case 'issue':
       return (
         <span className="chip" style={{ background: OBS_COLOR[f.code ?? 'NOTE'], color: '#111' }}>

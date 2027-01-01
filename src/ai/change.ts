@@ -115,9 +115,10 @@ export function applyChanges(p: Project, list: unknown, mine?: unknown): Changed
     const x = obj(one)
     if (!x) continue
     const id = text(x.id)
-    if (id === 'job' || id === 'supply') {
-      if (yes(x.delete)) out.wrong.push(id === 'job' ? 'job: it is not deleted from here, they do that themselves: open_page { page: "tidy" } opens the menu that it is on' : 'supply: it cannot be taken out')
-      else changeJob(p, id, obj(x.set) ?? {}, out)
+    // what the details of the build went by before
+    if (id === 'build' || id === 'job' || id === 'supply') {
+      if (yes(x.delete)) out.wrong.push(id !== 'supply' ? 'build: it is not deleted from here, they do that themselves: open_page { page: "tidy" } opens the menu that it is on' : 'supply: it cannot be taken out')
+      else changeJob(p, id === 'supply' ? id : 'build', obj(x.set) ?? {}, out)
       continue
     }
     if (id === 'unwired') {
@@ -127,7 +128,7 @@ export function applyChanges(p: Project, list: unknown, mine?: unknown): Changed
     }
     const ref = refTo(p, id)
     if (!ref) {
-      out.wrong.push(`There is nothing on the build called "${id ?? ''}": look the reference up with read_job or find.`)
+      out.wrong.push(`There is nothing on the build called "${id ?? ''}": look the reference up with read_build or find.`)
       continue
     }
     if (yes(x.delete)) {
@@ -208,6 +209,8 @@ function remove(p: Project, t: RefKind, id: string, no: (why: string) => void): 
       removeBuilding(p, id, true)
       return p.buildings.length < n ? `Took out ${b.name} and everything in it` : no(`${b.name} stays: it is the only building there is`)
     }
+    case 'job':
+      return no('A job on the build is not taken out from here: jobs { do: "delete", id } does that')
     default:
       return no('Certificates, quotes and invoices are not taken out from here: they are deleted on their own pages')
   }
@@ -704,11 +707,11 @@ function changeCircuit(p: Project, c: Circuit, set: Boxes, said: string[], no: (
   if (!said.length && asNow(c) !== was) said.push('changed')
 }
 
-function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed) {
+function changeJob(p: Project, what: 'build' | 'supply', given: Told, out: Changed) {
   const set = new Boxes(given)
   const before = out.wrong.length
   let n = 0
-  if (what === 'job') {
+  if (what === 'build') {
     set.text('name', (k) => k && (p.name = k))
     set.text('ref', (k) => (p.ref = k))
     set.one('premises', ['domestic', 'commercial', 'industrial', 'other'] as const, (k) => setPremises(p, k))
@@ -721,7 +724,7 @@ function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed
       set.take('client')
       const who = new Boxes(c)
       for (const k of ['name', 'address', 'postcode', 'phone', 'email'] as const) who.text(k, (q) => (p.client[k] = q))
-      if (who.unknown.length) out.wrong.push(`job: these were not understood of client and were left: ${inWords(who.unknown)}`)
+      if (who.unknown.length) out.wrong.push(`build: these were not understood of client and were left: ${inWords(who.unknown)}`)
       n += who.n
     }
     n += set.n
@@ -765,6 +768,6 @@ function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed
     n = now.length
   }
   if (set.unknown.length) out.wrong.push(`${what}: these were not understood and were left: ${inWords(set.unknown)}`)
-  if (n) out.done.push(what === 'job' ? 'The details of the build were changed' : 'The supply was changed')
+  if (n) out.done.push(what === 'build' ? 'The details of the build were changed' : 'The supply was changed')
   else if (out.wrong.length === before) out.wrong.push(`${what}: nothing was said of what to change: give set`)
 }

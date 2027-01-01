@@ -89,7 +89,7 @@ describe('what it does for them', () => {
     const has = { trade: server.TRADE.map((t) => t.name), customer: server.CUSTOMER.map((t) => t.name) }
     for (const s of SKILLS.filter((x) => x.side === 'eproject')) for (const t of s.tools) expect([s.id, t, has[s.who].includes(t)]).toEqual([s.id, t, true])
     // every one of them that makes or changes something can be switched off
-    const always = ['read_job', 'look', 'show', 'find', 'how', 'work_out', 'undo', 'job', 'open_page', 'feedback']
+    const always = ['read_build', 'look', 'show', 'find', 'how', 'work_out', 'undo', 'builds', 'open_page', 'feedback']
     for (const who of ['trade', 'customer'] as const) {
       const off = new Set(skillsOf('eproject', who).flatMap((s) => s.tools))
       expect(has[who].filter((t) => !off.has(t) && !always.includes(t))).toEqual([])

@@ -7,7 +7,7 @@ import { openAt } from '../features/jobs'
 import { isAside } from '../model/store'
 import type { ID, Project } from '../model/types'
 import type { Row, Tables } from '../tour/server'
-import { FIRMS, JOBS, WHO } from '../try/people'
+import { COPIES, FIRMS, JOBS, WHO } from '../try/people'
 import type { Task } from '../try/tasks'
 import { openAi } from './state'
 
@@ -80,6 +80,32 @@ export const AI_TASKS: Task[] = [
     }),
   },
   {
+    id: 'owner/ai-job', who: 'owner', part: 'The AI', name: 'Have the AI make a job, scene by scene', go: beside(JOBS.weir),
+    say: 'Write: make a job for putting a double socket in the kitchen. Then press the arrow. It goes to each scene as it makes it, and leaves you at the first: Next and Back go through them. It is under Jobs on that build. It is made up here, so one more of something in a room is the only job it knows.',
+    worked: (now) => (had(now, WHO.owner, 'jobs') ? undefined : 'It has not made a job yet.'),
+    run: as(WHO.owner, async () => {
+      const n = (await open(JOBS.weir)).explains?.length ?? 0
+      await tell('Make a job for putting a double socket in the kitchen')
+      const all = (await store()).project!.explains ?? []
+      if (all.length !== n + 1 || !all.some((e) => e.steps.length > 1 && e.steps.every((s) => s.lit?.length))) throw new Error('There is no new job on the build, with something lit up in each of its scenes.')
+      const { canUndo, undoAll } = await import('./chat')
+      if (!canUndo()) throw new Error('It cannot be taken back again.')
+      undoAll()
+      if (((await store()).project!.explains?.length ?? 0) !== n) throw new Error('It was not taken back again.')
+    }),
+  },
+  {
+    id: 'site/ai-job', who: 'site', part: 'The AI', name: 'Have the AI show a job that you would like done', go: beside(COPIES.site),
+    say: 'Write: make a job that shows where I want a socket. Then press the arrow. It puts it where it could go, scene by scene, and leaves you at the first. Nothing goes to anybody until you press Send on it.',
+    worked: (now) => (had(now, WHO.site, 'jobs') ? undefined : 'It has not made a job yet.'),
+    run: as(WHO.site, async () => {
+      const n = (await open(COPIES.site)).explains?.length ?? 0
+      await tell('Make a job that shows where I want a socket')
+      const all = (await store()).project!.explains ?? []
+      if (all.length !== n + 1 || !all.some((e) => e.own && !e.sent)) throw new Error('There is no job on their build that is waiting to be sent.')
+    }),
+  },
+  {
     id: 'owner/ai-make', who: 'owner', part: 'The AI', name: 'Have the AI make a chair for the library', go: beside(JOBS.weir),
     say: 'Write: make a gaming chair. It is drawn, put right and shown in the chat, and is in your library under Items. Press Put it in under it, then tap where it goes on the drawing. It is made up here, so it makes the same chair whatever it is asked for.',
     worked: (now) => (had(now, WHO.owner, 'make') ? undefined : 'It has not made anything yet.'),
@@ -94,7 +120,7 @@ export const AI_TASKS: Task[] = [
   {
     id: 'staff/ai', who: 'staff', part: 'The AI', name: 'Ask the AI what is wrong with a circuit', go: beside(JOBS.weir),
     say: 'Press Check the circuits on this build against BS 7671, then the arrow. Then put a breaker on one of them that is too big for its cable, on the Circuits page, and ask it again: it says which, and what is wrong with it.',
-    worked: (now) => (had(now, WHO.staff, 'read_job') ? undefined : 'It has not read the build yet.'),
+    worked: (now) => (had(now, WHO.staff, 'read_build') ? undefined : 'It has not read the build yet.'),
     run: as(WHO.staff, async () => {
       const c = (await open(JOBS.weir)).circuits.find((x) => x.kind === 'lighting')
       if (!c) throw new Error('There is no circuit to try this with.')

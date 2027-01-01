@@ -61,7 +61,7 @@ const itemOf = (p: Project, t: Target): Placed | undefined => (t.t === 'point' ?
 const WAY: Record<Side, number> = { bottom: Math.PI / 2, top: -Math.PI / 2, left: Math.PI, right: 0 }
 
 /** Stood close enough in front of what is on a wall to see it well, with all of them in view. Nothing, where that is not in the room, or they are not on the one wall. */
-function closeTo(b: Building, l: Level, r: Room, its: Placed[], wide: number): { from: V3; to: V3 } | undefined {
+export function closeTo(b: Building, l: Level, r: Room, its: readonly Placed[], wide: number): { from: V3; to: V3 } | undefined {
   const [first] = its
   const n = first && v(Math.cos(first.angle), Math.sin(first.angle))
   if (!n || its.some((x) => Math.cos(x.angle - first.angle) < 0.98 || Math.abs((x.x - first.x) * n.x + (x.y - first.y) * n.y) > 0.3)) return undefined
@@ -140,7 +140,7 @@ export function aimOf(p: Project, look: Look | undefined, on: Which[] = [], wide
 const flat = (q: Vec2) => ({ x: q.x, z: q.y })
 
 /** Stood across the room from one of its walls. */
-function towards(b: Building, l: Level, r: Room, way: Side): { from: V3; to: V3 } {
+export function towards(b: Building, l: Level, r: Room, way: Side): { from: V3; to: V3 } {
   const bb = bbox(r.poly)
   const wall = wallsOf(r).filter((f) => sideOfRoom(f) === way).sort((q, w) => w.L - q.L)[0]
   const d = { top: v(0, -1), bottom: v(0, 1), left: v(-1, 0), right: v(1, 0) }[way]

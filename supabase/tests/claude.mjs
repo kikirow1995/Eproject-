@@ -67,7 +67,7 @@ function toDo(words, s) {
   if (/refuse/i.test(said)) return [{ stop: 'refusal', thinks: /think about it/i.test(said) ? 1500 : undefined }]
   const costs = /costs (\d+)/i.exec(said)
   if (costs) return [{ say: 'That is it.', cents: Number(costs[1]) }]
-  if (/very dear/i.test(said)) return [{ calls: [['read_job', { part: 'overview' }]], cents: 900 }, { say: 'That is all of it.' }]
+  if (/very dear/i.test(said)) return [{ calls: [['read_build', { part: 'overview' }]], cents: 900 }, { say: 'That is all of it.' }]
   if (/what were you told/i.test(said)) return [{ say: JSON.stringify({ words, pictures: s.pictures.length, model: s.agent.model, budget: s.budget?.max_list_cost?.amount }) }]
   if (/\blesson\b/i.test(said))
     return [
@@ -90,7 +90,7 @@ function toDo(words, s) {
       { calls: [['look', { view: 'plan', floor: 'First floor' }], ['look', { view: '3d', whole: true }]], cents: 9 },
       { say: 'There it is: a two-bedroom house on two floors, with a gable roof and a patio at the back.\n\nI had to judge these for myself:\n- the **ceilings**, at 2.4 m;\n- where the board goes, by the front door;\n- the bathroom, which you sent no photo of, so it has the usual things.\n\nLook over the kitchen first. **Undo** takes the whole of it back.', cents: 6 },
     ]
-  if (/two things/i.test(said)) return [{ calls: [['read_job', { part: 'overview' }], ['find', { words: 'price list' }]] }, { say: 'I have looked at the job, and found your price list. It is in **Settings**.' }]
+  if (/two things/i.test(said)) return [{ calls: [['read_build', { part: 'overview' }], ['find', { words: 'price list' }]] }, { say: 'I have looked at the build, and found your price list. It is in **Settings**.' }]
   if (/where is|show me/i.test(said)) return [{ calls: [['find', { words: 'board' }]] }, { calls: [['show', { view: 'plan', floor: 'Ground floor' }]] }, { say: 'It is on your screen now.' }]
   if (/would like|socket here/i.test(said)) return [{ calls: [['suggest', { items: [{ kind: 'socket2', room: 'Living room', wall: 'left', words: 'For the television' }] }]] }, { say: 'It is marked on your home. Have a look, then press **Send** if it is what you want.' }]
   if (/slow/i.test(said)) return [{ say: 'One word at a time, so that there is time to press Stop before the end of it. '.repeat(12).trim(), pace: 120 }]

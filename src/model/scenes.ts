@@ -328,6 +328,8 @@ export function showsOf(s: Pick<ExplainStep, 'from' | 'lit' | 'alone'>): string 
 }
 /** Its picture shows something else than it does now. One from before this was kept has the picture that was taken for it, until something is changed in it. */
 export const isStale = (s: Pick<ExplainStep, 'from' | 'lit' | 'alone' | 'shows' | 'view'>): boolean => s.view !== 'photo' && (s.shows === undefined ? !!s.lit : s.shows !== showsOf(s))
+/** Somebody has drawn on its picture themselves: there is more on it than the one ring that used to go round what a scene is about. */
+export const isMarked = (s: Pick<ExplainStep, 'marks'>): boolean => s.marks.length > 1 || s.marks.some((m) => m.t !== 'ring')
 
 // ───────────────────────── where its words are ─────────────────────────
 

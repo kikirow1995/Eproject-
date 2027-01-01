@@ -37,11 +37,11 @@ is('what somebody may not have, they do not get: it is the nearest to it that th
 
 // ── it has the app do things ──
 const two = await talk(boss, say('two things, please'))
-is('it asks the app, and waits', [two.last.t, two.calls.map((c) => c.name), two.last.device, sql(`select status from ai_chats where id='${two.chat}'`)], ['calls', ['read_job', 'find'], 'phone', 'asking'])
+is('it asks the app, and waits', [two.last.t, two.calls.map((c) => c.name), two.last.device, sql(`select status from ai_chats where id='${two.chat}'`)], ['calls', ['read_build', 'find'], 'phone', 'asking'])
 const again = await talk(boss, { do: 'listen', chat: two.chat, after: 0 })
 is('opened again, it is still asking for the same', [again.last.t, again.calls.map((c) => c.id), again.said.map((m) => m.who)], ['calls', two.calls.map((c) => c.id), ['you']])
 const half = await talk(boss, did(two.chat, two.calls.slice(0, 1)), (e) => e.t === 'said')
-is('half of it done', half.said.map((m) => [m.who, m.words, m.more.name]), [['did', 'Did read_job', 'read_job']])
+is('half of it done', half.said.map((m) => [m.who, m.words, m.more.name]), [['did', 'Did read_build', 'read_build']])
 const rest = await talk(boss, { do: 'listen', chat: two.chat, after: 1e9 })
 is('only the other half is asked for', rest.calls?.map((c) => c.name), ['find'])
 const [done, twice] = await Promise.all([talk(boss, did(two.chat, two.calls)), wait(150).then(() => talk(boss, did(two.chat, two.calls)))])
@@ -52,6 +52,17 @@ is('nothing is waiting any more', (await talk(boss, did(two.chat, two.calls))).l
 const pics = await talk(boss, say('two things'))
 await talk(boss, did(pics.chat, pics.calls, { pics: [PHOTO], wrong: true, text: 'It could not be done.' }))
 is('a picture and a refusal get there too', (await at(pics.chat)).told.map((t) => [t.pictures, t.wrong, t.words]), [[1, true, 'It could not be done.'], [1, true, 'It could not be done.']])
+
+// ── a copy of the app that has been open since before the last update ──
+const has = async (chat) => {
+  const names = (await at(chat)).agent.tools.map((t) => t.name)
+  return ['read_job', 'job', 'read_build', 'builds', 'jobs'].filter((x) => names.includes(x))
+}
+const olden = await talk(boss, say('hello', { knows: undefined, app: 'They are on Home.' }))
+is('it has the tools that it can do, by the names that it knows', [olden.last.why, await has(olden.chat)], ['done', ['read_job', 'job']])
+is('Claude is told so, and how they come by the rest', [(await at(olden.chat)).said[0][0]].map((x) => [/^<app>\nThey are on Home\./.test(x), /before the last update/.test(x), /close the app and open it again/.test(x)]), [[true, true, true]])
+is('it has them all once that is the new one', [(await talk(boss, say('again', { chat: olden.chat }))).last.why, await has(olden.chat), (await at(olden.chat)).said.at(-1).some((x) => /last update/.test(x))], ['done', ['read_build', 'builds', 'jobs'], false])
+is('and goes by the older names again on the device that has not got it', [(await talk(boss, say('and again', { chat: olden.chat, knows: 1 }))).last.why, await has(olden.chat)], ['done', ['read_job', 'job']])
 
 // ── it writes a lesson ──
 const chart = await talk(boss, say('Write a lesson on the chart at a board'))

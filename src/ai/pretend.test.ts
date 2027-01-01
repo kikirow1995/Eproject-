@@ -16,6 +16,7 @@ import { roomForItem } from '../geom/geom'
 import { buildDemo } from '../model/demo'
 import type { ModelSpec } from '../model/library'
 import { newProject } from '../model/ops'
+import { litOf, showsOf } from '../model/scenes'
 import { type Aside, readOnly, stepAside, useStore } from '../model/store'
 import type { Project, Room } from '../model/types'
 import { wishesOf } from '../model/wishes'
@@ -68,6 +69,13 @@ async function say(words: string): Promise<string> {
   expect(A().busy, words).toBeUndefined()
   return A().said.findLast((m) => m.who === 'ai')?.words ?? ''
 }
+/** There is no drawing here to take the picture of a scene that comes up: it is put by all the same, as it would be. */
+const filming = () =>
+  useStore.subscribe((s) => {
+    const t = s.ui.through
+    const x = t && s.project?.explains?.find((e) => e.id === t.id)?.steps[t.i]
+    if (x && !x.pic) setTimeout(() => s.quietly((d) => void Object.assign(d.explains!.find((e) => e.id === t.id)!.steps.find((q) => q.id === x.id)!, { pic: `of-${x.id}`, shows: showsOf(x) })), 2)
+  })
 const did = () => A().said.filter((m) => m.who === 'did').map((m) => m.more!.name)
 const roomOf = (p: Project, name: string): Room => p.buildings.flatMap((b) => b.levels).flatMap((l) => l.rooms).find((r) => r.name === name)!
 
@@ -80,7 +88,7 @@ beforeEach(async () => {
   // as much of a page as the chat asks after
   vi.stubGlobal('fetch', asked)
   vi.stubGlobal('window', { setTimeout: (...a: Parameters<typeof setTimeout>) => setTimeout(...a), clearTimeout, matchMedia: () => ({ matches: true }), innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, removeEventListener: () => {} })
-  vi.stubGlobal('document', { hidden: false, activeElement: null, addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null })
+  vi.stubGlobal('document', { hidden: false, activeElement: null, documentElement: { classList: { contains: () => false } }, addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null })
   vi.stubGlobal('localStorage', { getItem: (k: string) => small.get(k) ?? null, setItem: (k: string, v: string) => small.set(k, v), removeItem: (k: string) => small.delete(k) })
   made = madeAccount('creator')
   await be(made.me, 'boss')
@@ -112,7 +120,7 @@ describe('something that is asked for', () => {
     expect(said).toContain(`**${room.name}**`)
     expect(said).toContain(`**${c.name}**`)
     // it looked at the floor before it put anything on it, as the real one does
-    expect(did()).toEqual(['read_job', 'build'])
+    expect(did()).toEqual(['read_build', 'build'])
     expect(chat.canUndo()).toBe(true)
     chat.undoAll()
     expect(job().points).toHaveLength(was.points.length)
@@ -172,6 +180,37 @@ describe('something that is asked for', () => {
   })
 })
 
+describe('a job to be done on the build', () => {
+  it('is made scene by scene, by what is there, and can be gone to from what was said about it', async () => {
+    const was = job()
+    const off = filming()
+    const said = await say('Make a job for putting a double socket in bedroom 1')
+    off()
+    expect(did()).toEqual(['read_build', 'read_build', 'jobs'])
+    const [e, ...more] = job().explains!
+    expect(more).toEqual(was.explains ?? [])
+    expect(said).toContain(e.name)
+    expect(e).toMatchObject({ name: 'A new double socket in Bedroom 1' })
+    // the board that it is fed from, what is nearest to it, and where it is to go
+    const board = was.boards.find((b) => litOf(e.steps[0]).some((x) => x.t === 'thing' && x.on.id === b.id))
+    expect(board).toBeTruthy()
+    const near = was.points.find((x) => litOf(e.steps[1]).some((y) => y.t === 'thing' && y.on.id === x.id))!
+    expect(was.circuits.find((c) => c.id === near.circuitId)!.boardId).toBe(board!.id)
+    for (const s of e.steps.slice(1)) expect(litOf(s).filter((x) => x.t === 'place')).toMatchObject([{ letter: 'A', kind: 'socket2' }])
+    expect(e.steps.map((s) => s.view)).toEqual(['walk', 'plan', 'walk', 'plan'])
+    // none of the wiring was touched: it is what there is to do, and not what has been done
+    expect(job().points).toBe(was.points)
+    expect(A().said.filter((m) => m.more?.made).map((m) => m.more!.made)).toEqual([`job_${e.id}`])
+    chat.undoAll()
+    expect(job().explains).toEqual(was.explains)
+  })
+  it('is not made for a room that there is none of', async () => {
+    const was = job()
+    expect(await say('Make a job for a socket in the swimming pool')).toContain('Say which room it is in')
+    expect(job()).toBe(was)
+  })
+})
+
 describe('a job that is asked about', () => {
   it('has what the design checks find said of each circuit, and nothing that they do not', async () => {
     const all = job().circuits.map((c) => ({ c, bad: (calcAll(job()).get(c.id)?.issues ?? []).filter((x) => x.level !== 'info') }))
@@ -181,7 +220,7 @@ describe('a job that is asked about', () => {
       if (bad.length) for (const x of bad) expect(said, c.name).toContain(x.text)
       else expect(said, c.name).toContain('nothing wrong')
     }
-    expect(new Set(did())).toEqual(new Set(['read_job']))
+    expect(new Set(did())).toEqual(new Set(['read_build']))
     const said = await say('Check the circuits on this build against BS 7671')
     expect(said).toContain(`${all.length} circuits`)
     for (const { c, bad } of all.filter((x) => x.bad.length).slice(0, 3)) expect(said).toContain(`**${c.name}**: ${bad.toSorted((a, z) => Number(z.level === 'fail') - Number(a.level === 'fail'))[0].text}`)
@@ -251,7 +290,7 @@ describe('what needs no job', () => {
     // with none open it begins one, as it would for anybody
     open(null)
     expect(await say('Build me a house')).toContain('There it is')
-    expect(did().slice(-3)).toEqual(['job', 'build', 'look'])
+    expect(did().slice(-3)).toEqual(['builds', 'build', 'look'])
     expect(job().name).toBe('A small bungalow')
     expect(job().buildings[0].levels[0].rooms).toHaveLength(5)
   })
@@ -317,9 +356,9 @@ describe('what needs no job', () => {
     const page = readFileSync(new URL('./Chat.tsx', import.meta.url), 'utf8')
     // beside some of them is which of the things it does that is, where the creator can switch it off
     const offered = [...page.slice(page.indexOf('const asks = ('), page.indexOf('const builds', page.indexOf('const asks = ('))).matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((x) => x.includes(' '))
-    expect(offered).toHaveLength(14)
+    expect(offered).toHaveLength(16)
     for (const [i, q] of offered.entries()) {
-      open([0, 1, 2, 3, 8, 9, 10].includes(i) ? buildDemo() : null)
+      open([0, 1, 2, 3, 4, 9, 10, 11, 12].includes(i) ? buildDemo() : null)
       expect(await say(q), q).not.toContain('there is not much that I know')
     }
     // and what it says that it knows itself
@@ -327,10 +366,10 @@ describe('what needs no job', () => {
     const knows = [...(await say('Sing me a song')).matchAll(/^- (.+)$/gm)].map((m) => m[1])
     expect(knows.length).toBeGreaterThan(4)
     for (const q of knows) expect(await say(q), q).not.toContain('there is not much that I know')
-  })
+  }, 60_000)
   it('is something for the library: made, looked at, put right, and shown where that was said', async () => {
     // it is kept with their settings, which the page is dressed by
-    vi.stubGlobal('document', { ...document, documentElement: { dataset: {} } })
+    vi.stubGlobal('document', { ...document, documentElement: { ...document.documentElement, dataset: {} } })
     const was = job()
     const said = await say('Make me an office chair like this one')
     expect(did()).toEqual(['make', 'make', 'make'])
@@ -378,6 +417,17 @@ describe('a customer who has it', () => {
     expect(await say('I would like another double socket in the kitchen')).toContain('Nothing has been sent yet')
     expect(wishesOf(job()).map((w) => w.kind)).toEqual(['socket2'])
     expect(await say('Make a note that the loft is boarded')).toContain('there is not much that I know')
+    // and they can show somebody a job of their own, which waits for them to send it
+    const [points, theirs] = [job().points, job().explains]
+    const off = filming()
+    expect(await say('Make a job that shows where I want a light in the hall')).toContain('Nobody has been sent it yet')
+    off()
+    const [e, ...rest] = job().explains!
+    expect(rest).toEqual(theirs ?? [])
+    expect(e).toMatchObject({ own: true, name: 'A new ceiling light in the hall' })
+    expect(e.sent).toBeUndefined()
+    expect(e.steps.map((s) => [s.view, litOf(s).map((x) => x.t)])).toEqual([['plan', ['place']], ['walk', ['place']]])
+    expect(job().points).toBe(points)
     expect(await say('What is each fuse for?')).toContain(`**${job().circuits[0].name}**`)
     // neither that something is wrong with it nor that nothing is, and not what is still to be done to it
     const cooker = job().circuits.find((c) => c.kind === 'cooker')!
@@ -501,7 +551,7 @@ describe('whoever has gone', () => {
     await all()
     // one of them, with what is the creator's still there
     await be(made.me, 'boss')
-    vi.stubGlobal('document', { ...document, documentElement: { dataset: {} } })
+    vi.stubGlobal('document', { ...document, documentElement: { ...document.documentElement, dataset: {} } })
     await table.back()
     await all()
     // and what is theirs put by, with the creator still there

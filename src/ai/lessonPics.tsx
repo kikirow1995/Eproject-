@@ -9,41 +9,10 @@ import '../learn/learn.css'
 import Show from '../learn/Show'
 import { filled, isSolid, type Slide, sumsFor } from '../model/lessons'
 import type { Project } from '../model/types'
-import type { Picture } from '../platform/pictures'
 import { snapPlan } from '../plan/snap'
 import { stillsOf } from '../three/still'
 import type { Draw } from './lessons'
-
-/** What has been drawn, how large that came out, and what it was drawn on. */
-interface Drawn {
-  of: CanvasImageSource
-  w: number
-  h: number
-  back?: string
-}
-/** One picture on a sheet of them, with what is written over it. */
-interface Frame {
-  says: string
-  pic?: Drawn
-}
-/** Several to a sheet, and one by itself, in the shape that a phone has room for over the words. */
-const SMALL = { w: 520, h: 325 }
-const LARGE = { w: 960, h: 600 }
-const [COLS, ROWS, GAP, HEAD] = [3, 3, 10, 26]
-const FONT = 'ui-sans-serif, system-ui, sans-serif'
-
-const loaded = (src: string) =>
-  new Promise<HTMLImageElement>((done, not) => {
-    const im = new Image()
-    im.onload = () => done(im)
-    im.onerror = () => not(new Error('That could not be drawn'))
-    im.src = src
-  })
-function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const c = document.createElement('canvas')
-  ;[c.width, c.height] = [Math.round(w), Math.round(h)]
-  return [c, c.getContext('2d')!]
-}
+import { canvas, type Drawn, type Frame, jpeg, LARGE, loaded, put, sheetsOf, SMALL } from './sheet'
 
 /** Something that the page draws in lines and letters, put on it out of sight for as long as it takes to copy. */
 async function drawnBy(what: ReactNode, back: string): Promise<Drawn | undefined> {
@@ -125,37 +94,6 @@ async function seen(p: Project, slides: Slide[], { w, h }: { w: number; h: numbe
   return out
 }
 
-const jpeg = (c: HTMLCanvasElement): Picture => {
-  const pic = { data: c.toDataURL('image/jpeg', 0.84), w: c.width, h: c.height }
-  // phones are slow to give the memory of a canvas back unless it is emptied
-  c.width = c.height = 0
-  return pic
-}
-/** As large as it can be in a space, in the middle of it. */
-function put(x: CanvasRenderingContext2D, { of, w, h }: Drawn, at: { x: number; y: number; w: number; h: number }) {
-  const k = Math.min(at.w / w, at.h / h)
-  x.imageSmoothingQuality = 'high'
-  x.drawImage(of, at.x + (at.w - w * k) / 2, at.y + (at.h - h * k) / 2, w * k, h * k)
-}
-function sheet(frames: Frame[]): Picture {
-  const [cols, rows] = [Math.min(COLS, frames.length), Math.ceil(frames.length / COLS)]
-  const [c, x] = canvas(cols * (SMALL.w + GAP) + GAP, rows * (SMALL.h + HEAD + GAP) + GAP)
-  x.fillStyle = '#e9ecf0'
-  x.fillRect(0, 0, c.width, c.height)
-  frames.forEach(({ says, pic }, i) => {
-    const at = { x: GAP + (i % COLS) * (SMALL.w + GAP), y: GAP + Math.floor(i / COLS) * (SMALL.h + HEAD + GAP) + HEAD, ...SMALL }
-    x.fillStyle = '#10151c'
-    x.font = `600 17px ${FONT}`
-    x.fillText(says, at.x + 2, at.y - 8, at.w - 4)
-    x.fillStyle = pic?.back ?? '#fff'
-    x.fillRect(at.x, at.y, at.w, at.h)
-    if (pic) return put(x, pic, at)
-    x.fillStyle = '#5b6675'
-    x.fillText('This could not be drawn here.', at.x + 20, at.y + 40)
-  })
-  return jpeg(c)
-}
-
 export const draw: Draw = async (l, p, slides) => {
   const which = slides.map((n) => filled(p, l.slides[n - 1]))
   const alone = slides.length === 1
@@ -177,5 +115,5 @@ export const draw: Draw = async (l, p, slides) => {
     const says = `${slides[i]}. ${s.title}`
     return [...(s.look ? [{ says: s.show ? `${says} (the view)` : says, pic: x.view }] : []), ...(s.show ? [{ says: s.look ? `${says} (the drawing)` : says, pic: x.hands }] : [])]
   })
-  return Array.from({ length: Math.ceil(frames.length / (COLS * ROWS)) }, (_, i) => sheet(frames.slice(i * COLS * ROWS, (i + 1) * COLS * ROWS)))
+  return sheetsOf(frames)
 }

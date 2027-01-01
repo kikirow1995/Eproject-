@@ -24,7 +24,7 @@ import { addWish, wishesOf } from '../model/wishes'
 import type { Picture } from '../platform/pictures'
 import { buildPlan, type Built } from './build'
 import { applyChanges, type Changed } from './change'
-import { describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeProgress, describeRegister } from './describe'
+import { describeCircuit, describeElectrics, describeFloor, describeJob, describeJobs, describeMaterials, describeNotes, describeOne, describeOutside, describeProgress, describeRegister } from './describe'
 import { placeOf } from './electrics'
 import { finishesFound, outOfLibrary } from './finishes'
 import { howTo } from './how'
@@ -32,8 +32,8 @@ import { refOf as libRef, toLatest } from './latest'
 import { certificate, quote } from './papers'
 import { kindOf, placeSaid, type Plan, readPlan, text } from './plan'
 import { partsFound } from './readymade'
-import { refTo, refsOf, type Ref, type RefKind } from './refs'
-import { TARGET, floorOf, look, show } from './seeing'
+import { onOf, refTo, refsOf, type RefKind } from './refs'
+import { floorOf, look, show } from './seeing'
 import { workSum } from './sums'
 import { layOut, onShelf, thingsFound } from './things'
 import { nameKey } from './where'
@@ -54,7 +54,7 @@ export interface Told {
 }
 
 const st = () => useStore.getState()
-const NO_JOB = 'There is no build open. Start one with job { do: "new", name }, or open one with job { do: "open", id }.'
+const NO_JOB = 'There is no build open. Start one with builds { do: "new", name }, or open one with builds { do: "open", id }.'
 /** Why nothing can be changed on the job that is open. */
 const locked = () => no(lookedAt(st()) ? 'This is one of the app’s own examples, and it is only being looked at, so nothing on it can be changed. They can press “Keep a copy” in the strip over it, and then it can be.' : 'This build can be looked at but not changed: it is a copy they were sent.')
 const no = (words: string): Told => ({ text: words, wrong: true })
@@ -79,7 +79,7 @@ type Run = (x: Bag, p: Project | null) => Told | Promise<Told>
 
 // ───────────────────────── Reading ─────────────────────────
 
-const read_job: Run = async (x, p) => {
+const read_build: Run = async (x, p) => {
   if (!p) return no(NO_JOB)
   // what is out of the library is told of by its name
   if (usesOf(p).size) await loadShelf()
@@ -101,12 +101,17 @@ const read_job: Run = async (x, p) => {
       const said = nameKey(text(x.id) ?? '')
       const of = p.circuits.filter((q) => (ref ? q.id === id : !!said && nameKey(q.name) === said))
       if (of.length === 1) return { text: describeCircuit(p, of[0]) }
-      return no(`Say which circuit, by its reference: ${of.length ? of.map((c) => `${refsOf(p)('circuit', c.id)} on way ${c.way} of ${p.boards.find((b) => b.id === c.boardId)?.name}`).join('; ') : 'read_job { part: "electrics" } lists them'}.`)
+      return no(`Say which circuit, by its reference: ${of.length ? of.map((c) => `${refsOf(p)('circuit', c.id)} on way ${c.way} of ${p.boards.find((b) => b.id === c.boardId)?.name}`).join('; ') : 'read_build { part: "electrics" } lists them'}.`)
     }
     case 'garden':
       return { text: cut(describeOutside(p)) }
     case 'register':
       return { text: cut(describeRegister(p)) }
+    case 'jobs': {
+      if (!text(x.id)) return { text: cut(describeJobs(p)) }
+      const e = (await import('./jobs')).whichJob(p, x.id)
+      return typeof e === 'string' ? no(e) : { text: cut(describeOne(p, e)) }
+    }
     case 'notes':
       return { text: cut(describeNotes(p, settings)) }
     case 'materials':
@@ -118,11 +123,11 @@ const read_job: Run = async (x, p) => {
       return { text: [`Build: ${p.name}${p.ref ? `, reference ${p.ref}` : ''}`, `For: ${[c.name, c.address, c.postcode, c.phone, c.email].filter(Boolean).join(', ') || 'nobody yet'}`, `Where: ${[p.siteAddress, p.sitePostcode].filter(Boolean).join(', ') || 'not given'}`, ...(p.notes ? [`Notes: ${p.notes}`] : [])].join('\n') }
     }
     default:
-      return no('part is one of overview, floor, electrics, circuit, garden, register, notes, materials, progress, details.')
+      return no('part is one of overview, floor, electrics, circuit, garden, register, jobs, notes, materials, progress, details.')
   }
 }
 
-const REF_OF: Partial<Record<Found['type'], RefKind>> = { building: 'building', level: 'floor', room: 'room', opening: 'opening', stair: 'stairs', board: 'board', circuit: 'circuit', point: 'item', asset: 'asset', ground: 'ground', road: 'road', note: 'note', issue: 'observation', cert: 'certificate', quote: 'quote', invoice: 'quote' }
+const REF_OF: Partial<Record<Found['type'], RefKind>> = { building: 'building', level: 'floor', room: 'room', opening: 'opening', stair: 'stairs', board: 'board', circuit: 'circuit', point: 'item', asset: 'asset', ground: 'ground', road: 'road', note: 'note', work: 'job', issue: 'observation', cert: 'certificate', quote: 'quote', invoice: 'quote' }
 
 const seek: Run = async (x, p) => {
   const words = text(x.words)
@@ -305,11 +310,6 @@ const change: Run = async (x, was0) => {
   }
 }
 
-/** What a note can be on. A certificate is no place, so an observation that is given one says nowhere. */
-const onOf = (ref: Ref | undefined): (About & Target) | undefined => {
-  const t = ref && TARGET[ref.t]
-  return t && t !== 'obs' && t !== 'note' && t !== 'wish' ? { t, id: ref.id } : undefined
-}
 const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x)
 const CODES: readonly string[] = ['C1', 'C2', 'C3', 'FI'] satisfies ObsCode[]
 
@@ -366,7 +366,7 @@ const price: Run = (x, p) => (p ? quote(p, x, readOnly(st()) ? locked().text : u
 
 // ───────────────────────── Jobs and pages ─────────────────────────
 
-const job: Run = async (x, p) => {
+const builds: Run = async (x, p) => {
   const what = text(x.do) ?? 'list'
   const { index } = st()
   if (what === 'list') {
@@ -376,7 +376,7 @@ const job: Run = async (x, p) => {
   }
   if (what === 'open') {
     const m = index.find((q) => q.id === text(x.id))
-    if (!m) return no('There is no build by that id: job { do: "list" } gives them.')
+    if (!m) return no('There is no build by that id: builds { do: "list" } gives them.')
     await st().openProject(m.id)
     return st().project?.id === m.id ? { text: `Open now.\n${cut(describeJob(st().project!, st().settings, readOnly(st())))}`, did: `Opened ${m.name}` } : no('It could not be opened.')
   }
@@ -392,6 +392,9 @@ const job: Run = async (x, p) => {
   }
   return no('do is list, open or new.')
 }
+
+/** The work that wants doing on the build that is open, shown scene by scene. What does it is fetched when it is first wanted. */
+const jobs: Run = async (x, p) => (p ? (await import('./jobs')).jobs(x, p) : no(NO_JOB))
 
 const open_page: Run = async (x, p) => {
   if (!text(x.page)) return no('Say which page.')
@@ -434,7 +437,7 @@ const feedback: Run = (x) => {
 // ───────────────────────── What only a customer has ─────────────────────────
 
 const suggest: Run = (x, p) => {
-  if (!p) return no('They have no build open: job { do: "list" } gives theirs.')
+  if (!p) return no('They have no build open: builds { do: "list" } gives theirs.')
   if (!p.shared || st().own) return no('This is a build of their own, not a copy they were sent, so things are put on it with build or change.')
   const list = (Array.isArray(x.items) ? x.items : []) as Bag[]
   if (!list.length) return no('Give items: [{ kind, room, wall, along, words }].')
@@ -504,14 +507,17 @@ const making: Run = async (x, p) => {
 
 // ───────────────────────── All of them ─────────────────────────
 
-export const TOOLS: Record<string, Run> = { read_job, find: seek, how, work_out, look: see, show: display, build, change, make: making, note, undo, certificate: cert, quote: price, job, open_page, feedback, suggest, ask_for_job, lesson: lessons }
+/** What two of them went by before. A chat that was begun then goes on calling them that. */
+export const WAS: Record<string, string> = { read_job: 'read_build', job: 'builds' }
+
+export const TOOLS: Record<string, Run> = { read_build, find: seek, how, work_out, look: see, show: display, build, change, make: making, note, undo, certificate: cert, quote: price, builds, jobs, open_page, feedback, suggest, ask_for_job, lesson: lessons }
 
 /** What only somebody with jobs of their own has. A customer's copy cannot be changed in any case: this is so that it is said plainly. */
 const OWNERS = new Set(['build', 'change', 'make', 'note', 'undo', 'certificate', 'quote', 'lesson'])
 
 /** What the chat says while one is under way. */
 export const DOING: Record<string, string> = {
-  read_job: 'Reading the build',
+  read_build: 'Reading the build',
   find: 'Looking for it',
   how: 'Looking up how it is done',
   work_out: 'Working it out',
@@ -524,7 +530,8 @@ export const DOING: Record<string, string> = {
   undo: 'Undoing',
   certificate: 'On the certificate',
   quote: 'On the quote',
-  job: 'Finding the build',
+  builds: 'Finding the build',
+  jobs: 'On the job',
   open_page: 'Opening the page',
   feedback: 'Writing it down',
   suggest: 'Putting it on your build',
@@ -534,7 +541,7 @@ export const DOING: Record<string, string> = {
 
 /** One thing asked for, done. Whatever goes wrong with it is said in words, so that the AI can put it right or say so. */
 export async function runTool(name: string, input: unknown): Promise<Told> {
-  const run = TOOLS[name]
+  const run = TOOLS[WAS[name] ?? name]
   // the AI knows of something that this copy of the app does not: it is an older one, still open
   if (!run) return no('This copy of the app is older than that. Ask them to close the app and open it again, which brings it up to date, and then to ask once more.')
   const me = useAccount.getState().me

@@ -11,6 +11,7 @@ import { floorArea } from '../geom/regions'
 import { inOneLine } from './address'
 import { catOf, iconOf, typeName } from './assets'
 import { BOARD_KIND_LABEL, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
+import { explainName, isDone, stepsOf } from './explain'
 import { GROUND_KIND } from './ground'
 import { otherNames } from './itemsearch'
 import { libOf, shelfNow } from './library'
@@ -27,8 +28,8 @@ import type { Target } from './store'
 import { certName } from './today'
 import type { CertLine, Circuit, ID, NodeRef, Party, Project, ProjectMeta } from './types'
 
-export type FoundType = 'building' | 'level' | 'room' | 'opening' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'quote' | 'invoice' | 'day' | 'photo' | 'job' | 'page'
-export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'furniture' | 'outside' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
+export type FoundType = 'building' | 'level' | 'room' | 'opening' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'quote' | 'invoice' | 'day' | 'photo' | 'work' | 'job' | 'page'
+export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'furniture' | 'outside' | 'work' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
 
 export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'jobs', label: 'Builds' },
@@ -38,6 +39,7 @@ export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'furniture', label: 'Furniture' },
   { id: 'outside', label: 'Outside' },
+  { id: 'work', label: 'Jobs' },
   { id: 'notes', label: 'Notes' },
   { id: 'issues', label: 'Observations' },
   { id: 'certs', label: 'Certificates' },
@@ -82,7 +84,7 @@ export interface Found {
   run?: () => void
 }
 
-const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, opening: 8, stair: 8, page: 9, cert: 9, diagram: 9, quote: 9, invoice: 9, note: 10, issue: 10, day: 11, photo: 11, cable: 12, job: 13 }
+const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, opening: 8, stair: 8, page: 9, cert: 9, diagram: 9, quote: 9, invoice: 9, work: 10, note: 10, issue: 10, day: 11, photo: 11, cable: 12, job: 13 }
 
 const lower = (...parts: (string | number | undefined | false)[]) =>
   parts
@@ -367,6 +369,19 @@ export function buildIndex(p: Project): Found[] {
     })
   }
 
+  for (const e of p.explains ?? []) {
+    const about = [...new Set(e.steps.flatMap((s) => s.name?.trim() || []))]
+    push({
+      type: 'work',
+      group: 'work',
+      id: e.id,
+      title: explainName(e),
+      sub: ['Job', stepsOf(e), isDone(e) ? 'done' : e.urgent ? 'urgent' : '', e.who && `for ${e.who}`].filter(Boolean).join(' · '),
+      where: about.slice(0, 3).join(' · '),
+      words: lower('work to do task', e.folder, e.say, e.by, ...about.slice(3), ...e.steps.map((s) => s.words)),
+    })
+  }
+
   for (const c of p.certificates)
     push({
       type: 'cert',
@@ -549,7 +564,7 @@ function scoreWords(f: Found, code: string | undefined, words: Asked['words']): 
 }
 
 /** What is looked for less often gives way to what is looked for more: a socket before the cable that feeds it. */
-const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, opening: 0.9, page: 0.95, job: 0.9, note: 0.9, issue: 0.9, day: 0.85, photo: 0.85, level: 0.95 }
+const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, opening: 0.9, page: 0.95, job: 0.9, work: 0.95, note: 0.9, issue: 0.9, day: 0.85, photo: 0.85, level: 0.95 }
 
 export interface FindOpts {
   group?: FindGroup

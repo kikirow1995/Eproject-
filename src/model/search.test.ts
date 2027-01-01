@@ -93,6 +93,22 @@ describe('finding things', () => {
     expect(find(index, 'skim ceiling').map((f) => f.type)).toContain('note')
   })
 
+  it('finds a job on it by what it is called, by what its scenes say and are about, and by who is to do it', () => {
+    const q = buildDemo()
+    const scene = (words: string, name?: string) => ({ id: words, pic: '', w: 4, h: 3, view: 'plan' as const, marks: [], words, ...(name ? { name } : {}) })
+    q.explains = [
+      { id: 'e1', name: 'Move the sockets', created: '', who: 'Sam', urgent: true, folder: 'First fix', say: 'Mind the underfloor heating', steps: [scene('Cut the chase', 'Hall socket'), scene('Second of them')] },
+      { id: 'e2', name: 'Hang the chandelier', created: '', closed: '2026-12-01', steps: [scene('Use the ladder')] },
+    ]
+    const list = buildIndex(q)
+    const first = (words: string) => find(list, words).find((f) => f.type === 'work')
+    expect(first('move the sockets')).toMatchObject({ id: 'e1', title: 'Move the sockets', sub: 'Job · 2 scenes · urgent · for Sam', where: 'Hall socket' })
+    for (const words of ['chase', 'underfloor', 'first fix', 'sam']) expect(first(words)?.id, words).toBe('e1')
+    expect(first('chandelier')).toMatchObject({ id: 'e2', sub: 'Job · 1 scene · done' })
+    expect(find(list, 'chandelier')[0].id).toBe('e2')
+    expect(FIND_GROUPS.find((g) => g.id === 'work')?.label).toBe('Jobs')
+  })
+
   it('keeps to the group asked for, and counts what is in each', () => {
     for (const g of FIND_GROUPS) expect(find(index, '', { group: g.id, limit: 5000 }).every((f) => f.group === g.id)).toBe(true)
     const n = tally(index, 'light')

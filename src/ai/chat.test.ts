@@ -49,6 +49,7 @@ import { useAccount } from '../account/state'
 import { buildDemo } from '../model/demo'
 import { newProject } from '../model/ops'
 import { useStore } from '../model/store'
+import { showsOf } from '../model/scenes'
 import * as chat from './chat'
 import { useAi } from './state'
 import { runTool } from './tools'
@@ -64,7 +65,7 @@ const hall = [{ name: 'House', floors: [{ name: 'Ground floor', rooms: [{ name: 
 let call = 0
 /** What comes back once something has been said: what it wants done, one after another. */
 const wants = (...cs: [string, unknown][]) => [{ t: 'chat', chat: { id: 'c1', title: 'A chat' } }, { t: 'said', m: { id: 1, at: '', who: 'you', words: 'please' } }, { t: 'calls', calls: cs.map(([name, input]) => ({ id: `k${call++}`, name, input })) }]
-const told = () => h.sent.filter((b) => b.do === 'results').flatMap((b) => b.results as { name: string; text: string; wrong: boolean; did: string }[])
+const told = () => h.sent.filter((b) => b.do === 'results').flatMap((b) => b.results as { name: string; text: string; wrong: boolean; did: string; made?: string }[])
 /** Say something, and go through with it to the end. */
 async function say(...cs: [string, unknown][]): Promise<void> {
   h.next = [wants(...cs), ...h.next]
@@ -72,7 +73,7 @@ async function say(...cs: [string, unknown][]): Promise<void> {
   await until(() => !useAi.getState().busy)
   await new Promise((ok) => setTimeout(ok, 20))
 }
-const doc = { documentElement: { dataset: {}, style: { setProperty: () => {} }, classList: { toggle: () => {}, add: () => {}, remove: () => {} } }, querySelector: () => null, hidden: false, activeElement: null as unknown, addEventListener: () => {}, removeEventListener: () => {} }
+const doc = { documentElement: { dataset: {}, style: { setProperty: () => {} }, classList: { toggle: () => {}, add: () => {}, remove: () => {}, contains: () => false } }, querySelector: () => null, hidden: false, activeElement: null as unknown, addEventListener: () => {}, removeEventListener: () => {} }
 /** They are in the middle of writing something. */
 const typing = (on: boolean) => {
   doc.activeElement = on ? { tagName: 'TEXTAREA', type: '', closest: () => null } : null
@@ -114,7 +115,7 @@ describe('what is asked for is done on the job that it was asked about', () => {
     for (const [name, input] of [
       ['build', { buildings: [{ ...hall[0], floors: [{ ...hall[0].floors[0], assets: [{ what: 'fridge freezer', room: 'Kitchen' }] }] }] }],
       // one that is to be of another sort may be out of the library
-      ['change', { changes: [{ id: 'job', set: { client: { name: 'Mr First' } } }, { id: 'supply', set: { ze: 0.2 } }, { id: 'o:none', set: { type: 'x' } }] }],
+      ['change', { changes: [{ id: 'build', set: { client: { name: 'Mr First' } } }, { id: 'supply', set: { ze: 0.2 } }, { id: 'o:none', set: { type: 'x' } }] }],
     ] as const) {
       open(buildDemo())
       let come = () => {}
@@ -203,6 +204,91 @@ describe('where whoever asks is', () => {
     await say(['look', { view: '3d', whole: true }])
     expect(useAi.getState().trouble).toBe('There is no credit left.')
     expect(S().ui).toMatchObject({ screen: 'project', tab: 'model', mode: '2d', layers })
+  })
+})
+
+describe('a job on the build', () => {
+  /** Two scenes of it, of which the second is up. */
+  const withJob = (edit = false) => {
+    const p = buildDemo()
+    const [b] = p.buildings
+    const scene = (id: string, x: number) => ({ id, pic: `pic-${id}`, w: 4, h: 3, view: 'plan' as const, marks: [], words: id, from: { mode: '2d' as const, buildingId: b.id, levelId: b.levels[0].id, x, y: 2, w: 5 } })
+    p.explains = [{ id: 'job1', name: 'Move it', created: '', steps: [scene('s1', 1), scene('s2', 5)] }]
+    open(p)
+    S().setUi({ screen: 'project', tab: 'model', mode: '2d', buildingId: b.id, levelId: b.levels[0].id, through: { id: 'job1', i: 1, ...(edit ? { edit: true as const } : {}) }, explainId: undefined })
+  }
+  const LOOK: [string, unknown] = ['look', { view: '3d', whole: true }]
+  const SCENES = [{ words: 'One', room: 'Hall' }, { words: 'Two', room: 'Study', view: '3d' }]
+  /** The drawing is not there to take the picture of a scene that comes up: it is put by all the same, as it would be. */
+  const filming = () =>
+    useStore.subscribe((s) => {
+      const t = s.ui.through
+      const x = t && s.project?.explains?.find((e) => e.id === t.id)?.steps[t.i]
+      if (x && !x.pic) setTimeout(() => s.quietly((d) => void Object.assign(d.explains!.find((e) => e.id === t.id)!.steps.find((q) => q.id === x.id)!, { pic: `of-${x.id}`, shows: showsOf(x) })), 5)
+    })
+
+  it('goes on from the scene that they were at when something else has been looked at, whether they were making it or going through it', async () => {
+    for (const edit of [false, true]) {
+      withJob(edit)
+      useAi.setState({ draft: { words: 'please', pics: [] } })
+      await say(LOOK, LOOK)
+      expect(S().ui.through).toMatchObject({ id: 'job1', i: 1 })
+      expect(!!S().ui.through!.edit).toBe(edit)
+      expect(S().ui).toMatchObject({ screen: 'project', tab: 'model', mode: '2d' })
+      // and nothing of it is any different
+      expect(now().explains![0].steps.map((s) => [s.pic, s.view])).toEqual([['pic-s1', 'plan'], ['pic-s2', 'plan']])
+    }
+  })
+  it('has its own page open again after that', async () => {
+    withJob()
+    S().setUi({ tab: 'jobs', through: undefined, explainId: 'job1', explainAt: 1 })
+    await say(LOOK)
+    expect(S().ui).toMatchObject({ tab: 'jobs', explainId: 'job1', explainAt: 1 })
+    expect(S().ui.through).toBeUndefined()
+  })
+  it('is made in front of them, is where they are left, and is taken back in one', async () => {
+    withJob()
+    const off = filming()
+    await say(LOOK, ['jobs', { do: 'new', name: 'By the AI', scenes: SCENES }], LOOK, ['change', { changes: [{ id: 'build', set: { name: 'The Mill' } }] }])
+    off()
+    expect(told().map((t) => [t.name, !!t.wrong])).toEqual([['look', false], ['jobs', false], ['look', false], ['change', false]])
+    expect(now().explains!.map((e) => e.name)).toEqual(['By the AI', 'Move it'])
+    // the look that came after it is over with again
+    expect(S().ui.through).toMatchObject({ id: now().explains![0].id, i: 0 })
+    expect(S().ui).toMatchObject({ tab: 'model', mode: '2d' })
+    // the one thing can be gone to, and what is on the drawing looked at
+    expect(told()[1]).toMatchObject({ made: `job_${now().explains![0].id}` })
+    expect(useAi.getState().turn).toMatchObject({ steps: 2, made: true, drawn: true })
+    expect(useAi.getState().turn!.mixed).toBeFalsy()
+    expect(chat.canUndo()).toBe(true)
+    chat.undoAll()
+    expect(now().explains!.map((e) => e.name)).toEqual(['Move it'])
+    expect(now().name).not.toBe('The Mill')
+  })
+  it('counts as one step though the picture of a scene is put by while it is made', async () => {
+    withJob()
+    const was = now()
+    h.shelf = new Promise((ok) => setTimeout(ok, 30))
+    setTimeout(() => S().quietly((d) => void (d.explains![0].steps[1].w = 5)), 5)
+    await say(['build', { buildings: [{ name: 'Shed', floors: [{ name: 'Ground floor', rooms: [{ name: 'Shed', box: [0, 0, 2, 2] }] }] }] }])
+    expect(now()).not.toBe(was)
+    expect(useAi.getState().turn).toMatchObject({ steps: 1 })
+    expect(useAi.getState().turn!.mixed).toBeFalsy()
+    chat.undoAll()
+    expect(now().buildings).toHaveLength(was.buildings.length)
+  })
+  it('is still up where nothing came of the one that was asked for', async () => {
+    withJob(true)
+    await say(['jobs', { do: 'new', name: 'Nothing in it', scenes: [] }])
+    expect(told()[0]).toMatchObject({ wrong: true })
+    expect(S().ui.through).toMatchObject({ id: 'job1', i: 1, edit: true })
+  })
+  it('is done by a chat that was begun before the tools had the names that they have now, and the server is told what this app can do', async () => {
+    withJob()
+    await say(['read_job', { part: 'overview' }], ['job', { do: 'list' }], ['change', { changes: [{ id: 'job', set: { name: 'Called this' } }] }])
+    expect(told().map((t) => [t.name, !!t.wrong])).toEqual([['read_job', false], ['job', false], ['change', false]])
+    expect(now().name).toBe('Called this')
+    expect(h.sent.find((b) => b.do === 'send')).toMatchObject({ knows: 2 })
   })
 })
 

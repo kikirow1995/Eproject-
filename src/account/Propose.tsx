@@ -5,6 +5,7 @@
 import { ArrowRight, ClipboardPlus, HandHelping, MousePointer2, Undo2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { sendExplain, showJob, wantsNotSent } from '../features/explaining'
+import { useScene } from '../features/scene'
 import { useNoBlanks, WishTray } from '../features/Wishes'
 import { allNotSent, notSent } from '../model/explain'
 import { useProject, useStore, useUi } from '../model/store'
@@ -53,6 +54,8 @@ export default function Propose() {
 
   useNoBlanks()
 
+  const folded = useScene((s) => s.folded)
+
   const was = ui.wishFor ? list?.find((r) => r.id === ui.wishFor) : undefined
   const mine = useMemo(() => wantsNotSent(p, ui.wishFor).length, [p, ui.wishFor])
   /** The job that goes with what they are putting right; and otherwise every one that is not sent, each of which goes by itself. */
@@ -87,8 +90,8 @@ export default function Propose() {
   )
   return (
     <>
-      {/* while a job is being made, what there is to press is all in the one bar (see ScenePanel.tsx) */}
-      <div ref={ref} hidden={ui.tool === 'explain'} className={`float toolbar dock wish-dock ${phone ? 'dk-bar' : 'dk-side'} ${busy ? 'dk-grouped' : 'dk-shut'}`} data-tour="wish-dock">
+      {/* while a job is being made or gone through, what there is to press is with its words (see ScenePanel.tsx). With those folded away this is there again */}
+      <div ref={ref} hidden={ui.tool === 'explain' || (!!ui.through && !folded)} className={`float toolbar dock wish-dock ${phone ? 'dk-bar' : 'dk-side'} ${busy ? 'dk-grouped' : 'dk-shut'}`} data-tour="wish-dock">
         {phone && busy ? <div className="dock-tabs">{row}</div> : busy ? <div className="dock-col one">{row}</div> : row}
       </div>
       {adding && <WishTray says={mine ? `${mine} not sent yet` : 'Nothing is sent until you press Send'} />}

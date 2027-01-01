@@ -56,7 +56,8 @@ export async function talk(who, body, until) {
   const last = all.filter((x) => x.t !== 'beat').at(-1)
   return { status: r.status, cors: r.headers.get('access-control-allow-origin'), all, last, chat: all.find((x) => x.t === 'chat')?.chat.id, calls: all.find((x) => x.t === 'calls')?.calls, live: all.filter((x) => x.t === 'text').map((x) => x.d).join(''), said: all.filter((x) => x.t === 'said').map((x) => x.m) }
 }
-export const say = (words, more = {}) => ({ do: 'send', words, model: 'claude-opus-5-6', effort: 'medium', device: 'phone', files: [], ...more })
+/** `knows`: how much that copy of the app can do, as it says itself. Nothing said is one from before jobs could be made. */
+export const say = (words, more = {}) => ({ do: 'send', words, model: 'claude-opus-5-6', effort: 'medium', device: 'phone', files: [], knows: 2, ...more })
 export const did = (chat, calls, more = {}) => ({ do: 'results', chat, results: calls.map((c) => ({ id: c.id, name: c.name, text: `Done: ${c.name}.`, did: `Did ${c.name}`, pics: [], wrong: false, ...more })) })
 // a line kept open from last time can be shut by the other end just as it is used again
 export const fromClaude = async (what) => (await fetch(`${CLAUDE}/${what}`).catch(() => fetch(`${CLAUDE}/${what}`))).json()

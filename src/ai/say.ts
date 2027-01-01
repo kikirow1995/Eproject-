@@ -6,6 +6,7 @@ import { learns, useAccount } from '../account/state'
 import { placeName } from '../features/feedback'
 import { obsWhere, openCount, subjectOf } from '../model/notes'
 import { kindName, ROOM_TYPE } from '../model/catalog'
+import { explainName } from '../model/explain'
 import { onRegister, shelfNow } from '../model/library'
 import { madeBy } from '../model/made'
 import { circuitRef } from '../model/ops'
@@ -110,6 +111,16 @@ function openOn(ui: UI): string {
   return ui.screen === 'learning' && ui.lesson ? `, with the lesson whose id is ${ui.lesson} up${ui.slide === undefined ? '' : `, at slide ${ui.slide + 1}`}, which is what they most likely mean by "this"` : ''
 }
 
+/** The job that is up on the drawing, and which scene of it, or whose page is open. */
+function jobUp(p: Project, ui: UI): string | undefined {
+  const model = ui.screen === 'project' && ui.tab === 'model'
+  const e = p.explains?.find((x) => x.id === (ui.explainId ?? (model ? ui.through?.id : undefined)))
+  if (!e) return undefined
+  const called = `the job ${refsOf(p)('job', e.id)} “${explainName(e)}”`
+  if (ui.explainId) return `The page of ${called} is open, and is what they most likely mean by "this" or "this job".`
+  return `They are ${ui.through!.edit ? 'making' : 'going through'} ${called}, and have scene ${ui.through!.i + 1} of ${e.steps.length} up: that is what they most likely mean by "this", "this scene" or "this job".`
+}
+
 /** All of it, as it is at this moment. */
 export function appSays(now = new Date()): string {
   const s = useStore.getState()
@@ -128,6 +139,8 @@ export function appSays(now = new Date()): string {
   const l = b?.levels.find((x) => x.id === ui.levelId)
   out.push(`On their screen, beside this chat: ${place ?? 'a menu'}${l ? `, ${l.name} of ${b!.name}` : ''}${openOn(ui)}.`)
   const sel = model ? pickedOut(p, ui.selection) : undefined
+  const job = p && jobUp(p, ui)
+  if (job) out.push(job)
   if (sel) out.push(`Picked out on the drawing, and what they most likely mean by "this": ${sel}.`)
   if (!p) {
     out.push('No build is open.')
@@ -136,7 +149,7 @@ export function appSays(now = new Date()): string {
     return out.join('\n')
   }
   out.push('', 'The build that is open:', describeJob(p, settings, readOnly(s)))
-  if (p.shared) out.push('This is a copy that the customer was sent. It cannot be changed here: what they would like is put on it with suggest.')
-  else if (openCount(p)) out.push(`(${openCount(p)} notes still to be dealt with: read_job { part: "notes" })`)
+  if (p.shared) out.push('This is a copy that the customer was sent. It cannot be changed here: what they would like is put on it with suggest, or shown with jobs.')
+  else if (openCount(p)) out.push(`(${openCount(p)} notes still to be dealt with: read_build { part: "notes" })`)
   return out.join('\n')
 }

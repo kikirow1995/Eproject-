@@ -403,14 +403,14 @@ const onWall = (it: Put) => (it.ways !== undefined ? it.kind !== 'feeder-pillar'
 
 const fromEdge = (poly: Vec2[], q: Vec2) => poly.reduce((m, c, i) => Math.min(m, closestOnSeg(q, c, poly[(i + 1) % poly.length]).d), Infinity)
 
-/** The room an item is in: for one on a wall, the room it looks into. On the outer face of an outside wall it is in none. */
-export function roomForItem(level: Level | undefined, it: Put): Room | undefined {
+/** The room an item is in: for one on a wall, the room it looks into. On the outer face of an outside wall it is in none. `wall`: whether it is on one, where that is known already. */
+export function roomForItem(level: Level | undefined, it: Put, wall = onWall(it)): Room | undefined {
   if (!level) return undefined
   const a = it.angle ?? 0
   const ahead = (d: number) => v(it.x + Math.cos(a) * d, it.y + Math.sin(a) * d)
   const here = ahead(0)
   const own = roomAt(level, here)
-  if (!onWall(it)) return own
+  if (!wall) return own
   const front = roomAt(level, ahead(0.15))
   if (front && pointInPoly(ahead(0.15), front.poly)) return front
   // well inside a room it is in that, whichever way it happens to be turned

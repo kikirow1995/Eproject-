@@ -303,6 +303,40 @@ describe('where a scene is gone through', () => {
   })
 })
 
+describe('a scene that is put down for something else to be looked at', () => {
+  it('has nothing of it gone, though there is nothing in it yet, where closing the job would have taken that away', async () => {
+    open()
+    await ex.newJob()
+    const { id } = job()
+    ex.setAside()
+    expect(st().ui.through).toBeUndefined()
+    expect(st().ui.tool).toBe('select')
+    expect(job()).toMatchObject({ id, steps: [{ words: '' }] })
+    // and it goes on from there
+    ex.goThrough(id, 0, true)
+    ex.editScene((s) => ({ ...s, words: 'Here' }))
+    expect(job().steps[0].words).toBe('Here')
+    ex.closeJob()
+  })
+  it('is come back to at the first of it that is not done, or the one that is said', async () => {
+    open()
+    await ex.newJob()
+    for (const words of ['One', 'Two', 'Three']) {
+      ex.editScene((s) => ({ ...s, words }))
+      if (words !== 'Three') ex.nextScene()
+    }
+    const { id, steps } = job()
+    ex.setAside()
+    ex.tick(id, steps[0].id)
+    expect(ex.openJob(id)).toBe(1)
+    expect(st().ui.through).toMatchObject({ id, i: 1 })
+    expect(st().ui.through!.edit).toBeFalsy()
+    expect(ex.openJob(id, 2)).toBe(2)
+    expect(st().ui.through).toMatchObject({ i: 2 })
+    ex.closeJob()
+  })
+})
+
 describe('a job that a customer asked for', () => {
   const s = (id: string): ExplainStep => ({ id, pic: '', w: 4, h: 3, view: 'plan', marks: [], words: 'x' })
   it('tells them when the last of it is ticked, and again when that is taken back', async () => {

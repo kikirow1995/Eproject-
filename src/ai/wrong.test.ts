@@ -52,7 +52,7 @@ describe('what looks out of place, in words', () => {
     expect(one[0]).toContain('6 like this')
     for (const f of many) expect(one[0]).toContain(ref('circuit', f.circuitId))
     // and there is an end to it
-    expect(wrongLines(p, lotsOn(p).on, { most: 1 }).at(-1)).toMatch(/^And \d+ more: read_job \{ part: "notes" \}/)
+    expect(wrongLines(p, lotsOn(p).on, { most: 1 }).at(-1)).toMatch(/^And \d+ more: read_build \{ part: "notes" \}/)
   })
 
   it('says who has said that it is fine, and why, and says no more of it as if it were wrong', () => {
@@ -251,7 +251,7 @@ describe('that something is right as it is', () => {
     // and none of those that there are will do it, however it is asked
     const tick = { [f.key]: { by: 'Sam Carter', at: '2027-03-01T10:00:00.000Z', title: f.title, text: f.text } }
     for (const set of [{ checked: tick }, { checked: true }, { fine: true }, { away: { one: tick } }, { accepted: ['x'] }]) {
-      await runTool('change', { changes: [{ id: circuit, set }, { id: 'job', set }, { id: 'supply', set }] })
+      await runTool('change', { changes: [{ id: circuit, set }, { id: 'build', set }, { id: 'supply', set }] })
       await runTool('certificate', { do: 'set', id: cert, set })
       await runTool('note', { text: 'It is fine', id: circuit, ...set })
       await runTool('build', { ...KITCHEN, ...set })

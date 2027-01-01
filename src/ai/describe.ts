@@ -16,19 +16,21 @@ import { groupsOfSwitch, worked } from '../model/lighting'
 import { takeOff } from '../model/materials'
 import { allNotes } from '../model/notes'
 import { circuitRef, plural } from '../model/ops'
+import { explainName, isDone, stepsOf } from '../model/explain'
 import { invoiceStep, paperId, papersOf, quoteStep } from '../model/papers'
 import { money, priceUp, tradeOf } from '../model/quote'
 import { toTest } from '../model/patround'
 import { daysSorted, groups, overall } from '../model/progress'
+import { litCalled, litOf } from '../model/scenes'
 import { ROAD_KIND, realBuildings } from '../model/site'
 import { saidOf } from '../model/supply'
-import type { Building, Circuit, Level, Project, Room, Settings, Vec2 } from '../model/types'
+import type { About, Building, Circuit, Explain, ExplainStep, Level, Lit, Project, Room, Settings, Vec2 } from '../model/types'
 import { called, certShort } from '../certs/names'
 import { boxOf } from './build'
 import { lookOf } from './doors'
 import { madeIn, outsideIn, roomIn } from './finishes'
 import { madeOf } from './readymade'
-import { refsOf } from './refs'
+import { refsOf, TARGET, type RefKind } from './refs'
 import { isThing, thingsLine } from './things'
 import { goesTo, sideOfRoom, wallsOf, whatIsOn } from './where'
 import { LEVEL, dealtWith, isWrong, lotsOn, whoLooked, wrongLines } from './wrong'
@@ -65,6 +67,7 @@ export function describeJob(p: Project, s: Settings, readOnly = false): string {
   if (furnitureOf(p).length) out.push(`FURNITURE: ${plural(furnitureOf(p).length, 'piece')}`)
   const notes = allNotes(p).filter((n) => !n.done)
   if (notes.length) out.push(`NOTES AND OBSERVATIONS still open: ${notes.length}`)
+  out.push(...jobsToDo(p, 12))
   const wrong = lotsOn(p, s).on.filter(isWrong)
   if (wrong.length) out.push(`LOOKS WRONG: ${[wrong.filter((f) => f.level === 'fail').length, wrong.filter((f) => f.level !== 'fail').length].flatMap((n, i) => (n ? `${n} to ${i ? 'check' : 'put right'}` : [])).join(', ')}`)
   for (const c of p.certificates) out.push(`CERTIFICATE ${ref('certificate', c.id)} ${certShort(c)} ${called(c)}, ${c.status}${c.issued ? ` ${c.issued.slice(0, 10)}` : ''}`)
@@ -236,6 +239,73 @@ export function describeNotes(p: Project, s?: Settings): string {
     ...part('PUT AWAY by somebody, and still so:', away.filter(isWrong), false),
   ]
   return out.join('\n') || (p.shared ? 'There are no notes or observations on this build.' : 'There are no notes or observations on this build, and nothing on it looks wrong.')
+}
+
+// ───────────────────────── the jobs on it ─────────────────────────
+
+const REF = new Map(Object.entries(TARGET).map(([kind, t]) => [t as About['t'], kind as RefKind]))
+
+/** A job in a line: what it is called, how long it is, and who is to do it by when. On a customer's copy, whose it is. */
+export function jobLine(p: Project, e: Explain): string {
+  const done = e.steps.filter((s) => s.done).length
+  return [
+    `${refsOf(p)('job', e.id)} "${explainName(e)}", ${stepsOf(e)}`,
+    isDone(e) ? `done${e.closed ? ` ${e.closed}` : ''}` : done ? `${done} of them done` : '',
+    p.shared ? (!e.own ? 'from their electrician' : e.sent ? 'their own, sent' : 'their own, NOT sent yet') : e.ask ? 'asked for by the customer' : '',
+    e.who ? `for ${e.who}` : '',
+    e.due ? `wanted by ${e.due}` : '',
+    e.urgent ? 'urgent' : '',
+    e.folder ? `in the folder "${e.folder}"` : '',
+    e.client ? 'the client sees it on their copy' : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
+}
+
+/** The jobs that there is still something to do of, a line each, and how many there are besides. */
+function jobsToDo(p: Project, most: number): string[] {
+  const all = p.explains ?? []
+  const open = all.filter((e) => !isDone(e)).sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent))
+  const more = [open.length > most ? `${open.length - most} more to do` : '', all.length > open.length ? `${all.length - open.length} done` : ''].filter(Boolean)
+  return [...open.slice(0, most).map((e) => `JOB ${jobLine(p, e)}`), ...(more.length ? [`${open.length ? 'AND ' : ''}JOBS: ${more.join(', ')}`] : [])]
+}
+
+/** What is lit up in a scene, by what it goes by. */
+function litLine(p: Project, ref: ReturnType<typeof refsOf>, x: Lit): string {
+  const by = (on: About) => ref(REF.get(on.t) ?? 'item', on.id)
+  if (x.t === 'leg') return `the cable ${ref(x.a.t === 'b' ? 'board' : 'item', x.a.id)} to ${ref(x.b.t === 'b' ? 'board' : 'item', x.b.id)}, ${litCalled(p, x)}`
+  if (x.t === 'reading') return `the reading ${x.say} at ${by(x.on)}`
+  if (x.t === 'thing') return `${litCalled(p, x)}${REF.has(x.on.t) ? ` ${by(x.on)}` : ''}`
+  const room = roomNameAt(levelIn(p, x.at.buildingId, x.at.levelId), x.at)
+  return `the place ${litCalled(p, x)}, at ${at(x.at)}${x.at.h === undefined ? '' : ` ${m(x.at.h)} m up`}${room ? ` in ${room}` : ''}`
+}
+const SEEN_IN: Record<ExplainStep['view'], string> = { plan: 'the plan', wall: 'one wall', '3d': '3D', walk: 'on foot', photo: 'a photo' }
+
+/** All of one job, scene by scene, for whoever is to change it or to say what there is to do. */
+export function describeOne(p: Project, e: Explain): string {
+  const ref = refsOf(p)
+  return [
+    `JOB ${jobLine(p, e)}${e.by ? `. Made by ${e.by}` : ''}, ${e.created.slice(0, 10)}`,
+    ...(e.say?.trim() ? [`Else to know: ${e.say.trim()}`] : []),
+    ...e.steps.flatMap((s, i) => {
+      const lit = litOf(s)
+      const l = s.from?.levelId ? levelIn(p, s.from.buildingId ?? '', s.from.levelId) : undefined
+      const photos = s.photos?.length ?? 0
+      return [
+        `SCENE ${i + 1}: ${SEEN_IN[s.view]}${l ? `, ${l.name}` : ''}${s.alone ? ', with the rest left out of sight' : ''}${photos ? `, ${plural(photos, 'photo')} with it` : ''}${s.done ? `, done ${s.done}` : ''}`,
+        ...lit.map((x) => `  ${litLine(p, ref, x)}`),
+        ...(lit.length || !s.name ? [] : [`  ${s.name}`]),
+        ...(s.words.trim() ? [`  "${s.words.trim()}"`] : ['  with no words yet']),
+      ]
+    }),
+  ].join('\n')
+}
+
+/** Every job on the build in a line, those still to be done first. */
+export function describeJobs(p: Project): string {
+  const all = p.explains ?? []
+  if (!all.length) return p.shared ? 'There are no jobs on this build: nothing that they have shown, and nothing that they have been shown.' : 'There are no jobs on this build yet.'
+  return [...jobsToDo(p, 200), ...all.filter(isDone).slice(0, 60).map((e) => `  ${jobLine(p, e)}`)].join('\n')
 }
 
 /** How far the job has got, stage by stage, and the last few days of its log. */

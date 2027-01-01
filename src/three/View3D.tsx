@@ -171,8 +171,8 @@ export function View3D() {
 
   // it is drawn again when what the furniture looks like has come: until then each is a plain box of its size
   const shelf = useShelfFor(p)
-  // what a customer would like has a mark of its own to find it by from above: on foot there is the way to it as well
-  const aim = !walk && ui.target?.t === 'wish' ? undefined : ui.target
+  // what a customer would like has a mark of its own to find it by from above: on foot there is the way to it as well. What a scene is about is lit up
+  const aim = ui.through || (!walk && ui.target?.t === 'wish') ? undefined : ui.target
   const goAsked = toGoTo(ui, p.id)
   const shotAsked = toShow(ui)
   const doors = useDoors()
@@ -438,7 +438,7 @@ export function View3D() {
       </div>
 
       {/* on the way round what has been pointed out, the bar for that says what this is */}
-      {here && !ui.target && !ui.looking && (
+      {here && !ui.target && !ui.looking && !ui.through && (
         <div className="float hud-top come" role="status">
           <MapPinCheck size={16} color="var(--ok)" />
           <div className="grow ellipsis">

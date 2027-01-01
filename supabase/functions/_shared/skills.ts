@@ -20,12 +20,14 @@ export interface Skill {
 export const SKILLS: readonly Skill[] = [
   { id: 'build', name: 'Build a property', says: 'From photos, plans and sketches, or from what they say.', side: 'eproject', who: 'trade', tools: ['build'] },
   { id: 'change', name: 'Change a build and its wiring', says: 'Move, rewire or take out what is there, and put notes on it.', side: 'eproject', who: 'trade', tools: ['change', 'note'] },
+  { id: 'jobs', name: 'Make jobs on a build', says: 'Scene by scene, to show whoever is to do the work.', side: 'eproject', who: 'trade', tools: ['jobs'] },
   { id: 'library', name: 'Make things for the library', says: 'Furniture, fittings, finishes and building parts.', side: 'eproject', who: 'trade', tools: ['make'] },
   { id: 'certificates', name: 'Fill in certificates', says: 'It can never sign or issue one.', side: 'eproject', who: 'trade', tools: ['certificate'] },
   { id: 'board', name: 'Read a fuse board from a photo', side: 'eproject', who: 'trade', tools: [] },
   { id: 'quotes', name: 'Write quotes and invoices', says: 'It can never send one.', side: 'eproject', who: 'trade', tools: ['quote'] },
   { id: 'lessons', name: 'Write lessons', says: 'For the creator to approve before anybody sees them.', side: 'eproject', who: 'trade', tools: ['lesson'], ours: true },
   { id: 'suggest', name: 'Show what they would like on their build', side: 'eproject', who: 'customer', tools: ['suggest'] },
+  { id: 'show_job', name: 'Make a job that shows what they would like', says: 'Scene by scene on their build. They send it themselves.', side: 'eproject', who: 'customer', tools: ['jobs'] },
   { id: 'ask', name: 'Fill in a request for work', says: 'They look it over and send it themselves.', side: 'eproject', who: 'customer', tools: ['ask_for_job'] },
 ]
 /** What there is to switch for somebody of that kind. */

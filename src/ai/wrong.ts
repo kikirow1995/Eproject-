@@ -56,7 +56,7 @@ export function wrongLines(p: Project, list: readonly Fault[], { open = true, mo
     return `${level(f)}${kindSaid(f)}, ${all.length} like this${refs.length ? ` (${refs.slice(0, NAMED).join(', ')}${refs.length > NAMED ? ` and ${refs.length - NAMED} more` : ''})` : ''}: ${is}`
   })
   const left = cards.slice(most).reduce((n, c) => n + c.all.length, 0)
-  return left ? [...out, `And ${left} more: read_job { part: "notes" } has all of it.`] : out
+  return left ? [...out, `And ${left} more: read_build { part: "notes" } has all of it.`] : out
 }
 
 /**

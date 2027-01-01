@@ -152,7 +152,7 @@ describe('small changes', () => {
     const p = house()
     const r = applyChanges(p, [
       { id: 'supply', set: { earthing: 'TT', ze: 21, main_fuse: 80 } },
-      { id: 'job', set: { name: 'The Mill', premises: 'commercial', colour: 'red' } },
+      { id: 'build', set: { name: 'The Mill', premises: 'commercial', colour: 'red' } },
       { id: 'i:nothere', delete: true },
       { id: refsOf(p)('circuit', p.circuits[0].id), set: { csa: 3 } },
     ])
@@ -170,7 +170,7 @@ describe('small changes', () => {
     p.notebook = [{ id: 'note1', text: 'Sticks', kind: 'note', on: { t: 'job' }, created: '', updated: '', done: false } as never]
     const door = l.openings.find((o) => o.kind === 'door')!
     const asked: [string, object][] = [
-      ['job', { colour: 'red', client: { mobile: '1' } }], ['job', { client: 'Sam Carter' }], ['supply', { earthing: 'magic' }], [ref('board', p.boards[0].id), { ways: -3 }], [ref('building', b.id), { height: 9 }], [ref('ground', 'patio1'), { width: 9 }],
+      ['build', { colour: 'red', client: { mobile: '1' } }], ['build', { client: 'Sam Carter' }], ['supply', { earthing: 'magic' }], [ref('board', p.boards[0].id), { ways: -3 }], [ref('building', b.id), { height: 9 }], [ref('ground', 'patio1'), { width: 9 }],
       [ref('note', 'note1'), { colour: 'red' }], [ref('opening', door.id), { style: 'porthole' }], [ref('stairs', l.stairs[0].id), { shape: 'helix' }], [ref('circuit', p.circuits[0].id), { readings: { zz: 1 } }],
     ]
     for (const [id, set] of asked) {
@@ -182,8 +182,8 @@ describe('small changes', () => {
     // and one that is like that already is said to be, for whoever asked to know that nothing came of it
     expect(applyChanges(p, [{ id: ref('opening', door.id), set: { width: door.width } }])).toEqual({ done: [], wrong: [expect.stringContaining('it is like that already')] })
     expect(applyChanges(p, [{ id: ref('opening', door.id) }]).wrong.join()).toContain('nothing was said of what to change')
-    const r = applyChanges(p, [{ id: 'job', delete: true }, { id: ref('board', p.boards[0].id), set: { ways: p.boards[0].ways + 1, zz: 1 } }])
-    expect(r.wrong[0]).toMatch(/^job: it is not deleted from here/)
+    const r = applyChanges(p, [{ id: 'build', delete: true }, { id: ref('board', p.boards[0].id), set: { ways: p.boards[0].ways + 1, zz: 1 } }])
+    expect(r.wrong[0]).toMatch(/^build: it is not deleted from here/)
     expect(r.done).toEqual([expect.stringMatching(/: changed$/)])
   })
   it('tells how a door is hung, so that it can be hung the other way', () => {

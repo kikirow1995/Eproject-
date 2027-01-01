@@ -1,5 +1,5 @@
 // What the made-up AI (pretend.ts) knows how to do, by the words that it is asked in: put something in, build a small house, say what
-// is wrong with a circuit and what is still to be done, make a note, make a chair, find something, look, work out a cable, write a lesson, and say how
+// is wrong with a circuit and what is still to be done, make a note, make a job, make a chair, find something, look, work out a cable, write a lesson, and say how
 // something is done in the app. What is to be done to a job goes to the app as the real one asks for it, and what it says afterwards is read off
 // the job as it is by then. Of anything else it says that it does not know, and what it does.
 
@@ -154,7 +154,7 @@ function* putIn(words: string, kind: string): Steps {
   const at = kind.startsWith('socket') && n <= 2 ? clearPlaces(p, l, r, n === 2) : []
   const had = new Set(p.points.map((x) => x.id))
   const items = at.length === n ? at.map((q) => ({ kind, room: r.name, at: [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100] })) : [{ kind, room: r.name, count: n }]
-  yield { calls: [['read_job', { part: 'floor', building: b.name, floor: l.name }]] }
+  yield { calls: [['read_build', { part: 'floor', building: b.name, floor: l.name }]] }
   const [got] = yield { calls: [['build', { wiring: 'wired', buildings: [{ name: b.name, floors: [{ name: l.name, items }] }] }]] }
   const now = job()
   const added = now?.points.filter((x) => !had.has(x.id) && x.kind === kind) ?? []
@@ -214,7 +214,7 @@ const drawn = (p: Project) => realBuildings(p).some((b) => b.levels.some((l) => 
 function* buildIt(words: string, pics: number): Steps {
   // it goes on a job of its own where there is none open
   if (!job()) {
-    const [begun] = yield { calls: [['job', { do: 'new', name: 'A small bungalow' }]] }
+    const [begun] = yield { calls: [['builds', { do: 'new', name: 'A small bungalow' }]] }
     if (begun?.wrong) return void (yield say('A new build could not be started for it.'))
   }
   const no = shut()
@@ -245,6 +245,47 @@ function* wouldLike(words: string, kind: string): Steps {
   yield got?.wrong ? say('I could not mark that on your build.') : say(`It is marked in **${where.r.name}**. Have a look, then press **Send** if it is what you want. Nothing has been sent yet.`)
 }
 
+// ───────────────────────── a job, scene by scene ─────────────────────────
+
+/** The one sort of job that it knows how to make: one more of something in a room. Each scene of it goes by what is on the build: the board, what is nearest in that room, and where the new one is to go. */
+function* makeJob(words: string, trade: boolean): Steps {
+  const p = job()
+  if (!p) return void (yield say(NONE))
+  if (trade && shut()) return void (yield say(shut()))
+  const where = roomSaid(p, words)
+  if (!where || typeof where === 'string') return void (yield say('Say which room it is in, as in “Make a job for putting a socket in the kitchen”. There are:', some(rooms(p).map((x) => x.r.name), 8)))
+  const { b, l, r } = where
+  const kind = THINGS.find(([x]) => x.test(words))?.[1] ?? 'socket2'
+  const thing = kindName(kind).toLowerCase()
+  const on = { building: b.name, floor: l.name }
+  const [q] = clearPlaces(p, l, r, false)
+  const spot = { kind, room: r.name, ...(q ? { at: [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100] } : {}) }
+  yield { calls: [['read_build', { part: 'floor', ...on }], ['read_build', { part: 'electrics' }]] }
+  const ref = refsOf(p)
+  const near = p.points.filter((x) => x.levelId === l.id && x.circuitId && x.kind.slice(0, 5) === kind.slice(0, 5)).sort((x, y) => dist(x, q ?? r.poly[0]) - dist(y, q ?? r.poly[0]))[0]
+  const c = near && p.circuits.find((x) => x.id === near.circuitId)
+  const board = p.boards.find((x) => x.id === c?.boardId)
+  const scenes = trade
+    ? [
+        ...(board && c ? [{ words: `Turn off “${c.name}” here. Lock it off, and prove it dead before anything is opened.`, view: 'walk', light: [{ id: ref('board', board.id) }] }] : []),
+        ...(near ? [{ ...on, words: `The supply comes from this one. The new ${thing} goes at A.`, light: [{ id: ref('item', near.id) }, spot] }] : []),
+        { ...on, words: `This is where A goes, as it looks from in the room. Check what is behind the wall before it is cut.`, view: 'walk', light: [spot] },
+        { ...on, words: `Test ${c ? `“${c.name}”` : 'the circuit'} with A on it, write the readings down, and put the power back on.`, light: [spot] },
+      ]
+    : [
+        { ...on, words: `I would like a ${thing} here, at A.`, light: [spot] },
+        { ...on, words: 'This is the wall that I mean.', view: 'walk', light: [spot] },
+      ]
+  const name = `A new ${thing} in ${/\d$/.test(r.name) ? r.name : `the ${r.name.toLowerCase()}`}`
+  const [got] = yield { calls: [['jobs', { do: 'new', name, scenes }]] }
+  if (!got || got.wrong) return void (yield say(wouldNot(got)))
+  yield say(
+    `I have made “${name}”, in ${plural(scenes.length, 'scene')}. It is on your screen, at the first: **Next** and **Back** go through it, and **Change it** puts a scene right.`,
+    trade ? 'It is kept under **Jobs** on this build. **Share**, on its page, sends it to another engineer.' : 'Nobody has been sent it yet. Press **Send** when it says what you want.',
+    `I am made up, so one more of something in a room is the only job that I know. The real one makes what it is told of.`,
+  )
+}
+
 // ───────────────────────── something the app has not got ─────────────────────────
 
 /** The same chair every time, whatever was asked for: written down, looked at and put right, as the real one goes about it. */
@@ -273,7 +314,7 @@ function wrongWith(p: Project): (c: Circuit) => string[] {
 const untested = (c: Circuit) => !Object.entries(c.test).some(([k, x]) => x !== undefined && x !== '' && k !== 'expected' && k !== 'marks')
 
 function* checkOne(p: Project, c: Circuit): Steps {
-  yield { calls: [['read_job', { part: 'circuit', id: refsOf(p)('circuit', c.id) }]] }
+  yield { calls: [['read_build', { part: 'circuit', id: refsOf(p)('circuit', c.id) }]] }
   const now = job()
   const it = now?.circuits.find((x) => x.id === c.id)
   if (!now || !it) return void (yield say(NONE))
@@ -285,7 +326,7 @@ function* checkOne(p: Project, c: Circuit): Steps {
 }
 function* checkAllOf(p: Project): Steps {
   if (!p.circuits.length) return void (yield say('There are no circuits on this build yet.'))
-  yield { calls: [['read_job', { part: 'electrics' }]] }
+  yield { calls: [['read_build', { part: 'electrics' }]] }
   const now = job()
   if (!now) return void (yield say(NONE))
   const wrong = wrongWith(now)
@@ -297,7 +338,7 @@ function* checkAllOf(p: Project): Steps {
   )
 }
 function* whatIsLeft(): Steps {
-  yield { calls: [['read_job', { part: 'notes' }], ['read_job', { part: 'progress' }]] }
+  yield { calls: [['read_build', { part: 'notes' }], ['read_build', { part: 'progress' }]] }
   const now = job()
   if (!now) return void (yield say(NONE))
   const notes = allNotes(now).filter((x) => x.open && !x.done)
@@ -316,7 +357,7 @@ function* whatIsLeft(): Steps {
 }
 /** What each fuse is for, for somebody who has a copy of their home. */
 function* fuses(p: Project): Steps {
-  yield { calls: [['read_job', { part: 'overview' }]] }
+  yield { calls: [['read_build', { part: 'overview' }]] }
   yield say(p.circuits.length ? `This is what each of them turns off:\n${some(p.circuits.map((c) => `**${c.name}**`), 20)}` : 'There are no circuits on this build.')
 }
 
@@ -413,7 +454,7 @@ function* aLesson(words: string, role: string): Steps {
 const CODES = 'They say how much something found on a test matters:\n- **C1**: there is danger now, and it is made safe at once\n- **C2**: it could become dangerous, and has to be put right\n- **C3**: it is safe, and would be better changed\n- **FI**: it has to be looked into further'
 const RCD = 'An RCD turns the power off very quickly if some of it is going where it should not, such as through somebody. It is one of the switches on your fuse board, or a part of each of them, and has a button on it marked **T** or **Test**.\n\nPress that button every six months. It should go off at once: push the switch back up to put it on again. If it does not go off, ask your electrician to look at it.'
 const knows = (trade: boolean) =>
-  `I am made up, as everybody here is, so there is not much that I know. Try one of these:\n${list(trade ? ['Put a double socket in the kitchen', 'What is wrong with the shower circuit?', 'Make a note that the loft is boarded', 'Make a gaming chair', 'Where is the fuse board?', 'What cable does a 9.5 kW shower need, 18 m from the board?', 'What is still to be done on this build?', ...(learns(useAccount.getState().me) ? ['Write a lesson on the chart at a board'] : [])] : ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Where is the fuse board?', 'What do C1, C2 and C3 mean on a report?'])}`
+  `I am made up, as everybody here is, so there is not much that I know. Try one of these:\n${list(trade ? ['Put a double socket in the kitchen', 'What is wrong with the shower circuit?', 'Make a job for putting a double socket in the kitchen', 'Make a note that the loft is boarded', 'Make a gaming chair', 'Where is the fuse board?', 'What cable does a 9.5 kW shower need, 18 m from the board?', 'What is still to be done on this build?', ...(learns(useAccount.getState().me) ? ['Write a lesson on the chart at a board'] : [])] : ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Make a job for putting one more light in the hall', 'Where is the fuse board?', 'What do C1, C2 and C3 mean on a report?'])}`
 
 /** What it does about something that has been said. */
 export function* answerTo({ words, pics, role }: Asked): Steps {
@@ -433,6 +474,7 @@ export function* answerTo({ words, pics, role }: Asked): Steps {
   // nobody else is told that there are any
   if (is(/\blessons?\b/i) && learns(useAccount.getState().me)) return yield* aLesson(words, role)
   if (trade && is(/\b(what|which) (size )?(of )?cable\b/i, /\bcable\b.*\b(kw|need)\b/i)) return yield* cableFor(words)
+  if (is(/\b(make|create|start|write|put together|show)\b[^.?!]*\bjobs?\b/i, /^\s*(a )?(new )?job\b/i)) return yield* makeJob(words, trade)
   if (trade && is(/\b(make|add|put|leave|write|take) (an?|another|this|that|it)\b.*\b(note|snag|down)\b/i, /^\s*(note|snag|to ?do)\b/i, /remind me/i)) return yield* makeNote(words)
   if (is(/\b(each|every|which) (fuse|breaker|switch)\b/i) && p) return yield* fuses(p)
   if (is(/still to be done|left to (do|be done)|what is left|to finish|\bnotes\b(?! page)/i)) return p ? yield* whatIsLeft() : void (yield say(NONE))

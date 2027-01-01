@@ -101,6 +101,8 @@ export interface Turn {
   mixed?: boolean
   /** Something was built or changed, so there is something to look at. */
   made?: boolean
+  /** And it is to be seen on the drawing itself, which a job is not: that has a way to it of its own. */
+  drawn?: boolean
 }
 
 export interface AiState {

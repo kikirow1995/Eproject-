@@ -6,6 +6,7 @@ import Claude from './claude.js'
 import { clean, contentOf, endOf, filesIn, type Line, NO_MONEY, notFor, paidWords, type Pic, recapOf, resultContent, shut, tidyResults, tidySent, titleOf, type Why } from './chatSay.ts'
 import { Fail, isId, type Kit, needId, type Person } from './kit.ts'
 import { chosen, choices, EFFORTS, type Open } from './models.ts'
+import { forOlder, isOlder, OLDER } from './older.ts'
 import { isOff, type Side } from './skills.ts'
 import { takeDue } from './tab.ts'
 
@@ -94,11 +95,12 @@ function claudeOf(k: Kit, who: Person, side: Side) {
 type Its = ReturnType<typeof claudeOf>['claude']
 
 /** Which tools a chat ought to have, in a word: those of the assistant as it is now, less what is switched off for them. */
-const toolsOf = (version: string | number, off: readonly string[]): string => [version, ...[...off].sort()].join(' ')
-/** The assistant's tools as they are now, less those. */
-async function theTools(claude: Its, agent: string, off: readonly string[]) {
+const toolsOf = (version: string | number, off: readonly string[], older: boolean): string => [version, ...(older ? ['older'] : []), ...[...off].sort()].join(' ')
+/** The assistant's tools as they are now, less those, and as that copy of the app has them. */
+async function theTools(claude: Its, agent: string, off: readonly string[], older: boolean) {
   const now = await claude.beta.agents.retrieve(agent)
-  return now.tools.flatMap((t) => (t.type === 'custom' && !isOff(t.name, off) ? [t] : []))
+  const has = now.tools.flatMap((t) => (t.type === 'custom' && !isOff(t.name, off) ? [t] : []))
+  return older ? forOlder(has) : has
 }
 
 /** What went wrong at the other end, in words. The rest of it is for the log. */
@@ -437,7 +439,8 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
   const s = tidySent(body)
   if (!s.words && !s.files.length) throw new Fail('There is nothing to send.')
   const off = a.off ?? []
-  if (off.length) s.app = [s.app, notFor(off)].filter(Boolean).join('\n')
+  const older = isOlder(body.knows)
+  if (off.length || older) s.app = [s.app, off.length ? notFor(off) : '', older ? OLDER : ''].filter(Boolean).join('\n')
   const pick = chosen(a.open, body.model, body.effort)
   if (!pick) throw new Fail('The AI has not been switched on for you.', 403)
   const { model, effort } = pick
@@ -494,24 +497,24 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
       if (!c.session) {
         const made = await claude.beta.sessions.create({
           // what has been switched off for them is not there to be used at all
-          agent: { type: 'agent_with_overrides', id: agent, model: { id: model, effort }, ...(off.length ? { tools: await theTools(claude, agent, off) } : {}) },
+          agent: { type: 'agent_with_overrides', id: agent, model: { id: model, effort }, ...(off.length || older ? { tools: await theTools(claude, agent, off, older) } : {}) },
           environment_id: place,
           title: 'A chat',
           budget: { type: 'limit', max_list_cost: { amount: String(room), currency: 'USD' } },
         })
-        const its = { session: made.id, seen_cents: 0, tools: toolsOf(made.agent.version, off) }
+        const its = { session: made.id, seen_cents: 0, tools: toolsOf(made.agent.version, off, older) }
         c = (await patch(k, c.id, its)) ?? { ...c, ...its }
       } else {
         const is = await claude.beta.sessions.retrieve(c.session)
         await settle(k, c, centsOf(is), null)
         const budget = { type: 'limit' as const, max_list_cost: { amount: String(centsOf(is) + room), currency: 'USD' as const } }
         // it keeps the tools that it was begun with, until there are others, or some are switched off for them or on again. What it was told at the start stays as it was
-        const want = toolsOf(version ?? is.agent.version, off)
+        const want = toolsOf(version ?? is.agent.version, off, older)
         const has = c.tools || is.metadata?.tools || String(is.agent.version)
         if (want === has) await claude.beta.sessions.update(c.session, { budget })
         else {
           try {
-            await claude.beta.sessions.update(c.session, { budget, agent: { tools: await theTools(claude, agent, off) } })
+            await claude.beta.sessions.update(c.session, { budget, agent: { tools: await theTools(claude, agent, off, older) } })
             await patch(k, c.id, { tools: want })
           } catch (e) {
             // it can go on without what is new. Not with what has been taken from them

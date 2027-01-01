@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Camera,
   Check,
+  ClipboardCheck,
   ChevronLeft,
   CircleAlert,
   FileText,
@@ -32,7 +33,9 @@ import { AiSteps } from '../account/AiSteps'
 import { sorry } from '../account/api'
 import { useAccount } from '../account/state'
 import { idleFor } from '../platform/beside'
+import { openJob } from '../features/explaining'
 import { readOnly, useStore } from '../model/store'
+import type { ID } from '../model/types'
 import { useTry } from '../try/state'
 import { confirmDialog, dialogOpen, fmtDate, useOver, useScreen } from '../ui/kit'
 import { lookForAi } from './ask'
@@ -41,6 +44,7 @@ import { BuildAsk } from './BuildAsk'
 import { atWork, begin, canUndo, deleteChat, lookAgain, lookForChats, newChat, openChat, renameChat, send, stop, takeOver, undoAll } from './chat'
 import './ai.css'
 import { Choose, KIND } from './Choose'
+import { jobMade } from './doing'
 import { MadeCard } from './MadeCard'
 import { Pics } from './Pics'
 import { PickModel } from './PickModel'
@@ -306,7 +310,7 @@ function Talk({ onBuild }: { onBuild: () => void }) {
         <Fragment key={m.id}>
           {/* the same thing done twice over is said once */}
           <Line m={m} again={m.who === 'did' && said[i - 1]?.who === 'did' && said[i - 1].words === m.words} />
-          {m.more?.made && last.get(m.more.made) === m.id && <MadeCard id={m.more.made} />}
+          {m.more?.made && last.get(m.more.made) === m.id && (jobMade(m.more.made) ? <JobMade id={jobMade(m.more.made)!} /> : <MadeCard id={m.more.made} />)}
         </Fragment>
       ))}
       {sending && <Yours words={sending.words} pics={sending.pics} />}
@@ -350,6 +354,23 @@ const Line = memo(function Line({ m, again }: { m: Said; again: boolean }) {
     </div>
   )
 })
+
+/** A job that it has made or changed, for as long as it is on the build that is open: the way to it. */
+function JobMade({ id }: { id: ID }) {
+  const there = useStore((s) => !!s.project?.explains?.some((e) => e.id === id))
+  if (!there) return null
+  const go = () => {
+    if (!window.matchMedia(BESIDE).matches) putAway()
+    openJob(id)
+  }
+  return (
+    <div className="ai-made">
+      <button type="button" className="btn sm" onClick={go}>
+        <ClipboardCheck size={15} /> Go through it
+      </button>
+    </div>
+  )
+}
 
 const SHOWN = 6
 function Yours({ words, pics }: { words: string; pics?: readonly (Pic | Att)[] }) {
@@ -413,7 +434,7 @@ function After() {
     useStore.getState().setUi({ screen: 'project', tab: 'model', mode, ...(mode === '2d' ? { face: 'plan' as const } : {}), selection: null })
     if (!window.matchMedia(BESIDE).matches) putAway()
   }
-  const made = !!turn?.made && turn.job === job && drawn
+  const made = !!turn?.drawn && turn.job === job && drawn
   const last = spent?.last
   return (
     <>
@@ -464,10 +485,10 @@ function Start({ onBuild }: { onBuild: () => void }) {
   const asks = (
     trade
       ? job && !locked
-        ? ['Check the circuits on this build against BS 7671', ['Put a double socket each side of the bed in bedroom 1', 'change'], ['Make a gaming chair for my library', 'library'], 'What is still to be done on this build?']
+        ? ['Check the circuits on this build against BS 7671', ['Put a double socket each side of the bed in bedroom 1', 'change'], ['Make a job for putting a double socket in the kitchen', 'jobs'], ['Make a gaming chair for my library', 'library'], 'What is still to be done on this build?']
         : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', ['Make a gaming chair for my library', 'library'], 'How do I send a build to another engineer?']
       : job
-        ? ['What is each fuse for?', ['I would like another double socket in the kitchen', 'suggest'], 'Where is the fuse board?']
+        ? ['What is each fuse for?', ['I would like another double socket in the kitchen', 'suggest'], ['Make a job that shows where I want a light in the hall', 'show_job'], 'Where is the fuse board?']
         : ['What do C1, C2 and C3 mean on a report?', 'How do I ask for some work to be done?', 'What is an RCD, and how do I test mine?']
   ).flatMap((x) => (typeof x === 'string' ? [x] : does(can, x[1]) ? [x[0]] : []))
   const builds = does(can, 'build')

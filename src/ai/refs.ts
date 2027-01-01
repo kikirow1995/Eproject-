@@ -2,14 +2,23 @@
 // room. Short, so that a long list of them costs little to send, and the same for as long as the job is open.
 
 import { paperId, papersOf } from '../model/papers'
-import type { ID, Project } from '../model/types'
+import type { Target } from '../model/store'
+import type { About, ID, Project } from '../model/types'
 
-export type RefKind = 'building' | 'floor' | 'room' | 'opening' | 'stairs' | 'wall' | 'item' | 'board' | 'circuit' | 'asset' | 'ground' | 'road' | 'note' | 'observation' | 'certificate' | 'quote'
-const LETTER: Record<RefKind, string> = { building: 'h', floor: 'f', room: 'r', opening: 'o', stairs: 's', wall: 'w', item: 'i', board: 'b', circuit: 'c', asset: 'a', ground: 'g', road: 'd', note: 'n', observation: 'x', certificate: 't', quote: 'q' }
+export type RefKind = 'building' | 'floor' | 'room' | 'opening' | 'stairs' | 'wall' | 'item' | 'board' | 'circuit' | 'asset' | 'ground' | 'road' | 'note' | 'job' | 'observation' | 'certificate' | 'quote'
+const LETTER: Record<RefKind, string> = { building: 'h', floor: 'f', room: 'r', opening: 'o', stairs: 's', wall: 'w', item: 'i', board: 'b', circuit: 'c', asset: 'a', ground: 'g', road: 'd', note: 'n', job: 'j', observation: 'x', certificate: 't', quote: 'q' }
+
+/** The same things as the app goes to them, for those that have a place on the drawing. */
+export const TARGET: Partial<Record<RefKind, Target['t']>> = { building: 'building', floor: 'level', room: 'room', opening: 'opening', stairs: 'stair', wall: 'wall', item: 'point', board: 'board', circuit: 'circuit', asset: 'asset', ground: 'ground', road: 'road', note: 'note', observation: 'obs' }
 
 export interface Ref {
   t: RefKind
   id: ID
+}
+/** What a note can be on, and what can be lit up. A certificate is no place, so an observation that is given one says nowhere. */
+export const onOf = (ref: Ref | undefined): (About & Target) | undefined => {
+  const t = ref && TARGET[ref.t]
+  return t && t !== 'obs' && t !== 'note' && t !== 'wish' ? { t, id: ref.id } : undefined
 }
 
 /** Every thing on the job that has an id of its own. */
@@ -33,6 +42,7 @@ function everything(p: Project): Ref[] {
   put('ground', p.ground)
   put('road', p.roads)
   put('note', p.notebook)
+  put('job', p.explains)
   put('observation', p.observations)
   put('certificate', p.certificates)
   put('quote', papersOf(p).map((q) => ({ id: paperId(q) })))

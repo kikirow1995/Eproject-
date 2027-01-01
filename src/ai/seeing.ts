@@ -3,15 +3,17 @@
 
 import { bbox, toSite, v } from '../geom/geom'
 import { pictureOf } from '../features/camera'
+import { closeJob, legFor, litFrom, lookFrom, nodeOf, openJob, showOnly } from '../features/explaining'
 import { groundLevel } from '../three/walk'
 import { paperId, papersOf } from '../model/papers'
+import { litCalled, planOf } from '../model/scenes'
 import { useStore, type Target, type UI } from '../model/store'
-import type { Building, Level, Project, Room } from '../model/types'
+import type { Building, Level, Lit, Project, Room } from '../model/types'
 import type { Picture } from '../platform/pictures'
 import { useTry } from '../try/state'
 import { buildingNamed, floorNamed } from './build'
 import { sideOf, text } from './plan'
-import { refTo, type RefKind } from './refs'
+import { onOf, refTo, TARGET, type Ref, type RefKind } from './refs'
 import { roomNamed, wallsOf, sideOfRoom } from './where'
 
 type Bag = Record<string, unknown>
@@ -29,14 +31,15 @@ export function floorOf(p: Project, x: Bag): { b: Building; l: Level } | string 
   return l ? { b, l } : `There is no floor called "${floor}" in ${b.name}. There are: ${b.levels.map((q) => q.name).join(', ')}.`
 }
 
-function roomOf(p: Project, l: Level, said: string): { l: Level; r: Room } | undefined {
+/** The room that is meant, by its reference or its name: on that floor, unless it is its reference that was said. */
+export function roomOf(p: Project, l: Level, said: string): { l: Level; r: Room } | undefined {
   const id = refTo(p, said, ['room'])?.id
   if (id) for (const b of p.buildings) for (const q of b.levels) for (const r of q.rooms) if (r.id === id) return { l: q, r }
   const r = roomNamed(l, said)
   return r && { l, r }
 }
 
-const plain = { selection: null, operate: false, panel: 'none', diagram: false, explorer: false, pickWall: false, solo: undefined, tool: 'select', round: false } satisfies Partial<UI>
+const plain = { selection: null, operate: false, panel: 'none', diagram: false, explorer: false, pickWall: false, solo: undefined, tool: 'select', round: false, through: undefined, only: undefined, legFrom: undefined, lighting: undefined } satisfies Partial<UI>
 
 export async function look(p: Project, x: Bag): Promise<{ text: string; pic?: Picture }> {
   // what there is to try is being gone through by itself, with the page put away: no drawing is going to come up
@@ -105,12 +108,23 @@ export async function look(p: Project, x: Bag): Promise<{ text: string; pic?: Pi
   const pic = await pictureOf('plan', 1500)
   return pic ? { text: `The plan of ${found ? `${found.r.name}, ` : ''}${l.name}, ${b.name}${x.ceiling === true ? ', looking up at the ceiling' : ''}.`, pic } : late
 }
-const late = { text: 'The view did not come up in time, so there is no picture. Go by the words instead (read_job), or try once more.' }
-
-export const TARGET: Partial<Record<RefKind, Target['t']>> = { building: 'building', floor: 'level', room: 'room', opening: 'opening', stairs: 'stair', wall: 'wall', item: 'point', board: 'board', circuit: 'circuit', asset: 'asset', ground: 'ground', road: 'road', note: 'note', observation: 'obs' }
+const late = { text: 'The view did not come up in time, so there is no picture. Go by the words instead (read_build), or try once more.' }
 
 /** What somebody can be stood in front of. */
 const STANDS = new Set<RefKind>(['room', 'opening', 'stairs', 'wall', 'item', 'board', 'asset', 'ground', 'road'])
+
+/** One thing by itself, or the one cable that goes between two of them: all else that is fitted and wired is out of sight. In place of it, why it cannot be. */
+function byItself(p: Project, x: Bag, ref: Ref): Lit | string {
+  const to = text(x.to)
+  if (!to) return litFrom(p, onOf(ref)) ?? `${text(x.id)} is a ${ref.t}, which cannot be shown by itself.`
+  // the ends of cables are the trade's own business
+  if (p.shared) return 'Where each cable goes is for the trade, and is not on a copy that a customer was sent. The thing itself can be shown.'
+  const end = refTo(p, to)
+  if (!end) return `There is nothing on the build with the reference ${to}, so nothing was shown.`
+  const [a, b] = [nodeOf(p, onOf(ref)), nodeOf(p, onOf(end))]
+  if (!a || !b) return `A cable goes between accessories and boards, and ${a ? to : text(x.id)} is neither.`
+  return legFor(p, a, b) ?? `No cable goes between ${text(x.id)} and ${to}.`
+}
 
 /** Take whoever is asking to something: on the plan, in 3D, or stood in front of it. `there`: they are. */
 export function show(p: Project, x: Bag): { text: string; there?: boolean } {
@@ -119,6 +133,27 @@ export function show(p: Project, x: Bag): { text: string; there?: boolean } {
   const walk = view === 'walk'
   // whatever floor they are on is no answer to being asked for a thing that is not there
   if (text(x.id) && !ref) return { text: `There is nothing on the build with the reference ${text(x.id)}, so nothing was shown.` }
+  const only = ref && (text(x.to) || x.only === true) ? byItself(p, x, ref) : undefined
+  if (typeof only === 'string') return { text: only }
+  const at = ref ? undefined : floorOf(p, x)
+  if (typeof at === 'string') return { text: at }
+  if (ref && !TARGET[ref.t] && !['job', 'certificate', 'quote'].includes(ref.t)) return { text: 'That has no place on the drawing.' }
+  // nothing is shown with the scene of a job still over it, nor with only one thing to be seen
+  closeJob()
+  st().setUi({ explainId: undefined, only: undefined })
+  if (ref?.t === 'job') {
+    const i = openJob(ref.id)
+    return { text: `They are at scene ${i + 1} of it on their screen now, and go through it with Next and Back.`, there: true }
+  }
+  if (only) {
+    // a cable is gone to by the first length of it
+    const on = only.t === 'leg' ? ({ t: 'cable', id: only.cables[0] } as const) : onOf(ref)!
+    if (walk || view === '3d' || !lookFrom(p, planOf(p, [only]))) st().goTo(on as Target, walk)
+    if (view === '3d') st().setUi({ mode: '3d' })
+    st().jump({ screen: 'project', tab: 'model' })
+    showOnly(only)
+    return { text: `Only this is showing on their screen now: ${litCalled(p, only)}. “Show all”, over the drawing, brings the rest back.`, there: true }
+  }
   if (ref) {
     const t = TARGET[ref.t]
     if (ref.t === 'certificate') {
@@ -136,8 +171,7 @@ export function show(p: Project, x: Bag): { text: string; there?: boolean } {
     if (view === 'plan') st().setUi({ mode: '2d' })
     return { text: 'It is on their screen now.', there: true }
   }
-  const at = floorOf(p, x)
-  if (typeof at === 'string') return { text: at }
+  if (!at) return { text: 'Say what is to be shown.' }
   st().goTo({ t: 'level', id: at.l.id } as Target, walk)
   st().setUi({ mode: walk ? 'walk' : view === '3d' ? '3d' : '2d', selection: null })
   return { text: `The ${at.l.name} of ${at.b.name} is on their screen now.`, there: true }

@@ -103,7 +103,7 @@ export function fakeDevice() {
   const w = { addEventListener() {}, removeEventListener() {} } as Record<string, unknown>
   w.top = w.self = w
   vi.stubGlobal('window', w)
-  vi.stubGlobal('document', { getElementById: () => null, documentElement: { dataset: {} }, visibilityState: 'visible', addEventListener() {} })
+  vi.stubGlobal('document', { getElementById: () => null, documentElement: { dataset: {}, classList: { contains: () => false } }, visibilityState: 'visible', addEventListener() {} })
   return d
 }
 

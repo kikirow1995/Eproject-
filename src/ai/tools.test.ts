@@ -121,7 +121,7 @@ describe('the tools, on a job', () => {
     expect((await runTool('find', { words: 'front door' })).text).not.toContain('Ready-made')
   })
   it('read, find and change it by the same references', async () => {
-    const floor = await runTool('read_job', { part: 'floor', floor: 'Ground floor' })
+    const floor = await runTool('read_build', { part: 'floor', floor: 'Ground floor' })
     const ref = /\b(i:\w+)[^\n]*(?:double socket|socket2)/i.exec(floor.text)?.[1] ?? /\b(i:\w+)/.exec(floor.text)![1]
     const was = now().points.length
     const r = await runTool('change', { changes: [{ id: ref, delete: true }] })
@@ -132,14 +132,14 @@ describe('the tools, on a job', () => {
     expect((await runTool('change', { changes: [{ id: 'i:zzzz', delete: true }] })).wrong).toBe(true)
   })
   it('put finishes on by their names, in one step that is undone in one, and say what there is to those who can', async () => {
-    const [house, room] = [/\b(h:\w+)/.exec((await runTool('read_job', { part: 'overview' })).text)![1], /\b(r:\w+) Living room/.exec((await runTool('read_job', { part: 'floor', floor: 'Ground floor' })).text)![1]]
+    const [house, room] = [/\b(h:\w+)/.exec((await runTool('read_build', { part: 'overview' })).text)![1], /\b(r:\w+) Living room/.exec((await runTool('read_build', { part: 'floor', floor: 'Ground floor' })).text)![1]]
     // but for when it was last changed
     const saved = () => JSON.stringify({ ...now(), updated: '' })
     const [was, steps] = [saved(), useStore.getState().past.length]
     const r = await runTool('change', { changes: [{ id: house, set: { walls: 'white render', roof: { cover: 'slates' } } }, { id: room, set: { floor: 'grey carpet' } }] })
     expect(r.wrong).toBeFalsy()
     expect(now().buildings[0]).toMatchObject({ clad: 'render-white', roof: { cover: 'roof-slate' } })
-    expect((await runTool('read_job', { part: 'floor', floor: 'Ground floor' })).text).toMatch(/Living room.*floor Grey carpet/)
+    expect((await runTool('read_build', { part: 'floor', floor: 'Ground floor' })).text).toMatch(/Living room.*floor Grey carpet/)
     expect(useStore.getState().past).toHaveLength(steps + 1)
     await runTool('undo', {})
     expect(saved()).toBe(was)
@@ -148,32 +148,32 @@ describe('the tools, on a job', () => {
     expect((await runTool('find', { words: 'grey carpet' })).text).not.toContain('Finishes')
   })
   it('say every part of it without a hole in it', async () => {
-    for (const part of toolNamed('read_job').properties!.part.enum!) {
+    for (const part of toolNamed('read_build').properties!.part.enum!) {
       if (part === 'circuit') continue
-      const r = await runTool('read_job', { part })
+      const r = await runTool('read_build', { part })
       expect(r.wrong, part).toBeFalsy()
       expect(r.text, part).not.toMatch(/undefined|NaN|\[object/)
     }
-    const c = /\b(c:\w+)/.exec((await runTool('read_job', { part: 'electrics' })).text)![1]
-    const { text } = await runTool('read_job', { part: 'circuit', id: c })
+    const c = /\b(c:\w+)/.exec((await runTool('read_build', { part: 'electrics' })).text)![1]
+    const { text } = await runTool('read_build', { part: 'circuit', id: c })
     expect(text).not.toMatch(/undefined|NaN/)
     // by its name as well, where only one is called that
     const p = useStore.getState().project!
     const [one, other] = p.circuits
     expect(text).toContain(one.name)
-    expect(await runTool('read_job', { part: 'circuit', id: ` ${one.name.toUpperCase()}` })).toEqual({ text })
+    expect(await runTool('read_build', { part: 'circuit', id: ` ${one.name.toUpperCase()}` })).toEqual({ text })
     useStore.getState().mutate((d) => void (d.circuits[1].name = one.name))
     const ref = refsOf(useStore.getState().project!)
-    expect(await runTool('read_job', { part: 'circuit', id: one.name })).toEqual({
+    expect(await runTool('read_build', { part: 'circuit', id: one.name })).toEqual({
       wrong: true,
       text: `Say which circuit, by its reference: ${[one, other].map((q) => `${ref('circuit', q.id)} on way ${q.way} of ${p.boards.find((b) => b.id === q.boardId)!.name}`).join('; ')}.`,
     })
     // a sub-main has nothing on it but the board that it goes to, and that is said
     const far = p.boards.find((b) => p.circuits.some((q) => q.id === b.fedBy))!
     const feed = p.circuits.find((q) => q.id === far.fedBy)!
-    expect((await runTool('read_job', { part: 'circuit', id: ref('circuit', feed.id) })).text).toContain(`\nOn it: the board ${far.name} (${ref('board', far.id)}), with all that is on that`)
-    expect((await runTool('read_job', { part: 'electrics' })).text).toMatch(new RegExp(`${ref('circuit', feed.id)} way .*mm², goes to ${far.name}, [\\d.]+ m`))
-    for (const id of [undefined, '', 'Sauna']) expect((await runTool('read_job', { part: 'circuit', id })).text, id).toBe('Say which circuit, by its reference: read_job { part: "electrics" } lists them.')
+    expect((await runTool('read_build', { part: 'circuit', id: ref('circuit', feed.id) })).text).toContain(`\nOn it: the board ${far.name} (${ref('board', far.id)}), with all that is on that`)
+    expect((await runTool('read_build', { part: 'electrics' })).text).toMatch(new RegExp(`${ref('circuit', feed.id)} way .*mm², goes to ${far.name}, [\\d.]+ m`))
+    for (const id of [undefined, '', 'Sauna']) expect((await runTool('read_build', { part: 'circuit', id })).text, id).toBe('Say which circuit, by its reference: read_build { part: "electrics" } lists them.')
   })
   it('look at it, and take whoever is asking there', async () => {
     for (const x of [{ view: 'plan' }, { view: 'plan', room: 'Kitchen', ceiling: true }, { view: '3d', whole: true }, { view: 'room', room: 'Kitchen', towards: 'left' }]) {
@@ -182,12 +182,12 @@ describe('the tools, on a job', () => {
     }
     expect(useStore.getState().ui.mode).toBe('walk')
     expect((await runTool('look', { view: 'room', room: 'Ballroom' })).text).toContain('no room called')
-    const ref = /\b(i:\w+)/.exec((await runTool('read_job', { part: 'floor' })).text)![1]
+    const ref = /\b(i:\w+)/.exec((await runTool('read_build', { part: 'floor' })).text)![1]
     expect((await runTool('show', { id: ref, view: 'plan' })).wrong).toBeFalsy()
     expect(useStore.getState().ui.mode).toBe('2d')
   })
   it('put a note and an observation on something', async () => {
-    const ref = /\b(i:\w+)/.exec((await runTool('read_job', { part: 'floor' })).text)![1]
+    const ref = /\b(i:\w+)/.exec((await runTool('read_build', { part: 'floor' })).text)![1]
     const [n, o] = [(now().notebook ?? []).length, now().observations.length]
     await runTool('note', { text: 'A pipe runs behind this', id: ref })
     await runTool('note', { text: 'Cracked front plate', id: ref, code: 'c2' })
@@ -327,18 +327,18 @@ describe('the tools, on a job', () => {
     expect(now().certificates.at(-1)!.data.extent).toBe('The whole installation')
   })
   it('stand in front of one thing, and light it up for the picture and no longer', async () => {
-    const ref = /\b(i:\w+)/.exec((await runTool('read_job', { part: 'floor' })).text)![1]
+    const ref = /\b(i:\w+)/.exec((await runTool('read_build', { part: 'floor' })).text)![1]
     const r = await runTool('look', { id: ref })
     expect(r.pics).toHaveLength(1)
     expect(r.text).toMatch(/lit up/)
     expect(useStore.getState().ui).toMatchObject({ mode: 'walk', selection: null })
     expect((await runTool('look', { id: 'i:nope' })).text).toMatch(/nothing on the build with the reference i:nope/)
-    const circuit = /\b(c:\w+)/.exec((await runTool('read_job', { part: 'electrics' })).text)![1]
+    const circuit = /\b(c:\w+)/.exec((await runTool('read_build', { part: 'electrics' })).text)![1]
     expect((await runTool('look', { id: circuit })).text).toMatch(/not one thing that can be stood in front of/)
   })
   it('move a lawn and a road as they are, and say what is needed for it', async () => {
     await runTool('build', { outside: [{ kind: 'road', box: [0, 30, 20, 5] }] })
-    const said = (await runTool('read_job', { part: 'garden' })).text
+    const said = (await runTool('read_build', { part: 'garden' })).text
     const [lawn, road] = [/\b(g:\w+) Lawn/, /\b(d:\w+)/].map((x) => x.exec(said)![1])
     const r = await runTool('change', { changes: [{ id: lawn, move: { at: [2, 10] } }, { id: road, move: { at: [5, 40] } }] })
     expect(r.wrong).toBeFalsy()
@@ -353,7 +353,7 @@ describe('the tools, on a job', () => {
     expect(now().notebook!.filter((x) => /^Order the/.test(x.text)).map((x) => [x.text, x.due]).sort()).toEqual([['Order the cooker', undefined], ['Order the hob', '2027-01-08']])
     useAccount.setState({ me: { role: 'customer' } as never })
     const was = now()
-    expect((await runTool('job', { do: 'new', name: 'Mine' })).text).toMatch(/ask_for_job asks for work to be done/)
+    expect((await runTool('builds', { do: 'new', name: 'Mine' })).text).toMatch(/ask_for_job asks for work to be done/)
     expect(now()).toBe(was)
   })
   it('fill in the form for asking again where it is up, and leave what it is about besides as it is', async () => {
@@ -389,7 +389,7 @@ describe('the tools, on a job', () => {
   it('leave a copy they were sent alone, and what a customer cannot do undone', async () => {
     open({ ...buildDemo(), shared: { by: { name: 'Somebody' }, at: '2026-01-01' } as never })
     const was = now()
-    for (const [n, x] of [['build', { buildings: [{ floors: [{ name: 'Ground floor', rooms: [{ name: 'New', box: [0, 0, 2, 2] }] }] }] }], ['change', { changes: [{ id: 'job', set: { name: 'Mine' } }] }], ['note', { text: 'x' }], ['certificate', { do: 'start', form: 'eic' }]] as const) {
+    for (const [n, x] of [['build', { buildings: [{ floors: [{ name: 'Ground floor', rooms: [{ name: 'New', box: [0, 0, 2, 2] }] }] }] }], ['change', { changes: [{ id: 'build', set: { name: 'Mine' } }] }], ['note', { text: 'x' }], ['certificate', { do: 'start', form: 'eic' }]] as const) {
       expect((await runTool(n, x)).text, n).toMatch(/can only be looked at|cannot be started|looked at but not changed/)
     }
     expect(now()).toBe(was)

@@ -8,6 +8,8 @@ import { holdStill, lookAgain } from '../platform/keyboard'
 const layers: symbol[] = []
 /** Whether a dialog is open: shortcuts meant for what is behind it are left alone. */
 export const dialogOpen = () => layers.length > 0
+/** There is one, with nothing over it. */
+export const oneDialog = () => layers.length === 1
 
 /**
  * Counts a panel that is not a Modal as a dialog for as long as it is on screen, so that a key pressed in it does nothing to what is behind it.
