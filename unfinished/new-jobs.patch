@@ -1,0 +1,3073 @@
+diff --git a/src/ai/attach.ts b/src/ai/attach.ts
+index 97668a7e03110cffa00ebaf568dd5f9c9a87b6cf..a9760a9e626797fbf75b31debc3f5ff0f3d1f9b6 100644
+--- a/src/ai/attach.ts
++++ b/src/ai/attach.ts
+@@ -3,7 +3,7 @@
+ // device with what is said about it until it has gone: closing the app in the middle of it loses nothing.
+ 
+ import { clean } from '../../supabase/functions/_shared/chatSay'
+-import { pictureOf } from '../features/explaining'
++import { pictureOf } from '../features/camera'
+ import { uid } from '../model/ops'
+ import { useStore } from '../model/store'
+ import { ask, whichAccount } from '../account/api'
+diff --git a/src/ai/chat.ts b/src/ai/chat.ts
+index 2d7ee2236dbc5420ad3271ef81c8c74c5eda8f8b..e50d532b0d8a8fb75b21951707ceac56c7bc4afd 100644
+--- a/src/ai/chat.ts
++++ b/src/ai/chat.ts
+@@ -7,7 +7,8 @@ import { MOST_WORDS } from '../../supabase/functions/_shared/chatSay'
+ import type { Effort } from '../../supabase/functions/_shared/models'
+ import { ask, askLive, db, Refused, sorry, whichAccount } from '../account/api'
+ import { useAccount } from '../account/state'
+-import { lookFrom, lookingFrom } from '../features/explaining'
++import { lookingFrom } from '../features/camera'
++import { lookFrom } from '../features/explaining'
+ import { uid } from '../model/ops'
+ import { isAside, type Layers, useStore } from '../model/store'
+ import type { Looked, Project } from '../model/types'
+diff --git a/src/ai/seeing.ts b/src/ai/seeing.ts
+index 9a64cb75db4af429187c49277f4b7d69926ac436..5dadec409b3566b20f93b6327b31696c5d1c8a04 100644
+--- a/src/ai/seeing.ts
++++ b/src/ai/seeing.ts
+@@ -2,7 +2,7 @@
+ // view that is pointed there and photographed, so whoever is watching sees it too.
+ 
+ import { bbox, toSite, v } from '../geom/geom'
+-import { pictureOf } from '../features/explaining'
++import { pictureOf } from '../features/camera'
+ import { groundLevel } from '../three/walk'
+ import { paperId, papersOf } from '../model/papers'
+ import { useStore, type Target, type UI } from '../model/store'
+diff --git a/src/ai/tools.test.ts b/src/ai/tools.test.ts
+index d0b2ae1494d202beccff456ff718c0c5de30db7b..1d22d1bfed8f36823050e84f101aba4e6d568001 100644
+--- a/src/ai/tools.test.ts
++++ b/src/ai/tools.test.ts
+@@ -23,7 +23,7 @@ import { SUMS } from './sums'
+ 
+ // what is seen has to be drawn, and there is nothing to draw on here
+ vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
+-vi.mock('../features/explaining', async (real) => ({ ...(await real<typeof import('../features/explaining')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
++vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('../features/camera')>()), pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+ 
+ type Schema = { type?: string; enum?: string[]; properties?: Record<string, Schema>; items?: Schema; required?: string[]; description?: string; anyOf?: Schema[] }
+ type Tool = { name: string; description: string; input_schema: Schema }
+diff --git a/src/elec/readingsAt.ts b/src/elec/readingsAt.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3336580d1700d02f83365829c4a96065448e8a1e
+--- /dev/null
++++ b/src/elec/readingsAt.ts
+@@ -0,0 +1,107 @@
++// Every reading that there is at one thing, in words: what was measured at an accessory, along a cable, at a board or on a piece of
++// equipment, and on the circuit that it is on. What has not been measured is there as what it should be, for somebody to test against.
++
++import { dayWriter } from '../model/basics'
++import { saidOf } from '../model/supply'
++import type { About, CircuitTest, PointTest, Project, ReadingKey } from '../model/types'
++import { IR_MIN_MOHM, readingText, type ReadingKind } from './bs7671'
++import { calcAll } from './calc'
++import { AT_POINT, expectations, isExpected, legRows, over, pointBad, testSteps } from './readings'
++
++export interface ReadingAt {
++  /** What it goes by in a scene. One of its circuit's starts with "c:". */
++  key: string
++  label: string
++  /** All of it, as it is written beside the thing: "Zs 0.62 Ω". */
++  say: string
++  bad?: boolean
++  /** Not measured: what it should be. */
++  should?: boolean
++}
++
++const UNIT: Record<ReadingKind, string> = { ohm: 'Ω', ir: 'MΩ', ms: 'ms' }
++const day = dayWriter({ day: 'numeric', month: 'short', year: 'numeric' })
++const said = (kind: ReadingKind, v: number) => `${readingText(kind, v)} ${UNIT[kind]}`
++type Read = Partial<Record<ReadingKey, number>> & Pick<CircuitTest, 'marks' | 'expected'>
++
++/** One reading: as it was measured, as what was written down in its place, or as what it should be. */
++function one(key: string, label: string, kind: ReadingKind, t: Read | undefined, k: ReadingKey, o: { bad?: boolean; should?: number } = {}): ReadingAt[] {
++  const v = t && !isExpected(t, k) ? t[k] : undefined
++  if (v !== undefined) return [{ key, label, say: `${label} ${said(kind, v)}`, ...(o.bad ? { bad: true } : {}) }]
++  const mark = t?.marks?.[k]
++  if (mark) return [{ key, label, say: `${label} ${mark}` }]
++  return o.should !== undefined && Number.isFinite(o.should) ? [{ key, label, say: `${label} should be ${said(kind, o.should)}`, should: true }] : []
++}
++
++/** What has been read of a whole circuit. */
++function ofCircuit(p: Project, id: string | undefined, called: boolean): ReadingAt[] {
++  const r = id ? calcAll(p).get(id) : undefined
++  if (!r) return []
++  const before = called ? `${r.circuit.name || 'Circuit'}: ` : ''
++  return testSteps(r).flatMap((s): ReadingAt[] => {
++    if (s.kind === 'tick') {
++      const v = r.circuit.test[s.key as 'polarity']
++      return v === undefined ? [] : [{ key: `c:${s.key}`, label: s.label, say: `${before}${s.label} ${v ? 'right' : 'wrong'}`, ...(v ? {} : { bad: true }) }]
++    }
++    return one(`c:${s.key}`, s.label, s.kind, r.circuit.test, s.key as ReadingKey, { bad: s.bad, should: s.expected }).map((x) => ({ ...x, say: before + x.say }))
++  })
++}
++
++/** The readings of one thing that has been tapped, those that were taken at it first. */
++export function readingsAt(p: Project, on: About): ReadingAt[] {
++  if (on.t === 'circuit') return ofCircuit(p, on.id, false)
++  if (on.t === 'point') {
++    const pt = p.points.find((x) => x.id === on.id)
++    if (!pt) return []
++    const r = pt.circuitId ? calcAll(p).get(pt.circuitId) : undefined
++    const e = r && expectations(p, r).get(`p:${pt.id}`)
++    const t: PointTest = pt.test
++    const round = r?.circuit.kind === 'ring'
++    return [
++      ...AT_POINT.flatMap(({ key, label }) => (round || (key !== 'ringLN' && key !== 'ringLE') ? one(key, label, 'ohm', t, key, { bad: !!r && pointBad(r, key, t[key], e), should: e?.connected ? e[key] : undefined }) : [])),
++      ...(t.polarity === undefined ? [] : [{ key: 'polarity', label: 'Polarity', say: `Polarity ${t.polarity ? 'right' : 'wrong'}`, ...(t.polarity ? {} : { bad: true }) }]),
++      ...ofCircuit(p, pt.circuitId, true),
++    ]
++  }
++  if (on.t === 'cable') {
++    const c = p.cables.find((x) => x.id === on.id)
++    const r = c && calcAll(p).get(c.circuitId)
++    const row = r && legRows(p, r).find((x) => x.cable.id === on.id)
++    if (!c) return []
++    const t = c.test
++    const bad = (v: number | undefined, x: number | undefined) => !!r && x !== undefined && over(r, v, x)
++    const ohm = (key: 'r1' | 'rn' | 'r2', label: string): ReadingAt[] => one(key, label, 'ohm', t, key, { bad: bad(t?.[key], row?.[key]), should: row?.[key] })
++    return [
++      ...(c.measured === undefined ? [] : [{ key: 'measured', label: 'R1+R2', say: `R1+R2 of this cable ${said('ohm', c.measured)}`, ...(bad(c.measured, row?.r1r2) ? { bad: true } : {}) }]),
++      ...ohm('r1', 'Line, r1'),
++      ...ohm('rn', 'Neutral, rn'),
++      ...ohm('r2', 'Earth, r2'),
++      ...(t?.ir === undefined ? [] : [{ key: 'ir', label: 'Insulation', say: `Insulation ${said('ir', t.ir)}`, ...(t.ir < IR_MIN_MOHM ? { bad: true } : {}) }]),
++      ...ofCircuit(p, c.circuitId, true),
++    ]
++  }
++  if (on.t === 'board') {
++    const b = p.boards.find((x) => x.id === on.id)
++    if (!b) return []
++    const s = p.supply
++    const first = !p.circuits.some((c) => c.id === b.fedBy)
++    const num = (key: string, label: string, v: number | undefined, unit: string): ReadingAt[] => (v === undefined ? [] : [{ key, label, say: `${label} ${v} ${unit}` }])
++    return [...(first && saidOf(s, 'ze') ? num('ze', 'Ze', s.ze, 'Ω') : []), ...num('zdb', 'Zdb', b.zdb, 'Ω'), ...num('ipf', 'Ipf', b.ipf ?? (first && saidOf(s, 'pfc') ? s.pfc : undefined), 'kA')]
++  }
++  if (on.t === 'asset') {
++    const a = p.assets.find((x) => x.id === on.id)
++    if (a?.pointId) return readingsAt(p, { t: 'point', id: a.pointId })
++    if (a?.boardId) return readingsAt(p, { t: 'board', id: a.boardId })
++    const x = a?.pat.reduce<(typeof a.pat)[number] | undefined>((last, y) => (last && last.date > y.date ? last : y), undefined)
++    if (!a || !x) return []
++    const num = (key: string, label: string, v: number | undefined, unit: string): ReadingAt[] => (v === undefined ? [] : [{ key, label, say: `${label} ${v} ${unit}` }])
++    return [
++      { key: 'pat', label: 'PAT test', say: `PAT ${x.result === 'pass' ? 'passed' : 'failed'}${x.date ? ` ${day(new Date(`${x.date.slice(0, 10)}T12:00`))}` : ''}`, ...(x.result === 'fail' ? { bad: true } : {}) },
++      ...num('patEarth', 'Earth', x.earthOhm, 'Ω'),
++      ...num('patIr', 'Insulation', x.irMOhm, 'MΩ'),
++      ...num('patLeak', 'Leakage', x.leakMa, 'mA'),
++      ...(x.fuse && x.fuse !== 'N/A' ? [{ key: 'patFuse', label: 'Fuse', say: `Fuse ${/a$/i.test(x.fuse) ? x.fuse : `${x.fuse} A`}` }] : []),
++    ]
++  }
++  return []
++}
+diff --git a/src/features/camera.ts b/src/features/camera.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9b6f1bcbfa91a2205a4e6c00414f3f5d8160a84
+--- /dev/null
++++ b/src/features/camera.ts
+@@ -0,0 +1,75 @@
++// Whichever view of a build is on the screen can be asked where it is looked at from, and for a picture of itself.
++
++import type { Box } from '../plan/clear'
++import type { ID, Looked } from '../model/types'
++import { readPicture, type Picture } from '../platform/pictures'
++
++/** Each view, for as long as it is on the screen. */
++export interface Camera {
++  view: 'plan' | 'wall' | '3d' | 'walk'
++  size(): { w: number; h: number }
++  take(): Promise<Blob | null> | Blob | null
++  /** Be where it is on its way to, where it goes there and is not there at once. */
++  arrive?(): void
++  from(): Looked | undefined
++  /** How far in from each edge it is clear of what is said of a job. */
++  spare(): Box
++}
++let camera: Camera | undefined
++export function beCamera(c: Camera): () => void {
++  camera = c
++  return () => {
++    if (camera === c) camera = undefined
++  }
++}
++export const cameraNow = (): Camera | undefined => camera
++
++/** Where the view that is on the screen is looked at from now. */
++export const lookingFrom = (): Looked | undefined => camera?.from()
++
++export const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
++
++const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
++
++/** Once a view that has been asked for is on the screen and is where it was going. False: it did not come up in time, as when the app has been put away. */
++export async function viewReady(view: Camera['view'], most = 12000): Promise<boolean> {
++  const until = Date.now() + most
++  while (camera?.view !== view || document.hidden) {
++    if (Date.now() > until) return false
++    await wait(60)
++  }
++  // what has only just been put on the drawing, or asked for of the view, is there from the next time it is drawn
++  await drawn()
++  await wait(view === 'plan' || view === 'wall' ? 60 : 350)
++  camera?.arrive?.()
++  await drawn()
++  return true
++}
++
++/** A picture of a view that has been asked for, once it is there. `side`: the longest side of the picture. */
++export async function pictureOf(view: Camera['view'], side = 1280, most = 12000): Promise<Picture | undefined> {
++  if (!(await viewReady(view, most))) return undefined
++  const blob = await camera?.take()
++  return blob ? readPicture(blob, side, 0.82) : undefined
++}
++
++/** A picture of the view as it is this instant, and no more of it than there is to be seen beside what is said of a job. */
++export async function snap(side = 1600): Promise<Picture | undefined> {
++  const c = camera
++  if (!c) return undefined
++  const { w, h } = c.size()
++  const r = c.spare()
++  // it is taken now: whatever becomes of the view while it is made into a picture
++  const taken = c.take()
++  const [wide, high] = [w - r.left - r.right, h - r.top - r.bottom]
++  const part = wide > 40 && high > 40 ? { x: r.left / w, y: r.top / h, w: wide / w, h: high / h } : { x: 0, y: 0, w: 1, h: 1 }
++  const blob = await taken
++  return blob ? readPicture(blob, side, 0.84, part) : undefined
++}
++
++/** On the plan and on a wall, how much of the view the whole of a cable takes up. */
++export function reachOf(cable: ID, w: number, h: number): { x: number; y: number; w: number; h: number } | undefined {
++  const view = document.querySelector('.plan2d')?.getBoundingClientRect()
++  const its = document.querySelector(`.plan2d [data-hit="cable:${cable}"]`)?.getBoundingClientRect()
++  return view && its && { x: (its.x - view.x) / w, y: (its.y - view.y) / h, w: its.width / w, h: its.height / h }
++}
+diff --git a/src/features/explaining.ts b/src/features/explaining.ts
+index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178a64146cb 100644
+--- a/src/features/explaining.ts
++++ b/src/features/explaining.ts
+@@ -1,158 +1,27 @@
+-// Explaining a job one step at a time, on the plan, in 3D or on foot. Whichever of them is on the screen is asked for a picture
+-// of itself; what was tapped has a ring put round it there; and then it is put in words what needs doing (see StepSheet.tsx).
++// The jobs on a build, made and gone through on the drawing itself: on the plan, on a wall, in 3D or on foot. A job is told in
++// scenes. Whoever makes it taps what each is about, which lights it up, and writes what needs doing; whoever is to do it is taken
++// from one scene to the next, and back. The pictures of the scenes, for paper and for whoever has not got the drawing, take
++// themselves as it goes along. (Where there is nothing drawn a scene is a photo, and is marked by hand: see StepSheet.tsx.)
+ 
+ import { useAccount } from '../account/state'
+-import { addStep, isDone, notSent, partOf, ringSize } from '../model/explain'
++import { addStep, editStep, isBare, isDone, light, notSent, removeExplain } from '../model/explain'
+ import { subjectOf } from '../model/notes'
+ import { uid } from '../model/ops'
++import { addPhoto } from '../model/photos'
++import { canLight, isStale, legBetween, litOf, nextPlace, nodeCalled, sameLook, showsOf, turned } from '../model/scenes'
+ import { readOnly, useStore, type Target } from '../model/store'
+-import type { About, Explain, ExplainStep, ID, Looked, Note, Project, Selection } from '../model/types'
+-import { OTHER, isMine, wantOf, wishName, wishesOf, type Want } from '../model/wishes'
++import type { About, Explain, ExplainStep, ID, Lit, Looked, NodeRef, Note, PanelAt, Project, Selection } from '../model/types'
++import { OTHER, isMine, wantOf, wishesOf, type Want } from '../model/wishes'
+ import { whoIsHere } from '../platform/me'
+-import { readPicture, type Picture } from '../platform/pictures'
++import { putPicture, readPicture } from '../platform/pictures'
++import { cameraNow, lookingFrom, snap, viewReady } from './camera'
++import { clearScene, useScene } from './scene'
+ import { useShot } from './shot'
++import { sceneNow } from './spotlight'
+ 
+ export { dropShot, useShot, type Shot } from './shot'
+ 
+-/** Each view, for as long as it is on the screen, can be asked for a picture of itself and for where it is looked at from. */
+-interface Camera {
+-  view: 'plan' | 'wall' | '3d' | 'walk'
+-  size(): { w: number; h: number }
+-  take(): Promise<Blob | null> | Blob | null
+-  /** Be where it is on its way to, where it goes there and is not there at once. */
+-  arrive?(): void
+-  from(): Looked | undefined
+-}
+-let camera: Camera | undefined
+-export function beCamera(c: Camera): () => void {
+-  camera = c
+-  return () => {
+-    if (camera === c) camera = undefined
+-  }
+-}
+-
+-/** On the plan and on a wall, how much of the view the whole of a cable takes up. */
+-function reachOf(cable: ID, w: number, h: number): { x: number; y: number; w: number; h: number } | undefined {
+-  const view = document.querySelector('.plan2d')?.getBoundingClientRect()
+-  const its = document.querySelector(`.plan2d [data-hit="cable:${cable}"]`)?.getBoundingClientRect()
+-  return view && its && { x: (its.x - view.x) / w, y: (its.y - view.y) / h, w: its.width / w, h: its.height / h }
+-}
+-
+-const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+-
+-/**
+- * A picture of a view that has been asked for, once it is on the screen and is where it was going. Undefined: it did not come up
+- * in time, as when the app has been put away. `side`: the longest side of the picture.
+- */
+-export async function pictureOf(view: Camera['view'], side = 1280, most = 12000): Promise<Picture | undefined> {
+-  const until = Date.now() + most
+-  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
+-  while (camera?.view !== view || document.hidden) {
+-    if (Date.now() > until) return undefined
+-    await wait(60)
+-  }
+-  // what has only just been put on the drawing, or asked for of the view, is there from the next time it is drawn
+-  await drawn()
+-  await wait(view === 'plan' || view === 'wall' ? 60 : 350)
+-  camera?.arrive?.()
+-  await drawn()
+-  const blob = await camera?.take()
+-  return blob ? readPicture(blob, side, 0.82) : undefined
+-}
+-
+-/** What something is called, and where that is, for whoever has only the picture. */
+-function calledOn(p: Project, on: About | undefined, at?: Note['at']): string | undefined {
+-  const s = on && on.t !== 'job' ? subjectOf(p, on, at) : undefined
+-  return s && [...new Set([s.name, s.where].filter(Boolean))].join(' · ')
+-}
+-
+-/** What a tapped wish is: it is not on the drawing for a step to be about, but it has a name. */
+-function wishAt(p: Project, hit: string | null | undefined): string | undefined {
+-  const [t, id] = hit?.split(':') ?? []
+-  const w = t === 'wish' ? p.wishes?.find((x) => x.id === id) : undefined
+-  return w && wishName(w)
+-}
+-
+-/** Take the picture. `x`, `y`: where it was tapped, in dots from the corner of the view; without them it is of the view as a whole. `hit`: what is there, for what has only a name. */
+-export async function shoot(o: { on?: About; hit?: string | null; at?: Note['at']; x?: number; y?: number } = {}): Promise<void> {
+-  const c = camera
+-  const st = useStore.getState()
+-  const p = st.project
+-  if (!c || !p || useShot.getState().busy) return
+-  useShot.setState({ busy: true })
+-  const was = st.ui.highlightCables
+-  // a cable is lit up from one end to the other: a ring on one bit of it does not say which of them it is
+-  const cable = o.on?.t === 'cable' ? o.on.id : undefined
+-  try {
+-    if (cable) st.setUi({ highlightCables: [cable] })
+-    await drawn()
+-    const { w, h } = c.size()
+-    const from = c.from()
+-    const at = o.x === undefined || o.y === undefined ? undefined : { x: o.x / w, y: o.y / h }
+-    const only = partOf(w, h, at, cable && (c.view === 'plan' || c.view === 'wall') ? reachOf(cable, w, h) : undefined)
+-    const blob = await c.take()
+-    if (!blob) throw new Error('no picture')
+-    const pic = await readPicture(blob, 1600, 0.86, only)
+-    const name = wishAt(p, o.hit) ?? calledOn(p, o.on, o.at)
+-    useShot.setState({
+-      shot: {
+-        view: c.view,
+-        pic,
+-        marks: at ? [{ t: 'ring', x: (at.x - only.x) / only.w, y: (at.y - only.y) / only.h, r: ringSize(w * only.w, h * only.h) }] : [],
+-        ...(o.on ? { on: o.on } : {}),
+-        ...(name ? { name } : {}),
+-        ...(o.at ? { at: o.at } : {}),
+-        ...(from ? { from } : {}),
+-      },
+-    })
+-  } catch (e) {
+-    console.warn('The picture could not be taken:', e)
+-    st.toast('The picture could not be taken. Try again.')
+-  } finally {
+-    if (cable) useStore.getState().setUi({ highlightCables: was })
+-    useShot.setState({ busy: false })
+-  }
+-}
+-
+-/** A photo off the camera, or one that is on the device, as the next step. */
+-export async function shootFile(file: File | undefined): Promise<void> {
+-  if (!file) return
+-  try {
+-    useShot.setState({ shot: { view: 'photo', marks: [], pic: await readPicture(file, 1600, 0.82) } })
+-  } catch {
+-    useStore.getState().toast('That file could not be read as a picture.')
+-  }
+-}
+-
+-/** Begin explaining a job, or go on with one: `at` is where the next step goes among those there are, where that is not at the end. */
+-export function startExplaining(o: { id?: ID; at?: number } = {}): void {
+-  const { ui, jump } = useStore.getState()
+-  const going = o.id ? undefined : ui.explaining
+-  const at = o.id ? o.at : going?.at
+-  jump({
+-    screen: 'project',
+-    tab: 'model',
+-    tool: 'explain',
+-    explaining: { id: o.id ?? going?.id ?? uid(), ...(at === undefined ? {} : { at }) },
+-    explainId: undefined,
+-    through: undefined,
+-    selection: null,
+-    operate: false,
+-    round: false,
+-    diagram: false,
+-    panel: 'none',
+-    pickWall: false,
+-    target: undefined,
+-  })
+-}
+-
+-/** Enough has been said: what there is of it comes up, to be gone through, given a name, and shared or sent. */
+-export function finishExplaining(): void {
+-  const { ui, project, setUi } = useStore.getState()
+-  const id = ui.explaining?.id
+-  const any = project?.explains?.some((e) => e.id === id)
+-  setUi({ explaining: undefined, ...(ui.tool === 'explain' ? { tool: 'select' as const } : {}), ...(any ? { explainId: id, explainAt: 0 } : {}) })
+-}
++// ───────────────────────── what may be changed, and by whom ─────────────────────────
+ 
+ /** Change what has been explained. A customer can on their own copy, where nothing else can be. */
+ export function change(fn: (p: Project) => void, key?: string): void {
+@@ -167,28 +36,24 @@ export const canChange = (p: Project, ro: boolean, e: Pick<Explain, 'own' | 'sen
+ /** What a customer has shown on their build and not sent. One in their own words with none in it yet is not a thing to send. */
+ export const wantsNotSent = (p: Project, changing?: ID): Want[] => wishesOf(p).flatMap((w) => (isMine(p, w, changing) && (w.kind !== OTHER || !!w.words?.trim()) ? [wantOf(p, w)] : []))
+ 
+-/** All that a customer has shown and explained on their build goes in the one request, for them to look over first. */
+-export async function sendExplain(): Promise<void> {
++/** A job of a customer's goes to their electrician, with anything else they have shown on their build and not sent, for them to look over first. `id`: which of their jobs, where it is not the one that comes next. */
++export async function sendExplain(id?: ID): Promise<void> {
+   const { project: p, ui, setUi } = useStore.getState()
+   if (!p) return
++  leaveScene()
+   const { askFor, useRequests } = await import('../account/requests')
+   const was = ui.wishFor ? useRequests.getState().list?.find((r) => r.id === ui.wishFor) : undefined
+-  const explain = notSent(p, ui.wishFor)
+-  setUi({ explainId: undefined, explaining: undefined, tool: 'select', selection: null })
++  // its last picture may have been taken just now
++  await pictures
++  const now = useStore.getState().project ?? p
++  const explain = id ? now.explains?.find((e) => e.id === id) : notSent(now, ui.wishFor)
++  setUi({ explainId: undefined, explaining: undefined, through: undefined, legFrom: undefined, tool: 'select', selection: null })
+   askFor({ kind: 'work', copy: p.id, wants: wantsNotSent(p, ui.wishFor), ...(explain ? { explain } : {}), ...(was ? { was } : {}) })
+ }
+ 
+-/** The step just written goes with the others. */
+-export function keepStep(s: ExplainStep): void {
+-  const { ui, project, settings, setUi } = useStore.getState()
+-  const { id, at } = ui.explaining ?? {}
+-  if (!id || !project) return
+-  const by = useAccount.getState().me?.name || whoIsHere(settings)?.name || undefined
+-  change((d) => addStep(d, id, s, { at, by, own: !!d.shared }))
+-  if (at !== undefined) setUi({ explaining: { id, at: at + 1 } })
+-}
++const byMe = (): string | undefined => useAccount.getState().me?.name || whoIsHere(useStore.getState().settings)?.name || undefined
+ 
+-// ───────────────────────── going to where a step is ─────────────────────────
++// ───────────────────────── going to where a scene is ─────────────────────────
+ 
+ let nonce = Date.now()
+ 
+@@ -197,11 +62,8 @@ const picks = (t: Target | undefined): Selection => (t && (t.t === 'room' || t.t
+ 
+ const isThere = (p: Project, buildingId?: ID, levelId?: ID) => !!p.buildings.find((b) => b.id === buildingId)?.levels.some((l) => l.id === levelId)
+ 
+-/** Whether there is anywhere on the drawing to go to for a step: not for a photo of something that is not on it. */
+-export const hasPlace = (p: Project, s: ExplainStep): boolean => !!s.from || (!!s.on && !!subjectOf(p, s.on, s.at)?.target)
+-
+-/** Where the view that is on the screen is looked at from now. */
+-export const lookingFrom = (): Looked | undefined => camera?.from()
++/** Whether there is anywhere on the drawing to go to for a scene: not for a photo of something that is not on it. */
++export const hasPlace = (p: Project, s: ExplainStep): boolean => (!!s.from && (!s.from.levelId || isThere(p, s.from.buildingId, s.from.levelId))) || (!!s.on && !!subjectOf(p, s.on, s.at)?.target)
+ 
+ /** Look at the drawing from there again. False: there is no such place on it any more. */
+ export function lookFrom(p: Project, f: Looked | undefined, lit: ID[] = []): boolean {
+@@ -209,7 +71,7 @@ export function lookFrom(p: Project, f: Looked | undefined, lit: ID[] = []): boo
+   const plain = { tool: 'select' as const, operate: false, round: false, diagram: false, panel: 'none' as const, pickWall: false, target: undefined, selection: null as Selection, highlightCables: lit }
+   const there = !!f && isThere(p, f.buildingId, f.levelId)
+   if (f?.mode === '2d' && there) {
+-    setUi({ ...plain, mode: '2d', buildingId: f.buildingId, levelId: f.levelId, face: f.face ?? 'plan', focus: { p: { x: f.x, y: f.y }, w: f.w, nonce: ++nonce } })
++    setUi({ ...plain, mode: '2d', buildingId: f.buildingId, levelId: f.levelId, face: f.face ?? 'plan', focus: { p: { x: f.x, y: f.y }, w: f.w, ...(f.h ? { h: f.h } : {}), nonce: ++nonce } })
+     return true
+   }
+   if (f?.mode === 'wall' && there) {
+@@ -218,33 +80,407 @@ export function lookFrom(p: Project, f: Looked | undefined, lit: ID[] = []): boo
+   }
+   if ((f?.mode === '3d' || f?.mode === 'walk') && (there || !f.levelId)) {
+     if (f.mode === '3d') setLayers({ allLevels: !!f.whole })
+-    setUi({ ...plain, mode: f.mode, ...(there ? { buildingId: f.buildingId, levelId: f.levelId } : {}), shot: { from: f.eye, to: f.to, nonce: ++nonce } })
++    setUi({ ...plain, mode: f.mode, ...(there ? { buildingId: f.buildingId, levelId: f.levelId } : {}), shot: { from: f.eye, to: f.to, ...(f.w ? { w: f.w, h: f.h } : {}), nonce: ++nonce } })
+     return true
+   }
+   return false
+ }
+ 
+-/** Look at the drawing again as it was looked at when the picture was taken, or at the thing itself where that has to do. */
++/** Look at the drawing again as it was looked at for that scene, or at the thing itself where that has to do. */
+ export function goToStep(p: Project, s: ExplainStep): void {
+   const { setUi, goTo } = useStore.getState()
+   const target = s.on ? subjectOf(p, s.on, s.at)?.target : undefined
+-  const lit = s.on?.t === 'cable' && p.cables.some((c) => c.id === s.on!.id) ? [s.on.id!] : []
+-  if (lookFrom(p, s.from, lit) || !target) return
++  if (lookFrom(p, s.from) || !target) return
+   goTo(target)
+-  setUi({ selection: picks(target), highlightCables: lit })
++  setUi({ selection: useStore.getState().ui.through ? null : picks(target) })
+ }
+ 
+-/** Go through it in the building itself, from one place to the next. */
+-export function goThrough(id: ID, i: number): void {
+-  const { project: p, ui, jump, setUi } = useStore.getState()
+-  const s = p?.explains?.find((x) => x.id === id)?.steps[i]
++/** Nothing else is in the way of a job on the drawing, and nothing is left of what was being done there. */
++const CLEAR = { explainId: undefined, explaining: undefined, only: undefined, legFrom: undefined, target: undefined, selection: null, operate: false, round: false, diagram: false, panel: 'none' as const, pickWall: false, highlightCables: [] as ID[] }
++
++/** Go to one of the scenes of a job, in the building itself. `edit`: to put it right; where that is not said, as the one before was looked at. */
++export function goThrough(id: ID, i: number, edit?: boolean): void {
++  const { ui, jump, setUi } = useStore.getState()
++  const making = edit ?? (ui.through?.id === id && !!ui.through.edit)
++  leaveScene()
++  const p = useStore.getState().project
++  const e = p?.explains?.find((x) => x.id === id)
++  const at = Math.max(0, Math.min((e?.steps.length ?? 0) - 1, i))
++  const s = e?.steps[at]
+   if (!p || !s) return
+   // asked for from a page, there is the way back to that
+   if (ui.screen !== 'project' || ui.tab !== 'model') jump({ screen: 'project', tab: 'model' })
+-  setUi({ explainId: undefined, explaining: undefined })
++  clearScene()
++  // where it is looked at from goes by where its words are: they are there first
++  setUi({ ...CLEAR, through: { id, i: at, ...(making ? { edit: true } : {}) } })
+   goToStep(p, s)
+-  setUi({ through: { id, i } })
++  setUi({ tool: making ? 'explain' : 'select', ...(making && !ui.lighting ? { lighting: 'thing' as const } : {}) })
++}
++
++/** The view has been moved from where the scene is looked at: back to that. */
++export function backToScene(): void {
++  const { ui } = useStore.getState()
++  if (ui.through) goThrough(ui.through.id, ui.through.i)
++}
++
++// ───────────────────────── making one ─────────────────────────
++
++/** Begin a job on the drawing, or go on with one. `at`: where in it the next scene goes, where that is not at the end. `lit`: what is pointed out in it to begin with. */
++export async function newJob(o: { id?: ID; at?: number; lit?: Lit[]; alone?: boolean; name?: string; folder?: string } = {}): Promise<void> {
++  const { ui, jump, project: was } = useStore.getState()
++  if (!was || useScene.getState().busy) return
++  // where nothing is drawn it is told in photos
++  if (was.only) return startExplaining({ id: o.id, at: o.at })
++  leaveScene()
++  const only = !o.id && !o.lit ? ui.only?.lit : undefined
++  const lit = o.lit ?? only ?? []
++  const here = ui.screen === 'project' && ui.tab === 'model' && !!cameraNow()
++  if (!here) jump({ screen: 'project', tab: 'model' })
++  useStore.getState().setUi({ ...CLEAR, through: undefined, tool: 'explain' })
++  useScene.setState({ busy: true })
++  try {
++    // from a page, the drawing has to come up first
++    if (!here) {
++      const mode = useStore.getState().ui
++      await viewReady(mode.mode === '2d' ? (mode.face === 'wall' ? 'wall' : 'plan') : mode.mode)
++    }
++    const c = cameraNow()
++    const pic = await snap()
++    if (!c || !pic) throw new Error('no picture')
++    const picId = uid()
++    await putPicture(picId, pic.data)
++    const st = useStore.getState()
++    const p = st.project
++    // gone to another page, or given up, before it was there
++    if (!p || p.id !== was.id || st.ui.tool !== 'explain' || st.ui.tab !== 'model') return
++    const e = o.id ? p.explains?.find((x) => x.id === o.id) : undefined
++    const id = o.id ?? uid()
++    const at = Math.max(0, Math.min(e?.steps.length ?? 0, o.at ?? Infinity))
++    const before = e?.steps[at - 1]
++    const from = c.from()
++    const scene: ExplainStep = light(p, { id: uid(), pic: picId, w: pic.w, h: pic.h, view: c.view, marks: [], words: '', ...(from ? { from } : {}), ...(before?.panel ? { panel: before.panel } : {}), shows: '' }, lit.map((x) => ({ ...x, id: uid() })), !!(o.alone ?? only))
++    change((d) => {
++      addStep(d, id, scene, { at, by: byMe(), own: !!d.shared })
++      const made = d.explains?.find((x) => x.id === id)
++      if (made && !e) {
++        if (o.name) made.name = o.name
++        if (o.folder) made.folder = o.folder
++      }
++    })
++    clearScene({ fresh: scene.id, at: scene.id, rest: from })
++    useStore.getState().setUi({ ...CLEAR, tool: 'explain', lighting: 'thing', through: { id, i: at, edit: true } })
++  } catch (err) {
++    console.warn('The scene could not be made:', err)
++    useStore.getState().setUi({ tool: 'select' })
++    useStore.getState().toast('The picture could not be taken. Try again.')
++  } finally {
++    useScene.setState({ busy: false })
++  }
++}
++
++/** The next scene, after the one that is up: looked at from where that is left, with nothing pointed out in it yet. */
++export function nextScene(): void {
++  const { ui, setUi } = useStore.getState()
++  const t = ui.through
++  if (!t) return
++  leaveScene()
++  const p = useStore.getState().project
++  const s = p && sceneNow(p, ui)
++  const c = cameraNow()
++  if (!p || !s || !c) return
++  const from = c.from()
++  // until its own picture has been taken, a moment from now, it has the one of the scene before
++  const scene: ExplainStep = { id: uid(), pic: s.pic, w: s.w, h: s.h, view: c.view, marks: [], words: '', lit: [], ...(from ? { from } : {}), ...(s.panel ? { panel: s.panel } : {}), shows: '' }
++  change((d) => addStep(d, t.id, scene, { at: t.i + 1 }))
++  clearScene({ fresh: scene.id, at: scene.id, rest: from })
++  setUi({ ...CLEAR, tool: 'explain', through: { id: t.id, i: t.i + 1, edit: true } })
++}
++
++/** Change the scene that is up. `quiet`: nothing that Undo is to go through. */
++export function editScene(fn: (s: ExplainStep, p: Project) => ExplainStep, o: { key?: string; quiet?: boolean } = {}): void {
++  const { project: p, ui, quietly } = useStore.getState()
++  const s = p && sceneNow(p, ui)
++  if (!p || !s || !ui.through) return
++  const { id } = ui.through
++  const put = (d: Project) => editStep(d, id, s.id, (x) => fn(x, d))
++  if (o.quiet) quietly(put)
++  else change(put, o.key)
++}
++
++/** What is pointed out in the scene that is up, changed. */
++export const setLit = (next: (lit: readonly Lit[]) => Lit[], alone?: boolean): void => editScene((s, p) => light(p, s, next(litOf(s)), alone ?? s.alone))
++
++// ───────────────────────── pointing things out ─────────────────────────
++
++/** What a cable can start at or go to, of what has been tapped: a piece of equipment that stands for one of them counts as that. */
++function nodeOf(p: Project, on: About | undefined): NodeRef | undefined {
++  if (on?.t === 'point' && on.id) return { t: 'p', id: on.id }
++  if (on?.t === 'board' && on.id) return { t: 'b', id: on.id }
++  const a = on?.t === 'asset' ? p.assets.find((x) => x.id === on.id) : undefined
++  return a?.pointId ? { t: 'p', id: a.pointId } : a?.boardId ? { t: 'b', id: a.boardId } : undefined
++}
++
++/** A cable that has been tapped is pointed out from one end of it to the other. */
++const wholeCable = (p: Project, id: ID): Lit | undefined => {
++  const c = p.cables.find((x) => x.id === id)
++  return c && { id: uid(), t: 'leg', a: c.a, b: c.b, cables: [c.id] }
++}
++
++/** What has been tapped, as something to point out. */
++export function litFrom(p: Project, on: About | undefined): Lit | undefined {
++  if (!canLight(on)) return undefined
++  return on.t === 'cable' ? wholeCable(p, on.id) : { id: uid(), t: 'thing', on }
++}
++
++/** The cable between two places, with a word about the other way round where it is on a ring. Undefined: nothing goes between them. */
++export function legFor(p: Project, a: NodeRef, b: NodeRef): Lit | undefined {
++  const cables = legBetween(p, a, b)
++  return cables && { id: uid(), t: 'leg', a, b, cables }
++}
++
++/** Begin showing a cable by itself, from one accessory or board to another: the next thing tapped is where it goes. */
++export function legFromHere(a: NodeRef): void {
++  useStore.getState().setUi({ ...CLEAR, tool: 'explain', lighting: 'leg', legFrom: a, through: undefined })
++}
++
++/** Something has been tapped on the drawing with the tool in hand. `hit`: what is there, for what is not on the drawing itself. */
++export function shoot(o: { on?: About; hit?: string | null; at?: Note['at']; x?: number; y?: number } = {}): void {
++  const { project: p, ui, setUi, toast } = useStore.getState()
++  const s = p && sceneNow(p, ui)
++  if (!p || useScene.getState().busy) return
++  const making = !!s && !!ui.through?.edit
++  const how = ui.lighting ?? 'thing'
++  // one cable to be shown by itself, and no job about it
++  if (!making && (how !== 'leg' || !ui.legFrom)) return void newJob({ lit: [litFrom(p, o.on)].filter((x) => !!x) })
++
++  if (how === 'leg') {
++    const cable = o.on?.t === 'cable' && o.on.id ? wholeCable(p, o.on.id) : undefined
++    const node = nodeOf(p, o.on)
++    const show = (leg: Lit) => {
++      setUi({ legFrom: undefined, ...(making ? {} : { tool: 'select', lighting: undefined, only: { lit: [leg] } }) })
++      if (making) setLit((lit) => turned(lit, leg))
++    }
++    if (cable && !ui.legFrom) return show(cable)
++    if (!node) return toast(ui.legFrom ? 'Tap the accessory or the board that it goes to.' : 'Tap an accessory or a board.')
++    if (!ui.legFrom) return setUi({ legFrom: node })
++    if (ui.legFrom.t === node.t && ui.legFrom.id === node.id) return setUi({ legFrom: undefined, ...(making ? {} : { tool: 'select', lighting: undefined }) })
++    const leg = legFor(p, ui.legFrom, node)
++    if (!leg) return toast(`No cable goes between ${nodeCalled(p, ui.legFrom)} and ${nodeCalled(p, node)}.`, 5000)
++    return show(leg)
++  }
++
++  if (how === 'place') {
++    const at = o.at
++    if (!at) return toast('Tap a wall, the floor or the ceiling.')
++    return setLit((lit) => [...lit, { id: uid(), t: 'place', at, letter: nextPlace(lit) }])
++  }
++
++  if (how === 'reading') {
++    if (!o.on || !canLight(o.on)) return toast('Tap an accessory, a board or a cable.')
++    return useScene.setState({ asking: { t: 'reading', on: o.on } })
++  }
++
++  // what somebody would like is not on the drawing to be pointed out, but there is a place for it
++  const [t, id] = o.hit?.split(':') ?? []
++  const wish = t === 'wish' ? p.wishes?.find((w) => w.id === id) : undefined
++  if (wish) {
++    const { buildingId, levelId, x, y, h } = wish
++    return setLit((lit) => {
++      const had = lit.find((l) => l.t === 'place' && l.at.levelId === levelId && Math.hypot(l.at.x - x, l.at.y - y) < 0.02)
++      return had ? lit.filter((l) => l !== had) : [...lit, { id: uid(), t: 'place', at: { buildingId, levelId, x, y, h }, letter: nextPlace(lit), ...(wish.kind === OTHER ? {} : { kind: wish.kind }), ...(wish.words?.trim() ? { say: wish.words.trim().slice(0, 200) } : {}) }]
++    })
++  }
++  const it = litFrom(p, o.on)
++  if (!it) return toast('There is nothing there to highlight. Use Place to mark a spot.')
++  setLit((lit) => {
++    // a cable that is part of a longer one that is lit: that is what is meant by tapping it again
++    const along = it.t === 'leg' ? lit.find((l) => l.t === 'leg' && l.cables.includes(it.cables[0])) : undefined
++    return along ? lit.filter((l) => l !== along) : turned(lit, it)
++  })
++}
++
++// ───────────────────────── its pictures ─────────────────────────
++
++/** The pictures that are still being made: whatever is to be sent waits for them. */
++let pictures: Promise<unknown> = Promise.resolve()
++
++/**
++ * Take the picture of the scene that is up, as it is this instant. `from`: and it is looked at from here from now on. What was
++ * marked by hand on the one before is not lost: that stays with the scene, as a photo of it.
++ */
++function takePicture(from?: Looked): void {
++  const { project: p, ui, quietly } = useStore.getState()
++  const s = p && sceneNow(p, ui)
++  const c = cameraNow()
++  if (!p || !s || !c || !ui.through) return
++  const { id } = ui.through
++  if (from) quietly((d) => editStep(d, id, s.id, (x) => ({ ...x, from, view: c.view })))
++  const shows = showsOf({ ...s, ...(from ? { from } : {}) })
++  const taken = snap()
++  const keep = async () => {
++    const pic = await taken
++    if (!pic) return
++    const picId = uid()
++    await putPicture(picId, pic.data)
++    if (useStore.getState().project?.id !== p.id) return
++    useStore.getState().quietly((d) =>
++      editStep(d, id, s.id, ({ photos, ...x }) => {
++        const marked = x.marks.length > 1 || x.marks.some((m) => m.t !== 'ring')
++        const all = [...(photos ?? []), ...(marked ? [{ id: x.pic, w: x.w, h: x.h, marks: x.marks }] : [])]
++        return { ...x, pic: picId, w: pic.w, h: pic.h, marks: [], shows, ...(all.length ? { photos: all } : {}) }
++      }),
++    )
++  }
++  const done = keep().catch((e) => console.warn('The picture of a scene could not be kept:', e))
++  pictures = Promise.all([pictures, done])
++}
++
++/** The scene that is up is to be left: what there is to be seen of it is kept first. One that has only just been made is looked at from wherever the view was left. */
++export function leaveScene(): void {
++  const { project: p, ui } = useStore.getState()
++  const s = p && ui.through?.edit ? sceneNow(p, ui) : undefined
++  if (!s || s.view === 'photo') return
++  const { fresh, moved } = useScene.getState()
++  const now = lookingFrom()
++  // the words in it are kept as they are left: see ScenePanel
++  const from = fresh === s.id && now && !sameLook(s.from, now) ? now : undefined
++  if (from || (isStale(s) && !moved)) takePicture(from)
++}
++
++/** Whether the scene that is up is as it was made, looked at every so often for as long as it is. */
++export function keepScene(still: boolean): void {
++  const { project: p, ui } = useStore.getState()
++  const s = p && sceneNow(p, ui)
++  const now = lookingFrom()
++  const st = useScene.getState()
++  if (!s || !now || st.busy) return
++  if (st.at !== s.id) {
++    // it has only just been come to: where the view comes to rest is where it is looked at from
++    if (still) useScene.setState({ at: s.id, rest: now, moved: false })
++    return
++  }
++  const same = sameLook(st.rest, now)
++  const mine = !!ui.through?.edit && s.view !== 'photo'
++  if (mine && st.fresh === s.id) {
++    if (!still) return
++    const from = sameLook(s.from, now) ? undefined : now
++    if (from || isStale(s)) takePicture(from)
++    if (!same) useScene.setState({ rest: now })
++    return
++  }
++  if (!same !== !!st.moved) useScene.setState({ moved: !same })
++  else if (same && still && mine && isStale(s)) takePicture()
++}
++
++/** The scene is looked at from here from now on. */
++export function takeThisView(): void {
++  const c = cameraNow()
++  const from = c?.from()
++  if (!c || !from) return
++  editScene((s) => ({ ...s, from, view: c.view }))
++  useScene.setState({ rest: from, moved: false })
++  takePicture()
++}
++
++/** Where the words of it are: for everybody where they have been put by whoever made it, and for themselves only by anybody else. */
++export function putPanel(panel: PanelAt | undefined): void {
++  const { project: p, ui } = useStore.getState()
++  const e = ui.through && p?.explains?.find((x) => x.id === ui.through!.id)
++  if (!p || !e) return
++  if (ui.through!.edit)
++    editScene(({ panel: _was, ...s }) => ({ ...s, ...(panel ? { panel } : {}) }), { quiet: true })
++  else useScene.setState({ mine: panel })
++}
++
++// ───────────────────────── photos ─────────────────────────
++
++/** Photos that go with the scene that is up, off the camera or from the device. An electrician's are on the build as well, on what the scene is about. */
++export async function addScenePhotos(files: readonly File[]): Promise<void> {
++  const { project: p, ui, toast } = useStore.getState()
++  const t = ui.through
++  const s = p && sceneNow(p, ui)
++  if (!p || !t || !s) return
++  useScene.setState({ busy: true })
++  let wrong = 0
++  try {
++    for (const file of files) {
++      try {
++        const pic = await readPicture(file, 1600, 0.82)
++        const id = uid()
++        await putPicture(id, pic.data)
++        change((d) => {
++          editStep(d, t.id, s.id, (x) => ({ ...x, photos: [...(x.photos ?? []), { id, w: pic.w, h: pic.h }] }))
++          if (!d.shared) addPhoto(d, { id, w: pic.w, h: pic.h, on: photoOn(d, s) })
++        })
++      } catch (e) {
++        console.warn('A photo could not be added:', e)
++        wrong++
++      }
++    }
++  } finally {
++    useScene.setState({ busy: false })
++  }
++  if (wrong) toast(wrong === files.length ? 'That file could not be read as a picture.' : `${wrong} of them could not be read as pictures.`)
++}
++/** What a photo taken for a scene is of, among the photos of the build. */
++export function photoOn(p: Project, s: Pick<ExplainStep, 'on' | 'at'>): { t: About['t']; id?: ID } {
++  const on = s.on
++  return on && on.t !== 'job' && subjectOf(p, on, s.at) ? { t: on.t, ...(on.id ? { id: on.id } : {}) } : { t: 'job' }
++}
++
++// ───────────────────────── finishing ─────────────────────────
++
++/** Put the job down. One that nothing was said or pointed out in was begun by a slip of the finger, and is gone. */
++export function closeJob(o: { sheet?: boolean } = {}): void {
++  const { ui, setUi } = useStore.getState()
++  const t = ui.through
++  if (!t) return setUi({ tool: 'select', legFrom: undefined, lighting: undefined })
++  leaveScene()
++  const e = useStore.getState().project?.explains?.find((x) => x.id === t.id)
++  const bare = !!t.edit && !!e && isBare(e)
++  if (bare) useStore.getState().quietly((d) => removeExplain(d, t.id))
++  clearScene()
++  setUi({ through: undefined, legFrom: undefined, lighting: undefined, selection: null, ...(ui.tool === 'explain' ? { tool: 'select' as const } : {}), ...(o.sheet && e && !bare ? { explainId: t.id, explainAt: 0 } : {}) })
++}
++
++// ───────────────────────── where nothing is drawn ─────────────────────────
++
++/** A photo off the camera, or one that is on the device, as the next scene of a job with nothing drawn for it. */
++export async function shootFile(file: File | undefined): Promise<void> {
++  if (!file) return
++  try {
++    useShot.setState({ shot: { view: 'photo', marks: [], pic: await readPicture(file, 1600, 0.82) } })
++  } catch {
++    useStore.getState().toast('That file could not be read as a picture.')
++  }
++}
++
++/** Begin a job, or go on with one: on the drawing where there is one. */
++export function startExplaining(o: { id?: ID; at?: number } = {}): void {
++  const { project: p, ui, setUi } = useStore.getState()
++  if (!p?.only) return void newJob(o)
++  const going = o.id ? undefined : ui.explaining
++  const at = o.id ? o.at : going?.at
++  setUi({ explaining: { id: o.id ?? going?.id ?? uid(), ...(at === undefined ? {} : { at }) }, explainId: undefined })
++}
++
++/** Enough has been said: what there is of it comes up, to be given a name, and shared or sent. */
++export function finishExplaining(): void {
++  const { ui, project, setUi } = useStore.getState()
++  if (ui.through) return closeJob({ sheet: true })
++  const id = ui.explaining?.id
++  const any = project?.explains?.some((e) => e.id === id)
++  setUi({ explaining: undefined, ...(ui.tool === 'explain' ? { tool: 'select' as const } : {}), ...(any ? { explainId: id, explainAt: 0 } : {}) })
++}
++
++/** The photo just marked and written about goes with the others. */
++export function keepStep(s: ExplainStep): void {
++  const { ui, project, setUi } = useStore.getState()
++  const { id, at } = ui.explaining ?? {}
++  if (!id || !project) return
++  change((d) => addStep(d, id, s, { at, by: byMe(), own: !!d.shared }))
++  if (at !== undefined) setUi({ explaining: { id, at: at + 1 } })
+ }
+ 
+ /** The ones on a job that there is still something to do of, before the ones that are done. */
+-export const inTurn = (p: Pick<Project, 'explains'>): Explain[] => [...(p.explains ?? [])].sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || (b.updated ?? b.created).localeCompare(a.updated ?? a.created))
++export const inTurn = (p: Pick<Project, 'explains'>): Explain[] => [...(p.explains ?? [])].sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || Number(!!b.urgent) - Number(!!a.urgent) || (b.updated ?? b.created).localeCompare(a.updated ?? a.created))
+diff --git a/src/features/scene.ts b/src/features/scene.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..94d04d0cd83f43ce863ee3cbadbfee271fb092df
+--- /dev/null
++++ b/src/features/scene.ts
+@@ -0,0 +1,30 @@
++// What is going on in the scene of a job that is up on the drawing, over and above what is kept of it: where its words have been
++// put, where the view came to rest, and what is being asked. By itself, because the plan, a wall and 3D go by it (see scenes.ts).
++
++import { create } from 'zustand'
++import type { About, ID, Looked, PanelAt } from '../model/types'
++
++export interface SceneNow {
++  /** Where the words are, once they have been put down somewhere: what is looked at is kept clear of them. */
++  box?: string
++  /** Folded away to their heading. */
++  folded?: boolean
++  /** Where somebody who is only going through it has put them, for as long as they are on that scene. */
++  mine?: PanelAt
++  /** The scene that has just been made, until it is left: what it is looked at from goes by what is done in it. */
++  fresh?: ID
++  /** The scene that `rest` is of, and where the view came to rest when it was gone to. */
++  at?: ID
++  rest?: Looked
++  /** The view has been moved from there. */
++  moved?: boolean
++  /** Something is being asked: which readings of a thing, or what is to go in a place. */
++  asking?: { t: 'reading'; on: About } | { t: 'place'; id: ID }
++  /** One of its photos, up large. */
++  photo?: ID
++  /** A picture is being taken, or the scene is on its way. */
++  busy?: boolean
++}
++export const useScene = create<SceneNow>(() => ({}))
++/** Nothing of the one before is left for the next. */
++export const clearScene = (x: Partial<SceneNow> = {}): void => useScene.setState({ fresh: undefined, at: undefined, rest: undefined, moved: undefined, asking: undefined, photo: undefined, mine: undefined, ...x })
+diff --git a/src/features/spotlight.ts b/src/features/spotlight.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c195848a55c4cadd696c4adc819fb4515a5cc585
+--- /dev/null
++++ b/src/features/spotlight.ts
+@@ -0,0 +1,28 @@
++// What is lit up on the drawing just now: what is pointed out in the scene of a job that is up, or the one thing that has been
++// asked to be shown by itself. The plan, a wall, and 3D all go by this, so that it is the same in each of them.
++
++import { lightsOf, litOf, type Lights } from '../model/scenes'
++import { useProject, useUi, type UI } from '../model/store'
++import type { ExplainStep, Lit, NodeRef, Project } from '../model/types'
++
++/** The scene that is up. */
++export const sceneNow = (p: Pick<Project, 'explains'>, ui: Pick<UI, 'through'>): ExplainStep | undefined => ui.through && p.explains?.find((e) => e.id === ui.through!.id)?.steps[ui.through.i]
++
++/** What an end of a cable is, as a thing to be pointed out. */
++export const litNode = (n: NodeRef): Lit => ({ id: 'from', t: 'thing', on: { t: n.t === 'b' ? 'board' : 'point', id: n.id } })
++
++let last: { of: unknown[]; lights: Lights | undefined } | undefined
++
++/** Worked out again only when something has changed that it hangs on: not for a word that is typed in the scene. */
++export function lightsNow(p: Project, ui: Pick<UI, 'through' | 'only' | 'legFrom'>): Lights | undefined {
++  const s = sceneNow(p, ui)
++  const lit = s ? litOf(s) : ui.only?.lit
++  const alone = s ? !!s.alone : !!ui.only
++  const of = [lit, alone, ui.legFrom, p.points, p.boards, p.assets, p.cables, p.circuits, p.buildings, p.roads, p.ground]
++  if (last?.of.every((x, i) => Object.is(x, of[i]))) return last.lights
++  const all = ui.legFrom ? [...(lit ?? []), litNode(ui.legFrom)] : (lit ?? [])
++  last = { of, lights: all.length ? lightsOf(p, all, alone) : undefined }
++  return last.lights
++}
++
++export const useLights = (): Lights | undefined => lightsNow(useProject(), useUi())
+diff --git a/src/model/explain.ts b/src/model/explain.ts
+index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39fc68360f6 100644
+--- a/src/model/explain.ts
++++ b/src/model/explain.ts
+@@ -1,10 +1,12 @@
+-// A job explained one step at a time: at each, a picture of the drawing with a ring round what is meant, and in words what
+-// needs doing there. Made in whichever view suits, and gone through one after another by whoever is to do the work.
++// The jobs on a build. Each is told in scenes, one after another: the drawing as it is looked at, in whichever view suits, with
++// what is meant lit up on it, and in words what needs doing there. Whoever is to do the work is taken from one to the next.
++// (In what is kept they are still called what they were to begin with: a job explained step by step.)
+ 
+ import { kindName } from './catalog'
+ import { openingWord } from './inwall'
+ import { nowIso, uid } from './ops'
+-import type { About, Explain, ExplainStep, ID, Looked, Mark, Note, Project } from './types'
++import { firstOn, litCalled } from './scenes'
++import type { About, Explain, ExplainStep, ID, Lit, Looked, Mark, NodeRef, Note, PanelAt, Project, ScenePhoto } from './types'
+ 
+ /** What most often needs doing to a thing, to begin the words with. */
+ export const DOINGS = ['Replace', 'Move', 'Add', 'Remove', 'Repair', 'Check'] as const
+@@ -43,9 +45,9 @@ export function partOf(w: number, h: number, at?: { x: number; y: number }, keep
+   return { x, y, w: pw, h: ph }
+ }
+ 
+-export const stepsOf = (e: Pick<Explain, 'steps'>): string => `${e.steps.length} step${e.steps.length === 1 ? '' : 's'}`
++export const stepsOf = (e: Pick<Explain, 'steps'>): string => `${e.steps.length} scene${e.steps.length === 1 ? '' : 's'}`
+ 
+-/** What a step is about, or failing that what it shows. */
++/** What a scene is about, or failing that what it shows. */
+ export const stepName = (s: Pick<ExplainStep, 'name' | 'view'>): string => s.name?.trim() || (s.view === 'photo' ? 'Photo' : s.view === 'plan' ? 'On the plan' : s.view === 'wall' ? 'On the wall' : 'In 3D')
+ 
+ /** What it is called until it has been given a name: what it begins by saying. */
+@@ -64,6 +66,18 @@ export const soundsWrong = (e: { name?: string; steps?: readonly { words?: strin
+ 
+ const find = (p: Pick<Project, 'explains'>, id: ID) => p.explains?.find((e) => e.id === id)
+ 
++/** Every picture of it: what each scene looks like, and the photos that go with them. */
++export const picturesOf = (e: Pick<Explain, 'steps'>): ID[] => e.steps.flatMap((s) => [s.pic, ...(s.photos ?? []).map((x) => x.id)])
++
++/** What is pointed out in a scene, changed: with what it is called, and is about, for whoever has only its words and its picture. */
++export function light(p: Project, s: ExplainStep, lit: Lit[], alone = s.alone): ExplainStep {
++  const { name: _name, on: _on, at: _at, alone: _alone, ...rest } = s
++  const named = lit.map((x) => (x.t === 'place' ? x : { ...x, name: (x.t === 'reading' ? litCalled(p, { ...x, say: '' }) : litCalled(p, x)).slice(0, 200) }))
++  const about = firstOn(named)
++  const called = [...new Set(named.map((x) => litCalled(p, x)))].join(' · ')
++  return { ...rest, lit: named, ...(alone && named.length ? { alone: true } : {}), ...(called ? { name: called.length > 190 ? `${called.slice(0, 189)}…` : called } : {}), ...(about?.on ? { on: about.on } : {}), ...(about?.at ? { at: about.at } : {}) }
++}
++
+ /** Put a step in: after those that are there, or before the one that is `at` a place among them. What it belongs to is begun with its first. */
+ export function addStep(p: Project, id: ID, s: ExplainStep, o: { at?: number; by?: string; own?: boolean } = {}): void {
+   let e = find(p, id)
+@@ -127,7 +141,22 @@ export const nextLetter = (marks: readonly Mark[]): string => {
+   return [...'ABCDEFGHJKLMNPQRSTUVWXYZ'].find((c) => !had.has(c)) ?? '•'
+ }
+ 
+-export const isDone = (e: Pick<Explain, 'steps'>): boolean => e.steps.length > 0 && e.steps.every((s) => s.done)
++/** Every scene of it has been ticked, or it has been closed whatever was ticked. */
++export const isDone = (e: Pick<Explain, 'steps' | 'closed'>): boolean => !!e.closed || (e.steps.length > 0 && e.steps.every((s) => s.done))
++
++/** Nothing has been said in it, lit up or added: one that was begun by a slip of the finger. */
++export const isBare = (e: Pick<Explain, 'name' | 'steps'>): boolean => !e.name.trim() && e.steps.every((s) => !s.words.trim() && !s.lit?.length && !s.photos?.length && !s.marks.length && s.view !== 'photo' && !(s.on && !s.lit))
++
++/** The folders that the jobs on a build are in, by name. */
++export const foldersOf = (p: Pick<Project, 'explains'>): string[] => [...new Set((p.explains ?? []).flatMap((e) => e.folder?.trim() || []))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }))
++/** A folder called something else, or with no name emptied: the jobs in it stay. */
++export function renameFolder(p: Project, from: string, to: string): void {
++  for (const e of p.explains ?? []) {
++    if (e.folder?.trim() !== from) continue
++    if (to.trim()) e.folder = to.trim()
++    else delete e.folder
++  }
++}
+ 
+ // ───────────────────────── one that has come from somebody else ─────────────────────────
+ 
+@@ -158,15 +187,53 @@ function readAt(x: unknown): Note['at'] | undefined {
+   return a && name(a.buildingId) && name(a.levelId) && num(a.x) && num(a.y) ? { buildingId: a.buildingId, levelId: a.levelId, x: a.x, y: a.y, ...(num(a.h) ? { h: a.h } : {}) } : undefined
+ }
+ 
++/** As many scenes as anybody will ever want, and short of what would stop the app. */
++export const MOST = { scenes: 1000, marks: 200, lit: 200, photos: 40, words: 8000 }
++
++const readNode = (x: unknown): NodeRef | undefined => {
++  const n = x as { t?: unknown; id?: unknown } | null
++  return n && (n.t === 'b' || n.t === 'p') && name(n.id) ? { t: n.t, id: n.id } : undefined
++}
++function readLit(x: unknown): Lit | undefined {
++  const l = x as Record<string, unknown> | null
++  if (!l || !name(l.id)) return undefined
++  const called = typeof l.name === 'string' && l.name ? { name: str(l.name, 200) } : {}
++  const on = readAbout(l.on)
++  if (l.t === 'thing') return on && { id: l.id, t: 'thing', on, ...called }
++  if (l.t === 'reading') return on && typeof l.say === 'string' && l.say ? { id: l.id, t: 'reading', on, ...(typeof l.key === 'string' && l.key ? { key: str(l.key, 40) } : {}), say: str(l.say, 200), ...called } : undefined
++  if (l.t === 'leg') {
++    const [a, b] = [readNode(l.a), readNode(l.b)]
++    return a && b && Array.isArray(l.cables) ? { id: l.id, t: 'leg', a, b, cables: l.cables.filter(name).slice(0, 400), ...called } : undefined
++  }
++  if (l.t === 'place') {
++    const at = readAt(l.at)
++    return at && { id: l.id, t: 'place', at, letter: str(l.letter, 3) || 'A', ...(typeof l.kind === 'string' && l.kind ? { kind: str(l.kind, 60) } : {}), ...(typeof l.say === 'string' && l.say ? { say: str(l.say, 200) } : {}) }
++  }
++  return undefined
++}
++const share = (x: unknown): x is number => num(x) && x >= 0 && x <= 1
++const readPanel = (x: unknown): PanelAt | undefined => {
++  const a = x as Record<string, unknown> | null
++  return a && share(a.x) && share(a.y) && share(a.w) && share(a.h) && a.w > 0 && a.h > 0 ? { x: a.x, y: a.y, w: a.w, h: a.h } : undefined
++}
++const readPhoto = (x: unknown): ScenePhoto | undefined => {
++  const a = x as Record<string, unknown> | null
++  if (!a || !name(a.id) || !num(a.w) || !num(a.h) || a.w <= 0 || a.h <= 0) return undefined
++  const marks = (Array.isArray(a.marks) ? a.marks : []).slice(0, MOST.marks).flatMap((m) => readMark(m) ?? [])
++  return { id: a.id, w: a.w, h: a.h, ...(marks.length ? { marks } : {}) }
++}
++
+ const three = (x: unknown): x is [number, number, number] => Array.isArray(x) && x.length === 3 && x.every(num)
++/** How many metres of it there were to be seen. */
++const size = (l: Record<string, unknown>) => ({ ...(num(l.w) && l.w > 0 ? { w: l.w } : {}), ...(num(l.h) && l.h > 0 ? { h: l.h } : {}) })
+ function readLooked(x: unknown): Looked | undefined {
+   const l = x as Record<string, unknown> | null
+   if (!l) return undefined
+-  if (l.mode === '2d' && name(l.buildingId) && name(l.levelId) && num(l.x) && num(l.y) && num(l.w) && l.w > 0) return { mode: '2d', buildingId: l.buildingId, levelId: l.levelId, x: l.x, y: l.y, w: l.w, ...(l.face === 'ceiling' || l.face === 'floor' ? { face: l.face } : {}) }
++  if (l.mode === '2d' && name(l.buildingId) && name(l.levelId) && num(l.x) && num(l.y) && num(l.w) && l.w > 0) return { mode: '2d', buildingId: l.buildingId, levelId: l.levelId, x: l.x, y: l.y, w: l.w, ...size(l), ...(l.face === 'ceiling' || l.face === 'floor' ? { face: l.face } : {}) }
+   const wall = l.mode === 'wall' ? (l.wall as { a?: { x?: unknown; y?: unknown }; b?: { x?: unknown; y?: unknown }; roomId?: unknown; side?: unknown; out?: unknown } | null) : undefined
+   if (wall && name(l.buildingId) && name(l.levelId) && num(wall.a?.x) && num(wall.a.y) && num(wall.b?.x) && num(wall.b.y))
+     return { mode: 'wall', buildingId: l.buildingId, levelId: l.levelId, wall: { a: { x: wall.a.x, y: wall.a.y }, b: { x: wall.b.x, y: wall.b.y }, ...(name(wall.roomId) ? { roomId: wall.roomId } : {}), ...(num(wall.side) ? { side: wall.side } : {}), ...(wall.out === true ? { out: true } : {}) } }
+-  if ((l.mode === '3d' || l.mode === 'walk') && three(l.eye) && three(l.to)) return { mode: l.mode, eye: l.eye, to: l.to, ...(name(l.buildingId) ? { buildingId: l.buildingId } : {}), ...(name(l.levelId) ? { levelId: l.levelId } : {}), ...(l.whole === true ? { whole: true } : {}) }
++  if ((l.mode === '3d' || l.mode === 'walk') && three(l.eye) && three(l.to)) return { mode: l.mode, eye: l.eye, to: l.to, ...size(l), ...(name(l.buildingId) ? { buildingId: l.buildingId } : {}), ...(name(l.levelId) ? { levelId: l.levelId } : {}), ...(l.whole === true ? { whole: true } : {}) }
+   return undefined
+ }
+ 
+@@ -174,10 +241,11 @@ function readLooked(x: unknown): Looked | undefined {
+ export function readExplain(x: unknown): Explain | undefined {
+   const e = x as { id?: unknown; name?: unknown; by?: unknown; created?: unknown; steps?: unknown } | null
+   if (!e || !name(e.id) || !Array.isArray(e.steps)) return undefined
+-  const steps = e.steps.slice(0, 60).flatMap((y: unknown): ExplainStep[] => {
++  const steps = e.steps.slice(0, MOST.scenes).flatMap((y: unknown): ExplainStep[] => {
+     const s = y as Record<string, unknown> | null
+     if (!s || !name(s.id) || !name(s.pic) || !num(s.w) || !num(s.h) || s.w <= 0 || s.h <= 0 || typeof s.view !== 'string' || !VIEWS.has(s.view)) return []
+-    const [on, at, from] = [readAbout(s.on), readAt(s.at), readLooked(s.from)]
++    const [on, at, from, panel] = [readAbout(s.on), readAt(s.at), readLooked(s.from), readPanel(s.panel)]
++    const photos = (Array.isArray(s.photos) ? s.photos : []).slice(0, MOST.photos).flatMap((x) => readPhoto(x) ?? [])
+     return [
+       {
+         id: s.id,
+@@ -188,9 +256,14 @@ export function readExplain(x: unknown): Explain | undefined {
+         ...(on ? { on } : {}),
+         ...(typeof s.name === 'string' && s.name ? { name: str(s.name, 200) } : {}),
+         ...(at ? { at } : {}),
+-        marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, 40).flatMap((m) => readMark(m) ?? []),
+-        words: str(s.words, 4000),
++        marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, MOST.marks).flatMap((m) => readMark(m) ?? []),
++        words: str(s.words, MOST.words),
+         ...(from ? { from } : {}),
++        ...(Array.isArray(s.lit) ? { lit: s.lit.slice(0, MOST.lit).flatMap((x) => readLit(x) ?? []) } : {}),
++        ...(s.alone === true ? { alone: true } : {}),
++        ...(panel ? { panel } : {}),
++        ...(photos.length ? { photos } : {}),
++        ...(typeof s.shows === 'string' && s.shows ? { shows: str(s.shows, 20) } : {}),
+       },
+     ]
+   })
+diff --git a/src/model/scenes.ts b/src/model/scenes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..937feb8d0955862ed1c534f33b6fa2210fa12636
+--- /dev/null
++++ b/src/model/scenes.ts
+@@ -0,0 +1,304 @@
++// What is pointed out in a scene of a job: an accessory, a board, a piece of equipment; the cable between any two places; a
++// reading; or a place with a letter to go by. What of the drawing that comes to is worked out here, for the plan, a wall and 3D alike.
++
++import { cableLength, findLevel } from '../elec/routes'
++import { headAt } from '../geom/attic'
++import { v } from '../geom/geom'
++import { kindName, pointKind } from './catalog'
++import { MARK_H, subjectOf } from './notes'
++import type { Target } from './store'
++import type { About, Cable, ExplainStep, ID, Lit, Looked, NodeRef, Note, NoteOn, PanelAt, Placed, Project } from './types'
++
++type Leg = Extract<Lit, { t: 'leg' }>
++type Place = Extract<Lit, { t: 'place' }>
++
++/** What can be lit up: what is somewhere on the drawing. */
++const LIGHTS = new Set<NoteOn>(['point', 'board', 'asset', 'cable', 'circuit', 'room', 'wall', 'opening', 'stair', 'roof', 'roofwin', 'ground', 'road'])
++export const canLight = (on: About | undefined): on is About & { id: ID } => !!on?.id && LIGHTS.has(on.t)
++
++const before = new WeakMap<object, readonly Lit[]>()
++const NONE: readonly Lit[] = []
++/** What is pointed out in a scene. In one from before that was kept it is what the scene is about. */
++export function litOf(s: Pick<ExplainStep, 'id' | 'lit' | 'on' | 'name' | 'view'>): readonly Lit[] {
++  if (s.lit) return s.lit
++  if (s.view === 'photo' || !canLight(s.on)) return NONE
++  let had = before.get(s)
++  if (!had) before.set(s, (had = [{ id: s.id, t: 'thing', on: s.on, ...(s.name ? { name: s.name } : {}) }]))
++  return had
++}
++
++const sameOn = (a: About, b: About) => a.t === b.t && a.id === b.id && (a.part ?? 0) === (b.part ?? 0) && a.side === b.side
++const sameNode = (a: NodeRef, b: NodeRef) => a.t === b.t && a.id === b.id
++/** Whether two of them point out the same thing. */
++export function sameLit(a: Lit, b: Lit): boolean {
++  if (a.t === 'thing' && b.t === 'thing') return sameOn(a.on, b.on)
++  if (a.t === 'leg' && b.t === 'leg') return a.cables.length === b.cables.length && a.cables.every((id) => b.cables.includes(id)) && ((sameNode(a.a, b.a) && sameNode(a.b, b.b)) || (sameNode(a.a, b.b) && sameNode(a.b, b.a)))
++  if (a.t === 'reading' && b.t === 'reading') return !!a.key && a.key === b.key && sameOn(a.on, b.on)
++  return a.id === b.id
++}
++/** Put one in, or take it out where it is there already. */
++export const turned = (list: readonly Lit[], x: Lit): Lit[] => (list.some((y) => sameLit(x, y)) ? list.filter((y) => !sameLit(x, y)) : [...list, x])
++
++// ───────────────────────── the cable between two places ─────────────────────────
++
++const key = (n: NodeRef) => n.t + n.id
++
++/** The shortest way from one place to another along some cables, however many there are on it. A board joins everything to everything, so unless it is asked for the way does not go through one. */
++function shortest(p: Project, cables: readonly Cable[], a: NodeRef, b: NodeRef, through: boolean): Cable[] | undefined {
++  const at = new Map<string, Cable[]>()
++  for (const c of cables)
++    for (const n of [c.a, c.b]) {
++      const had = at.get(key(n))
++      if (had) had.push(c)
++      else at.set(key(n), [c])
++    }
++  const circuits = new Map(p.circuits.map((c) => [c.id, c]))
++  const far = new Map<string, number>([[key(a), 0]])
++  const by = new Map<string, Cable>()
++  const done = new Set<string>()
++  const open = [a]
++  while (open.length) {
++    open.sort((x, y) => far.get(key(y))! - far.get(key(x))!)
++    const n = open.pop()!
++    const k = key(n)
++    if (done.has(k)) continue
++    done.add(k)
++    if (sameNode(n, b)) break
++    if (n.t === 'b' && !through && !sameNode(n, a)) continue
++    for (const c of at.get(k) ?? []) {
++      const on = sameNode(c.a, n) ? c.b : c.a
++      // a hair on for each of them: of two ways as long as one another, the one with fewer stops
++      const d = far.get(k)! + cableLength(p, c, circuits.get(c.circuitId)) + 0.001
++      if (d >= (far.get(key(on)) ?? Infinity)) continue
++      far.set(key(on), d)
++      by.set(key(on), c)
++      open.push(on)
++    }
++  }
++  if (!by.has(key(b))) return undefined
++  const way: Cable[] = []
++  for (let n = b; !sameNode(n, a); ) {
++    const c = by.get(key(n))!
++    way.unshift(c)
++    n = sameNode(c.a, n) ? c.b : c.a
++  }
++  return way
++}
++
++/**
++ * The cables that go from one place to another, in turn: along a circuit that they are both on where there is one, and otherwise
++ * whatever way there is. `other`: the other way round a ring, where there is one. Undefined: nothing goes between them.
++ */
++export function legBetween(p: Project, a: NodeRef, b: NodeRef, other = false): ID[] | undefined {
++  if (sameNode(a, b)) return undefined
++  const on = (n: NodeRef) => new Set(p.cables.filter((c) => sameNode(c.a, n) || sameNode(c.b, n)).map((c) => c.circuitId))
++  const [there, here] = [on(a), on(b)]
++  const long = (way: readonly Cable[]) => way.reduce((n, c) => n + cableLength(p, c, p.circuits.find((x) => x.id === c.circuitId)), 0)
++  const best = (left: readonly Cable[]) => {
++    const both = [...there].filter((id) => here.has(id)).flatMap((id) => {
++      const way = shortest(p, left.filter((c) => c.circuitId === id), a, b, false)
++      return way ? [way] : []
++    })
++    return both.sort((x, y) => long(x) - long(y))[0] ?? shortest(p, left, a, b, false) ?? shortest(p, left, a, b, true)
++  }
++  const first = best(p.cables)
++  if (!first || !other) return first?.map((c) => c.id)
++  const gone = new Set(first)
++  return best(p.cables.filter((c) => !gone.has(c)))?.map((c) => c.id)
++}
++
++/** The cables of a leg as they are now: where one has been taken out or put in since, the way is found again. */
++export function cablesOf(p: Project, l: Pick<Leg, 'a' | 'b' | 'cables'>): ID[] {
++  const there = new Set(p.cables.map((c) => c.id))
++  return l.cables.length && l.cables.every((id) => there.has(id)) ? l.cables : (legBetween(p, l.a, l.b) ?? l.cables.filter((id) => there.has(id)))
++}
++
++// ───────────────────────── what it comes to on the drawing ─────────────────────────
++
++/** Something written beside a thing: its readings, one under the other. */
++export interface Tag {
++  key: string
++  on: About
++  say: string[]
++}
++/** What is lit up on the drawing, by what it is there. */
++export interface Lights {
++  points: ReadonlySet<ID>
++  boards: ReadonlySet<ID>
++  assets: ReadonlySet<ID>
++  cables: ReadonlySet<ID>
++  rooms: ReadonlySet<ID>
++  walls: ReadonlySet<ID>
++  /** Where each leg that is lit starts and ends. */
++  ends: readonly NodeRef[]
++  /** The rest of what is built and laid out, each at one place. */
++  marks: readonly Target[]
++  tags: readonly Tag[]
++  places: readonly Place[]
++  /** Of what is fitted and wired there is only this to be seen. */
++  only?: { points: ReadonlySet<ID>; boards: ReadonlySet<ID>; assets: ReadonlySet<ID> }
++}
++
++export const nodeCalled = (p: Project, n: NodeRef): string => {
++  if (n.t === 'b') return p.boards.find((x) => x.id === n.id)?.name ?? '—'
++  const x = p.points.find((q) => q.id === n.id)
++  return x ? x.label || kindName(x.kind) || pointKind(x.kind).label : '—'
++}
++
++/** Where a tag goes: the readings of a circuit are at the board that it starts from. */
++export const tagAt = (p: Project, on: About): Target | undefined => {
++  const board = on.t === 'circuit' ? p.circuits.find((c) => c.id === on.id)?.boardId : undefined
++  return board ? { t: 'board', id: board } : subjectOf(p, on)?.target
++}
++
++export function lightsOf(p: Project, lit: readonly Lit[], alone = false): Lights {
++  const sets = { points: new Set<ID>(), boards: new Set<ID>(), assets: new Set<ID>(), cables: new Set<ID>(), rooms: new Set<ID>(), walls: new Set<ID>() }
++  const only = { points: new Set<ID>(), boards: new Set<ID>(), assets: new Set<ID>() }
++  const marks: Target[] = []
++  const ends = new Map<string, NodeRef>()
++  const tags = new Map<string, Tag>()
++  const places: Place[] = []
++  const end = (n: NodeRef) => (n.t === 'b' ? only.boards : only.points).add(n.id)
++  const along = (ids: readonly ID[]) => {
++    for (const id of ids) {
++      sets.cables.add(id)
++      const c = p.cables.find((x) => x.id === id)
++      if (c) for (const n of [c.a, c.b]) end(n)
++    }
++  }
++  const light = (on: About & { id: ID }, ring: boolean) => {
++    const put = (to: 'points' | 'boards' | 'assets', id: ID) => {
++      if (ring) sets[to].add(id)
++      only[to].add(id)
++    }
++    if (on.t === 'point') put('points', on.id)
++    else if (on.t === 'board') put('boards', on.id)
++    else if (on.t === 'asset') {
++      // the record of a column or a board is drawn as that column or board
++      const a = p.assets.find((x) => x.id === on.id)
++      if (a?.pointId) put('points', a.pointId)
++      else if (a?.boardId) put('boards', a.boardId)
++      else put('assets', on.id)
++    } else if (on.t === 'cable') {
++      if (ring) along([on.id])
++    } else if (on.t === 'circuit') {
++      const c = p.circuits.find((x) => x.id === on.id)
++      if (c && !ring) only.boards.add(c.boardId)
++      if (!ring) return
++      along(p.cables.filter((x) => x.circuitId === on.id).map((x) => x.id))
++      for (const x of p.points) if (x.circuitId === on.id) only.points.add(x.id)
++    } else if (on.t === 'room') {
++      if (ring) sets.rooms.add(on.id)
++    } else if (on.t === 'wall') {
++      if (ring) sets.walls.add(on.id)
++    } else if (ring) {
++      const t = subjectOf(p, on)?.target
++      if (t) marks.push(t)
++    }
++  }
++  for (const x of lit) {
++    if (x.t === 'thing') {
++      if (canLight(x.on)) light(x.on, true)
++    } else if (x.t === 'leg') {
++      along(cablesOf(p, x))
++      for (const n of [x.a, x.b]) {
++        end(n)
++        ends.set(key(n), n)
++      }
++    } else if (x.t === 'place') places.push(x)
++    else {
++      if (canLight(x.on)) light(x.on, false)
++      const k = `${x.on.t}:${x.on.id ?? ''}`
++      const had = tags.get(k)
++      if (had) had.say.push(x.say)
++      else tags.set(k, { key: k, on: x.on, say: [x.say] })
++    }
++  }
++  return { ...sets, ends: [...ends.values()], marks, tags: [...tags.values()], places, ...(alone && lit.length ? { only } : {}) }
++}
++
++/** Where a place is. With nothing said of how high it is, it is as high as what is to go there usually is. */
++export function spotOfPlace(p: Project, x: Pick<Place, 'at' | 'kind'>): Placed {
++  const k = x.kind ? pointKind(x.kind) : undefined
++  const loc = findLevel(p, x.at.buildingId, x.at.levelId)
++  const usual = !k ? MARK_H : k.mount === 'ceiling' && loc && !loc.b.grounds ? headAt(loc.b, loc.l, v(x.at.x, x.at.y)) : k.h
++  return { ...x.at, h: x.at.h ?? usual, angle: 0 }
++}
++/** What is written beside the letter of a place: what is to go there, and anything that is said of it. */
++export const placeSays = (x: Pick<Place, 'kind' | 'say'>): string => [x.kind && kindName(x.kind), x.say?.trim().split('\n')[0]].filter(Boolean).join(': ')
++
++/** What one of them is, in words: as it is called now, or where it is not on this copy as it was called then. */
++export function litCalled(p: Project | null | undefined, x: Lit): string {
++  if (x.t === 'place') return `${x.letter}${x.kind ? `: ${kindName(x.kind).toLowerCase()}` : ''}${x.say ? `${x.kind ? ',' : ':'} ${x.say}` : ''}`
++  if (x.t === 'leg') {
++    const there = (n: NodeRef) => !!p && (n.t === 'b' ? p.boards : p.points).some((q) => q.id === n.id)
++    return p && there(x.a) && there(x.b) ? `${nodeCalled(p, x.a)} to ${nodeCalled(p, x.b)}` : x.name || 'A cable'
++  }
++  const s = p ? subjectOf(p, x.on) : undefined
++  const name = (x.on.t === 'cable' ? s?.name.replace(/^Cable: /, '') : s?.name) || x.name || ''
++  return x.t === 'reading' ? [x.say, name].filter(Boolean).join(', ') : name || 'Something that has gone'
++}
++
++/** The letter that the next place goes by. */
++export function nextPlace(lit: readonly Lit[]): string {
++  const had = new Set(lit.flatMap((x) => (x.t === 'place' ? [x.letter] : [])))
++  return [...'ABCDEFGHJKLMNPQRSTUVWXYZ'].find((c) => !had.has(c)) ?? String(had.size + 1)
++}
++
++/** What a scene is about, for whoever has only its words: the first thing that is pointed out in it. */
++export const firstOn = (lit: readonly Lit[]): { on: About; at?: Note['at'] } | undefined => {
++  const x = lit.find((y) => y.t === 'thing') ?? lit.find((y) => y.t === 'leg') ?? lit[0]
++  if (!x) return undefined
++  if (x.t === 'place') return { on: { t: 'level', id: x.at.levelId }, at: x.at }
++  if (x.t === 'leg') return x.cables[0] ? { on: { t: 'cable', id: x.cables[0] } } : undefined
++  return { on: x.on }
++}
++
++// ───────────────────────── where it is looked at from ─────────────────────────
++
++const near = (a: readonly number[], b: readonly number[], by: number) => a.every((x, i) => Math.abs(x - b[i]) <= by)
++/** Whether two places to look from are as good as the same. */
++export function sameLook(a: Looked | undefined, b: Looked | undefined): boolean {
++  if (!a || !b) return a === b
++  if (a.mode === '2d' && b.mode === '2d') return a.buildingId === b.buildingId && a.levelId === b.levelId && (a.face ?? 'plan') === (b.face ?? 'plan') && near([a.x, a.y], [b.x, b.y], a.w * 0.02) && Math.abs(a.w - b.w) <= a.w * 0.02
++  if (a.mode === 'wall' && b.mode === 'wall') return a.buildingId === b.buildingId && a.levelId === b.levelId && near([a.wall.a.x, a.wall.a.y, a.wall.b.x, a.wall.b.y], [b.wall.a.x, b.wall.a.y, b.wall.b.x, b.wall.b.y], 0.01)
++  if ((a.mode === '3d' || a.mode === 'walk') && b.mode === a.mode) return a.levelId === b.levelId && !!a.whole === !!b.whole && near(a.eye, b.eye, 0.06) && near(a.to, b.to, 0.12)
++  return false
++}
++
++/** What a picture of a scene comes to, in a few letters: where it is looked at from, and what is pointed out. */
++export function showsOf(s: Pick<ExplainStep, 'from' | 'lit' | 'alone'>): string {
++  const f = s.from
++  const near = (...n: (number | undefined)[]) => n.map((x) => (x === undefined ? '' : Math.round(x * 20)))
++  const from = !f ? '' : f.mode === '2d' ? [f.levelId, f.face, near(f.x, f.y, f.w)] : f.mode === 'wall' ? [f.levelId, near(f.wall.a.x, f.wall.a.y, f.wall.b.x, f.wall.b.y)] : [f.mode, f.levelId, f.whole, near(...f.eye, ...f.to)]
++  const lit = s.lit?.map(({ id: _id, ...x }) => ('name' in x ? { ...x, name: '' } : x))
++  let n = 5381
++  for (const c of JSON.stringify([from, lit, !!s.alone])) n = (Math.imul(n, 33) ^ c.charCodeAt(0)) >>> 0
++  return n.toString(36)
++}
++/** Its picture shows something else than it does now. One from before this was kept has the picture that was taken for it, until something is changed in it. */
++export const isStale = (s: Pick<ExplainStep, 'from' | 'lit' | 'alone' | 'shows' | 'view'>): boolean => s.view !== 'photo' && (s.shows === undefined ? !!s.lit : s.shows !== showsOf(s))
++
++// ───────────────────────── where its words are ─────────────────────────
++
++/** The least that the words take up, in dots. */
++export const LEAST = { w: 236, h: 132 }
++/** And how far from the edge of the drawing they are kept. */
++const EDGE = 8
++const held = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), n))
++
++/** Where the words start out: at the bottom across a narrow screen, and in the top corner away from the tools on a wide one. */
++export const panelFor = (w: number, h: number): PanelAt => (w < 560 ? { x: 0.5, y: 1, w: 1, h: 0.36 } : { x: 1, y: 0, w: Math.min(0.46, 340 / w), h: Math.min(0.86, 300 / h) })
++
++/** Their box in a drawing that size, in dots. */
++export function panelBox(at: PanelAt, w: number, h: number): { x: number; y: number; w: number; h: number } {
++  const wide = Math.round(held(at.w * w, Math.min(LEAST.w, w - EDGE * 2), w - EDGE * 2))
++  const high = Math.round(held(at.h * h, Math.min(LEAST.h, h - EDGE * 2), h - EDGE * 2))
++  return { w: wide, h: high, x: Math.round(EDGE + held(at.x, 0, 1) * (w - EDGE * 2 - wide)), y: Math.round(EDGE + held(at.y, 0, 1) * (h - EDGE * 2 - high)) }
++}
++/** And the other way about, for a box that has been put somewhere. */
++export function panelFrom(b: { x: number; y: number; w: number; h: number }, w: number, h: number): PanelAt {
++  const [wide, high] = [w - EDGE * 2 - b.w, h - EDGE * 2 - b.h]
++  const part = (n: number) => Math.round(held(n, 0, 1) * 1000) / 1000
++  return { x: wide > 1 ? part((b.x - EDGE) / wide) : 0.5, y: high > 1 ? part((b.y - EDGE) / high) : 0.5, w: part(b.w / w), h: part(b.h / h) }
++}
+diff --git a/src/model/store.ts b/src/model/store.ts
+index bbd03d25d347513cbb06dcc7155dd311e9ce3113..5d9f30f6d6f522d4648a66034b1816d2f6439e5e 100644
+--- a/src/model/store.ts
++++ b/src/model/store.ts
+@@ -24,7 +24,7 @@ import {
+ } from './job'
+ import type { ConservatoryPart } from './library'
+ import { drawnFirst, opened, opening, takesAWhile } from './opening'
+-import type { About, CableSpec, DoorStyle, GroundKind, ID, Leg, NodeRef, NoteKind, Opening, OpeningStyle, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2, WallMake, WindowStyle } from './types'
++import type { About, CableSpec, DoorStyle, GroundKind, ID, Leg, Lit, NodeRef, NoteKind, Opening, OpeningStyle, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2, WallMake, WindowStyle } from './types'
+ 
+ export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
+ export type Mode = '2d' | '3d' | 'walk'
+@@ -172,7 +172,7 @@ export interface UI {
+   /** Where this page was jumped to from, and what to call it: a way straight back is kept in sight until another page is chosen. */
+   from?: { label: string; project?: ID; ui: Partial<UI> }
+   /** Request the plan view to centre on a position. */
+-  focus?: { p: Vec2; /** How many metres across what is shown is to be: as it is, or closer, where that is not said. */ w?: number; nonce: number }
++  focus?: { p: Vec2; /** How many metres across what is shown is to be, and down: as it is, or closer, where that is not said. */ w?: number; h?: number; nonce: number }
+   ghost: boolean
+   roomType: string
+   /** Thickness for newly drawn walls, metres; 0 lets the app decide. */
+@@ -219,7 +219,7 @@ export interface UI {
+   /** Bumped to ask the plan to fit everything on the screen again. */
+   fitNonce?: number
+   /** Asks the 3D view to put the camera somewhere: from outside looking at a place, or — walking — stood at one. Scene metres: x across, y up, z down the plan. */
+-  shot?: { from: [number, number, number]; to: [number, number, number]; nonce: number }
++  shot?: { from: [number, number, number]; to: [number, number, number]; /** How many metres there are to be seen there, across and down. */ w?: number; h?: number; nonce: number }
+   /** Which page of the Test tab, and of the More tab, is showing. */
+   testView?: 'schedule' | 'points' | 'legs' | 'p2p'
+   /** The board being tested one reading at a time. */
+@@ -234,13 +234,19 @@ export interface UI {
+   findFocus?: boolean
+   /** The note being looked at on the Notes screen, and a new one being written about something. */
+   noteId?: ID
+-  /** The job explained step by step that is open, to be gone through, and which of its steps. */
++  /** The job on this build whose sheet is open, and which of its scenes. */
+   explainId?: ID
+   explainAt?: number
+-  /** One that is being made with the Explain tool: what it goes by, and the place its next step takes among those there are, where that is not the last. */
++  /** One that is being made of photos, where there is nothing drawn: what it goes by, and the place the next one takes among those there are, where that is not the last. */
+   explaining?: { id: ID; at?: number }
+-  /** One that is being gone through in the building itself, and which step. */
+-  through?: { id: ID; i: number }
++  /** The job that is being gone through on the drawing itself, and which scene. `edit`: by whoever is making it, who points things out in it and writes what it says. */
++  through?: { id: ID; i: number; edit?: boolean }
++  /** What a tap on the drawing points out, in the scene that is being made. */
++  lighting?: 'thing' | 'leg' | 'reading' | 'place'
++  /** Where the cable starts that is to be pointed out: what is tapped next is where it goes. */
++  legFrom?: NodeRef
++  /** Of what is fitted and wired there is only this to be seen, until the rest is shown again. */
++  only?: { lit: Lit[] }
+   /** What the app has pointed out that is being looked at where it is: the stops of the way round, each with the keys of what is there, and which stop this is. Past the last of them there is only what is left to say. `at`: the places that are marked for as long as this one is looked at. */
+   looking?: { stops: string[][]; i: number; at?: Target[] }
+   /** Which of the notes, observations and faults are listed. */
+@@ -393,6 +399,8 @@ interface State {
+   propose(fn: (p: Project) => void, coalesce?: string, over?: boolean): void
+   /** What a customer would like, brought into line with what was sent: that is nothing they did here, so there is nothing before it to go back to. */
+   settle(fn: (p: Project) => void): void
++  /** What the app puts right by itself as somebody goes along, such as the picture of a scene: nothing that Undo is to go through, and what there is to undo stays. */
++  quietly(fn: (p: Project) => void): void
+   /** A drag given up part-way: the job is as it was before the edits made with this key. */
+   takeBack(key: string): void
+   undo(): void
+@@ -587,6 +595,9 @@ export function there(p: Project, sel: NonNullable<Selection>): boolean {
+   }
+ }
+ 
++/** Where each of the things that can be shown by itself is kept. */
++const ON_LIST: Partial<Record<About['t'], 'points' | 'boards' | 'assets' | 'cables' | 'circuits'>> = { point: 'points', board: 'boards', asset: 'assets', cable: 'cables', circuit: 'circuits' }
++
+ /**
+  * The screen after the job has changed under it: nothing is left pointing at
+  * something that has gone — a circuit shown on its own that has been deleted
+@@ -608,6 +619,12 @@ function keepUi(ui: UI, p: Project): UI {
+   if (ui.askOutside && !p.cables.some((k) => k.id === ui.askOutside)) out.askOutside = undefined
+   if (ui.certId && !p.certificates.some((c) => c.id === ui.certId)) out.certId = undefined
+   if (ui.highlightCables.length && !ui.highlightCables.every((id) => p.cables.some((k) => k.id === id))) out.highlightCables = ui.highlightCables.filter((id) => p.cables.some((k) => k.id === id))
++  if (!node(ui.legFrom)) out.legFrom = undefined
++  // a job that is gone, or has fewer scenes than it had
++  const job = ui.through && p.explains?.find((x) => x.id === ui.through!.id)
++  if (ui.through && !job?.steps.length) Object.assign(out, { through: undefined, legFrom: undefined, ...(ui.tool === 'explain' ? { tool: 'select' } : {}) })
++  else if (ui.through && ui.through.i >= job!.steps.length) out.through = { ...ui.through, i: job!.steps.length - 1 }
++  if (ui.only && !ui.only.lit.some((x) => (x.t === 'leg' ? node(x.a) && node(x.b) : x.t === 'place' || p[ON_LIST[x.on.t] ?? 'points'].some((y) => y.id === x.on.id)))) out.only = undefined
+   const b = p.buildings.find((x) => x.id === ui.buildingId)
+   if (!b?.levels.some((l) => l.id === ui.levelId)) {
+     const home = b ?? p.buildings[0]
+@@ -1793,6 +1810,17 @@ export const useStore = create<State>((set, get) => ({
+     saveTimer = setTimeout(() => void get().save(), 700)
+   },
+ 
++  quietly(fn) {
++    const at = get().project
++    if (!at) return
++    const made = produce(at, (d) => void fn(d))
++    if (made === at) return
++    const next = produce(made, (d) => void (d.updated = nowIso()))
++    set((s) => ({ project: next, dirty: true, ui: keepUi(s.ui, next) }))
++    clearTimeout(saveTimer)
++    saveTimer = setTimeout(() => void get().save(), 700)
++  },
++
+   takeBack(key) {
+     const { past, project, coalesceKey, undone } = get()
+     if (!project || !past.length || coalesceKey !== key) return
+diff --git a/src/model/types.ts b/src/model/types.ts
+index a80285d8a0b9d73f77645ce5258cd91b75be5ee8..3ceaf01697a9cc4b9eb1252c2f3be7b2899332f1 100644
+--- a/src/model/types.ts
++++ b/src/model/types.ts
+@@ -1438,11 +1438,40 @@ export type Mark =
+ 
+ /** Where the drawing was looked at from, to look at it from there again. */
+ export type Looked =
+-  | { mode: '2d'; buildingId: ID; levelId: ID; face?: 'plan' | 'ceiling' | 'floor'; /** The middle of what was on the screen, on the plan, and how many metres across it was. */ x: number; y: number; w: number }
++  | { mode: '2d'; buildingId: ID; levelId: ID; face?: 'plan' | 'ceiling' | 'floor'; /** The middle of what was on the screen, on the plan, and how many metres across it was; and down, so that all of it is on a screen of another shape as well. */ x: number; y: number; w: number; h?: number }
+   | { mode: 'wall'; buildingId: ID; levelId: ID; /** One wall, seen square-on. */ wall: { a: Vec2; b: Vec2; roomId?: ID; side?: number; out?: boolean } }
+-  | { mode: '3d' | 'walk'; /** What it was looked at from, and what was looked at, in the 3D. On foot the first is the floor stood on. */ eye: [number, number, number]; to: [number, number, number]; buildingId?: ID; levelId?: ID; /** From outside, with the whole building there and not cut away to a storey. */ whole?: boolean }
++  | { mode: '3d' | 'walk'; /** What it was looked at from, and what was looked at, in the 3D. On foot the first is the floor stood on. */ eye: [number, number, number]; to: [number, number, number]; buildingId?: ID; levelId?: ID; /** From outside, with the whole building there and not cut away to a storey. */ whole?: boolean; /** How many metres across, and down, there were to be seen at what was looked at: on a screen of another shape it is stood further back from. */ w?: number; h?: number }
+ 
+-/** One step of a job that is explained: a picture of the drawing with something on it pointed out, and what needs doing there. */
++/**
++ * What is pointed out on the drawing in a scene: something that is there, the cable between any two places, something read there, or
++ * a place with a letter to go by. `name`: what it was called as it was put in, for a copy that has not got it.
++ */
++export type Lit =
++  | { id: ID; t: 'thing'; on: About; name?: string }
++  /** `cables`: the ones it goes along, the first of them from `a`. */
++  | { id: ID; t: 'leg'; a: NodeRef; b: NodeRef; cables: ID[]; name?: string }
++  /** `key`: which reading it is. Nothing: one that was typed in. `say`: how it is said, as it was then. */
++  | { id: ID; t: 'reading'; on: About; key?: string; say: string; name?: string }
++  /** `kind`: what is to go there, as it is called in the catalogue. */
++  | { id: ID; t: 'place'; at: NonNullable<Note['at']>; letter: string; kind?: string; say?: string }
++
++/** A photo that goes with a scene, and what is pointed out on it. */
++export interface ScenePhoto {
++  id: ID
++  w: number
++  h: number
++  marks?: Mark[]
++}
++
++/** Where the words of a scene are on the drawing: how far across and down what is left of it beside them, 0 to 1, so that what is in a corner is in it at any size; and how much of it they take up. */
++export interface PanelAt {
++  x: number
++  y: number
++  w: number
++  h: number
++}
++
++/** One scene of a job: the drawing as it is looked at, with something on it pointed out, and what needs doing there. */
+ export interface ExplainStep {
+   id: ID
+   /** The picture, kept as photos are, and its size. */
+@@ -1458,11 +1487,19 @@ export interface ExplainStep {
+   marks: Mark[]
+   words: string
+   from?: Looked
++  /** What is pointed out on the drawing itself. Not set: one from before this was kept, where it is what `on` says. */
++  lit?: Lit[]
++  /** Of what is fitted and wired, only that is shown. */
++  alone?: boolean
++  panel?: PanelAt
++  photos?: ScenePhoto[]
++  /** What the picture shows, in short (see showsOf in scenes.ts): with something else pointed out, or looked at from elsewhere, another is taken. */
++  shows?: string
+   /** The day it was done. */
+   done?: string
+ }
+ 
+-/** A job explained one step at a time. */
++/** A job on a build, told in scenes one after another. */
+ export interface Explain {
+   id: ID
+   name: string
+@@ -1470,6 +1507,14 @@ export interface Explain {
+   created: string
+   updated?: string
+   steps: ExplainStep[]
++  /** The folder it is in, among the jobs on this build. */
++  folder?: string
++  /** Who is to do it, and the day it is wanted by. */
++  who?: string
++  due?: string
++  urgent?: boolean
++  /** The day it was finished with, whatever was ticked. */
++  closed?: string
+   /** Shown in the copy shared with the client. */
+   client?: boolean
+   /** The customer's request that it came with. */
+diff --git a/src/plan/ElevationView.tsx b/src/plan/ElevationView.tsx
+index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c3299dae0c2b 100644
+--- a/src/plan/ElevationView.tsx
++++ b/src/plan/ElevationView.tsx
+@@ -34,7 +34,10 @@ import { wallOn } from '../three/parts'
+ import { useShelfFor } from '../features/useShelf'
+ import { menuUp, useMenu } from '../features/things'
+ import { useSize } from '../ui/kit'
+-import { beCamera, shoot } from '../features/explaining'
++import { beCamera } from '../features/camera'
++import { shoot } from '../features/explaining'
++import { useScene } from '../features/scene'
++import { useLights } from '../features/spotlight'
+ import { clearOfOpenings, fitOpening } from '../model/openings'
+ import { openingName } from '../model/openstyles'
+ import { GlassFace } from './Glass'
+@@ -43,6 +46,7 @@ import { PointerSet, isMouseWheel } from './pointers'
+ import { useStepBack } from './stepBack'
+ import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
+ import { WallPlace, type Along } from './WallPlace'
++import { LitLine, LitMarks, onWall } from './LitMarks'
+ import { PLATE, plateOf } from './marks'
+ import { NoteMark, WishItem } from './Items'
+ import { snapPlan } from './snap'
+@@ -58,6 +62,8 @@ const GUIDES = [
+ const VOID = 0.24
+ const snap = (n: number, step = 0.05) => Math.round(Math.round(n / step) * step * 1000) / 1000
+ const mm = (m: number) => `${Math.round(m * 1000)} mm`
++/** Up is up: a drawing is measured downwards. */
++const Y = (z: number) => -z
+ 
+ type Gesture =
+   | { kind: 'pan'; sx: number; sy: number; view: View; moved: boolean; hit: string | null }
+@@ -111,7 +117,10 @@ export function ElevationView() {
+   // a picture can be taken of it, for a step of a job that is being explained
+   const shown = useRef<Extract<Looked, { mode: 'wall' }>>(undefined)
+   shown.current = wf && { mode: 'wall', buildingId: building.id, levelId: level.id, wall: wf }
+-  useEffect(() => beCamera({ view: 'wall', size: () => sizeRef.current, take: () => (svgRef.current ? snapPlan(svgRef.current) : null), from: () => shown.current }), [])
++  const spare = () => roomLeft(sizeRef.current.w, sizeRef.current.h, svgRef.current ? whatIsOver(svgRef.current, '.scene-panel, .scene-bar') : [])
++  const spareNow = useRef(spare)
++  spareNow.current = spare
++  useEffect(() => beCamera({ view: 'wall', size: () => sizeRef.current, take: () => (svgRef.current ? snapPlan(svgRef.current) : null), from: () => shown.current, spare: () => spareNow.current() }), [])
+ 
+   // a cable being drawn is kept from view to view, but not from tool to tool
+   useEffect(() => {
+@@ -120,6 +129,7 @@ export function ElevationView() {
+ 
+   const menu = menuUp(ui)
+   const folded = useMenu((s) => s.folded)
++  const words = useScene((s) => s.box)
+   // Fit the wall to the screen whenever a different wall is looked at.
+   const faceKey = wf ? `${wf.roomId ?? ''}:${wf.side ?? ''}:${wf.out ? 'o' : ''}:${wf.a.x.toFixed(2)},${wf.a.y.toFixed(2)},${wf.b.x.toFixed(2)},${wf.b.y.toFixed(2)}` : ''
+   // on a narrow screen the wall fills the width: the heights are written just inside it rather than beside it
+@@ -165,7 +175,7 @@ export function ElevationView() {
+       if (asFitted.current === viewRef.current && !gesture.current && !document.activeElement?.matches('input, textarea')) fitNow.current()
+     })
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+-  }, [faceKey, size.w, size.h, L, top, ui.tool, !!ui.cableDraft, menu, folded])
++  }, [faceKey, size.w, size.h, L, top, ui.tool, !!ui.cableDraft, menu, folded, words, !!ui.through])
+ 
+   // ── Screen ↔ wall ──
+   const toWall = (sx: number, sy: number) => {
+@@ -182,6 +192,12 @@ export function ElevationView() {
+   const sym = Math.max(0.075, 10 / k)
+ 
+   // ── What is on the wall ──
++  /** What the scene of a job points out is there whatever has been put out of sight; and where it is that alone, the rest is not, or is as faint as can be. */
++  const lights = useLights()
++  const alone = lights?.only
++  const faint = (t: 'points' | 'boards' | 'assets', id: ID) => !!alone && !alone[t].has(id)
++  const noCables = !ui.layers.cables && !lights?.cables.size
++  const litAssets = lights?.assets
+   const here = <T extends { levelId: ID; x: number; y: number; angle: number }>(list: T[]) =>
+     list.filter((it) => it.levelId === level.id).flatMap((it) => {
+       const side = onFace(f, it)
+@@ -194,7 +210,7 @@ export function ElevationView() {
+   const assets = useMemo(
+     () =>
+       p.assets
+-        .filter((a) => a.levelId === level.id && !isLinked(a) && showsAsset(a, { assets: equipment, furniture }))
++        .filter((a) => a.levelId === level.id && !isLinked(a) && (showsAsset(a, { assets: equipment, furniture }) || !!litAssets?.has(a.id)))
+         .flatMap((a) => {
+           const q = byWall(f, a)
+           // anything standing against the wall, on the onlooker's side of it: what lies flat on the floor is only a line along the foot of it
+@@ -203,7 +219,7 @@ export function ElevationView() {
+         // what stands furthest out is in front of the rest
+         .sort((a, b) => a.off + a.deep / 2 - b.off - b.deep / 2),
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+-    [p.assets, p.lib, shelf, f, level.id, L, equipment, furniture],
++    [p.assets, p.lib, shelf, f, level.id, L, equipment, furniture, litAssets],
+   )
+   /** Where something goes with its back to this wall and its middle so far along it, its foot `h` up: beside a door, and not in front of it. */
+   const against = (s: number, h: number, a: { w: number; d: number }) => {
+@@ -248,7 +264,7 @@ export function ElevationView() {
+   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
+   const spread = k > 220 ? 0.035 : k > 140 ? 0.05 : 0.07
+   const cables = useMemo(() => {
+-    if (!ui.layers.cables) return []
++    if (noCables) return []
+     const out: { id: ID; color: string; circuitId: ID; role: string; runs: FaceRun[]; to: string }[] = []
+     for (const c of p.cables) {
+       const circuit = p.circuits.find((q) => q.id === c.circuitId)
+@@ -257,7 +273,11 @@ export function ElevationView() {
+       if (runs.length) out.push({ id: c.id, color: circuit.color, circuitId: circuit.id, role: c.role, runs, to: circuit.name })
+     }
+     return out
+-  }, [p, building, level, f, open, ui.layers.cables, spread])
++  }, [p, building, level, f, open, noCables, spread])
++  const lit = useMemo(
++    () => lights && onWall(p, lights, k, Y, { points: points.filter((q) => q.side === 'front'), boards: boards.filter((q) => q.side === 'front'), assets, openings }, (q, levelId) => (levelId === level.id ? by(q) : undefined), Math.max(0.075, 10 / k)),
++    [p, lights, k, points, boards, assets, openings, level.id, f], // eslint-disable-line react-hooks/exhaustive-deps
++  )
+   const tails = useMemo(
+     () =>
+       (p.tails ?? []).flatMap((t) => {
+@@ -727,7 +747,6 @@ export function ElevationView() {
+       </div>
+     )
+ 
+-  const Y = (z: number) => -z
+   const tagX = narrow ? px(5) : -0.1 - px(6)
+   // over the ceiling line it is in the strip there, except where the wall itself goes on up to a roof
+   const line = (r: FaceRun) => 'M' + r.pts.map((q) => `${q.s.toFixed(3)} ${Y(Math.max(-VOID * 0.55, open ? q.z : Math.min(H + VOID * 0.55, q.z))).toFixed(3)}`).join(' L')
+@@ -824,6 +843,16 @@ export function ElevationView() {
+ 
+           <GlassFace glass={glass} top={headOn} y={Y} />
+ 
++          {/* the wall itself pointed out, or as much of it as this is */}
++          {lights &&
++            level.walls
++              .filter((w) => lights.walls.has(w.id))
++              .map((w) => {
++                const [a, b] = [toFace(f, w.a), toFace(f, w.b)]
++                const [s0, s1] = [Math.max(0, Math.min(a.s, b.s)), Math.min(L, Math.max(a.s, b.s))]
++                return Math.abs(a.off) < 0.3 && Math.abs(b.off) < 0.3 && s1 - s0 > 0.05 ? <rect key={w.id} x={s0} y={Y(H)} width={s1 - s0} height={H} fill="#ff2d2d" fillOpacity={0.14} stroke="#ff2d2d" strokeWidth={3.5} vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null
++              })}
++
+           {/* where a buried cable is expected: along the top, down the corners, and level with or above and below each accessory */}
+           {!slope && (ui.tool === 'connect' || sel?.t === 'cable') && (
+             <g className="elev-zone" pointerEvents="none">
+@@ -905,7 +934,7 @@ export function ElevationView() {
+           {/* cables in and on the wall */}
+           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
+             {cables.map((c) => {
+-              if (hiddenCircuit(c.circuitId)) return null
++              if (!lights?.cables.has(c.id) && (alone || !ui.layers.cables || hiddenCircuit(c.circuitId))) return null
+               const isSel = sel?.t === 'cable' && sel.id === c.id
+               const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
+               return (
+@@ -915,6 +944,7 @@ export function ElevationView() {
+                       {isSel && <path d={line(r)} stroke="#fff" strokeWidth={8} opacity={0.5} vectorEffect="non-scaling-stroke" />}
+                       <path d={line(r)} stroke={c.color} strokeWidth={isSel ? 3.2 : 2.4} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
+                       <path d={line(r)} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
++                      {lights?.cables.has(c.id) && <LitLine d={line(r)} />}
+                       {endMark(r.pts[0], r.from, c.color, `a${i}`)}
+                       {endMark(r.pts[r.pts.length - 1], r.to, c.color, `b${i}`)}
+                     </g>
+@@ -968,7 +998,7 @@ export function ElevationView() {
+ 
+           {/* equipment standing against the wall */}
+           {assets
+-            .filter(({ it }) => !it.lib)
++            .filter(({ it }) => !it.lib && !faint('assets', it.id))
+             .map(({ it: a, s, wide }) => {
+               const isSel = sel?.t === 'asset' && sel.id === a.id
+               const cat = catOf(a)
+@@ -988,9 +1018,9 @@ export function ElevationView() {
+             })}
+ 
+           {/* accessories and boards on this wall */}
+-          {ui.layers.points &&
++          {(ui.layers.points || !!lights?.points.size) &&
+             points
+-              .filter((q) => q.side === 'front')
++              .filter((q) => q.side === 'front' && (ui.layers.points || lights!.points.has(q.it.id)))
+               .map(({ it: pt, s }) => {
+                 const isSel = sel?.t === 'point' && sel.id === pt.id
+                 const isFrom = cd?.from.t === 'p' && cd.from.id === pt.id
+@@ -1005,7 +1035,7 @@ export function ElevationView() {
+                     {/* its cables stop at the plate, seen or not */}
+                     {plate && <rect x={-plate / 2} y={-PLATE / 2} width={plate} height={PLATE} rx={0.008} className="elev-plate" style={shown ? undefined : { stroke: 'none' }} vectorEffect="non-scaling-stroke" />}
+                     <g transform={`scale(${mark})`}>
+-                      <PointSymbol kind={pt.kind} color={color} selected={isSel} dim={hiddenCircuit(pt.circuitId)} way={ways.get(pt.id)} />
++                      <PointSymbol kind={pt.kind} color={color} selected={isSel} dim={alone ? faint('points', pt.id) : hiddenCircuit(pt.circuitId) && !lights?.points.has(pt.id)} way={ways.get(pt.id)} />
+                     </g>
+                     <circle r={px(16)} fill="transparent" />
+                     {ui.layers.labels && k > 60 && pt.label && (
+@@ -1023,7 +1053,7 @@ export function ElevationView() {
+               const isFrom = cd?.from.t === 'b' && cd.from.id === b.id
+               const bw = Math.min(0.9, 0.2 + b.ways * 0.018)
+               return (
+-                <g key={b.id} data-hit={`board:${b.id}`} transform={`translate(${s} ${Y(b.h)})`} style={{ cursor: 'pointer' }}>
++                <g key={b.id} data-hit={`board:${b.id}`} transform={`translate(${s} ${Y(b.h)})`} style={{ cursor: 'pointer' }} opacity={faint('boards', b.id) ? 0.3 : undefined}>
+                   {(isSel || isFrom) && <rect x={-bw / 2 - px(6)} y={-0.14 - px(6)} width={bw + px(12)} height={0.28 + px(12)} rx={px(5)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+                   <rect x={-bw / 2} y={-0.14} width={bw} height={0.28} rx={0.015} className="elev-board" vectorEffect="non-scaling-stroke" />
+                   <g transform={`scale(${Math.min(sym, 0.11)})`}>
+@@ -1073,6 +1103,8 @@ export function ElevationView() {
+             </g>
+           )}
+ 
++          {lit && <LitMarks on={lit} k={k} />}
++
+           {/* where the next item would go */}
+           {ghost && ui.tool === 'asset' && ui.placeLib && lib && hover && (() => {
+             const to = lib.wouldLand(libSpot(hover.s, hover.z))
+diff --git a/src/plan/Items.tsx b/src/plan/Items.tsx
+index 6d45b6d4d127cdb0a4077e826e53d8c199267161..654868755ea85ca0c4f2c09a8c9aed3c128eb7e5 100644
+--- a/src/plan/Items.tsx
++++ b/src/plan/Items.tsx
+@@ -181,12 +181,12 @@ export const PointItem = memo(function PointItem(props: {
+ })
+ 
+ /** A board, by its symbol against its wall. */
+-export const BoardItem = memo(function BoardItem({ b, k, out, selected, from, named }: { b: Board; k: number; out: number; selected?: boolean; from: boolean; named: boolean }) {
++export const BoardItem = memo(function BoardItem({ b, k, out, selected, from, named, dim }: { b: Board; k: number; out: number; selected?: boolean; from: boolean; named: boolean; /** Only something else is to be seen. */ dim?: boolean }) {
+   const sym = symSize(k)
+   const pillar = b.kind === 'feeder-pillar'
+   const off = boardOff(b, sym, out)
+   return (
+-    <g data-hit={`board:${b.id}`} transform={`translate(${b.x + off.x} ${b.y + off.y})`} style={{ cursor: 'pointer' }}>
++    <g data-hit={`board:${b.id}`} transform={`translate(${b.x + off.x} ${b.y + off.y})`} style={{ cursor: 'pointer' }} opacity={dim ? 0.25 : undefined}>
+       {(selected || from) && <circle r={sym * 2.1} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+       <g transform={`rotate(${pillar ? 0 : deg(b.angle) - 90}) scale(${sym})`}>
+         <BoardSymbol selected={selected} pillar={pillar} />
+diff --git a/src/plan/LitMarks.tsx b/src/plan/LitMarks.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cc9feede7f6cc044f2cb17bf3e70713a2f63b6b
+--- /dev/null
++++ b/src/plan/LitMarks.tsx
+@@ -0,0 +1,303 @@
++// What is pointed out in the scene of a job, over the drawing: a ring round each thing, a letter at a place, and what is said of any
++// of them in a box beside it. It is the same on the plan and on a wall, and the same red as is drawn with on a photo. It is part of
++// the drawing, so it is in a picture of it as well.
++
++import { spotOf } from '../features/answer'
++import { toSite, v } from '../geom/geom'
++import { placeSays, spotOfPlace, tagAt, type Lights } from '../model/scenes'
++import type { Board, Building, ID, Level, Point, Project, Vec2 } from '../model/types'
++import type { Box } from './clear'
++import { boardOff, faceOut, offWall, symSize } from './marks'
++
++const RED = '#ff2d2d'
++const EDGE = '#fff'
++/** How far round a thing its ring goes at the least, in dots. */
++const LEAST = 18
++const LINE = 17
++const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
++
++/** Something with a ring round it, or a frame where it is bigger than a ring would be: where its middle is, in metres, and how far round that it goes, in dots. */
++export interface Round {
++  key: string
++  x: number
++  y: number
++  r: number
++  /** As it stands, in metres, with what it is turned by. */
++  frame?: { w: number; h: number; turn?: number }
++}
++/** Something said of a place: what is beside it starts so many dots away. */
++export interface Said {
++  key: string
++  x: number
++  y: number
++  clear: number
++  say: string[]
++  /** With nothing round it, a dot says where it is. */
++  dot?: boolean
++}
++export interface Letter {
++  key: string
++  x: number
++  y: number
++  letter: string
++}
++export interface Marked {
++  rounds: Round[]
++  said: Said[]
++  letters: Letter[]
++  dots: { key: string; x: number; y: number }[]
++}
++
++let pen: CanvasRenderingContext2D | null | undefined
++/** How wide a line of it is, in dots. */
++function wide(s: string): number {
++  if (pen === undefined) pen = typeof document === 'undefined' ? null : (document.createElement('canvas').getContext?.('2d') ?? null)
++  if (!pen) return s.length * 6.6
++  pen.font = `700 12px ${FONT}`
++  return pen.measureText(s).width
++}
++/** No longer than can be read at a glance: all of it is in the words of the scene. */
++const short = (s: string, most = 36) => (s.length <= most ? s : `${s.slice(0, most - 1).trimEnd()}…`)
++
++const over = (a: Box, b: Box) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
++/**
++ * Where what is said of each goes, in dots: beside it, over it or under it, the nearest place that is clear of the rest of what is
++ * pointed out and said. Where there is no such place it lies over as little of that as can be.
++ */
++export function standBeside(list: readonly { x: number; y: number; clear: number; w: number; h: number }[], rings: readonly { x: number; y: number; r: number }[]): Box[] {
++  const taken: Box[] = []
++  return list.map((a) => {
++    let best: Box | undefined
++    let least = Infinity
++    for (const d of [8, 24, 48, 80]) {
++      const c = a.clear + d
++      for (const [x, y] of [
++        [a.x + c, a.y - a.h / 2],
++        [a.x - c - a.w, a.y - a.h / 2],
++        [a.x - a.w / 2, a.y - c - a.h],
++        [a.x - a.w / 2, a.y + c],
++        [a.x + c * 0.72, a.y - c * 0.72 - a.h],
++        [a.x - c * 0.72 - a.w, a.y - c * 0.72 - a.h],
++        [a.x + c * 0.72, a.y + c * 0.72],
++        [a.x - c * 0.72 - a.w, a.y + c * 0.72],
++      ]) {
++        const box = { left: x, top: y, right: x + a.w, bottom: y + a.h }
++        const out = { left: x - 4, top: y - 4, right: box.right + 4, bottom: box.bottom + 4 }
++        const lies = taken.reduce((n, b) => n + over(out, b), 0) + rings.reduce((n, r) => n + over(out, { left: r.x - r.r, top: r.y - r.r, right: r.x + r.r, bottom: r.y + r.r }), 0)
++        if (lies >= least) continue
++        least = lies
++        best = box
++      }
++      if (!least) break
++    }
++    taken.push(best!)
++    return best!
++  })
++}
++
++/** `k`: how many dots a metre is. All of it is as big as this whatever that is. */
++export function LitMarks({ on, k }: { on: Marked; k: number }) {
++  const rings = [...on.rounds.map((r) => ({ x: r.x * k, y: r.y * k, r: r.frame ? (Math.max(r.frame.w, r.frame.h) * k) / 2 + 5 : r.r })), ...on.letters.map((l) => ({ x: l.x * k, y: l.y * k, r: 13 }))]
++  const words = on.said.map((s) => ({ ...s, say: s.say.map((x) => short(x)) }))
++  const boxes = standBeside(
++    words.map((s) => ({ x: s.x * k, y: s.y * k, clear: s.clear, w: Math.ceil(Math.max(...s.say.map(wide))) + 20, h: s.say.length * LINE + 9 })),
++    rings,
++  )
++  return (
++    <g pointerEvents="none" transform={`scale(${1 / k})`} fontFamily={FONT}>
++      {on.rounds.map((r) =>
++        [EDGE, RED].map((c) =>
++          r.frame ? (
++            <rect
++              key={`${r.key}${c}`}
++              transform={`translate(${r.x * k} ${r.y * k}) rotate(${r.frame.turn ?? 0})`}
++              x={(-r.frame.w * k) / 2 - 5}
++              y={(-r.frame.h * k) / 2 - 5}
++              width={r.frame.w * k + 10}
++              height={r.frame.h * k + 10}
++              rx={7}
++              fill="none"
++              stroke={c}
++              strokeWidth={c === RED ? 3.5 : 6.5}
++            />
++          ) : (
++            <circle key={`${r.key}${c}`} cx={r.x * k} cy={r.y * k} r={r.r} fill="none" stroke={c} strokeWidth={c === RED ? 3.5 : 6.5} />
++          ),
++        ),
++      )}
++      {[...on.dots, ...words.filter((s) => s.dot)].map((d) => (
++        <circle key={`dot ${d.key}`} cx={d.x * k} cy={d.y * k} r={5} fill={RED} stroke={EDGE} strokeWidth={2} />
++      ))}
++      {words.map((s, i) => {
++        const b = boxes[i]
++        const [x, y] = [s.x * k, s.y * k]
++        const to = v(Math.max(b.left, Math.min(b.right, x)), Math.max(b.top, Math.min(b.bottom, y)))
++        const far = Math.hypot(to.x - x, to.y - y) || 1
++        const from = s.dot ? 5 : Math.min(far, s.clear)
++        return (
++          <g key={s.key}>
++            {[EDGE, RED].map((c) => (
++              <line key={c} x1={x + ((to.x - x) * from) / far} y1={y + ((to.y - y) * from) / far} x2={to.x} y2={to.y} stroke={c} strokeWidth={c === RED ? 2.5 : 5} />
++            ))}
++            <rect x={b.left} y={b.top} width={b.right - b.left} height={b.bottom - b.top} rx={5} fill="#0f141c" fillOpacity={0.95} stroke={RED} strokeWidth={1.5} />
++            {s.say.map((t, n) => (
++              <text key={n} x={b.left + 10} y={b.top + 4.5 + LINE * (n + 0.5)} dominantBaseline="central" fontSize={12} fontWeight={700} fill="#fff">
++                {t}
++              </text>
++            ))}
++          </g>
++        )
++      })}
++      {on.letters.map((l) => (
++        <g key={l.key} transform={`translate(${l.x * k} ${l.y * k})`}>
++          <circle r={12} fill={RED} stroke={EDGE} strokeWidth={2.5} />
++          <text textAnchor="middle" dominantBaseline="central" fontSize={l.letter.length > 1 ? 11 : 14} fontWeight={800} fill="#fff">
++            {l.letter}
++          </text>
++        </g>
++      ))}
++    </g>
++  )
++}
++
++/** A cable that is lit, where `d` is the way it goes: under everything that it goes to. */
++export const LitLine = ({ d }: { d: string }) => (
++  <g pointerEvents="none" fill="none" strokeLinejoin="round" strokeLinecap="round">
++    <path d={d} stroke={EDGE} strokeWidth={9} vectorEffect="non-scaling-stroke" />
++    <path d={d} stroke={RED} strokeWidth={5} vectorEffect="non-scaling-stroke" />
++  </g>
++)
++
++/** A room or a wall that is pointed out: a wash over the room, and a line along the wall. Drawn where the building stands. */
++export function LitFabric({ lights, level, k }: { lights: Lights; level: Level; k: number }) {
++  return (
++    <g pointerEvents="none">
++      {level.rooms.filter((r) => lights.rooms.has(r.id)).map((r) => (
++        <polygon key={r.id} points={r.poly.map((q) => `${q.x},${q.y}`).join(' ')} fill={RED} fillOpacity={0.16} stroke={RED} strokeWidth={3.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
++      ))}
++      {level.walls.filter((w) => lights.walls.has(w.id)).map((w) =>
++        [EDGE, RED].map((c) => <line key={`${w.id}${c}`} x1={w.a.x} y1={w.a.y} x2={w.b.x} y2={w.b.y} stroke={c} strokeWidth={Math.max(w.thickness ?? 0.1, 7 / k) * k + (c === RED ? 0 : 5)} strokeOpacity={c === RED ? 0.85 : 1} vectorEffect="non-scaling-stroke" />),
++      )}
++    </g>
++  )
++}
++
++/** All of it that is on one storey, the way of the site: the words in it are the right way up however the building stands. `also`: what is out of doors, or in another building, and is on this drawing as well. */
++export function onPlan(p: Project, lights: Lights, building: Building, level: Level, k: number, also?: ReadonlySet<ID>): Marked {
++  const sym = symSize(k)
++  const out: Marked = { rounds: [], said: [], letters: [], dots: [] }
++  const spots = new Map<string, Vec2 & { r: number }>()
++  const home = (it: { buildingId: ID }) => (it.buildingId === building.id ? building : p.buildings.find((b) => b.id === it.buildingId))
++  const here = (it: { id: ID; levelId: ID }) => it.levelId === level.id || !!also?.has(it.id)
++  /** In the middle of its mark, which stands off the wall that it is on. */
++  const point = (x: Point) => {
++    const off = offWall(x.kind, x.angle, sym, x.levelId === level.id ? faceOut(level, x) : 0)
++    return { ...toSite(home(x) ?? building, v(x.x + off.x, x.y + off.y)), r: Math.max(LEAST, sym * k * 1.35 + 5) }
++  }
++  const board = (x: Board) => {
++    const off = boardOff(x, sym, x.levelId === level.id ? faceOut(level, x) : 0)
++    return { ...toSite(home(x) ?? building, v(x.x + off.x, x.y + off.y)), r: Math.max(LEAST, sym * k * 1.7 + 5) }
++  }
++  const place = (kind: string, id: ID | undefined) => {
++    const had = spots.get(`${kind}:${id}`)
++    if (had) return had
++    const pt = kind === 'point' ? p.points.find((x) => x.id === id) : undefined
++    const bd = kind === 'board' ? p.boards.find((x) => x.id === id) : undefined
++    const at = pt && here(pt) ? point(pt) : bd && here(bd) ? board(bd) : undefined
++    if (at) spots.set(`${kind}:${id}`, at)
++    return at
++  }
++  for (const [kind, ids] of [['point', lights.points], ['board', lights.boards]] as const)
++    for (const id of ids) {
++      const at = place(kind, id)
++      if (at) out.rounds.push({ key: `${kind}:${id}`, ...at })
++    }
++  for (const a of p.assets) {
++    if (!lights.assets.has(a.id) || !here(a)) continue
++    const [q, big] = [toSite(home(a) ?? building, v(a.x, a.y)), Math.max(a.w, a.d)]
++    const r = Math.max(LEAST, (big * k) / 2 + 5)
++    spots.set(`asset:${a.id}`, { ...q, r })
++    out.rounds.push({ key: `asset:${a.id}`, ...q, r, ...(big * k > LEAST * 1.5 ? { frame: { w: a.w, h: a.d, turn: (a.angle * 180) / Math.PI + (home(a)?.rotation ?? 0) } } : {}) })
++  }
++  const spot = (t: Parameters<typeof spotOf>[1]) => {
++    const at = spotOf(p, t)
++    return at?.levelId === level.id ? toSite(building, v(at.x, at.y)) : undefined
++  }
++  for (const t of lights.marks) {
++    const q = spot(t)
++    if (!q) continue
++    const across = t.t === 'opening' ? level.openings.find((o) => o.id === t.id)?.width : undefined
++    const at = { ...q, r: across ? Math.max(LEAST, (across * k) / 2 + 7) : 24 }
++    spots.set(`${t.t}:${t.id}`, at)
++    out.rounds.push({ key: `${t.t}:${t.id}`, ...at })
++  }
++  const ringed = new Set(out.rounds.map((r) => r.key))
++  for (const n of lights.ends) {
++    const kind = n.t === 'b' ? 'board' : 'point'
++    const at = ringed.has(`${kind}:${n.id}`) ? undefined : place(kind, n.id)
++    if (at) out.dots.push({ key: `${kind}:${n.id}`, x: at.x, y: at.y })
++  }
++  for (const x of lights.tags) {
++    const t = tagAt(p, x.on)
++    const k2 = `${t?.t}:${t?.id}`
++    const own = place(t?.t ?? '', t?.id) ?? spots.get(k2)
++    const q = own ?? spot(t)
++    if (!t || !q) continue
++    out.said.push({ key: x.key, x: q.x, y: q.y, clear: own ? own.r + (ringed.has(k2) ? 2 : -4) : 8, say: x.say, dot: !own })
++  }
++  for (const x of lights.places) {
++    if (x.at.levelId !== level.id) continue
++    const q = toSite(building, v(x.at.x, x.at.y))
++    out.letters.push({ key: x.id, x: q.x, y: q.y, letter: x.letter })
++    const say = placeSays(x)
++    if (say) out.said.push({ key: x.id, x: q.x, y: q.y, clear: 13, say: [say] })
++  }
++  return out
++}
++
++/** And what of it is on one wall, along it and up it: `s` and how high, as `at` says each of them is. */
++export function onWall(
++  p: Project,
++  lights: Lights,
++  k: number,
++  y: (z: number) => number,
++  has: { points: { it: Point; s: number }[]; boards: { it: Board; s: number }[]; assets: { it: { id: ID; h: number; ht: number }; s: number; wide: number }[]; openings: { o: { id: ID; width: number; sill: number; height: number }; s: number }[] },
++  /** How far along this wall a place on the plan is, where it is on it at all. */
++  by: (q: Vec2, levelId: ID) => number | undefined,
++  /** How big the mark of a thing is, in metres. */
++  sym: number,
++): Marked {
++  const out: Marked = { rounds: [], said: [], letters: [], dots: [] }
++  const spots = new Map<string, Vec2 & { r: number }>()
++  const put = (key: string, at: Vec2 & { r: number }, on: boolean, frame?: Round['frame']) => {
++    spots.set(key, at)
++    if (on) out.rounds.push({ key, ...at, frame })
++  }
++  for (const { it, s } of has.points) put(`point:${it.id}`, { x: s, y: y(it.h), r: Math.max(LEAST, sym * k * 1.35 + 5) }, lights.points.has(it.id))
++  for (const { it, s } of has.boards) {
++    const w = Math.min(0.9, 0.2 + it.ways * 0.018)
++    put(`board:${it.id}`, { x: s, y: y(it.h), r: Math.max(LEAST, (w * k) / 2 + 5) }, lights.boards.has(it.id), w * k > LEAST * 1.5 ? { w, h: 0.28 } : undefined)
++  }
++  for (const { it, s, wide: w } of has.assets) put(`asset:${it.id}`, { x: s, y: y(it.h + it.ht / 2), r: (Math.max(w, it.ht) * k) / 2 + 5 }, lights.assets.has(it.id), { w, h: it.ht })
++  for (const { o, s } of has.openings) put(`opening:${o.id}`, { x: s, y: y(o.sill + o.height / 2), r: (Math.max(o.width, o.height) * k) / 2 + 5 }, lights.marks.some((t) => t.t === 'opening' && t.id === o.id), { w: o.width, h: o.height })
++  const ringed = new Set(out.rounds.map((r) => r.key))
++  for (const n of lights.ends) {
++    const key = `${n.t === 'b' ? 'board' : 'point'}:${n.id}`
++    const at = ringed.has(key) ? undefined : spots.get(key)
++    if (at) out.dots.push({ key, x: at.x, y: at.y })
++  }
++  for (const x of lights.tags) {
++    const t = tagAt(p, x.on)
++    const at = t && spots.get(`${t.t}:${t.id}`)
++    if (at) out.said.push({ key: x.key, x: at.x, y: at.y, clear: ringed.has(`${t.t}:${t.id}`) ? at.r + 2 : at.r - 4, say: x.say })
++  }
++  for (const x of lights.places) {
++    const q = spotOfPlace(p, x)
++    const s = by(v(q.x, q.y), q.levelId)
++    if (s === undefined) continue
++    out.letters.push({ key: x.id, x: s, y: y(q.h), letter: x.letter })
++    const say = placeSays(x)
++    if (say) out.said.push({ key: x.id, x: s, y: y(q.h), clear: 13, say: [say] })
++  }
++  return out
++}
+diff --git a/src/plan/PlanView.tsx b/src/plan/PlanView.tsx
+index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0bdd266cc 100644
+--- a/src/plan/PlanView.tsx
++++ b/src/plan/PlanView.tsx
+@@ -39,6 +39,7 @@ import { Overhead } from './Glass'
+ import { Follow } from './Follow'
+ import { GardenDefs, GardenLayer } from './GardenLayer'
+ import { Handles, OutdoorHandles } from './Handles'
++import { LitFabric, LitLine, LitMarks, onPlan } from './LitMarks'
+ import { LookRing } from './LookRing'
+ import { guardTap, hitUnder, itemNear } from './hit'
+ import { flatInk } from './ink'
+@@ -54,7 +55,9 @@ import { TurnThing } from './ThingMarks'
+ import { PickedThing, Things, thingsOn } from './Things'
+ import { usePlanTools } from './tools'
+ import { Drawing } from './Tracing'
+-import { beCamera } from '../features/explaining'
++import { useScene } from '../features/scene'
++import { beCamera } from '../features/camera'
++import { useLights } from '../features/spotlight'
+ import { snapPlan } from './snap'
+ import { useTints } from './tints'
+ 
+@@ -69,6 +72,9 @@ let jumped: object | undefined
+ let fittedFor: number | undefined
+ let lastView: { key: string; view: View } = { key: '', view: { cx: 0, cy: 0, k: 60 } }
+ 
++/** What has a side of the drawing to itself for as long as it is up: the menu of furniture, and what is said and done in the scene of a job. */
++const BESIDE = '.things:not([data-moved]), .scene-panel, .scene-bar'
++
+ /** As far out as the plan can be zoomed, in dots to the metre: a site a mile across still fits a phone. */
+ const MIN_K = 0.25
+ const MAX_K = 400
+@@ -230,11 +236,27 @@ export function PlanView() {
+ 
+   /** How far the drawing has been moved over, in dots, for the menu of furniture: that has a whole side of it for as long as it is up. */
+   const leant = useRef(v(0, 0))
++  const spare = () => roomLeft(size.w, size.h, whatIsOver(svgRef.current!, BESIDE))
+   const leanNow = () => {
+-    const r = roomLeft(size.w, size.h, whatIsOver(svgRef.current!, '.things:not([data-moved])'))
++    const r = spare()
+     return v((r.left - r.right) / 2, (r.top - r.bottom) / 2)
+   }
+ 
++  /** What the scene of a job asked to be shown, and where that put the plan: it is there for as long as the plan has not been moved since. */
++  const framed = useRef<{ f: NonNullable<typeof ui.focus>; to: View }>(undefined)
++  /** Put a place in the middle of what is left of the screen, with so many metres of it to be seen. */
++  const showThat = (f: NonNullable<typeof ui.focus>, slowly = false) => {
++    const s = toSite(building, f.p)
++    const r = spare()
++    leant.current = v((r.left - r.right) / 2, (r.top - r.bottom) / 2)
++    const k = f.w ? clampK(Math.min((size.w - r.left - r.right) / f.w, f.h ? (size.h - r.top - r.bottom) / f.h : Infinity)) : Math.max(viewRef.current.k, 70)
++    const to = shifted({ cx: s.x, cy: s.y, k }, v(0, 0), leant.current)
++    framed.current = f.w ? { f, to } : undefined
++    cancelAnimationFrame(glideRef.current)
++    if (slowly) glide(glideRef, viewRef.current, to, slide, () => landView?.())
++    else setView(to)
++  }
++
+   const fit = useCallback(() => {
+     if (!size.w || !size.h) return
+     const pts: Vec2[] = []
+@@ -349,19 +371,23 @@ export function PlanView() {
+     },
+     [],
+   )
+-  // what is in the middle goes to the middle of what the menu leaves, and back again when it is put away
++  // what is in the middle goes to the middle of what the menu leaves, and back again when it is put away. And what is said of a job
++  // has a part of it as well, wherever that has been put: for as long as a scene is looked at as it was made, all of it stays in what is left
+   const menu = menuUp(ui)
+   const folded = useMenu((s) => s.folded)
++  const words = useScene((s) => s.box)
++  const making = !!ui.through?.edit
+   useEffect(
+     () =>
+       whenSettled(() => {
+         if (!svgRef.current || !placed) return
++        if (framed.current?.to === viewRef.current) return showThat(framed.current.f, true)
+         const was = leant.current
+         leant.current = leanNow()
+         if (was.x !== leant.current.x || was.y !== leant.current.y) glide(glideRef, viewRef.current, shifted(viewRef.current, was, leant.current), slide, landView)
+       }),
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+-    [menu, folded, placed, size.w, size.h],
++    [menu, folded, words, making, placed, size.w, size.h],
+   )
+ 
+   useEffect(() => {
+@@ -385,26 +411,37 @@ export function PlanView() {
+     // each jump is made once: coming back to the plan later does not make it again
+     if (!ui.focus || !size.w || ui.focus === jumped) return
+     jumped = ui.focus
+-    const s = toSite(building, ui.focus.p)
+-    const across = ui.focus.w
+-    setView((vw) => ({ cx: s.x, cy: s.y, k: across ? clampK(size.w / across) : Math.max(vw.k, 70) }))
++    showThat(ui.focus, !!ui.through && onShow.current === `${building.id} ${level.id}`)
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [ui.focus?.nonce, size.w > 0])
++  const onShow = useRef('')
++  useEffect(() => {
++    onShow.current = `${building.id} ${level.id}`
++  }, [building.id, level.id])
+ 
+   // a picture can be taken of it, for a step of a job that is being explained
+-  const shown = useRef({ size, buildingId: building.id, levelId: level.id, face: ui.face })
+-  shown.current = { size, buildingId: building.id, levelId: level.id, face: ui.face }
++  const shown = useRef({ size, buildingId: building.id, levelId: level.id, face: ui.face, spare })
++  shown.current = { size, buildingId: building.id, levelId: level.id, face: ui.face, spare }
+   useEffect(
+     () =>
+       beCamera({
+         view: 'plan',
+         size: () => shown.current.size,
+         take: () => (svgRef.current ? snapPlan(svgRef.current) : null),
++        spare: () => shown.current.spare(),
++        arrive: () => {
++          const to = framed.current?.to
++          if (!to || viewRef.current === to) return
++          cancelAnimationFrame(glideRef.current)
++          setView(to)
++        },
++        // what is in the middle of what is left of the screen, and how much of it there is to be seen there
+         from: () => {
+-          const { size: s, face, ...where } = shown.current
++          const { size: s, face, spare: left, ...where } = shown.current
+           const { cx, cy, k } = viewRef.current
+           const b = useStore.getState().project?.buildings.find((x) => x.id === where.buildingId)
+-          return b && { mode: '2d', ...where, ...(face === 'ceiling' || face === 'floor' ? { face } : {}), ...fromSite(b, v(cx, cy)), w: s.w / k }
++          const r = left()
++          return b && { mode: '2d', ...where, ...(face === 'ceiling' || face === 'floor' ? { face } : {}), ...fromSite(b, v(cx + (r.left - r.right) / 2 / k, cy + (r.top - r.bottom) / 2 / k)), w: (s.w - r.left - r.right) / k, h: (s.h - r.top - r.bottom) / k }
+         },
+       }),
+     [],
+@@ -649,6 +686,12 @@ export function PlanView() {
+   const near = (b: Building, it: Vec2, words = 0, more = FAN_SWEEP) => reaches(reach, [toSite(b, it)], px(40 + 7 * words) + more)
+   const ink = flatInk(k)
+   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
++  /** What the scene of a job points out is there to be seen whatever has been put out of sight; and where it is that alone, the rest is not, or is as faint as can be. */
++  const lights = useLights()
++  const alone = lights?.only
++  const shownCable = (c: { id: ID; circuitId: ID }) => !!lights?.cables.has(c.id) || (!alone && ui.layers.cables && !hiddenCircuit(c.circuitId))
++  const faint = (t: 'points' | 'boards' | 'assets', id: ID) => !!alone && !alone[t].has(id)
++  const noCables = !ui.layers.cables && !lights?.cables.size
+   const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
+   const doors = useDoors()
+   // the job's own switches being worked: what is on, and what is dead
+@@ -680,6 +723,8 @@ export function PlanView() {
+     }
+     return out
+   }, [p.buildings, p.points, p.boards, building.grounds, grounds])
++  const beyond = useMemo(() => new Set(extra.flatMap((x) => [...x.points, ...x.boards].map((it) => it.id))), [extra])
++  const lit = useMemo(() => (lights ? onPlan(p, lights, building, level, k, beyond) : undefined), [p, lights, building, level, k, beyond])
+ 
+   // The runs at an accessory are set side by side — wide enough apart to tell them from one another at this zoom.
+   const spread = k > 160 ? 0.06 : k > 110 ? 0.09 : k > 75 ? 0.13 : k > 50 ? 0.19 : 0.27
+@@ -688,7 +733,7 @@ export function PlanView() {
+   /** What is wired to what, and what each thing is: with no change in that, a cable has the cores it had. */
+   const wired = useMemo(() => p.points.map((x) => `${x.id}${x.kind}${x.circuitId}`).join() + p.cables.map((c) => `${c.id}${c.a.id}${c.b.id}${c.role}${c.circuitId}`).join(), [p.points, p.cables])
+   const cables = useMemo(() => {
+-    if (!ui.layers.cables) return []
++    if (noCables) return []
+     const out: DrawnCable[] = []
+     const band = voidView ? voidBand(building, level, voidView) : undefined
+     const circuits = new Map(p.circuits.map((q) => [q.id, q]))
+@@ -774,7 +819,7 @@ export function PlanView() {
+     }
+     return out
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+-  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread, voidView, hints, moving])
++  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, noCables, siteMode, spread, voidView, hints, moving])
+ 
+   // Runs left part-way: each drawn to where it was left, with its loose end marked.
+   const tails = useMemo(() => {
+@@ -1097,11 +1142,12 @@ export function PlanView() {
+ 
+           {/* Cables (site coordinates) */}
+           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
+-            {cables.map((c) => (hiddenCircuit(c.circuitId) || !(reaches(reach, c.pts, px(80)) || (sel?.t === 'cable' && sel.id === c.id) || hl.has(c.id)) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
++            {lights && <g transform={standsAt(building)}><LitFabric lights={lights} level={level} k={k} /></g>}
++            {cables.map((c) => (!shownCable(c) || !(reaches(reach, c.pts, px(80)) || (sel?.t === 'cable' && sel.id === c.id) || hl.has(c.id)) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
+             {/* where each run comes into the space being looked at: up a wall from the room, or down from the storey above */}
+             {voidView &&
+               cables.map((c) =>
+-                hiddenCircuit(c.circuitId) || !reaches(reach, c.pts, px(80))
++                !shownCable(c) || !reaches(reach, c.pts, px(80))
+                   ? null
+                   : c.risers.map((r, i) => (
+                       <g key={`${c.id}:${i}`} transform={`translate(${r.at.x} ${r.at.y})`} pointerEvents="none">
+@@ -1136,9 +1182,10 @@ export function PlanView() {
+           {/* What belongs to another building but matters here: the columns and pillars outside, or — from outside — each building's boards */}
+           {extra.map((x) => (
+             <g key={x.b.id} transform={standsAt(x.b)} {...wordsUp(x.b)} opacity={0.92}>
+-              {ui.layers.points &&
++              {(ui.layers.points || !!lights?.points.size) &&
+                 x.points.map((pt) => {
+-                  const dim = hiddenCircuit(pt.circuitId)
++                  if (!ui.layers.points && !lights!.points.has(pt.id)) return null
++                  const dim = alone ? faint('points', pt.id) : hiddenCircuit(pt.circuitId) && !lights?.points.has(pt.id)
+                   // the light of a lamp out there reaches three metres
+                   if (!near(x.b, pt, pt.label?.length, 3)) return null
+                   return (
+@@ -1191,15 +1238,15 @@ export function PlanView() {
+ 
+           {/* Items of the active level */}
+           <g transform={standsAt(building)} {...wordsUp(building)}>
+-            {(ui.layers.assets || ui.layers.furniture) &&
++            {(ui.layers.assets || ui.layers.furniture || !!lights?.assets.size) &&
+               p.assets
+-                .filter((a) => levelIds.has(a.levelId) && !a.lib && showsAsset(a, ui.layers) && (!voidView || (voidView === 'ceiling' && hangs(a, level))) && ((sel?.t === 'asset' && sel.id === a.id) || near(building, a, a.name.length, Math.max(a.w, a.d))))
++                .filter((a) => levelIds.has(a.levelId) && !a.lib && !faint('assets', a.id) && (showsAsset(a, ui.layers) || (!!lights?.assets.has(a.id) && !isLinked(a))) && (!voidView || (voidView === 'ceiling' && hangs(a, level))) && ((sel?.t === 'asset' && sel.id === a.id) || near(building, a, a.name.length, Math.max(a.w, a.d))))
+                 .map((a) => <AssetItem key={a.id} a={a} k={k} selected={sel?.t === 'asset' && sel.id === a.id} named={ui.layers.labels && k > KIT_NAMED_FROM} side={kit.get(a.id)} />)}
+-            {ui.layers.points &&
++            {(ui.layers.points || !!lights?.points.size) &&
+               p.points
+-                .filter((pt) => levelIds.has(pt.levelId) && ((sel?.t === 'point' && sel.id === pt.id) || near(building, pt, pt.label?.length)))
++                .filter((pt) => levelIds.has(pt.levelId) && (ui.layers.points || lights!.points.has(pt.id)) && ((sel?.t === 'point' && sel.id === pt.id) || near(building, pt, pt.label?.length)))
+                 .map((pt) => {
+-                  const dim = hiddenCircuit(pt.circuitId)
++                  const dim = alone ? faint('points', pt.id) : hiddenCircuit(pt.circuitId) && !lights?.points.has(pt.id)
+                   return (
+                     <PointItem
+                       key={pt.id}
+@@ -1224,7 +1271,7 @@ export function PlanView() {
+                 })}
+             {p.boards
+               .filter((b) => levelIds.has(b.levelId) && ((sel?.t === 'board' && sel.id === b.id) || near(building, b, b.name.length)))
+-              .map((b) => <BoardItem key={b.id} b={b} k={k} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
++              .map((b) => <BoardItem key={b.id} b={b} k={k} dim={faint('boards', b.id)} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
+             {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={equipment} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
+             {things.filter(({ a }) => sel?.t === 'asset' && sel.id === a.id).map(({ a }) => <PickedThing key={a.id} a={a} k={k} />)}
+             {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && (
+@@ -1291,6 +1338,7 @@ export function PlanView() {
+           {/* What is in hand, and the handles on what is selected */}
+           <Handles t={tools} ink={ink} cable={cables.some((c) => c.id === selCable?.id)} />
+           {ui.looking?.at && <LookRing building={building} levelId={level.id} k={k} />}
++          {lit && <LitMarks on={lit} k={k} />}
+         </g>
+         {/* Scale bar */}
+         <g transform={`translate(${size.w - 150} ${size.h - 22})`} pointerEvents="none" className="desk-only">
+diff --git a/src/three/View3D.tsx b/src/three/View3D.tsx
+index 0dd0f8159b47cc3fcf632367026d1766894c0ba7..1a5bb32d68c4331accb22d96c46fd79297fd2b14 100644
+--- a/src/three/View3D.tsx
++++ b/src/three/View3D.tsx
+@@ -7,7 +7,10 @@ import type { ID, Project, Selection } from '../model/types'
+ import { DiagramHud } from '../features/Diagram'
+ import { dress } from '../features/dress'
+ import { OperateHud } from '../features/Operate'
+-import { beCamera, startExplaining } from '../features/explaining'
++import { beCamera } from '../features/camera'
++import { startExplaining } from '../features/explaining'
++import { useScene } from '../features/scene'
++import { useLights } from '../features/spotlight'
+ import { groupsOfSwitch } from '../model/lighting'
+ import { asItStands, tapDoor, useDoors } from '../model/doorway'
+ import { type FinishOn, keyOf } from '../model/finishing'
+@@ -171,6 +174,7 @@ export function View3D() {
+   const shotAsked = !!ui.shot && ui.shot.nonce !== lastShot
+   const doors = useDoors()
+   const seen = useMemo(() => asItStands(p, doors), [p, doors])
++  const lights = useLights()
+   useEffect(() => {
+     viewer.current?.update(seen, {
+       mode: walk ? 'walk' : '3d',
+@@ -191,9 +195,10 @@ export function View3D() {
+       floor,
+       hold: goAsked || shotAsked,
+       pins: ui.looking?.at,
++      lights,
+     })
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+-  }, [tries, seen, shelf, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site', ui.looking?.at])
++  }, [tries, seen, shelf, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site', ui.looking?.at, lights])
+ 
+   // somewhere asked for from outside — a search, an item's own panel: gone to once
+   useEffect(() => {
+@@ -208,12 +213,17 @@ export function View3D() {
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [ui.teleportNonce, ui.target, p.id])
+ 
+-  // a camera position asked for from outside (the guided demo): taken once, not again each time the view is opened
++  // a camera position asked for from outside (the guided demo, a scene of a job): taken once, not again each time the view is opened.
++  // From one scene to the next it is gone over to, for the eye to follow
++  const shownIn = useRef<Viewer | null>(null)
+   useEffect(() => {
+     if (!ui.shot || ui.shot.nonce === lastShot) return
+-    const { nonce, from, to } = ui.shot
++    const { nonce, from, to, w, h } = ui.shot
+     setTimeout(() => (lastShot = nonce))
+-    viewer.current?.shot(from, to)
++    // the words of a scene come up with it: what is clear of them is known once they are there
++    if (ui.through) viewer.current?.leanFor()
++    viewer.current?.shot(from, to, ui.through && shownIn.current === viewer.current ? 0.6 : undefined, { w, h })
++    shownIn.current = viewer.current
+     setHere(undefined)
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [ui.shot?.nonce, walk])
+@@ -226,11 +236,12 @@ export function View3D() {
+         size: () => ({ w: host.current?.clientWidth ?? 1, h: host.current?.clientHeight ?? 1 }),
+         take: () => viewer.current?.picture() ?? null,
+         arrive: () => viewer.current?.beThere(),
++        spare: () => viewer.current?.spare() ?? { left: 0, top: 0, right: 0, bottom: 0 },
+         from: () => {
+           const { from, to } = viewer.current?.looking() ?? {}
+           const { buildingId, levelId, layers: l } = useStore.getState().ui
+           const pose = walk ? useWalking.getState().pose : undefined
+-          return from && to && { mode: walk ? 'walk' : '3d', eye: from, to, buildingId: pose?.buildingId ?? buildingId, levelId: pose?.levelId ?? levelId, ...(!walk && l.allLevels ? { whole: true } : {}) }
++          return from && to && { mode: walk ? 'walk' : '3d', eye: from, to, buildingId: pose?.buildingId ?? buildingId, levelId: pose?.levelId ?? levelId, ...(walk ? {} : viewer.current?.taken()), ...(!walk && l.allLevels ? { whole: true } : {}) }
+         },
+       }),
+     [walk],
+@@ -267,6 +278,10 @@ export function View3D() {
+       ro?.disconnect()
+     }
+   }, [menu, folded, phone, sideways, walk])
++  // what is said in the scene of a job has been put somewhere else on the view, or has gone from it
++  const words = useScene((s) => s.box)
++  const making = !!ui.through?.edit
++  useEffect(() => whenSettled(() => viewer.current?.askAgain()), [words, making])
+   // and what has been tapped is not to lie under its own details: the view is slid over as far as it takes, and back again afterwards
+   const chosen = ui.panel === 'finishes' && ui.finishing ? keyOf(ui.finishing) : ui.selection ? `${ui.selection.t}:${ui.selection.id}` : ''
+   useEffect(() => {
+diff --git a/src/three/names.ts b/src/three/names.ts
+index d33633e50c2ebfb82460a59253cc1dbde78161b5..31b9db21cae240e73d3bb98cb094e1588473c137 100644
+--- a/src/three/names.ts
++++ b/src/three/names.ts
+@@ -16,8 +16,13 @@ export interface Name {
+   rank: number
+   /** How tall it is, metres. */
+   size: number
+-  /** A tag with a dark ground, the name of a room written straight over it, the tape, or a marker for something noted there. */
+-  look: 'tag' | 'room' | 'tape' | 'obs' | 'note' | 'wish'
++  /**
++   * A tag with a dark ground, the name of a room written straight over it, the tape, or a marker for something noted there. And for
++   * what is pointed out in the scene of a job: a ring round it, a dot at it, a letter at a place, and what is said of it, a line for each.
++   */
++  look: 'tag' | 'room' | 'tape' | 'obs' | 'note' | 'wish' | 'ring' | 'dot' | 'letter' | 'said'
++  /** What is said of something stands clear of it: how far it reaches from there, metres. */
++  clear?: number
+   /** The colour of a marker. */
+   colour?: string
+   /** The building it is in. */
+@@ -30,6 +35,13 @@ export interface Name {
+ const LEAST = 19
+ /** And the most, however close by. */
+ const MOST = 34
++/** What is pointed out is there to be seen from anywhere, however small it has come to be: the least and the most that it is drawn at. */
++const POINTED: Partial<Record<Name['look'], readonly [number, number]>> = { ring: [40, Infinity], dot: [13, 13], letter: [26, 44], said: [19, 30] }
++const rows = (n: Name) => (n.look === 'said' ? n.text.split('\n').length : 1)
++const heights = (n: Name): [number, number] => {
++  const [lo, hi] = POINTED[n.look] ?? [LEAST, MOST]
++  return [lo * rows(n), hi * rows(n)]
++}
+ /** How far off something behind a wall can be and still be told of, to somebody walking round: metres. */
+ const NEXT_DOOR = 5
+ /** Once a name is written this tall over the site, metres, it is as big as the building it is in. */
+@@ -111,8 +123,33 @@ function paper(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext
+   return [c, g]
+ }
+ 
++/** What is read at a place, a line for each, with the red of what is pointed out down the side of it. */
++function readOut(n: Name): HTMLCanvasElement {
++  const lines = n.text.split('\n')
++  const font = `700 42px ${FONT}`
++  const [, ruler] = paper(1, 1)
++  ruler.font = font
++  const [w, h] = [Math.ceil(Math.max(...lines.map((x) => ruler.measureText(x).width))) + 46, lines.length * 54 + 12]
++  const [c, g] = paper(w, h)
++  g.fillStyle = 'rgba(15,20,28,.94)'
++  g.beginPath()
++  g.roundRect(0, 0, w, h, 14)
++  g.fill()
++  g.save()
++  g.clip()
++  g.fillStyle = POINT
++  g.fillRect(0, 0, 12, h)
++  g.restore()
++  g.font = font
++  g.textBaseline = 'middle'
++  g.fillStyle = '#fff'
++  lines.forEach((x, i) => g.fillText(x, 28, 6 + 54 * i + 29))
++  return c
++}
++
+ /** The words on their ground, or with a line round each letter where they have none. */
+ function written(n: Name, light: boolean): HTMLCanvasElement {
++  if (n.look === 'said') return readOut(n)
+   const pad = 14
+   const font = `${n.look === 'room' ? 650 : 700} 44px ${FONT}`
+   const [, ruler] = paper(1, 1)
+@@ -138,10 +175,42 @@ function written(n: Name, light: boolean): HTMLCanvasElement {
+ }
+ 
+ /** Something marked at a place, whatever is in front of it. */
+-const MARKS = new Set<Name['look']>(['obs', 'note', 'wish'])
++const MARKS = new Set<Name['look']>(['obs', 'note', 'wish', 'ring', 'dot', 'letter'])
++/** The colour of what is pointed out, on a white edge: it is seen on anything. The same as on the plan and on a photo. */
++const POINT = '#ff2d2d'
++
++/** What is pointed out: a ring that it is seen through, or a letter or a dot on a disc. */
++function pointed(n: Name): HTMLCanvasElement {
++  // a ring may have half the screen in it, close to
++  const k = n.look === 'ring' ? 4 : 1
++  const [c, g] = paper(128 * k, 128 * k)
++  g.scale(k, k)
++  g.beginPath()
++  g.arc(64, 64, n.look === 'ring' ? 55 : 52, 0, Math.PI * 2)
++  if (n.look === 'ring') {
++    for (const [colour, wide] of [['#fff', 12], [POINT, 7]] as const) {
++      g.strokeStyle = colour
++      g.lineWidth = wide
++      g.stroke()
++    }
++    return c
++  }
++  g.fillStyle = POINT
++  g.fill()
++  g.strokeStyle = '#fff'
++  g.lineWidth = n.look === 'dot' ? 20 : 9
++  g.stroke()
++  g.fillStyle = '#fff'
++  g.font = `800 ${n.text.length > 1 ? 52 : 68}px ${FONT}`
++  g.textAlign = 'center'
++  g.textBaseline = 'middle'
++  g.fillText(n.text, 64, 69)
++  return c
++}
+ 
+ /** Something noted at a place: a triangle with its code for an observation, a slip of paper for a note, a plus in a ring for something a customer would like. */
+ function marker(n: Name): HTMLCanvasElement {
++  if (POINTED[n.look]) return pointed(n)
+   const [c, g] = paper(128, 128)
+   g.strokeStyle = 'rgba(0,0,0,.6)'
+   g.lineWidth = 6
+@@ -205,6 +274,14 @@ function marker(n: Name): HTMLCanvasElement {
+   return c
+ }
+ 
++/** What is drawn over what: a ring under every name, and what is read there over them all. */
++const over = (n: Name) => (n.look === 'ring' ? 18 : n.look === 'said' ? 24 : MARKS.has(n.look) ? 22 : 20)
++/** How far over the place that it is about the middle of what is said of it goes, in dots: clear of it, and under it where there is not the room over it. */
++const lifted = (n: Name, k: number, far: number, high: number, y: number, half: number) => {
++  const up = Math.max(n.clear ? 20 : 9, ((n.clear ?? 0) * k) / far) + 5 + high / 2
++  return y + up + high / 2 > half && y - up - high / 2 > -half ? -up : up
++}
++
+ interface Label {
+   n: Name
+   /** Drawn the first time that it is to be shown. */
+@@ -244,7 +321,7 @@ export class Names {
+     this.light = light
+     this.all = new Map()
+     for (const said of list) {
+-      const n = { ...said, text: brief(said.text) }
++      const n = { ...said, text: said.look === 'said' ? said.text : brief(said.text) }
+       const key = `${n.look}|${n.key}|${n.text}|${n.size}|${n.colour ?? ''}`
+       const l = had.get(key)
+       had.delete(key)
+@@ -273,7 +350,7 @@ export class Names {
+     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, opacity: 0 }))
+     l.w = (c.width / c.height) * n.size
+     s.position.set(n.at.x, n.at.y, n.at.z)
+-    s.renderOrder = MARKS.has(n.look) ? 22 : 20
++    s.renderOrder = over(n)
+     this.group.add(s)
+     l.s = s
+     return s
+@@ -305,11 +382,16 @@ export class Names {
+       s.material.opacity = l.a
+       const far = Math.max(0.2, s.position.distanceTo(cam.position))
+       const px = (l.n.size * k) / far
+-      const grow = px < LEAST ? LEAST / px : px > MOST ? MOST / px : 1
++      const [lo, hi] = heights(l.n)
++      const grow = px < lo ? lo / px : px > hi ? hi / px : 1
+       // nearer ones over those further off
+-      s.renderOrder = (MARKS.has(l.n.look) ? 22 : 20) + 1 / (1 + far)
++      s.renderOrder = over(l.n) + 1 / (1 + far)
+       s.scale.set(l.w * grow, l.n.size * grow, 1)
+-      if (picked(l.n)) {
++      if (l.n.look === 'said') {
++        const high = (l.n.size * grow * k) / far
++        s.center.y = 0.5 - lifted(l.n, k, far, high, (v3.copy(s.position).project(cam).y * h) / 2, h / 2) / high
++      }
++      if (picked(l.n) || l.n.look === 'said') {
+         const [x, wide] = [(v3.copy(s.position).project(cam).x * w) / 2, (l.w * grow * k) / far]
+         s.center.x = 0.5 + (Math.sign(x) * Math.max(0, Math.min(wide / 2, Math.abs(x) + wide / 2 - w / 2 + EDGE))) / wide
+       }
+@@ -337,12 +419,27 @@ export class Names {
+     const k = H / (2 * Math.tan((cam.fov * Math.PI) / 360))
+     const v3 = new THREE.Vector3()
+     const list: (Placed & { l: Label; show: number })[] = []
++    const said: Placed[] = []
+     const here = new Set(namedFrom([...this.all.values()].map((l) => l.n), cam.position, k))
+     for (const l of this.all.values()) {
+       l.to = 0
+-      if (!here.has(l.n)) continue
++      const sure = !!POINTED[l.n.look]
++      if (!here.has(l.n) && !sure) continue
+       v3.set(l.n.at.x, l.n.at.y, l.n.at.z)
+       const far = v3.distanceTo(cam.position)
++      if (sure) {
++        // there whatever is in front of it, and no name is written over what it says
++        v3.project(cam)
++        if (v3.z > 1) continue
++        l.to = 1
++        if (l.n.look === 'ring' || l.n.look === 'dot') continue
++        const [lo, hi] = heights(l.n)
++        const h = Math.max(lo, Math.min(hi, (l.n.size * k) / far))
++        const wide = l.w || (l.n.look === 'letter' ? l.n.size : (l.n.size / rows(l.n)) * (0.5 * Math.max(...l.n.text.split('\n').map((x) => x.length)) + 0.8))
++        const y = (v3.y * H) / 2
++        said.push({ x: (v3.x * W) / 2, y: l.n.look === 'said' ? y + lifted(l.n, k, far, h, y, H / 2) : y, w: (wide * h) / l.n.size, h, far: 0, rank: 0, mark: false })
++        continue
++      }
+       const limit = behind ? (l.n.look === 'tag' ? 16 : 9) : Infinity
+       if (l.n.look !== 'tape' && (far < 0.2 || far > limit)) continue
+       v3.project(cam)
+@@ -361,9 +458,11 @@ export class Names {
+       else if (l.n.look !== 'tape' && !mark && out > (at.on ? at.w * 0.3 : 0)) continue
+       list.push(at)
+     }
+-    chosen(list, namesFor(W, H)).forEach((on, i) => {
+-      if (on) list[i].l.to = Math.max(0.15, list[i].show)
+-    })
++    chosen([...said, ...list], namesFor(W, H) + said.length)
++      .slice(said.length)
++      .forEach((on, i) => {
++        if (on) list[i].l.to = Math.max(0.15, list[i].show)
++      })
+   }
+ 
+   dispose() {
+diff --git a/src/three/paint.ts b/src/three/paint.ts
+index 8a7543845490aaf86684e822665a0edfc7526ec9..9df3e8de3ae632605470d44b903aee0e3e108c08 100644
+--- a/src/three/paint.ts
++++ b/src/three/paint.ts
+@@ -78,6 +78,8 @@ export class Paint {
+   glassware = this.indoor(new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.36, depthWrite: false }), true)
+   /** Cables seen through whatever is in front of them, each as faintly as it was told to be. */
+   ghost = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false })
++  /** The wash over a room or a wall that is pointed out in the scene of a job. */
++  lit = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide })
+   /** The soft shadow where one surface meets another. */
+   shade = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
+   private facings = Object.fromEntries(WALL_FINISHES.map((f) => [f.id, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })])) as Record<WallFinish, Mat>
+diff --git a/src/three/scenery.ts b/src/three/scenery.ts
+index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723e0709c56 100644
+--- a/src/three/scenery.ts
++++ b/src/three/scenery.ts
+@@ -10,7 +10,8 @@ import { pointKind } from '../model/catalog'
+ import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, worked } from '../model/lighting'
+ import { MARK_H, NOTE_KIND, noteAt } from '../model/notes'
+ import { libOf, shelfNow } from '../model/library'
+-import { showsAsset, withFurniture } from '../model/site'
++import { placeSays, spotOfPlace, tagAt } from '../model/scenes'
++import { isLinked, withFurniture } from '../model/site'
+ import type { Board, Building, Cable, Circuit, ID, NodeRef, Placed, Point, Project, Vec2, Vec3, Wish } from '../model/types'
+ import { OTHER, WISH_COLOR, wishesOf } from '../model/wishes'
+ import { build, shapeOf, type Built, type Storey } from './building'
+@@ -20,14 +21,15 @@ import { Fitted, NO_CIRCUIT, facing, type Ways } from './fitted'
+ import { Furnished, type Piece } from './furnish'
+ import type { Grip, Ray } from './grip'
+ import type { LampSource } from './lamps'
+-import { Names, RANK, type Name } from './names'
++import { Names, RANK, brief, type Name } from './names'
+ import type { Paint } from './paint'
+ import { doorwayOn, partOn, roofGlassOn, roofWindowOn, type Part } from './parts'
+ import { Runs, type Run } from './runs'
+-import { clipPath } from './solid'
++import { clipPath, sheet, upright } from './solid'
+ import type { ViewOpts } from './viewer'
+ import { assetLooks, boardThing } from './things'
+ import { fencesOf, solidsOf, wallsOf, type Barrier } from './walk'
++import { hasSpot, placeOf } from './where'
+ 
+ /** A building as it stands. */
+ interface Stands {
+@@ -123,6 +125,8 @@ export class Scenery {
+   private items = new THREE.Group()
+   private wires = new THREE.Group()
+   private picked = new THREE.Group()
++  /** What is pointed out in the scene of a job. */
++  private lit = new THREE.Group()
+   private p!: Project
+   private o!: ViewOpts
+   private stands = new Map<ID, Stands>()
+@@ -154,17 +158,18 @@ export class Scenery {
+   private wiring = 0
+   /** The way each cable goes as it was last drawn: a little to one side, and only as high as the cut. */
+   private aside = new WeakMap<Vec3[], { off: number; cut: number; run: (Vec3 | undefined)[] }>()
+-  private seen = { buildings: new Seen(), show: new Seen(), left: new Seen(), items: new Seen(), cables: new Seen(), fat: new Seen(), names: new Seen(), pick: new Seen(), round: new Seen(), work: new Seen() }
++  private seen = { buildings: new Seen(), show: new Seen(), left: new Seen(), items: new Seen(), cables: new Seen(), fat: new Seen(), names: new Seen(), pick: new Seen(), lit: new Seen(), round: new Seen(), work: new Seen() }
+   private showing = 0
+   private lie = 0
+   private fat = new Map<ID, boolean>()
+   private named: Name[] = []
+   private extra = new Map<string, Name>()
++  private told: Name[] = []
+   private ring?: THREE.CanvasTexture
+   private turning: THREE.Object3D[] = []
+ 
+   constructor(private paint: Paint) {
+-    this.group.add(this.fabric, this.wires, this.items, this.picked, this.names.group)
++    this.group.add(this.fabric, this.wires, this.items, this.picked, this.lit, this.names.group)
+   }
+ 
+   /** Bring it up to date. `ground` changes when the lie of the land does. Says whether a building has changed. */
+@@ -177,6 +182,7 @@ export class Scenery {
+     this.fit(ground)
+     this.wire(ground)
+     this.mark()
++    this.light()
+     // which names there is room for goes by all of them: they are written once everything they are on is there
+     if (!this.unfinished) this.write(ground)
+     if (!this.seen.round.same(p.points, p.boards, p.assets, p.lib, shelfNow(), p.ground, o.hidden, o.solo, o.layers.points, o.layers.assets, o.layers.furniture, this.shape, this.worked, ground))
+@@ -406,10 +412,16 @@ export class Scenery {
+     return o.solo ? o.solo !== id : !!o.hidden[id]
+   }
+ 
++  /** Whether something fitted is to be seen: what is pointed out is, whatever has been put out of sight; and where there is only that to be seen, nothing else is. */
++  private sees(t: 'points' | 'boards' | 'assets', id: ID, on: boolean): boolean {
++    const { lights } = this.o
++    return lights?.only ? lights.only[t].has(id) : on || !!lights?.[t].has(id)
++  }
++
+   private fit(ground: number) {
+     const { p, o } = this
+     const { points, assets, furniture, plain } = o.layers
+-    if (this.seen.items.same(p.points, p.boards, p.assets, p.wishes, p.wishes && p.notebook, p.circuits, p.lib, shelfNow(), o.hidden, o.solo, points, assets, furniture, !!plain, this.shape, this.showing, this.later.length, ground)) return
++    if (this.seen.items.same(p.points, p.boards, p.assets, p.wishes, p.wishes && p.notebook, p.circuits, p.lib, shelfNow(), o.hidden, o.solo, o.lights, points, assets, furniture, !!plain, this.shape, this.showing, this.later.length, ground)) return
+     const colours = new Map(p.circuits.map((c) => [c.id, c.color]))
+     const colourOf = (id?: ID) => (id && colours.get(id)) || NO_CIRCUIT
+     const ways: Ways = new Map()
+@@ -424,10 +436,10 @@ export class Scenery {
+       if (!x) on.set(levelId, (x = { points: [], boards: [], assets: [], things: [], wishes: [] }))
+       return x
+     }
+-    if (points) for (const x of p.points) if (!this.hides(x.circuitId)) of(x.levelId).points.push(x)
+-    for (const x of p.boards) of(x.levelId).boards.push(x)
+-    // the record of a column or a board is drawn as that column or board
+-    for (const x of p.assets) if (showsAsset(x, o.layers)) of(x.levelId)[x.lib ? 'things' : 'assets'].push(x)
++    for (const x of p.points) if (this.sees('points', x.id, points && !this.hides(x.circuitId))) of(x.levelId).points.push(x)
++    for (const x of p.boards) if (this.sees('boards', x.id, true)) of(x.levelId).boards.push(x)
++    // the record of a column or a board is drawn as that column or board. What stands about in a room is not in the way of what is pointed out there
++    for (const x of p.assets) if (!isLinked(x) && (withFurniture(x) ? furniture || !!o.lights?.assets.has(x.id) : this.sees('assets', x.id, assets))) of(x.levelId)[x.lib ? 'things' : 'assets'].push(x)
+     for (const x of wishesOf(p)) of(x.levelId).wishes.push(x)
+     const gone = new Set(this.fits.keys())
+     for (const s of this.stands.values())
+@@ -537,11 +549,12 @@ export class Scenery {
+     const one = o.selection?.t === 'cable' ? o.selection.id : o.target?.t === 'cable' ? o.target.id : undefined
+     // with the cables off they are left as they were, to be put back just as quickly.
+     // As the job will look there are none to be seen — but for one that has been asked for, or those of a circuit that has
+-    this.wires.visible = cables && (!plain || !!o.solo || !!one || o.highlightCables.length > 0)
++    const { lights } = o
++    this.wires.visible = !!lights?.cables.size || (cables && (!plain || !!o.solo || !!one || o.highlightCables.length > 0))
+     if (!this.wires.visible) return
+-    if (this.seen.cables.same(p.cables, p.tails, p.switching, p.points, p.boards, p.circuits, p.roads, p.buildings, o.hidden, o.solo, o.highlightCables, !!plain, plain && one, this.showing, ground)) return
++    if (this.seen.cables.same(p.cables, p.tails, p.switching, p.points, p.boards, p.circuits, p.roads, p.buildings, o.hidden, o.solo, o.highlightCables, lights, cables, !!plain, plain && one, this.showing, ground)) return
+     const circuits = new Map(p.circuits.map((circuit, ci) => [circuit.id, { circuit, ci }]))
+-    const hot = new Set(o.highlightCables)
++    const hot = new Set([...o.highlightCables, ...(lights?.cables ?? [])])
+     const at = new Map<ID, Point | Board>([...p.points, ...p.boards].map((x) => [x.id, x]))
+     const grounds = new Set(p.buildings.filter((b) => b.grounds).map((b) => b.id))
+     // a 3-core & earth is drawn stouter than a twin & earth. How many cores it has hangs on what the switches do, not on where anything is
+@@ -554,7 +567,7 @@ export class Scenery {
+     }
+     for (const c of p.cables) {
+       const of = circuits.get(c.circuitId)
+-      if (!of || this.hides(of.circuit.id)) continue
++      if (!of || (!lights?.cables.has(c.id) && (!cables || lights?.only || this.hides(of.circuit.id)))) continue
+       if (plain && c.id !== one && of.circuit.id !== o.solo && !hot.has(c.id)) continue
+       const [a, b] = [at.get(c.a.id), at.get(c.b.id)]
+       const path = this.cableRun(c, of.circuit, of.ci, a, b)
+@@ -567,7 +580,7 @@ export class Scenery {
+       if (hot.has(c.id)) add(home, { path, r: 0.045, colour: 0xff3b4e, through: 0.75 })
+     }
+     // Cables left as loose ends: drawn as far as they go, with a bead on the end still to be picked up.
+-    for (const t of (!plain && p.tails) || []) {
++    for (const t of (!plain && cables && !lights?.only && p.tails) || []) {
+       const path = this.tailRun(t.id)
+       if (path) add(this.end(t.from)!.buildingId, { hit: `tail:${t.id}`, path, r: 0.016, colour: 0xf5a524, through: 0.45, bead: true })
+     }
+@@ -684,6 +697,87 @@ export class Scenery {
+ 
+   // ───────────────────────── Names ─────────────────────────
+ 
++  /**
++   * What is pointed out in the scene of a job: a ring round each thing, a wash over a room or a wall, a letter at a place, and what
++   * is said of any of them written by it. It is there to be seen through whatever is in front of it. The cables are lit as they are drawn.
++   */
++  private light() {
++    const { p, o } = this
++    const { lights } = o
++    if (this.seen.lit.same(lights, lights && p.cables, lights && p.boards, lights && p.points, this.fitting, this.shape, this.showing, this.lie, this.later.length)) return
++    for (const m of this.lit.children) m.traverse((x) => (x as THREE.Mesh).geometry?.dispose())
++    this.lit.clear()
++    const had = this.told.length
++    const list: Name[] = (this.told = [])
++    if (!lights) {
++      if (had) this.spell()
++      return
++    }
++    const put = (look: Name['look'], key: string, at: Vec3, size: number, text = '', clear?: number) => list.push({ key, text, at, rank: 0, size, look, clear })
++    const ring = (key: string, at: Vec3, r: number) => put('ring', key, at, r * 2.5)
++    for (const [t, ids] of [['point', lights.points], ['board', lights.boards], ['asset', lights.assets]] as const)
++      for (const id of ids) {
++        const at = this.ringOf(`${t}:${id}`)
++        if (at) ring(id, at.at, at.r)
++      }
++    for (const t of lights.marks) {
++      const at = hasSpot(t) ? placeOf(p, t) : null
++      if (at && (!at.levelId || this.storeyShown(at.levelId))) ring(`${t.t}:${t.id}`, at.pos, 0.5)
++    }
++    for (const x of lights.tags) {
++      const t = tagAt(p, x.on)
++      const at = t && placeOf(p, t)
++      if (!t || !at || (at.levelId && !this.storeyShown(at.levelId))) continue
++      const own = this.ringOf(`${t.t}:${t.id}`)
++      const ringed = !!own && (t.t === 'point' ? lights.points : t.t === 'board' ? lights.boards : lights.assets).has(t.id)
++      if (!ringed) put('dot', `at ${x.key}`, own?.at ?? at.pos, 0.05)
++      put('said', `of ${x.key}`, own?.at ?? at.pos, 0.17 * x.say.length, x.say.map((s) => brief(s, 34)).join('\n'), ringed ? own.r * 1.25 : undefined)
++    }
++    for (const x of lights.places) {
++      if (!this.storeyShown(x.at.levelId)) continue
++      const at = worldPos(p, spotOfPlace(p, x))
++      put('letter', x.id, at, 0.3, x.letter)
++      const say = placeSays(x)
++      if (say) put('said', `of ${x.id}`, at, 0.17, brief(say, 34), 0.16)
++    }
++    const edges: Run[] = []
++    const wash = (g: THREE.BufferGeometry) => {
++      const m = new THREE.Mesh(g, this.paint.lit)
++      m.renderOrder = 9
++      this.lit.add(m)
++    }
++    const round = (pts: Vec3[]) => edges.push({ path: [...pts, pts[0]], r: 0.025, colour: 0xff2d2d, through: 0.75 })
++    for (const b of p.buildings)
++      for (const l of b.levels) {
++        if (!this.storeyShown(l.id)) continue
++        for (const r of l.rooms) {
++          if (!lights.rooms.has(r.id)) continue
++          const pts = r.poly.map((q) => toSite(b, q))
++          const g = sheet([[pts]])!
++          g.translate(0, l.elevation + 0.03, 0)
++          wash(g)
++          round(pts.map((q) => ({ x: q.x, y: l.elevation + 0.04, z: q.y })))
++        }
++        for (const w of l.walls) {
++          if (!lights.walls.has(w.id)) continue
++          // both sides of it, and right round
++          const [a, c] = [toSite(b, w.a), toSite(b, w.b)]
++          const far = Math.hypot(c.x - a.x, c.y - a.y)
++          if (far < 0.05) continue
++          const out = (w.thickness ?? 0.1) / 2 + 0.012
++          const [nx, ny] = [(-(c.y - a.y) / far) * out, ((c.x - a.x) / far) * out]
++          const top = Math.min(l.elevation + l.height, this.cutHeight(b.id))
++          for (const k of [1, -1]) {
++            const [s, e] = [v(a.x + nx * k, a.y + ny * k), v(c.x + nx * k, c.y + ny * k)]
++            wash(upright(s, e, l.elevation, top))
++            round([{ x: s.x, y: l.elevation + 0.02, z: s.y }, { x: e.x, y: l.elevation + 0.02, z: e.y }, { x: e.x, y: top, z: e.y }, { x: s.x, y: top, z: s.y }])
++          }
++        }
++      }
++    if (edges.length) this.lit.add(new Runs(edges, this.paint).group)
++    this.spell()
++  }
++
+   private nameOf(it: Placed & { id: ID }, text: string, up: number, rank: number, size: number): Name {
+     const w = worldPos(this.p, it)
+     return { key: it.id, text, at: { ...w, y: w.y + up }, rank, size, look: 'tag', of: it.buildingId }
+@@ -695,7 +789,7 @@ export class Scenery {
+     const over = o.mode === '3d'
+     // a note about a cable is marked on it, wherever that goes
+     const runs = !!p.notebook?.some((n) => n.on.t === 'cable')
+-    if (this.seen.names.same(p.points, p.boards, p.assets, p.observations, p.notebook, p.wishes, runs && p.cables, runs && p.circuits, p.buildings, o.hidden, o.solo, labels, obs, points, assets, !!plain, o.theme, o.mode, this.showing, ground)) return
++    if (this.seen.names.same(p.points, p.boards, p.assets, p.observations, p.notebook, p.wishes, runs && p.cables, runs && p.circuits, p.buildings, o.hidden, o.solo, o.lights?.only, labels, obs, points, assets, !!plain, o.theme, o.mode, this.showing, ground)) return
+     // looking down into one storey, what is on the storeys under it is not named: it would seem to be on this one
+     const named = (it: Placed) => this.storeyShown(it.levelId) && (!over || allLevels || it.buildingId !== o.buildingId || it.levelId === o.levelId)
+     const list: Name[] = []
+@@ -704,11 +798,11 @@ export class Scenery {
+       if (points && over)
+         for (const x of p.points) {
+           const tall = pointKind(x.kind).tall
+-          if (tall && x.label && !this.hides(x.circuitId) && this.storeyShown(x.levelId)) say(this.nameOf(x, x.label, tall + 0.5 - x.h, RANK.post, 0.2))
++          if (tall && x.label && this.sees('points', x.id, !this.hides(x.circuitId)) && this.storeyShown(x.levelId)) say(this.nameOf(x, x.label, tall + 0.5 - x.h, RANK.post, 0.2))
+         }
+-      for (const b of p.boards) if (named(b)) say(b.kind === 'feeder-pillar' ? this.nameOf(b, b.name, 1.45 - b.h, RANK.board, over ? 0.2 : 0.13) : this.nameOf(b, b.name, boardThing(b, []).size![1] / 2 + 0.13, RANK.board, 0.13))
++      for (const b of p.boards) if (this.sees('boards', b.id, true) && named(b)) say(b.kind === 'feeder-pillar' ? this.nameOf(b, b.name, 1.45 - b.h, RANK.board, over ? 0.2 : 0.13) : this.nameOf(b, b.name, boardThing(b, []).size![1] / 2 + 0.13, RANK.board, 0.13))
+       // walking round, an asset is named only while it is the one picked
+-      if (assets && over) for (const a of p.assets) if (!withFurniture(a) && showsAsset(a, o.layers) && named(a)) say(this.nameOf(a, a.name, a.ht + 0.16, RANK.asset, 0.13))
++      if (assets && over) for (const a of p.assets) if (!withFurniture(a) && !isLinked(a) && this.sees('assets', a.id, true) && named(a)) say(this.nameOf(a, a.name, a.ht + 0.16, RANK.asset, 0.13))
+       // on foot the walls say which room it is; only an area with none has its name on show
+       for (const b of p.buildings)
+         for (const l of b.levels) {
+@@ -753,7 +847,7 @@ export class Scenery {
+     this.spell()
+   }
+   private spell() {
+-    this.names.set([...this.named, ...this.extra.values()], this.o.theme === 'light')
++    this.names.set([...this.named, ...this.extra.values(), ...this.told], this.o.theme === 'light')
+   }
+   /** What the tape measure says, written where it is held. Nothing takes it away again. */
+   tape(n?: Name) {
+diff --git a/src/three/solid.ts b/src/three/solid.ts
+index 4a2ca6dc5ba5a9136fa78c0131741bc767f60f89..83a4beca16cbce96c408d5c5d28206997b231435 100644
+--- a/src/three/solid.ts
++++ b/src/three/solid.ts
+@@ -97,6 +97,13 @@ export function sheet(regions: Region[]): THREE.BufferGeometry | null {
+   return g
+ }
+ 
++/** A flat sheet stood on its edge, along a line on plan and from one height up to another. */
++export function upright(a: Vec2, b: Vec2, y0: number, y1: number): THREE.BufferGeometry {
++  const g = new THREE.BufferGeometry()
++  g.setAttribute('position', new THREE.Float32BufferAttribute([a.x, y0, a.y, b.x, y0, b.y, b.x, y1, b.y, a.x, y0, a.y, b.x, y1, b.y, a.x, y1, a.y], 3))
++  return g
++}
++
+ /** A slab with the outline of an area on plan, its top at height 0 and `thick` deep. */
+ export function deck(region: Region, thick: number): THREE.BufferGeometry {
+   const g = new THREE.ExtrudeGeometry(toShape(region), { depth: thick, bevelEnabled: false })
+diff --git a/src/three/viewer.ts b/src/three/viewer.ts
+index d622b0bab686d0ab18d88ecfa06e87ffef548bcf..e34902bd9ecff07f35e34f17024564302d7c1227 100644
+--- a/src/three/viewer.ts
++++ b/src/three/viewer.ts
+@@ -19,6 +19,7 @@ import type { Building, ID, Level, Project, Road, Room, Selection, Vec2, Vec3 }
+ import { guardTap } from '../plan/hit'
+ import { PointerSet, isMouseWheel, wasTap } from '../plan/pointers'
+ import { TURF, letGo, pattern } from './finishes'
++import type { Lights } from '../model/scenes'
+ import { type Stand, standClear } from './fit'
+ import { facing } from './fitted'
+ import { buildGarden, drape, drapedShape, roadArea } from './garden'
+@@ -64,6 +65,8 @@ export interface ViewOpts {
+   floor?: Underfoot
+   /** What is being looked at on the way round what the app has pointed out: marked for as long as it is. */
+   pins?: readonly Target[]
++  /** What is pointed out in the scene of a job, or is shown by itself. */
++  lights?: Lights
+ }
+ 
+ /** Somewhere on the view, as it is pointed at: what is there, and where that is. */
+@@ -170,9 +173,9 @@ function disposeTree(o: THREE.Object3D) {
+ /** How much the camera takes in from top to bottom, in degrees. */
+ const LENS = 62
+ /** What of all that lies over the view a building is to be clear of when it is stood back from: what stays there while it is worked on. */
+-const TOOLS = '.dock, .things:not([data-moved]), .finishes:not([data-moved]), .tray, .wirebar, .hint, .pick-bar, .hud-actions'
+-/** And the menus that have one side of it to themselves for as long as they are up. */
+-const MENUS = '.things:not([data-moved]), .finishes:not([data-moved])'
++const TOOLS = '.dock, .things:not([data-moved]), .finishes:not([data-moved]), .tray, .wirebar, .hint, .pick-bar, .hud-actions, .scene-panel, .scene-bar'
++/** And what has one side of it to itself for as long as it is up: a menu, and what is said and done in the scene of a job. */
++const MENUS = '.things:not([data-moved]), .finishes:not([data-moved]), .scene-panel, .scene-bar'
+ 
+ /** How much less sharply it is drawn while moving, in steps, on something that cannot otherwise keep up. */
+ const SHARP = [1, 0.8, 0.62, 0.5]
+@@ -1324,15 +1327,47 @@ export class Viewer {
+   }
+ 
+   /** Put the camera at one place looking at another: from outside in the 3D view, there and then or in so many seconds, or stood on the floor there when walking. */
+-  shot(from: [number, number, number], to: [number, number, number], secs?: number) {
++  shot(from: [number, number, number], to: [number, number, number], secs?: number, see: { w?: number; h?: number } = {}) {
+     if (!this.p || !this.opts) return
+-    if (this.opts.mode === '3d') return this.goStand({ cam: new THREE.Vector3(...from), at: new THREE.Vector3(...to) }, !!secs, secs)
++    if (this.opts.mode === '3d') {
++      const stand = { cam: this.asMuch(new THREE.Vector3(...from), new THREE.Vector3(...to), see), at: new THREE.Vector3(...to) }
++      this.asked = see.w ? { from, to, see, stand } : null
++      return this.goStand(stand, !!secs, secs)
++    }
+     this.dropAim()
+     const at = nearest(this.standing(from[0], from[2]), from[1])
+     if (at) this.setWalkLevel(at.buildingId, at.levelId)
+     this.flyTo(new THREE.Vector3(from[0], (at ? at.y : from[1]) + EYE, from[2]), new THREE.Vector3(to[0], to[1], to[2]))
+   }
+ 
++  /** What the scene of a job asked to be shown, and where that put the view. */
++  private asked: { from: [number, number, number]; to: [number, number, number]; see: { w?: number; h?: number }; stand: Stand } | null = null
++  /** The words of it have been put somewhere else, or are as big again: all that was asked for is shown in what they leave, unless the view has been moved since. */
++  askAgain() {
++    this.leanFor()
++    const a = this.asked
++    if (a && this.opts?.mode === '3d' && this.stillAt(a.stand)) this.shot(a.from, a.to, 0.24, a.see)
++  }
++
++  /** How far in from each edge the view is clear of what has a side of it to itself. */
++  spare = () => roomLeft(this.el.clientWidth, this.el.clientHeight, this.atop(MENUS))
++
++  /** How many metres of what is looked at there is to be seen in what is clear of the view, across and down. */
++  taken(): { w: number; h: number } {
++    const [w, h, r] = [this.el.clientWidth || 1, this.el.clientHeight || 1, this.spare()]
++    const metre = (2 * this.camera.position.distanceTo(this.orbit.target) * Math.tan((this.camera.fov * Math.PI) / 360)) / h
++    return { w: Math.max(0.1, (w - r.left - r.right) * metre), h: Math.max(0.1, (h - r.top - r.bottom) * metre) }
++  }
++
++  /** The place to look from, the same way, for so many metres to be seen in what is clear of this view: further off on a small screen. */
++  private asMuch(from: THREE.Vector3, to: THREE.Vector3, see: { w?: number; h?: number }): THREE.Vector3 {
++    if (!see.w) return from
++    const [w, h, r] = [this.el.clientWidth || 1, this.el.clientHeight || 1, this.spare()]
++    const metre = Math.max(see.w / Math.max(60, w - r.left - r.right), (see.h ?? 0) / Math.max(60, h - r.top - r.bottom))
++    const far = (metre * h) / (2 * Math.tan((LENS * Math.PI) / 360))
++    return to.clone().add(from.clone().sub(to).setLength(Math.max(0.6, Math.min(this.orbit.maxDistance, far))))
++  }
++
+   /** Where the view is looked at from, and what is being looked at, for `shot` to come back to. On foot it is the floor stood on. */
+   looking(): { from: [number, number, number]; to: [number, number, number] } {
+     if (this.opts?.mode !== 'walk') return { from: this.camera.position.toArray(), to: this.orbit.target.toArray() }
