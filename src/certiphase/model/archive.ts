@@ -169,7 +169,7 @@ export function wordsOf(all: All, f: Folder): Hit[] {
     ...some('notes', 'Notes', (x) => [x.text]),
     ...some('tasks', 'Checklist', (x) => [x.text]),
     ...some('materials', 'Materials', (x) => [x.name, x.code, howMany(x)]),
-    ...some('bills', 'Supplier invoices', (x) => [x.supplier, x.number, pounds(Number(x.net_pence) + Number(x.vat_pence))]),
+    ...some('bills', 'Supplier invoices', (x) => [x.supplier, x.number, pounds(Number(x.net_pence) + Number(x.vat_pence)), x.record_only && x.net_pence !== null ? '(record only)' : '']),
     ...some('files', 'Photos and documents', (x) => [x.name.replace(/^(IMG|DSC|PXL)?[\s_-]*[\d_-]+\.\w+$/i, ''), x.caption]),
     ...some('visits', 'Visits', (x) => [x.notes]),
     ...some('costs', 'Expenses', (x) => [x.note]),

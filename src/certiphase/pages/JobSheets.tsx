@@ -4,8 +4,8 @@ import { Camera, ImagePlus, Paperclip, Plus, ReceiptText, Trash2 } from 'lucide-
 import { useMemo, useState } from 'react'
 import { takeOut, useOn } from '../data/acts'
 import { MORE_PAGES } from '../data/room'
-import { add, change, del, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
-import { costOf, isHourly } from '../model/charge'
+import { add, change, del, useChoices, useCp, useHas, useMe, useRow, useRows } from '../data/store'
+import { boughtFor, costOf, isHourly, startsKept } from '../model/charge'
 import { FILE_KIND, MATERIAL_STATE } from '../model/choices'
 import { howMany, matches, onlyChanged, scansOf, toPick } from '../model/jobs'
 import { pounds } from '../model/money'
@@ -126,6 +126,8 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
   }
   const [state, setState] = useState<MaterialState>(was?.state ?? 'used')
   const [from, setFrom] = useState<ID | ''>(was?.bill_id ?? bill ?? '')
+  const onBill = bills.find((b) => b.id === from)
+  const can = useHas('record_only')
   const like = name.trim().length > 1 && !before.some((m) => m.name === name) ? before.filter((m) => matches(name, m.name, m.code)).slice(0, 5) : []
   const row = { job_id: job, name: name.trim(), code: code.trim(), qty, unit: unit.trim(), pence: pence ?? unsaid, state, bill_id: from || null }
   const save = (more = false) => {
@@ -193,7 +195,7 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
           ))}
         </div>
       </div>
-      {bills.length > 0 && <Choose label="Supplier invoice" optional value={from} set={setFrom} hint={hourly && !from && !!pence && 'If this is on one of these invoices, select it, so that it is not charged for twice.'} options={[['', 'Not linked'], ...bills.map((b): [string, string] => [b.id, `${b.supplier || 'Supplier'} ${b.number}`.trim()])]} />}
+      {bills.length > 0 && <Choose label="Supplier invoice" optional value={from} set={setFrom} hint={onBill && !!pence && !onBill.record_only ? <>The invoice is what is added to the job, and not this price as well.{me.boss && can && <> <button type="button" className="cp-link" onClick={() => say('The invoice is kept as a record only', { name: 'Undo', act: change('bills', onBill.id, { record_only: true }) })}>Add this price instead</button></>}</> : !from && !!pence && bills.some((b) => !b.record_only) && `If this is on one of these invoices, select it, so that it is not ${hourly ? 'charged for' : 'counted'} twice.`} options={[['', 'Not linked'], ...bills.map((b): [string, string] => [b.id, `${b.supplier || 'Supplier'} ${b.number}`.trim()])]} />}
       {was && (me.boss || was.by_id === me.id) && (
         <Btn
           as="bad"
@@ -228,6 +230,20 @@ export function Supplier({ value, set: to, disabled, fresh }: { value: string; s
 export const BILL_STATE: Record<Bill['state'], [string, 'warn' | 'info' | 'good']> = { new: ['To check', 'warn'], checked: ['Checked', 'info'], paid: ['Paid', 'good'] }
 const inFull = (b: Pick<Bill, 'net_pence' | 'vat_pence'>) => Number(b.net_pence ?? 0) + Number(b.vat_pence ?? 0)
 
+/** Whether a receipt is part of what the job has cost, or only goes with it. That is the creator's to say, once the account has a place for it. */
+export function InCost({ job, kept, set }: { job: ID | ''; kept: boolean; set: (kept: boolean) => void }) {
+  const me = useMe()
+  const can = useHas('record_only')
+  const priced = useCp((s) => (job ? boughtFor(s.all, job).counted.reduce((n, p) => n + (p.t === 'materials' ? p.cost : 0), 0) : 0))
+  if (!me.boss || !can || !job) return null
+  return (
+    <Named label="Job cost">
+      <Seg full label="Job cost" value={kept ? 'record' : 'add'} set={(v) => set(v === 'record')} options={[['add', 'Add to job cost'], ['record', 'Record only']]} />
+      <p className="cp-hint">{kept ? 'Kept with the job and not added to its cost. The prices entered for materials are what count.' : priced ? `Added to the job’s cost, as well as the ${pounds(priced)} of materials priced on it.` : 'Added to the cost of materials on this job.'}</p>
+    </Named>
+  )
+}
+
 /** An invoice from a supplier: a photo or a PDF of it, what it came to, the job it is for, and what was on it. ReceiptForm adds one. */
 export function BillForm({ was }: { was: Bill }) {
   const me = useMe()
@@ -240,6 +256,11 @@ export function BillForm({ was }: { was: Bill }) {
   const [vat, setVat] = useState<number | null>(b.vat_pence)
   const [own, setOwn] = useState(b.vat_pence !== null && Math.abs(Number(b.vat_pence) - Number(b.net_pence) / 5) > 1)
   const [on, setOn] = useState<ID | ''>(b.job_id ?? '')
+  const all = useCp((s) => s.all)
+  const can = useHas('record_only')
+  const [said, setSaid] = useState<boolean>()
+  // one that was on no job yet starts as a new one for it would
+  const kept = said ?? (can && me.boss && !b.job_id && on ? startsKept(all, on) : b.record_only)
   const [card, setCard] = useState(b.card)
   const [state, setState] = useState<Bill['state']>(b.state)
   const [note, setNote] = useState(b.note)
@@ -256,7 +277,7 @@ export function BillForm({ was }: { was: Bill }) {
   const sees = useSees()
   const tax = own ? vat : net === null ? null : net === b.net_pence ? b.vat_pence : Math.round(net / 5)
   const save = () => {
-    const to = onlyChanged({ supplier: supplier.trim(), number: number.trim(), dated: dated || null, net_pence: net, vat_pence: tax, job_id: on || null, card, note: note.trim(), ...scansOf(b, ids, (id) => !!files[id], unseen), ...(me.boss ? { state } : {}) }, was)
+    const to = onlyChanged({ supplier: supplier.trim(), number: number.trim(), dated: dated || null, net_pence: net, vat_pence: tax, job_id: on || null, card, note: note.trim(), ...scansOf(b, ids, (id) => !!files[id], unseen), ...(me.boss ? { state, record_only: kept } : {}) }, was)
     close()
     if (Object.keys(to).length) say('Invoice updated', { name: 'Undo', act: change('bills', b.id, to) })
   }
@@ -298,6 +319,7 @@ export function BillForm({ was }: { was: Bill }) {
       </div>}
       {sees(b.by_id) ? net !== null && <p className="cp-b">{pounds(inFull({ net_pence: net, vat_pence: tax }))} including VAT</p> : (b.untold || net !== null) && <p className="cp-2">{KEPT}</p>}
       {mine ? <Choose label="Job" value={on} set={setOn} options={[['', 'Not allocated to a job'], ...toPick(jobs, on)]} /> : <Named label="Job"><p>{toPick(jobs, on).find(([id]) => id === on)?.[1] ?? 'Not allocated to a job'}</p></Named>}
+      <InCost job={on} kept={kept} set={setSaid} />
       {me.boss && <div className="cp-field"><span className="cp-label">Status</span><Seg full label="Status" value={state} set={setState} options={(Object.keys(BILL_STATE) as Bill['state'][]).filter((k) => !card || k !== 'checked').map((k) => [k, BILL_STATE[k][0]])} /></div>}
       <Area label="Note" optional rows={2} value={note} set={setNote} disabled={!mine} />
       {(b.job_id || lines.length > 0) && (
@@ -351,7 +373,7 @@ export function BillRow({ bill, where, plain }: { bill: Bill; where?: boolean; /
       <span className="cp-grow">
         <span className="cp-b cp-cut2">{bill.supplier || 'Supplier not entered'}</span>
         <span className="cp-2 cp-sm cp-cut2">
-          <Dotted of={[bill.number, bill.card && 'Company card', where && (job ? job.number : 'Not allocated'), !(me.boss ? f : bill.file_id) && 'No attachment']} />
+          <Dotted of={[bill.number, bill.card && 'Company card', where && (job ? job.number : 'Not allocated'), me.boss && !!bill.job_id && bill.record_only && 'Record only', !(me.boss ? f : bill.file_id) && 'No attachment']} />
         </span>
       </span>
       {!plain && <Pill look={BILL_STATE[bill.state][1]}>{BILL_STATE[bill.state][0]}</Pill>}

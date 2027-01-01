@@ -142,6 +142,18 @@ describe('an expense', () => {
   })
 })
 
+describe('a receipt that is only kept with the job', () => {
+  it('is the creator’s to say, whoever put it in, and comes as part of the cost until they have', () => {
+    for (const [t, row] of [['bills', { supplier: 'Wholesaler', by_id: 'sam', net_pence: 5000 }], ['costs', { staff_id: 'sam', kind: 'materials', on_day: '2027-01-04', pence: 2400 }]] as const) {
+      const kept = (...ops: Parameters<typeof after>) => (after(...ops).all[t] as Record<string, { record_only: boolean }>).x.record_only
+      expect([kept([sam, 'add', t, 'x', row]), kept([sam, 'add', t, 'x', { ...row, record_only: true }]), kept([boss, 'add', t, 'x', { ...row, record_only: true }])]).toEqual([false, false, true])
+      expect(kept([sam, 'add', t, 'x', row], [boss, 'set', t, 'x', { record_only: true }])).toBe(true)
+      // what they change about it after that leaves it so
+      expect(kept([sam, 'add', t, 'x', row], [boss, 'set', t, 'x', { record_only: true }], [sam, 'set', t, 'x', { note: 'For the kitchen', record_only: false }])).toBe(true)
+    }
+  })
+})
+
 describe('pay from a day', () => {
   const rate = (from_on: string, hour_pence: number, staff_id = 'sam') => ({ staff_id, from_on, hour_pence, cost_pence: hour_pence + 600 })
   it('is on somebody’s profile from the day that it begins, and the one before it holds again without it', () => {

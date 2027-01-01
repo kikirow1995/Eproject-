@@ -1,7 +1,7 @@
 // How a job is charged, how it stands, and what there is to charge now. For one charged by the hour that is the time on it
 // and the materials with the mark-up, visit by visit, less what has been invoiced. Only the creator has any of this.
 
-import { Check, ChevronRight, Clock, PackagePlus, Plus, ReceiptText, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Clock, PackagePlus, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { add, change, del, listOf, set, theHost, useCp, useFull, useHourly, useMe, useRow, useRows } from '../data/store'
 import { forTime, invoicesOf, minsOf, nextFor, nextNumber, type Piece, putAgainst, type Standing, standingOf, sumOf, type Terms, termsOf, vatOn } from '../model/charge'
@@ -23,6 +23,7 @@ import { NotYet } from './Missing'
 import { CostForm } from './Money'
 import { TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
+import { JobFigures } from './later'
 import { TimeForm } from './Times'
 
 // ── how it is charged ──
@@ -37,11 +38,11 @@ export function startWith(all: All): Rates {
   const last = listOf(all, 'money').filter((m) => m.basis === 'hourly').sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]
   return { rate_pence: last?.rate_pence ?? null, markup: last?.markup ?? null, vat_rate: last?.vat_rate ?? null }
 }
-const percent = (n: number | null) => `${Number(n ?? 0)}%`
+export const percent = (n: number | null) => `${Number(n ?? 0)}%`
 export const vatName = (vat: number | null): string => (vat === null ? 'no VAT' : vat === 0 ? 'no VAT charged' : `VAT at ${percent(vat)}`)
 const inWords = (r: Rates) => `${pounds(r.rate_pence)} an hour, ${percent(r.markup)} on materials, ${vatName(r.vat_rate === null ? null : Number(r.vat_rate))}`
 
-function Percent({ label, value, set: to, hint }: { label: string; value: number | null; set: (v: number | null) => void; hint?: ReactNode }) {
+export function Percent({ label, value, set: to, hint }: { label: string; value: number | null; set: (v: number | null) => void; hint?: ReactNode }) {
   const [text, setText] = useState(value === null ? '' : String(Number(value)))
   const [last, setLast] = useState(value)
   if (value !== last) {
@@ -361,7 +362,7 @@ export function Statement({ job }: { job: Job }) {
   const is = useCp((s) => standingOf(s.all, job.id))
   if (!is) return null
   return (
-    <Card className="none" title="Time and materials">
+    <Card className="none" title="Time and materials" more={is.days.length > 0 && <Btn small onClick={() => open(<JobFigures job={job} />)}><Pencil size={15} />Edit</Btn>}>
       {is.days.map((d) => (
         <section key={d.day} className="cp-visited">
           <h3 className="cp-row far"><span>{near(d.day) === 'Today' ? `Today, ${brief(d.day)}` : long(d.day)}</span><span className="cp-num">{pounds(d.labour + d.materials)}</span></h3>
@@ -369,6 +370,7 @@ export function Statement({ job }: { job: Job }) {
         </section>
       ))}
       {is.days.length ? <div className="cp-reckon"><Totals is={is} /></div> : <Empty icon={<Clock />} title="Nothing recorded yet">Time is added when you clock in and out of this job, or by hand. Materials come from the receipts, supplier invoices and items added to it.</Empty>}
+      {is.kept.length > 0 && <p className="cp-hint cp-aside">{is.kept.length === 1 ? '1 receipt is' : `${is.kept.length} receipts are`} kept as a record only, and not charged: {pounds(is.kept.reduce((n, p) => n + p.cost, 0))}</p>}
     </Card>
   )
 }

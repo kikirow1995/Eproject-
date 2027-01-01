@@ -1,7 +1,7 @@
 // What the section needs from wherever its things are really kept. There are two: the account system, for real
 // (live.ts), and one that lives in the page, for the demo (demo.ts).
 
-import type { Day, ID, Measure, Moment, Table, Tables } from '../model/types'
+import type { Day, ID, Measure, Moment, Since, Table, Tables } from '../model/types'
 import type { Somebody } from '../model/access'
 import type { Feedback, Said, Step } from '../model/feedback'
 import type { Op } from './rules'
@@ -24,6 +24,8 @@ export interface Pulled {
   rows: { [T in Table]?: Tables[T][] }
   /** How many of each there are to see now, whether or not they have changed. */
   counts: Partial<Record<Table, number>>
+  /** What it has a place for besides. One from before it could say so says nothing. */
+  has?: Since[]
 }
 
 export interface Account extends Somebody {

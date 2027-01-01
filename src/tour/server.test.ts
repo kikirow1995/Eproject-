@@ -119,7 +119,9 @@ describe('what it goes by', () => {
   })
 
   it('lets be read what the database does: all of a line, or the parts of it that have been given', async () => {
-    const some = [...SQL.matchAll(/^grant select \(([^)]*)\)[^;]*? on public\.(\w+) to authenticated/gim)].map((m) => [m[2], m[1].split(',').map((c) => c.trim()).sort()])
+    const some = [...SQL.matchAll(/^grant select \(([^)]*)\)[^;]*? on public\.(\w+) to authenticated/gim)]
+      .filter((m) => m[2] in t) // what Certiphase keeps is not in the demos
+      .map((m) => [m[2], m[1].split(',').map((c) => c.trim()).sort()])
     expect(Object.fromEntries(Object.entries(READS).map(([list, cols]) => [list, cols.split(',').sort()]))).toEqual(Object.fromEntries(some))
     // what the AI really cost is the creator's to know, and is not to be had by looking for it either
     const { db } = be('Alex Carter')

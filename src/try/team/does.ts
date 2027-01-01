@@ -7,10 +7,12 @@ import { agreeAll, book, clockOff, clockOn, decideLeave, move, onNow, readAlerts
 import { newId } from '../../certiphase/data/rules'
 import { add, choicesNow, listOf, set, sync, theHost, useCp } from '../../certiphase/data/store'
 import { READY_MADE } from '../../certiphase/model/bonus'
-import { nextFor, nextNumber, standingOf, vatOn } from '../../certiphase/model/charge'
+import { boughtFor, nextFor, nextNumber, standingOf, vatOn } from '../../certiphase/model/charge'
 import { markOf, waitingFor } from '../../certiphase/model/checks'
 import { deviceNow, placed } from '../../certiphase/model/feedback'
+import { timesFor } from '../../certiphase/model/figures'
 import { fromKit, handedOf } from '../../certiphase/model/handed'
+import { worked } from '../../certiphase/model/hours'
 import { balance } from '../../certiphase/model/money'
 import { ratesOf } from '../../certiphase/model/rates'
 import { toSignOff, turnId, turnsNow } from '../../certiphase/model/todos'
@@ -169,6 +171,18 @@ const DOES: Record<string, () => unknown> = {
     const net = some.labour + some.materials
     if (!net) throw new Error('There is nothing left to charge for on it.')
     add('charges', { job_id: id, labour_pence: some.labour, material_pence: some.materials, other_pence: 0, vat_pence: vatOn(net, terms), other_for: '', on_day: today(), number: nextNumber(all().jobs[id].number, rows('charges').filter((c) => c.job_id === id)) })
+  },
+  'certiphase/right'() {
+    const t = the(rows('times').find((x) => x.ends && worked(x) > 1 && finished().some((j) => j.id === x.job_id)), 'hours on a finished job')
+    const n = rows('times').length
+    set('times', t.id, timesFor(t, Math.round(worked(t) * 60) - 60))
+    if (rows('times').length !== n || Math.abs(worked(all().times[t.id]) - worked(t) + 1) > 0.02) throw new Error('They were added to, and not changed.')
+  },
+  'certiphase/kept'() {
+    const b = the(rows('bills').find((x) => x.job_id && !x.record_only && x.net_pence && boughtFor(all(), x.job_id).listed.length), 'receipt with what was bought on it')
+    const cost = () => boughtFor(all(), b.job_id!)
+    set('bills', b.id, { record_only: true })
+    if (cost().counted.some((p) => p.id === b.id) || !cost().kept.some((p) => p.id === b.id)) throw new Error('It is still in the cost of the job.')
   },
   'certiphase/bill': () => set('bills', the(rows('bills').find((b) => b.state === 'new'), 'invoice to check').id, { state: 'checked' }),
   'certiphase/cost'() {

@@ -11,8 +11,7 @@ import { called, clientOf, isLive } from '../model/jobs'
 import { isToInvoice, standingOf, toInvoice } from '../model/charge'
 import { measure } from '../model/measure'
 import { owedBonuses } from '../model/owed'
-import { balance, pounds, poundsShort } from '../model/money'
-import { bitsOf } from '../model/archive'
+import { pounds, poundsShort } from '../model/money'
 import { overdue, toSignOff } from '../model/todos'
 import type { Day, ID, Staff, Visit } from '../model/types'
 import { addMonths, ago, between, brief, dayOf, daysBetween, firstOf, long, minutes, monday, month, monthShort, saying, timeOf, today } from '../model/when'
@@ -20,6 +19,7 @@ import { comingUp, dayFor, happened, nobodyAt, whereIs } from '../model/whereabo
 import { Tag } from '../ui/brand'
 import { useDoing, BonusTrack, scoreOf, toGo } from '../ui/bonusbits'
 import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, useNow, useSome } from '../ui/kit'
+import { Income } from '../ui/income'
 import { useLinked } from '../ui/linked'
 import { go, open, say } from '../ui/nav'
 import { accept, isAsking, RequestSheet, suitName, useRequested } from '../ui/requested'
@@ -321,7 +321,7 @@ export const Figure = ({ name, value, than, press }: { name: string; value: Reac
   )
 }
 
-/** The figures along the top: this month against as far into the last one, and what there is to be paid. */
+/** The figures along the top: this month against as far into the last one, and what is still to come in. */
 function Month() {
   const all = useCp((s) => s.all)
   const day = today()
@@ -330,24 +330,15 @@ function Month() {
     // as far into last month as we are into this one, so that it is like for like
     const b = measure(all, firstOf(addMonths(day, -1)), addMonths(day, -1))
     const of = (m: typeof a, k: string) => m.find((x) => !x.staff_id && x.metric === k)?.value ?? 0
-    // the ones in the list that this opens: one that was archived without an invoice is in the archive, under Not invoiced
-    const toBill = listOf(all, 'jobs').filter((j) => j.status === 'finished' && isToInvoice(all, j.id))
-    const sent = listOf(all, 'money').filter((m) => m.invoiced_on && !m.paid_on)
-    return {
-      jobs: of(a, 'jobs'), was: of(b, 'jobs'), worth: of(a, 'value') * 100, before: of(b, 'value') * 100,
-      toBill: toBill.length, unbilled: toBill.reduce((n, j) => n + toInvoice(all, j.id), 0),
-      sent: sent.length, owed: sent.reduce((n, m) => n + balance(m, bitsOf(all).payments.get(m.id) ?? []), 0),
-    }
+    return { jobs: of(a, 'jobs'), was: of(b, 'jobs'), worth: of(a, 'value') * 100, before: of(b, 'value') * 100 }
   }, [all, day])
   const last = monthShort(addMonths(day, -1))
   const cmp = (now: number, then: number, words: (n: number) => string) => (now === then ? `Level with ${last} to date` : { up: now > then, words: `${words(Math.abs(now - then))} ${now > then ? 'up' : 'down'} on ${last} to date` })
-  const jobs = (n: number, what: string) => `${n} ${n === 1 ? what : `${what}s`}`
   return (
     <section className="cp-kpis" aria-label={month(day)}>
       <Figure name={`Jobs completed in ${month(day).split(' ')[0]}`} value={f.jobs} than={cmp(f.jobs, f.was, String)} press={() => go('reports')} />
       <Figure name="Value of completed work" value={poundsShort(f.worth)} than={cmp(Math.round(f.worth / 100), Math.round(f.before / 100), (n) => `£${n.toLocaleString('en-GB')}`)} press={() => go('reports')} />
-      <Figure name="Ready to invoice" value={poundsShort(f.unbilled)} press={() => go('jobs', { tab: 'finished' })} than={jobs(f.toBill, 'completed job')} />
-      <Figure name="Outstanding invoices" value={poundsShort(f.owed)} press={() => go('jobs', { tab: 'owed' })} than={jobs(f.sent, 'unpaid invoice')} />
+      <Income />
     </section>
   )
 }

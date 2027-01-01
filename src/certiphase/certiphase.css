@@ -2726,6 +2726,97 @@ button.cp-shot:hover img {
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 14px;
   }
+  /* the two for the month are one over the other, with what is to come in beside them */
+  .cp-kpis:has(> .cp-income) {
+    grid-template-columns: minmax(200px, 1fr) minmax(0, 2.5fr);
+  }
+  .cp-kpis > .cp-income {
+    grid-area: 1 / 2 / span 2;
+  }
+}
+/* what is still to come in, and how far along it is: from the palest, which nobody has begun on, to what is only waiting to be paid */
+.cp-income {
+  --s1: #7fb2ee;
+  --s2: #4a92e6;
+  --s3: #1f6cc4;
+  --s4: #14488a;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  box-shadow: var(--shade);
+}
+.cp-steps-part {
+  --s1: #7fb2ee;
+  --s2: #4a92e6;
+  --s3: #1f6cc4;
+  --s4: #14488a;
+}
+.cp[data-look='night'] :is(.cp-income, .cp-steps-part) {
+  --s1: #2b5c96;
+  --s2: #3d80cc;
+  --s3: #6aa6ea;
+  --s4: #a9cdf7;
+}
+.cp-income > .cp-figure {
+  padding: 14px 16px 12px;
+  border-radius: var(--r) var(--r) 0 0;
+}
+.cp-income > .cp-figure:hover,
+.cp-steps-key > button:hover {
+  background: var(--well);
+}
+.cp-steps-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: 0 16px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.cp-steps-bar > i {
+  flex: 0 1 0;
+  min-width: 3px;
+}
+:is(.cp-steps-bar, .cp-steps-key, .cp-steps-name) i.agreed {
+  background: var(--s1);
+}
+:is(.cp-steps-bar, .cp-steps-key, .cp-steps-name) i.going {
+  background: var(--s2);
+}
+:is(.cp-steps-bar, .cp-steps-key, .cp-steps-name) i.ready {
+  background: var(--s3);
+}
+:is(.cp-steps-bar, .cp-steps-key, .cp-steps-name) i.owed {
+  background: var(--s4);
+}
+.cp-steps-key {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  align-items: start;
+  padding: 6px;
+}
+.cp-steps-key > button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: var(--tall);
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  text-align: left;
+}
+:is(.cp-steps-key, .cp-steps-name) i {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 3px;
+}
+.cp-steps-what {
+  padding: 0 16px 10px;
 }
 .cp-up {
   color: var(--good);
@@ -4014,10 +4105,6 @@ button.cp-shot:hover img {
 }
 
 /* ── timesheets ── */
-.cp-total {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
 .cp-worked {
   padding: 12px 16px;
 }
@@ -5396,6 +5483,10 @@ button.cp-shot:hover img {
   padding: 14px 16px 16px;
   border-top: 1px solid var(--line-2);
 }
+.cp-aside {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
 .cp-dl.cp-sums > .cp-sumrow {
   padding-top: 8px;
   border-top: 1px solid var(--line);
@@ -5684,4 +5775,80 @@ button.cp-shot:hover img {
     height: 60px;
     padding: 8px 18px 6px 20px;
   }
+}
+
+/* ── putting the hours and the costs of a job right ── */
+.cp-fixes + .cp-fixes {
+  margin-top: 6px;
+}
+.cp-fixes > .cp-row {
+  flex-wrap: wrap;
+  min-height: 34px;
+  gap: 2px 10px;
+}
+.cp-fixes > .cp-hint {
+  margin-top: 8px;
+}
+.cp-fix-list {
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  margin-top: 4px;
+}
+.cp-fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 6px 8px 12px;
+}
+.cp-fix + .cp-fix {
+  border-top: 1px solid var(--line);
+}
+.cp-fix-name {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cp-fix-boxes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.cp-fix.out > .cp-fix-name {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.cp-fix-hint {
+  flex: 1 0 100%;
+}
+.cp-fix-hint > .bad {
+  color: var(--bad);
+}
+.cp-fix-boxes > .cp-hours {
+  width: 118px;
+}
+.cp-fix-boxes > .cp-each {
+  width: 104px;
+}
+.cp-qty {
+  width: 66px;
+  text-align: right;
+}
+.cp-hours > .cp-input {
+  padding-right: 54px;
+}
+.cp-fix-tick {
+  width: auto;
+  min-height: 0;
+  padding: 6px 8px 6px 0;
+}
+.cp-fix-sum {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.3;
 }

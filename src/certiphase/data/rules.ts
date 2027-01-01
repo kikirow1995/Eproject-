@@ -42,7 +42,7 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   times: () => ({ staff_id: '', job_id: null, kind: 'job', starts: '', ends: null, break_mins: 0, outcome: null, note: '', state: 'open', query: '', agreed_by: null, agreed_at: null }),
   notes: () => ({ job_id: '', text: '', outcome: null, hidden: false, by_id: null }),
   files: () => ({ job_id: null, staff_id: null, kind: 'photo', path: '', thumb: null, name: '', type: '', size: 0, caption: '', hidden: false, must_read: false, for_id: null, by_id: null }),
-  bills: () => ({ supplier: '', number: '', dated: null, net_pence: null, vat_pence: null, state: 'new', card: false, note: '', job_id: null, file_id: null, pages: [], by_id: null }),
+  bills: () => ({ supplier: '', number: '', dated: null, net_pence: null, vat_pence: null, state: 'new', card: false, note: '', job_id: null, record_only: false, file_id: null, pages: [], by_id: null }),
   materials: () => ({ job_id: '', bill_id: null, name: '', code: '', qty: 1, unit: '', pence: null, state: 'used', by_id: null }),
   certs: () => ({ job_id: null, client_id: null, kind: '', number: '', outcome: null, issued_on: null, next_on: null, file_id: null, eproject: null, superseded: false, by_id: null }),
   links: () => ({ kind: 'client', eproject: '', client_id: null, cert_id: null, said: {} }),
@@ -63,7 +63,7 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   quals: () => ({ staff_id: '', name: '', number: '', got_on: null, until_on: null, file_id: null }),
   kit: () => ({ kind: 'tool', name: '', ident: '', staff_id: null, dates: [], note: '', fault: '', fault_by: null, fault_at: null, retired: false }),
   handovers: () => ({ staff_id: '', items: [], words: '', rev: 1, query: '', signed_name: '', signed_rev: null, signed_at: null, signed_by: null, sign_id: null, by_id: null }),
-  costs: () => ({ staff_id: '', kind: 'other', on_day: today(), pence: 0, vat_pence: null, miles: null, job_id: null, note: '', file_id: null, pages: [], state: 'asked', reply: '', decided_at: null, paid_on: null }),
+  costs: () => ({ staff_id: '', kind: 'other', on_day: today(), pence: 0, vat_pence: null, miles: null, job_id: null, record_only: false, note: '', file_id: null, pages: [], state: 'asked', reply: '', decided_at: null, paid_on: null }),
   alerts: () => ({ to_id: '', kind: '', title: '', text: '', page: '', ref: null, at: new Date().toISOString(), read_at: null }),
   log: () => ({ job_id: '', by_id: null, what: 'made', detail: '', was: null, returns: null }),
 }
@@ -361,6 +361,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'times' && !me.boss) Object.assign(row, { state: row.state === 'sent' ? 'sent' : 'open', query: '', agreed_by: null, agreed_at: null })
     if (t === 'times' && row.state === 'agreed') Object.assign(row, { query: '', agreed_by: me.id, agreed_at: now })
     if (t === 'bills' && !me.boss) row.state = 'new'
+    // whether it is part of what the job has cost is the creator's to say
+    if ((t === 'bills' || t === 'costs') && !me.boss) row.record_only = false
     if (t === 'answers') row.said_at = now
     if (t === 'ticks' || t === 'passes') row.ticked_at = now
     if (t === 'dones') row.said_at = now
@@ -375,6 +377,7 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'jobs' && 'returns' in patch && (patch.status ?? (old as Job).status) === (old as Job).status) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'returns'))
     // a price that they were never told of comes back with the rest of the line as none, and that does not take it away
     if (t === 'materials' && !me.boss && patch.pence === null && (old as Tables['materials']).by_id !== me.id) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'pence'))
+    if ((t === 'bills' || t === 'costs') && !me.boss && 'record_only' in patch) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'record_only'))
     if (t === 'tasks' && 'done_at' in patch) patch = { ...patch, done_by: patch.done_at ? me.id : null }
     if (t === 'answers') patch = { ...patch, said_at: now }
     if (t === 'ticks' || t === 'passes') patch = { ...patch, ticked_at: now }

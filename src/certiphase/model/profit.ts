@@ -1,6 +1,6 @@
 // What each job is worth, what it has cost, and what is left of it.
 
-import { costOf, forTime, minsOf, worthOf } from './charge'
+import { byItself, costOf, forTime, isBought, minsOf, worthOf } from './charge'
 import { worked } from './hours'
 import { hourOn } from './rates'
 import type { All, ID } from './types'
@@ -37,16 +37,16 @@ export function profits(all: All): Map<ID, Profit> {
     if (!rate) p.short = true
   }
   for (const b of Object.values(all.bills)) {
-    const p = b.job_id ? are.get(b.job_id) : undefined
+    const p = b.job_id && !b.record_only ? are.get(b.job_id) : undefined
     if (p) p.parts += Number(b.net_pence ?? 0)
   }
-  // anything put on a job with a price but not on an invoice, such as from the van
+  // anything put on a job with a price but not on an invoice, such as from the van, or on one that is only kept with the job
   for (const m of Object.values(all.materials)) {
     const p = are.get(m.job_id)
-    if (p && !m.bill_id && m.state !== 'needed' && m.state !== 'spare') p.parts += costOf(m)
+    if (p && byItself(all, m) && m.state !== 'needed' && m.state !== 'spare') p.parts += costOf(m)
   }
   for (const c of Object.values(all.costs)) {
-    const p = c.job_id && c.state !== 'declined' ? are.get(c.job_id) : undefined
+    const p = c.job_id && c.state !== 'declined' && !(c.record_only && isBought(c)) ? are.get(c.job_id) : undefined
     if (p) p.costs += Number(c.pence)
   }
   for (const p of are.values()) p.left = p.worth - p.labour - p.parts - p.costs

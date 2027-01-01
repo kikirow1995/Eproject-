@@ -276,6 +276,8 @@ export interface Bill extends Row {
   card: boolean
   note: string
   job_id: ID | null
+  /** Kept with the job and not added to what it has cost: what was bought is priced on the job by itself. */
+  record_only: boolean
   file_id: ID | null
   /** The rest of it, when it runs to more than one page. */
   pages: ID[]
@@ -583,6 +585,8 @@ export interface Cost extends Row {
   vat_pence: number | null
   miles: number | null
   job_id: ID | null
+  /** Paid back all the same, and not added to what the job has cost: what was bought is priced on the job by itself. Only ever said of materials. */
+  record_only: boolean
   note: string
   file_id: ID | null
   pages: ID[]
@@ -671,6 +675,10 @@ export const HOURLY_IN: Partial<Record<Table, string[]>> = { money: ['basis', 'r
 /** And after those: rates that hold from a day, notes for the creator alone, and the bonuses that are not to be given in a place of their own. */
 export const LATEST: Table[] = ['rates', 'client_notes', 'withheld']
 export const LATEST_IN: Partial<Record<Table, string[]>> = { costs: ['vat_pence', 'paid_on'], bonuses: ['off_on'] }
+/** What has been added to a table since. An account says by name which of these it has a place for (Pulled.has). */
+export type Since = 'record_only'
+export const SINCE: readonly Since[] = ['record_only']
+export const SINCE_IN: Partial<Record<Table, readonly Since[]>> = { bills: ['record_only'], costs: ['record_only'] }
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 
 /** How somebody has done: one of these for each person and thing measured, and one with nobody's name for the whole team. */

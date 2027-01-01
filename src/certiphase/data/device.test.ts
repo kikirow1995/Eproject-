@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Host } from '../host'
-import { LATEST, type Table } from '../model/types'
+import { LATEST, SINCE, type Table } from '../model/types'
 import type { Backend, Pulled } from './backend'
 import type { Op } from './rules'
 
@@ -45,7 +45,7 @@ function phone() {
 
 /** The account that they are signed in to. `away`: there is no signal. `shut`: they do not work there any more. `from`: since when it was last asked what is new. `deaf`: it takes a file, and never says so. `off`: they are not on this job any more. `noFiles`: it takes no file, whatever it is for. `lacks`: tables that it has not been given yet. `whole`: what is in the ones that are asked for from the beginning, where that is something else. */
 function account() {
-  const at = { shut: false, off: '', noFiles: false, from: undefined as string | undefined, lacks: [] as Table[], whole: undefined as Pulled['rows'] | undefined, wholes: [] as string[], ops: [] as Op[], away: false, deaf: false, sent: [] as string[], asked: 0, up: [] as string[], rows: {} as Pulled['rows'], counts: {} as Pulled['counts'], tidied: 0, answer: undefined as ((b: Blob) => void) | undefined }
+  const at = { shut: false, off: '', noFiles: false, from: undefined as string | undefined, lacks: [] as Table[], has: [...SINCE] as Pulled['has'], whole: undefined as Pulled['rows'] | undefined, wholes: [] as string[], ops: [] as Op[], away: false, deaf: false, sent: [] as string[], asked: 0, up: [] as string[], rows: {} as Pulled['rows'], counts: {} as Pulled['counts'], tidied: 0, answer: undefined as ((b: Blob) => void) | undefined }
   const reach = () => {
     if (at.away) throw new Error('No connection')
   }
@@ -60,7 +60,7 @@ function account() {
       at.asked++
       if (only) at.wholes.push(only.join(' '))
       // it has everything that this version of the app knows of
-      return { at: `2027-02-08T09:00:0${at.asked}Z`, rows: (only && at.whole) ?? at.rows, counts: new Proxy(at.counts, { get: (c, t) => (at.lacks.includes(t as Table) ? undefined : (c[t as keyof typeof c] ?? 0)) }) }
+      return { at: `2027-02-08T09:00:0${at.asked}Z`, rows: (only && at.whole) ?? at.rows, counts: new Proxy(at.counts, { get: (c, t) => (at.lacks.includes(t as Table) ? undefined : (c[t as keyof typeof c] ?? 0)) }), has: at.has }
     },
     send: async (o: Op) => {
       reach()
@@ -363,7 +363,23 @@ describe('an account that has not been brought up to date yet', () => {
     acc.at.away = true
     app = await opened()
     await app.start(acc.host())
-    expect([app.useCp.getState().phase, app.useCp.getState().latest]).toEqual(['ready', true])
+    expect([app.useCp.getState().phase, app.useCp.getState().latest, app.useCp.getState().has]).toEqual(['ready', true, ['record_only']])
+  })
+  it('is not told that a receipt is only kept with a job until it says by name that it has a place for that', async () => {
+    acc.at.has = undefined
+    await app.start(acc.host('boss', true))
+    const all = async () => {
+      app.add('bills', { id: 'x', supplier: 'Wholesaler', record_only: true })
+      app.set('costs', 'e', { record_only: true })
+      await soon()
+      return sent()
+    }
+    expect(app.useCp.getState().has).toEqual([])
+    expect(await all()).toEqual([['bills', { supplier: 'Wholesaler' }]])
+    acc.at.has = ['record_only']
+    await app.sync()
+    expect(app.useCp.getState().has).toEqual(['record_only'])
+    expect(await all()).toEqual([['bills', { supplier: 'Wholesaler', record_only: true }], ['costs', { record_only: true }]])
   })
   it('says to an employee, once it has been, which prices they are not told of: that is asked for once, and the creator has them all', async () => {
     const line = { id: 'm', job_id: 'j', name: 'Cable', updated_at: '' }

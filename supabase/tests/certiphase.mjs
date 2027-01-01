@@ -70,6 +70,9 @@ const today = (n = 0) => new Date(Date.now() + n * 86400000).toISOString().slice
 // what the last run left behind, which some of the counts below would take for their own
 sql('delete from cp_links; delete from cp_todos; delete from cp_handovers; delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits')
 
+// nor is a creator out of another of these files told of what goes on in this one, as though there were two
+sql('set session_replication_role = replica; update cp_staff set active = false where boss')
+
 // ── the creator adds people ──
 const boss = await join('boss', { role: 'engineer', company: 'Certiphase Electrical' })
 const outsider = await join('outsider', { role: 'engineer', company: 'Somebody Else Ltd' })
@@ -559,6 +562,24 @@ const sam2 = await as(sam.email, sam.id)
   await boss.set(`cp_money?id=eq.${j.id}`, { vat_rate: null })
   is('with no VAT to claim back, what was paid is what it cost', worth(), 13500 + 8556 + 1149 + 2760)
   await boss.set(`cp_money?id=eq.${j.id}`, { vat_rate: 20 })
+  // one that is only kept with the job is not added to what it has cost: what was bought with it goes by its own price
+  const own = (await boss.get(`cp_costs?job_id=eq.${j.id}&kind=eq.materials&select=id`)).data[0]
+  is('an invoice is added to it unless the creator says otherwise', (await boss.get(`cp_bills?id=eq.${b.id}&select=record_only`)).data, [{ record_only: false }])
+  await boss.set(`cp_bills?id=eq.${b.id}`, { record_only: true })
+  is('one that is kept as a record is not, and what was on it goes by its own price', worth(), 13500 + 805 + 1149 + 2300)
+  await boss.set(`cp_costs?id=eq.${own.id}`, { record_only: true })
+  is('nor is what somebody paid for themselves', worth(), 13500 + 805 + 1149)
+  is('an employee cannot say which it is', [(await sam.add('cp_bills', { supplier: 'City Electrical', dated: day, net_pence: 100, vat_pence: 20, job_id: j.id, record_only: true })).ok, worth(), sql(`select record_only from cp_bills where job_id = '${j.id}' and by_id = '${sam.id}'`)], [true, 13500 + 805 + 1149 + 115, 'f'])
+  await sam.set(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`, { record_only: true, note: 'Changed' })
+  is('of one that is theirs either', sql(`select record_only, note from cp_bills where job_id = '${j.id}' and by_id = '${sam.id}'`), 'f|Changed')
+  await boss.set(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`, { record_only: true })
+  await sam.set(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`, { record_only: false, note: 'Again' })
+  is('or undo what the creator chose', sql(`select record_only, note from cp_bills where job_id = '${j.id}' and by_id = '${sam.id}'`), 't|Again')
+  await boss.del(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`)
+  is('the app is told that there is a place for it', (await sam.rpc('cp_pull')).data.has, ['record_only'])
+  await boss.set(`cp_bills?id=eq.${b.id}`, { record_only: false })
+  await boss.set(`cp_costs?id=eq.${own.id}`, { record_only: false })
+  is('and it can be added again', worth(), 13500 + 7130 + 1149 + 2300)
 
   const one = (await boss.add('cp_charges', { job_id: j.id, on_day: day, number: j.number, labour_pence: 13500, material_pence: 7130, vat_pence: 4126 })).data[0]
   let m = await money()

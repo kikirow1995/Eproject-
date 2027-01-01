@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, forTime, invoiced, invoicesOf, isToInvoice, nextFor, nextNumber, putAgainst, sentFor, standingOf, toInvoice, vatOn, waitingFrom, withMarkup, worthOf } from './charge'
+import { boughtFor, comingIn, costOf, forTime, invoiced, invoicesOf, isToInvoice, nextFor, nextNumber, putAgainst, sentFor, standingOf, startsKept, STEPS, toInvoice, vatOn, waitingFrom, withMarkup, worthOf, wouldStand } from './charge'
 import { missing } from './archive'
 import { measure } from './measure'
 import { profits } from './profit'
@@ -75,6 +75,45 @@ describe('a job charged by the hour', () => {
     const item = (x: object) => ({ name: 'RCBO', qty: 2, pence: 1000, state: 'used', bill_id: null, ...x })
     const is = standingOf(on({ markup: 0 }, { bills: [b], materials: [item({}), item({ state: 'got' }), item({ state: 'needed' }), item({ state: 'ordered' }), item({ state: 'spare' }), item({ bill_id: 'b1' })], costs: [{ kind: 'materials', on_day: '2027-01-04', pence: 1200, state: 'declined', note: '' }, { kind: 'parking', on_day: '2027-01-04', pence: 800, state: 'agreed', note: '' }] }), J)!
     expect(is.sofar.materials).toBe(5000 + 2000 + 2000)
+  })
+  it('goes by what the materials cost, and not by the receipt as well, where that is only kept with the job', () => {
+    const item = (x: object) => ({ name: 'Downlight', qty: 6, pence: 1500, state: 'used', bill_id: null, ...x })
+    const receipt = (x: object) => ({ staff_id: 'me', kind: 'materials', on_day: '2027-01-05', pence: 3000, vat_pence: 500, state: 'agreed', note: 'Sundries', ...x })
+    const is = (b: object, c: object) => standingOf(on({ markup: 0 }, { bills: [{ id: 'b1', ...bill(10000), ...b }], materials: [item({}), item({ name: 'Cable', qty: 1, pence: 4000, bill_id: 'b1' })], costs: [receipt(c)] }), J)!
+    // as it was: the lights that are priced on the job, the invoice, and the receipt. The cable is on the invoice
+    expect([is({}, {}).cost, is({}, {}).kept]).toEqual([9000 + 10000 + 2500, []])
+    // the invoice kept as a record: what was bought with it goes by its own price
+    const kept = is({ record_only: true }, {})
+    expect([kept.cost, kept.kept.map((p) => [p.t, p.name, p.cost])]).toEqual([9000 + 4000 + 2500, [['bills', 'Wholesaler 881', 10000]]])
+    expect(is({ record_only: true }, { record_only: true }).cost).toBe(13000)
+    // and with no amount put to it, it is not waiting for one either
+    expect(is({ record_only: true, net_pence: null, vat_pence: null }, {}).bare).toEqual([])
+  })
+  it('costs the job the same in the margin, and only what was bought can be left out of it', () => {
+    const all = on({}, {
+      bills: [{ id: 'b1', ...bill(10000), record_only: true }],
+      materials: [{ name: 'Downlight', qty: 6, pence: 1500, state: 'used', bill_id: 'b1' }],
+      costs: [{ staff_id: 'me', kind: 'materials', on_day: '2027-01-05', pence: 3000, state: 'agreed', note: '', record_only: true }, { staff_id: 'me', kind: 'parking', on_day: '2027-01-05', pence: 700, state: 'agreed', note: '', record_only: true }],
+    })
+    expect([profits(all).get(J)!.parts, profits(all).get(J)!.costs]).toEqual([9000, 700])
+    expect(worthOf(all, J)).toBe(10350)
+  })
+  it('says what was bought for a job at any price: what counts, what is on a receipt already, and what is only kept', () => {
+    const item = (x: object) => ({ name: 'Downlight', qty: 6, pence: 1500, state: 'used', bill_id: null, ...x })
+    const has = (b: object, materials: object[] = [item({}), item({ name: 'Cable', qty: 1, pence: 4000, bill_id: 'b1' })]) => on({ basis: 'price', quote_pence: 50000 }, { bills: [{ id: 'b1', ...bill(10000), ...b }], materials })
+    const names = (b: object) => Object.fromEntries(Object.entries(boughtFor(has(b), J)).map(([k, list]) => [k, (list as { name: string; cost: number }[]).map((p) => `${p.name} ${p.cost}`)]))
+    // the cable is on the invoice, which is what counts
+    expect(names({})).toEqual({ counted: ['Wholesaler 881 10000', 'Downlight 9000'], bare: [], kept: [], listed: ['Cable 4000'] })
+    expect(names({ record_only: true })).toEqual({ counted: ['Downlight 9000', 'Cable 4000'], bare: [], kept: ['Wholesaler 881 10000'], listed: [] })
+    // with no VAT to claim back it is all of what was paid
+    expect(boughtFor(has({}, []), J, true).counted.map((p) => p.cost)).toEqual([12000])
+    // a new receipt begins as a record where there are prices on the job already, and as part of the cost where there are none
+    expect([startsKept(has({}), J), startsKept(has({}, []), J), startsKept(has({}, [item({ pence: null })]), J), startsKept(has({}, [item({ bill_id: 'b1' })]), J)]).toEqual([true, false, false, false])
+  })
+  it('can be worked out with something changed that has not been saved', () => {
+    const all = on({}, { times: [{ id: 't1', ...time('2027-01-04', '09:00', '19:00') }] })
+    const less = { ...all, times: { t1: { ...all.times.t1, ends: '2027-01-04T13:00:00.000Z' } } }
+    expect([standingOf(all, J)!.due.net, wouldStand(less, J)!.due.net, standingOf(all, J)!.due.net]).toEqual([45000, 18000, 45000])
   })
   it('says what has no price, and who is still there, and adds neither', () => {
     const is = standingOf(on({}, { times: [time('2027-01-04', '09:00', null)], bills: [bill(null)], materials: [{ name: 'Gland', qty: 1, pence: null, state: 'used', bill_id: null }] }), J)!
@@ -167,6 +206,82 @@ describe('invoices', () => {
     expect(nextFor({ labour: -3000, materials: 10000 })).toEqual({ labour: 0, materials: 7000 })
     expect(nextFor({ labour: 4000, materials: -1000 })).toEqual({ labour: 3000, materials: 0 })
     expect(nextFor({ labour: -3000, materials: 1000 })).toEqual({ labour: 0, materials: 0 })
+  })
+})
+
+describe('what is still to come in', () => {
+  /** Several jobs at once, each with its own. */
+  const firm = (...jobs: [Partial<Money>, Parameters<typeof on>[1], object][]): All => {
+    const all = nothing()
+    jobs.forEach(([money, things, job], i) => {
+      const one = on(money, things, job)
+      all.jobs[`j${i}`] = { ...one.jobs[J], id: `j${i}` }
+      all.money[`j${i}`] = { ...one.money[J], id: `j${i}` }
+      for (const t of ['times', 'bills', 'materials', 'costs', 'charges', 'payments'] as const) for (const r of Object.values(one[t])) (all[t] as Record<string, unknown>)[r.id] = { ...r, job_id: `j${i}` }
+    })
+    return all
+  }
+  const fixed = (quote_pence: number | null, x: Partial<Money> = {}): Partial<Money> => ({ basis: 'price', rate_pence: null, quote_pence, ...x })
+  const said = (all: All, vat: number | null = 20) => {
+    const is = comingIn(all, vat)
+    return [...STEPS.map((s) => is.at[s].map((x) => [x.job, x.pence, x.vat])), [is.all.pence, is.all.vat]]
+  }
+  it('has a job that is part finished in it, at what has been done on it up to now', () => {
+    // four hours at £45, and materials at £62 with fifteen per cent on: £251.30, and a fifth on top of it
+    expect(said(firm([{}, { times: [time('2027-01-04', '09:00', '13:00')], bills: [bill(6200)] }, { status: 'unfinished' }]))).toEqual([[], [['j0', 30156, 5026]], [], [], [30156, 5026]])
+  })
+  it('has each job under how far along it is, the most first', () => {
+    expect(said(firm(
+      [fixed(50000), {}, { status: 'new' }],
+      [fixed(80000), {}, { status: 'booked' }],
+      [fixed(20000), {}, { status: 'going' }],
+      // nobody has said that it is under way, but they have been there
+      [fixed(10000), { times: [time('2027-01-04', '09:00', '11:00')] }, { status: 'booked' }],
+      [fixed(30000), {}, { status: 'finished' }],
+      [fixed(40000, { invoice_pence: 40000, vat_pence: 8000, invoiced_on: '2027-01-04' }), {}, { status: 'finished' }],
+    ))).toEqual([
+      [['j1', 96000, 16000], ['j0', 60000, 10000]],
+      [['j2', 24000, 4000], ['j3', 12000, 2000]],
+      [['j4', 36000, 6000]],
+      [['j5', 48000, 8000]],
+      [276000, 46000],
+    ])
+  })
+  it('takes off what has been paid, before it was invoiced and since', () => {
+    // a deposit of £100 on £600, and £180 off an invoice for £480
+    expect(said(firm(
+      [fixed(50000), { payments: [{ pence: 10000, on_day: '2027-01-04' }] }, { status: 'booked' }],
+      [fixed(40000, { invoice_pence: 40000, vat_pence: 8000, invoiced_on: '2027-01-04' }), { payments: [{ pence: 18000, on_day: '2027-01-05' }] }, { status: 'closed' }],
+    ))).toEqual([[['j0', 50000, 8333]], [], [], [['j1', 30000, 5000]], [80000, 13333]])
+    expect(said(firm([fixed(50000), { payments: [{ pence: 60000, on_day: '2027-01-04' }] }, { status: 'booked' }]))[4]).toEqual([0, 0])
+  })
+  it('has a job by the hour under two of them, where some is invoiced and more has been done since', () => {
+    const things = { times: [time('2027-01-04', '09:00', '11:00'), time('2027-01-07', '09:00', '12:00')], charges: [charge({ labour_pence: 9000, vat_pence: 1800 })] }
+    const sent = { invoice_pence: 9000, vat_pence: 1800, invoiced_on: '2027-01-04' }
+    expect(said(firm([sent, things, { status: 'unfinished' }]))).toEqual([[], [['j0', 16200, 2700]], [], [['j0', 10800, 1800]], [27000, 4500]])
+    // the first one paid, and nothing of it is taken off the next
+    expect(said(firm([sent, { ...things, payments: [{ pence: 10800, on_day: '2027-01-06' }] }, { status: 'unfinished' }]))).toEqual([[], [['j0', 16200, 2700]], [], [], [16200, 2700]])
+  })
+  it('has the VAT on it that there will be: none for a company that charges none, and its own where the invoice has one', () => {
+    expect(said(firm([fixed(50000), {}, { status: 'booked' }]), null)[0]).toEqual([['j0', 50000, 0]])
+    expect(said(firm([fixed(50000, { invoice_pence: 45000, vat_pence: 2250 }), {}, { status: 'finished' }]))[2]).toEqual([['j0', 47250, 2250]])
+    expect(said(firm([{ vat_rate: 5 }, { times: [time('2027-01-04', '09:00', '11:00')] }, { status: 'going' }]))[1]).toEqual([['j0', 9450, 450]])
+  })
+  it('has nothing in it that nobody will pay for: no price, cancelled, put away without an invoice, or marked as paid', () => {
+    expect(said(firm(
+      [fixed(null), {}, { status: 'booked' }],
+      [fixed(50000), {}, { status: 'cancelled' }],
+      [fixed(50000), {}, { status: 'closed' }],
+      [fixed(50000, { paid_on: '2027-01-04' }), {}, { status: 'finished' }],
+      [fixed(50000, { invoice_pence: 50000, vat_pence: 10000, invoiced_on: '2027-01-04', paid_on: '2027-01-08' }), {}, { status: 'finished' }],
+      [{}, {}, { status: 'booked' }],
+    ))).toEqual([[], [], [], [], [0, 0]])
+    // but what was invoiced on a job that was then called off is still owed
+    expect(said(firm([fixed(50000, { invoice_pence: 10000, vat_pence: 2000, invoiced_on: '2027-01-04' }), {}, { status: 'cancelled' }]))[3]).toEqual([['j0', 12000, 2000]])
+  })
+  it('asks for no more where too much was invoiced', () => {
+    const all = firm([{ invoice_pence: 20000, vat_pence: 4000, invoiced_on: '2027-01-04', paid_on: '2027-01-05' }, { times: [time('2027-01-04', '09:00', '11:00')], charges: [charge({ labour_pence: 20000, vat_pence: 4000 })] }, { status: 'unfinished' }])
+    expect(said(all)[4]).toEqual([0, 0])
   })
 })
 

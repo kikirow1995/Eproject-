@@ -7,7 +7,7 @@ import { carry, refusal, visibleTo } from '../../certiphase/data/rules'
 import type { Somebody } from '../../certiphase/model/access'
 import type { Feedback } from '../../certiphase/model/feedback'
 import { measure } from '../../certiphase/model/measure'
-import { type All, type Bonus, type ID, type Metric, type Row, type Table, TABLES } from '../../certiphase/model/types'
+import { type All, type Bonus, type ID, type Metric, type Row, SINCE, type Table, TABLES } from '../../certiphase/model/types'
 import { range } from '../../certiphase/model/when'
 import { MADE_UP } from '../../account/state'
 import { mayDo } from './rights'
@@ -146,7 +146,7 @@ export function backendFor(world: World, me: { id: ID; boss: boolean }, left: ()
       here()
       const all = visibleTo(world.all, me)
       // a little before now, so that what is done as this is being read is in the next one
-      const out: Pulled = { at: new Date(Date.now() - 1000).toISOString(), rows: {}, counts: {} }
+      const out: Pulled = { at: new Date(Date.now() - 1000).toISOString(), rows: {}, counts: {}, has: [...SINCE] }
       for (const t of TABLES) {
         if (only && !only.includes(t)) continue
         const rows = Object.values(all[t]) as Row[]

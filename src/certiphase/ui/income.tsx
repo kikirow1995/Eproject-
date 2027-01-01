@@ -1,0 +1,51 @@
+// What is still to come in from customers, on the dashboard: how much, and how far along it is.
+
+import { useMemo } from 'react'
+import { theHost, useCp } from '../data/store'
+import { comingIn, type Step, STEPS } from '../model/charge'
+import { pounds } from '../model/money'
+import { IncomeSheet } from '../pages/later'
+import { open } from './nav'
+
+/** The steps in words, from the first to the last. */
+export const STEP: Record<Step, string> = { agreed: 'Not started', going: 'In progress', ready: 'Ready to invoice', owed: 'Awaiting payment' }
+const round = (pence: number) => `£${Math.round(pence / 100).toLocaleString('en-GB')}`
+export const jobsSaid = (n: number): string => `${n} ${n === 1 ? 'job' : 'jobs'}`
+/** The VAT that an agreed price is expected to have on it once it is invoiced: what the creator has set for that in EProject, if they have. */
+export function usualVat(): number | null {
+  const rates = theHost().eproject?.rates?.()
+  return rates?.own && rates.vat_rate ? rates.vat_rate : null
+}
+export function useComing() {
+  const all = useCp((s) => s.all)
+  const vat = usualVat()
+  return useMemo(() => comingIn(all, vat), [all, vat])
+}
+
+export function Income() {
+  const is = useComing()
+  const jobs = new Set(STEPS.flatMap((s) => is.at[s].map((x) => x.job))).size
+  return (
+    <section className="cp-income" aria-label="Expected income">
+      <button type="button" className="cp-figure" onClick={() => open(<IncomeSheet />)}>
+        <span className="cp-label">Expected income</span>
+        <span className="cp-big cp-num">{round(is.all.pence)}</span>
+        <span className="cp-sm cp-2">{jobs ? `${jobsSaid(jobs)}${is.all.vat ? `, including ${round(is.all.vat)} VAT` : ''}` : 'Nothing is due from a customer yet'}</span>
+      </button>
+      {is.all.pence > 0 && (
+        <div className="cp-steps-bar" role="img" aria-label={STEPS.map((s) => `${STEP[s]} ${pounds(is.sum[s].pence)}`).join(', ')}>
+          {STEPS.map((s) => is.sum[s].pence > 0 && <i key={s} className={s} style={{ flexGrow: is.sum[s].pence / is.all.pence }} title={`${STEP[s]}: ${pounds(is.sum[s].pence)}`} />)}
+        </div>
+      )}
+      <div className="cp-steps-key">
+        {STEPS.map((s) => (
+          <button key={s} type="button" onClick={() => open(<IncomeSheet step={s} />)}>
+            <span className="cp-sm cp-2"><i className={s} />{STEP[s]}</span>
+            <b className="cp-b cp-num">{round(is.sum[s].pence)}</b>
+            <span className="cp-sm cp-3">{jobsSaid(is.at[s].length)}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}

@@ -3,10 +3,10 @@
 import { Archive, ArchiveRestore, Ban, BriefcaseBusiness, CalendarPlus, Camera, CheckCheck, ChevronRight, Clock, Copy, FileDown, FolderDown, NotebookPen, Pencil, Plus, ReceiptText, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { Fragment, type ReactNode, useMemo, useState } from 'react'
 import { clockOn, deleteJob, useOn } from '../data/acts'
-import { add, del, set, theHost, useChoices, useCp, useFull, useMe, useRow, useRows } from '../data/store'
+import { add, change, del, set, theHost, useChoices, useCp, useFull, useHas, useMe, useRow, useRows } from '../data/store'
 import { MATERIAL_STATE, TIME_KIND } from '../model/choices'
 import { isPaper, isPutAway, isSnap } from '../model/archive'
-import { costOf, isHourly } from '../model/charge'
+import { boughtFor, costOf, isBought, isHourly, type Piece, termsOf, withMarkup } from '../model/charge'
 import { total, worked } from '../model/hours'
 import { asItStood, byNewest, called, howMany, inOneLine, isDone, isLive, midway, placeOf, STATUS, textTo, whatsappTo } from '../model/jobs'
 import { balance, owed, pounds, rateOf, VAT_RATES, vatAt } from '../model/money'
@@ -28,12 +28,13 @@ import { AssignClient, EditJob } from './JobForm'
 import { CertForm } from './CertForm'
 import { AddMaterial, AddNote, AddPapers, BillRow, inFull, PhotosFor, useSees } from './JobSheets'
 import { ArchiveSheet, AttachCerts, bringBack, bringCert, InArchive, JobFile, useIssued } from './ArchiveSheet'
-import { FromEProject, Invoices, type Priced, Pricing, reprice, Statement, UNPRICED, WhereItStands } from './Charges'
+import { FromEProject, Invoices, percent, type Priced, Pricing, reprice, Statement, UNPRICED, WhereItStands } from './Charges'
 import { InEProject } from './Linked'
+import { CostRow } from './Money'
 import { PaidCard, TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
 import { ReportSheet } from './ReportSheet'
-import { AddReview, leftOver, openWrap } from './later'
+import { AddReview, JobFigures, leftOver, openWrap } from './later'
 import { TimeForm } from './Times'
 
 /** The photos and the documents on a job, the newest first. */
@@ -152,6 +153,8 @@ function BossDoes({ job }: { job: Job }) {
       {job.status === 'finished' && <Btn as="lead" onClick={() => open(<ArchiveSheet job={job.id} />)}><Archive size={16} />Archive job</Btn>}
       {(job.status === 'booked' || job.status === 'going') && (on?.job_id === job.id ? <Btn as="lead" onClick={() => openWrap(job)}>Update status</Btn> : <Btn as="lead" onClick={() => openWrap(job, 'finished')}><CheckCheck size={16} />Mark as completed</Btn>)}
       {job.status !== 'closed' && <Btn onClick={() => open(<EditJob job={job} />)}><Pencil size={16} />Edit</Btn>}
+      {/* once it is done, what is most often still to be put right */}
+      {(job.status === 'finished' || job.status === 'closed') && <Btn onClick={() => open(<JobFigures job={job} />)}><Clock size={16} />Edit hours and costs</Btn>}
       <Btn onClick={() => open(<ReportSheet job={job} />)}><FileDown size={16} /><span className="cp-wide-only">Job report</span><span className="cp-phone-only">Report</span></Btn>
       <Btn onClick={() => open(<MoreFor job={job} />)}>More</Btn>
     </>
@@ -409,8 +412,10 @@ function Materials({ job }: { job: Job }) {
   const sees = useSees()
   const list = useRows('materials').filter((m) => m.job_id === job.id).sort((a, b) => (a.created_at < b.created_at ? -1 : 1))
   const bills = useRows('bills').filter((b) => b.job_id === job.id).sort(byNewest)
+  // what somebody bought for it with their own money is a receipt like any other. Nobody is sent those of anybody else but the creator
+  const own = useRows('costs').filter((c) => c.job_id === job.id && isBought(c)).sort(byNewest)
   const order = ['needed', 'ordered', 'got', 'used', 'spare'] as const
-  const sum = bills.reduce((n, b) => n + inFull(b), 0)
+  const sum = bills.reduce((n, b) => n + inFull(b), 0) + own.reduce((n, c) => n + Number(c.pence), 0)
   const locked = useLocked(job)
   return (
     <div className="cp-cols even">
@@ -442,17 +447,63 @@ function Materials({ job }: { job: Job }) {
           <Empty title="No materials recorded">Record materials used, on order and still required.</Empty>
         )}
       </Card>
+      <div className="cp-col">
+      {me.boss && <MaterialCost job={job} />}
       <Card className="none" title="Invoices and receipts" more={!locked && <Btn small onClick={() => open(<ReceiptForm job={job.id} />)}><ReceiptText size={16} />Add receipt or invoice</Btn>}>
-        {bills.length ? (
+        {bills.length + own.length ? (
           <>
-            <div className="cp-list">{bills.map((b) => <BillRow key={b.id} bill={b} />)}</div>
+            <div className="cp-list">{bills.map((b) => <BillRow key={b.id} bill={b} />)}{own.map((c) => <CostRow key={c.id} c={c} who={me.boss} here />)}</div>
             {me.boss && <div className="cp-row far" style={{ padding: '12px 16px 16px', borderTop: '1px solid var(--line)' }}><span className="cp-2">Total including VAT</span><b className="cp-b cp-num">{pounds(sum)}</b></div>}
           </>
         ) : (
           <Empty icon={<ReceiptText />} title="No invoices or receipts">Photograph a supplier invoice or receipt to record it against this job.</Empty>
         )}
       </Card>
+      </div>
     </div>
+  )
+}
+/** What the materials have cost, and where that comes from: the prices put to them here, and the receipts. Both are added up, unless the creator has said that the receipts are only kept with the job. */
+function MaterialCost({ job }: { job: Job }) {
+  const all = useCp((s) => s.all)
+  const can = useHas('record_only')
+  const m = useRow('money', job.id)
+  const terms = termsOf(m)
+  const own = isHourly(m) && terms.vat === null
+  const { counted, kept, listed } = boughtFor(all, job.id, own)
+  const sum = (some: Piece[]) => some.reduce((n, p) => n + p.cost, 0)
+  const priced = counted.filter((p) => p.t === 'materials')
+  const receipts = counted.filter((p) => p.t !== 'materials')
+  if (!counted.length && !kept.length) return null
+  const many = (n: number) => `${n} ${n === 1 ? 'receipt' : 'receipts'}`
+  /** All of them one way, with the way back. */
+  const put = (some: Piece[], record_only: boolean) => {
+    const back = some.map((p) => (p.t === 'bills' ? change('bills', p.id, { record_only }) : change('costs', p.id, { record_only })))
+    say(record_only ? `${many(some.length)} kept as a record only` : `${many(some.length)} added to the job’s cost`, { name: 'Undo', act: () => back.forEach((undo) => undo()) })
+  }
+  return (
+    <Card title="Cost of materials">
+      <dl className="cp-dl cp-sums">
+        {(priced.length > 0 || !receipts.length) && <><dt>Prices entered for materials</dt><dd>{pounds(sum(priced))}</dd></>}
+        {receipts.length > 0 && <><dt>Receipts and supplier invoices</dt><dd>{pounds(sum(receipts))}</dd></>}
+        {listed.length > 0 && <><dt className="cp-3">Prices of materials on them, not added again</dt><dd className="cp-3">{pounds(sum(listed))}</dd></>}
+        {kept.length > 0 && <><dt className="cp-3">Kept as a record only, not added</dt><dd className="cp-3">{pounds(sum(kept))}</dd></>}
+        <dt className="cp-sumrow cp-b">{own ? 'Total cost' : 'Total cost, before VAT'}</dt><dd className="cp-sumrow">{pounds(sum(counted))}</dd>
+        {isHourly(m) && terms.markup > 0 && counted.length > 0 && <><dt>Charged at cost plus {percent(terms.markup)}</dt><dd>{pounds(counted.reduce((n, p) => n + withMarkup(p.cost, terms.markup), 0))}</dd></>}
+      </dl>
+      {can && priced.length + listed.length > 0 && receipts.length > 0 && (
+        <div className="cp-col tight" style={{ marginTop: 14 }}>
+          <p className="cp-2 cp-sm">{priced.length ? 'The prices and the receipts are both added to the cost of this job. If they are for the same materials, keep the receipts as a record only.' : 'The cost is what is on the receipts. To go by the prices entered for the materials instead, keep the receipts as a record only.'}</p>
+          <div className="cp-btns"><Btn small onClick={() => put(receipts, true)}>Keep receipts as a record only</Btn></div>
+        </div>
+      )}
+      {can && kept.length > 0 && !(priced.length && receipts.length) && (
+        <div className="cp-col tight" style={{ marginTop: 14 }}>
+          {!priced.length && <p className="cp-2 cp-sm">No price has been entered for any of the materials, so what is on these receipts is not in the cost of this job.</p>}
+          <div className="cp-btns"><Btn small onClick={() => put(kept, false)}>Add receipts to the cost</Btn></div>
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -463,9 +514,10 @@ function Times({ job }: { job: Job }) {
   const people = [...new Set(times.map((t) => t.staff_id))]
   const all = total(times)
   const most = Math.max(...people.map((p) => total(times.filter((t) => t.staff_id === p))), 0.01)
+  const locked = useLocked(job)
   return (
     <div className="cp-cols">
-      <Card className="none" title={me.boss ? 'Recorded labour' : 'My recorded time'} more={!useLocked(job) && <Btn small onClick={() => open(<TimeForm job={job.id} />)}><Clock size={16} />Add time</Btn>}>
+      <Card className="none" title={me.boss ? 'Recorded labour' : 'My recorded time'} more={<>{me.boss && times.some((t) => t.ends) && <Btn small onClick={() => open(<JobFigures job={job} />)}><Pencil size={15} />Edit hours</Btn>}{!locked && <Btn small onClick={() => open(<TimeForm job={job.id} />)}><Clock size={16} />Add time</Btn>}</>}>
         {times.length ? (
           <div className="cp-list">
             {shown.map((t) => (
@@ -637,7 +689,7 @@ function Profitability({ job }: { job: Job }) {
   const piece = (name: string, pence: number, look: string) => ({ name, pence, look, share: Math.max(0, pence) / Math.max(worth, spent, 1) })
   const pieces = [piece('Labour', labour, 'a'), piece('Materials', parts, 'b'), piece('Expenses', costs, 'c')].filter((x) => x.pence > 0)
   return (
-      <Card title="Job profitability">
+      <Card title="Job profitability" more={!hourly && <Btn small onClick={() => open(<JobFigures job={job} />)}><Pencil size={15} />Edit hours and costs</Btn>}>
         <div className="cp-figures" style={{ marginBottom: 18 }}>
           <Figure name={hourly ? 'Value to date' : 'Value'} value={pounds(worth)} than={hourly ? 'Before VAT' : undefined} />
           <Figure name="Costs" value={pounds(spent)} />

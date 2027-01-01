@@ -250,6 +250,17 @@ const ALEXS: Said[] = [
     worked: () => all([any('charges', (_, was) => !was), 'No new invoice has been recorded for the hours.']),
   },
   {
+    id: 'right', part: 'Money', name: 'Put the hours of a finished job right', at: () => ({ page: 'job', id: finished().find((j) => rows('times').some((t) => t.job_id === j.id && t.ends))?.id }),
+    say: 'Press Edit hours and costs, type how many it should have been and press Save changes. They take the place of the ones that were there, and what the job comes to goes by them.',
+    worked: () => all([any('times', (t, was) => was?.ends && t.ends && t.job_id && Date.parse(t.ends) - Date.parse(t.starts) !== Date.parse(was.ends) - Date.parse(was.starts)), 'No hours that were there have been changed.']),
+  },
+  {
+    id: 'kept', part: 'Money', name: 'Keep a receipt without adding it to the cost', at: () => ({ page: 'job', id: finished().find((j) => rows('bills').some((b) => b.job_id === j.id) && rows('materials').some((m) => m.job_id === j.id && m.pence))?.id, tab: 'materials' }),
+    say: 'Under Cost of materials, press Keep receipts as a record only. The prices put to the materials are then what count, and the receipts stay with the job. A new receipt asks which of the two it is.',
+    worked: () => all([any('bills', (b, was) => b.record_only && !was?.record_only), 'No receipt has been kept as a record only.']),
+  },
+  { id: 'income', part: 'Money', name: 'See what is still to come in', at: { page: 'home' }, press: true, say: 'Expected income is on the dashboard: what has been agreed, what is under way, what is ready to invoice and what has not been paid. Press any part of it for its jobs.' },
+  {
     id: 'bill', part: 'Money', name: 'Check a supplier’s invoice', at: { page: 'bills', tab: 'new' },
     say: 'Press one, look at it beside what it says, change its status to Checked and save it.',
     worked: () => all([any('bills', (b, was) => (was ? was.state === 'new' : b.by_id !== ALEX) && b.state !== 'new'), 'No invoice has been checked.']),
@@ -263,7 +274,7 @@ const ALEXS: Said[] = [
   {
     id: 'hours', part: 'People', name: 'Approve Sam’s hours', after: 'employee/week', at: () => ({ page: 'times', day: lastWeek() }),
     say: 'Everybody’s last week is here. Press Approve beside Sam, or approve all of them at once.',
-    worked: () => all([any('times', (t) => t.staff_id === SAM && t.state === 'agreed'), 'Sam’s hours have not been approved.']),
+    worked: () => all([any('times', (t, was) => t.staff_id === SAM && t.state === 'agreed' && was?.state !== 'agreed'), 'Sam’s hours have not been approved.']),
   },
   { id: 'wages', part: 'People', name: 'Save the hours for the payroll', at: { page: 'times' }, press: true, say: 'Press Payroll export, choose the dates and press Export summary. It opens as a spreadsheet.' },
   {

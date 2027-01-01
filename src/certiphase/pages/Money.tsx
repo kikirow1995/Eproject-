@@ -3,7 +3,8 @@
 import { Camera, Check, CircleX, Download, Paperclip, Plus, ReceiptText, Trash2, Wallet } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { csv } from '../data/csv'
-import { add, change, del, set, useChoices, useCp, useLatest, useMe, useRow, useRows, useTeam } from '../data/store'
+import { add, change, del, set, useChoices, useCp, useHas, useLatest, useMe, useRow, useRows, useTeam } from '../data/store'
+import { startsKept } from '../model/charge'
 import { COST_KIND } from '../model/choices'
 import { byNewest, matches, onlyChanged, toPick } from '../model/jobs'
 import { atRate, pounds } from '../model/money'
@@ -14,7 +15,7 @@ import { dropLater, useDropped } from '../ui/dropped'
 import { LiveDay } from '../ui/liveday'
 import { close, open, say, turn, useNav } from '../ui/nav'
 import { AddPhotos, Shots } from '../ui/photos'
-import { BILL_STATE, BillRow, inFull } from './JobSheets'
+import { BILL_STATE, BillRow, InCost, inFull } from './JobSheets'
 import { ReceiptForm } from './Receipt'
 
 // ── suppliers ──
@@ -40,7 +41,7 @@ export function Bills() {
     return [...by].sort((a, b) => b[1] - a[1])
   }, [unpaid])
   const save = () =>
-    csv('Supplier invoices', ['Supplier', 'Invoice number', 'Invoice date', 'Net', 'VAT', 'Total', 'Paid with', 'Status', 'Job', 'Note'], list.map((b) => [b.supplier, b.number, b.dated, Number(b.net_pence ?? 0) / 100, Number(b.vat_pence ?? 0) / 100, inFull(b) / 100, b.card ? 'Company card' : 'Supplier account', BILL_STATE[b.state][0], jobs[b.job_id ?? '']?.number, b.note]))
+    csv('Supplier invoices', ['Supplier', 'Invoice number', 'Invoice date', 'Net', 'VAT', 'Total', 'Paid with', 'Status', 'Job', 'Job cost', 'Note'], list.map((b) => [b.supplier, b.number, b.dated, Number(b.net_pence ?? 0) / 100, Number(b.vat_pence ?? 0) / 100, inFull(b) / 100, b.card ? 'Company card' : 'Supplier account', BILL_STATE[b.state][0], jobs[b.job_id ?? '']?.number, b.job_id ? (b.record_only ? 'Record only' : 'Added') : '', b.note]))
   return (
     <div className="cp-page">
       <Head title="Supplier invoices">
@@ -104,6 +105,12 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
   const [miles, setMiles] = useState(was?.miles ? String(Number(was.miles)) : '')
   const [on, setOn] = useState<ID | ''>(was?.job_id ?? job ?? '')
   const [note, setNote] = useState(was?.note ?? '')
+  const all = useCp((s) => s.all)
+  const can = useHas('record_only')
+  const [record, setRecord] = useState<boolean>()
+  // only what was bought for a job can be left out of what it cost. One that was for no job yet starts as a new one for it would
+  const asks = me.boss && can && !!on && kind === 'materials'
+  const kept = asks ? (record ?? (now?.job_id ? now.record_only : startsKept(all, on))) : !!now?.record_only
   const [file, setFile] = useState<ID | null>(was?.file_id ?? null)
   const [reply, setReply] = useState<string>()
   const picture = useRow('files', file)
@@ -116,8 +123,8 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
   const due = then ?? (far ? now_ : (pence ?? 0))
   const rate = then === undefined || then === now_ ? choices.mile_pence : Math.round((then / gone) * 10) / 10
   const mine = !was || (me.boss ? now?.state !== 'paid' : now?.state === 'asked' || now?.state === 'declined')
-  const row = { staff_id: who, kind, on_day: day, pence: due, vat_pence: far ? null : vat, miles: far ? gone : null, job_id: on || null, note: note.trim(), file_id: picture?.id ?? null }
-  const had = now && { staff_id: now.staff_id, kind: now.kind, on_day: now.on_day, pence: now.pence, vat_pence: now.vat_pence, miles: now.miles, job_id: now.job_id, note: now.note, file_id: now.file_id }
+  const row = { staff_id: who, kind, on_day: day, pence: due, vat_pence: far ? null : vat, miles: far ? gone : null, job_id: on || null, ...(me.boss && can ? { record_only: kept } : {}), note: note.trim(), file_id: picture?.id ?? null }
+  const had = now && { staff_id: now.staff_id, kind: now.kind, on_day: now.on_day, pence: now.pence, vat_pence: now.vat_pence, miles: now.miles, job_id: now.job_id, ...(me.boss && can ? { record_only: now.record_only } : {}), note: now.note, file_id: now.file_id }
   const over = !far && vat !== null && vat > due
   const ready = !!due && !over
   const changed = !!had && (Object.keys(had) as (keyof typeof had)[]).some((k) => String(row[k] ?? '') !== String(had[k] ?? ''))
@@ -205,6 +212,7 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
       </div>
       <Text label={far ? 'Journey' : 'Description'} value={note} set={setNote} />
       <Choose label="Job" optional value={on} set={setOn} options={[['', 'Not linked to a job'], ...toPick(jobs, on)]} />
+      {asks && <InCost job={on} kept={kept} set={setRecord} />}
       {!far && (pictures || (
         <Named label="Receipt" optional>
           <div className="cp-two half">
@@ -218,7 +226,8 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
     </Sheet>
   )
 }
-function CostRow({ c, who, plain }: { c: Cost; who?: boolean; plain?: boolean }) {
+export function CostRow({ c, who, plain, here }: { c: Cost; who?: boolean; plain?: boolean; /** On the job that it is for, which need not be said again. */ here?: boolean }) {
+  const me = useMe()
   const j = useRow('jobs', c.job_id)
   return (
     <Item press={() => open(<CostForm was={c} />)}>
@@ -226,7 +235,7 @@ function CostRow({ c, who, plain }: { c: Cost; who?: boolean; plain?: boolean })
       <span className="cp-spread">
       <span className="cp-grow">
         <span className="cp-b cp-cut" style={{ display: 'block' }}>{c.kind === 'mileage' && c.miles ? `${Number(c.miles)} miles` : COST_KIND[c.kind]}</span>
-        <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{who && <><Name who={c.staff_id} first />, </>}{[brief(c.on_day), c.note, j?.number].filter(Boolean).join(' · ')}</span>
+        <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{who && <><Name who={c.staff_id} first />, </>}{[brief(c.on_day), c.note, !here && j?.number, me.boss && !!c.job_id && c.kind === 'materials' && c.record_only && 'Record only'].filter(Boolean).join(' · ')}</span>
       </span>
       {!plain && <Pill look={COST_STATE[c.state][1]}>{COST_STATE[c.state][0]}</Pill>}
       </span>

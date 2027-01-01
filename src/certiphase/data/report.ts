@@ -124,9 +124,9 @@ export async function jobReport(id: ID, parts: Part[], whole = false): Promise<{
     const stuff = bits.materials.get(id) ?? []
     if (stuff.length) table('Materials', ['Item', 'Code', 'Status', 'Quantity', 'Cost'], stuff.map((x) => [x.name, x.code, MATERIAL_STATE[x.state], howMany(x), x.pence === null ? '' : pounds(costOf(x))]), [3, 4])
     const bills = bits.bills.get(id) ?? []
-    if (bills.length) table('Supplier invoices', ['Supplier', 'Number', 'Date', 'Before VAT', 'Total'], bills.map((b) => [b.supplier, b.number, b.dated ? full(b.dated) : '', pounds(Number(b.net_pence)), pounds(Number(b.net_pence) + Number(b.vat_pence))]), [3, 4])
+    if (bills.length) table('Supplier invoices', ['Supplier', 'Number', 'Date', 'Before VAT', 'Total'], bills.map((b) => [b.record_only ? `${b.supplier} (record only)`.trim() : b.supplier, b.number, b.dated ? full(b.dated) : '', pounds(Number(b.net_pence)), pounds(Number(b.net_pence) + Number(b.vat_pence))]), [3, 4])
     const costs = bits.costs.get(id) ?? []
-    if (costs.length) table('Expenses', ['Date', 'Employee', 'Item', 'Amount'], costs.map((x) => [full(x.on_day), all.staff[x.staff_id]?.name ?? '', [COST_KIND[x.kind], x.note].filter(Boolean).join(': '), pounds(x.pence)]), [3])
+    if (costs.length) table('Expenses', ['Date', 'Employee', 'Item', 'Amount'], costs.map((x) => [full(x.on_day), all.staff[x.staff_id]?.name ?? '', `${[COST_KIND[x.kind], x.note].filter(Boolean).join(': ')}${x.kind === 'materials' && x.record_only ? ' (record only)' : ''}`, pounds(x.pence)]), [3])
     const visits = [...(bits.visits.get(id) ?? [])].sort((a, b) => (a.starts < b.starts ? -1 : 1))
     if (visits.length) table('Visits', ['Date', 'Time', 'Employees', 'Notes'], visits.map((v) => [[...new Set([dayOf(v.starts), lastOn(v.starts, v.ends)])].map(full).join(' to '), v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`, v.staff.map((s) => all.staff[s]?.name).filter(Boolean).join(', '), v.notes]))
   }

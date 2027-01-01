@@ -1,16 +1,17 @@
 // Hours worked: putting them in and sending them, and for the creator, looking them over and paying by them.
 
-import { CheckCheck, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Clock, Download, Plus, Trash2 } from 'lucide-react'
-import { Fragment, useMemo, useState } from 'react'
+import { CheckCheck, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Clock, Download, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { agreeAll, clashes, sendWeek, usual } from '../data/acts'
 import { add, change, choicesNow, del, set, useChoices, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { TIME_KIND } from '../model/choices'
+import { hoursOf, LONGEST, minsTyped, sameDay, timesFor } from '../model/figures'
 import { daysOff } from '../model/holidays'
 import { breakFor, dayHours, expected, leftOut, lookAt, sentIn, TIME_STATE, total, type Week, weekFor, worked } from '../model/hours'
 import { onlyChanged, toPick } from '../model/jobs'
 import { covers, LEAVE } from '../model/leave'
 import type { Day, ID, Time, TimeKind, TimeState } from '../model/types'
-import { addDays, at, between, clock, dayOf, endsAt, long, meets, minutes, monday, near, nextDay, range, short, span, timeOf, today, weekday } from '../model/when'
+import { addDays, at, between, brief, clock, dayOf, endsAt, long, meets, minutes, monday, near, nextDay, range, short, span, timeOf, today, weekday } from '../model/when'
 import { Area, Btn, Card, Chip, Choose, cls, Empty, Face, Field, firstName, Head, Item, Named, Note, Pill, Sheet, Text, useNow, Who } from '../ui/kit'
 import { close, go, open, say, turn, useNav } from '../ui/nav'
 import { Wages } from './later'
@@ -64,6 +65,38 @@ export function Breaks({ value, set, usually, disabled }: { value: number; set: 
     </div>
   )
 }
+/** Hours worked, typed in any of the ways that people write them. Given in minutes, and as nothing where it cannot be read. */
+export function HoursBox({ id, label, mins, set, disabled, bad }: { id?: string; label?: string; mins: number | undefined; set: (mins: number | undefined) => void; disabled?: boolean; bad?: boolean }) {
+  const [text, setText] = useState(mins ? hoursOf(mins) : '')
+  const last = useRef(mins)
+  if (mins !== last.current) {
+    // changed from outside, such as by the times beside it, and not by typing here
+    last.current = mins
+    if (minsTyped(text) !== mins && (mins !== undefined || text.trim() === '')) setText(mins ? hoursOf(mins) : '')
+  }
+  return (
+    <div className="cp-with cp-hours">
+      <input
+        id={id}
+        className="cp-input cp-num"
+        inputMode="decimal"
+        autoComplete="off"
+        aria-label={label}
+        aria-invalid={bad || undefined}
+        value={text}
+        disabled={disabled}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          setText(e.target.value)
+          const n = minsTyped(e.target.value)
+          last.current = n
+          set(n)
+        }}
+      />
+      <span className="cp-after">hours</span>
+    </div>
+  )
+}
 /** Put hours in, or put them right. */
 export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?: Day; staff?: ID }) {
   const me = useMe()
@@ -74,7 +107,8 @@ export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?:
   const u = usual(who)
   const [on, setOn] = useState<Day>(() => (was ? dayOf(was.starts) : (day ?? lastWorked(who))))
   const [from, setFrom] = useState(was ? timeOf(was.starts) : u.start)
-  const [to, setTo] = useState(() => (was ? (was.ends ? timeOf(was.ends) : '') : on === today() && nowAt() < u.end && nowAt() > u.start ? nowAt() : u.end))
+  const endOf = (d: Day) => (d === today() && nowAt() < u.end && nowAt() > u.start ? nowAt() : u.end)
+  const [to, setTo] = useState(() => (was ? (was.ends ? timeOf(was.ends) : '') : endOf(on)))
   const [rested, setRest] = useState<number | undefined>(was?.ends ? was.break_mins : undefined)
   const [what, setWhat] = useState<string>(was ? (was.job_id ?? was.kind) : (job ?? ''))
   const [note, setNote] = useState(was?.note ?? '')
@@ -99,10 +133,26 @@ export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?:
     ...toPick(jobs, what, (j) => (me.boss || j.staff.includes(who)) && j.status !== 'cancelled'),
     ...(['travel', 'yard', 'training', 'other'] as TimeKind[]).map((k): [string, string] => [k, TIME_KIND[k]]),
   ]
-  const other = useRows('times').find((t) => t.id !== was?.id && t.staff_id === who && length > 0 && meets(t, { starts, ends }))
+  const every = useRows('times')
+  const other = every.find((t) => t.id !== was?.id && t.staff_id === who && length > 0 && meets(t, { starts, ends }))
+  // somebody who has this job down already that day may mean to put that right, and not to add to it
+  const had = was || what in TIME_KIND || !what ? [] : sameDay(every, who, what, on)
+  /** What has been typed for the hours, while it is not what the times come to. */
+  const [typed, setTyped] = useState<number>()
+  const tooLong = typed !== undefined && (typed <= 0 || typed > LONGEST)
+  const putHours = (mins: number | undefined) => {
+    setTyped(mins === undefined || mins <= 0 || mins > LONGEST ? (mins ?? 0) : undefined)
+    if (!mins || mins <= 0 || mins > LONGEST || !from || ahead) return
+    // a break that goes by how long they were there is not asked about again once the hours have been said
+    const pause = rested ?? breakFor((mins + u.break_mins) / 60, u.break_mins)
+    const is = timesFor({ starts, ends: null, break_mins: pause }, mins, soon)
+    setRest(pause)
+    setFrom(timeOf(is.starts))
+    setTo(timeOf(is.ends))
+  }
   // half a day off is half a day worked, so there is nothing to ask about that
   const off = clashes([who], starts, ends ?? starts).find((c) => c.off === 'whole')
-  const ready = !!what && !!from && !ahead && !over && !late && !allBreak && (running || !!ends) && !locked
+  const ready = !!what && !!from && !ahead && !over && !late && !allBreak && !tooLong && (running || !!ends) && !locked
   const isJob = !(what in TIME_KIND)
   const row = { staff_id: who, job_id: isJob ? what : null, kind: (isJob ? 'job' : what) as TimeKind, starts, ends, break_mins: rest, note: note.trim() }
   const save = () => {
@@ -114,7 +164,7 @@ export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?:
     // put right after a question: it goes back to be looked at
     if (was && live?.state === 'queried' && mine && !me.boss) set('times', was.id, { state: 'sent' })
     close()
-    say(was ? 'Time entry updated' : `${span(hours)} added${me.boss ? ' and approved' : ''}`, { name: 'Undo', act: back })
+    say(was ? 'Time entry updated' : `${span(hours)} added${me.boss ? ' and approved' : ''}${had.length ? `, making ${span(total(had) + hours)} on this job that day` : ''}`, { name: 'Undo', act: back })
   }
   // what is in the boxes is what is approved, and what it was is what Undo brings back
   const approve = () => {
@@ -128,13 +178,22 @@ export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?:
     <Sheet
       title={was ? (running ? 'Current time entry' : 'Edit time entry') : 'Add time'}
       more={live && <Pill look={LOOK[live.state]}>{TIME_STATE[live.state]}</Pill>}
-      foot={!locked && <Btn as="lead" big disabled={!ready} onClick={save}>{live?.state === 'queried' && !me.boss ? 'Save and resubmit' : 'Save'}</Btn>}
+      foot={!locked && <Btn as="lead" big disabled={!ready} onClick={save}>{live?.state === 'queried' && !me.boss ? 'Save and resubmit' : was ? 'Save' : hours > 0 ? `Add ${span(hours)}` : 'Add time'}</Btn>}
     >
       {live?.state === 'queried' && <Note><b className="cp-b">{me.boss ? 'Your query' : 'Query from your manager'}</b><div>{live.query}</div></Note>}
       {locked && <Note as="good">This entry has been approved. Contact your manager if it needs to be changed.</Note>}
       {me.boss && !was && <Named label="Employee"><Who one value={[who]} set={([w]) => setWho(w)} among={people} /></Named>}
       {locked ? <Named label="Job or activity"><div>{choose.find(([v]) => v === what)?.[1]}</div></Named> : <Choose label="Job or activity" value={what} set={setWhat} options={choose} hint={what ? undefined : 'Select a job or an activity.'} />}
-      <Text label="Date" type="date" value={on} max={today()} set={(v) => v && setOn(v)} disabled={locked} />
+      {had.length > 0 && (
+        <Note>
+          {mine ? 'You already have' : 'This employee already has'} {span(total(had))} on this job {on === today() ? 'today' : `on ${brief(on)}`}. What you add here is as well as that.
+          <div className="cp-btns" style={{ marginTop: 8 }}><Btn small onClick={() => (close(), open(<TimeForm was={had[0]} />))}><Pencil size={15} />Correct that entry instead</Btn></div>
+        </Note>
+      )}
+      <div className="cp-two half">
+        <Text label="Date" type="date" value={on} max={today()} set={(v) => v && (setOn(v), !was && from === u.start && to === endOf(on) && setTo(endOf(v)))} disabled={locked} />
+        {(!running || !!ends) && <Field label="Hours worked" bad={tooLong && 'Enter the hours, for example 7.5.'}>{(id) => <HoursBox id={id} mins={typed === undefined ? Math.round(hours * 60) : typed} set={putHours} disabled={locked || !from || ahead} bad={tooLong} />}</Field>}
+      </div>
       <div className="cp-two half">
         <Field label="Start" bad={!from ? 'Enter a start time.' : ahead && 'The start cannot be in the future.'}>{(id) => <input id={id} type="time" className="cp-input" value={from} disabled={locked} onChange={(e) => setFrom(e.target.value)} />}</Field>
         <Field label="End" hint={ends && nextDay(starts, ends)} bad={!from || ahead ? undefined : !to ? !running && 'Enter an end time.' : over ? 'The end must be after the start.' : late && 'The end cannot be in the future.'}>{(id) => <input id={id} type="time" className="cp-input" value={to} disabled={locked} onChange={(e) => setTo(e.target.value)} />}</Field>
@@ -143,7 +202,6 @@ export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?:
         <Breaks value={rest} set={setRest} usually={u.break_mins} disabled={locked} />
         {allBreak && <div className="cp-hint bad" role="alert">The break is as long as the time worked.</div>}
       </Named>
-      {hours > 0 && <p className="cp-row far cp-total"><span className="cp-2">Total</span><b className="cp-b cp-num">{span(hours)}</b></p>}
       {other && <Note>This overlaps an existing entry: {timeOf(other.starts)} to {other.ends ? timeOf(other.ends) : 'now'}.</Note>}
       {off && <Note as="info">{mine ? 'You were' : 'This employee was'} {off.why} on this date.</Note>}
       <Area label="Note" optional rows={2} value={note} set={setNote} disabled={locked} />
