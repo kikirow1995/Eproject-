@@ -31,11 +31,11 @@ export const saysMore = (was: Job, is: Job): boolean =>
 
 /** What a project is called. EProject lets somebody take the name off one. */
 export const nameOf = (d: Pick<Drawn, 'name'>): string => d.name.trim() || 'Untitled project'
-/** The projects that a job here may well be: for the same client, or at the same place where it has no client, and on no job here yet. The ones at the same place come first. */
-export function couldBe(job: Job, client: Client | undefined, jobs: readonly Pick<Job, 'eproject'>[], drawn: readonly Drawn[]): Drawn[] {
+/** The projects that a job here may well be: for the same client, or at the same place where it has no client, and on no job here yet but for the jobs that were made on one. The ones at the same place come first. */
+export function couldBe(job: Job, client: Client | undefined, jobs: readonly (Pick<Job, 'eproject'> & Partial<Pick<Job, 'explain'>>)[], drawn: readonly Drawn[]): Drawn[] {
   const code = plainCode(placeOf(job, client).postcode)
   const name = plainName(client?.name ?? '')
-  const taken = new Set(jobs.map((j) => j.eproject))
+  const taken = new Set(jobs.map((j) => (j.explain ? null : j.eproject)))
   const near = (d: Drawn) => Number(!!code && plainCode(d.postcode) === code)
   return drawn.filter((d) => !d.sample && !taken.has(d.id) && (name ? plainName(d.client) === name : near(d) > 0)).sort((a, b) => near(b) - near(a) || b.updated - a.updated)
 }

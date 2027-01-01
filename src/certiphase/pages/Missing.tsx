@@ -9,7 +9,7 @@ import { close, go, open } from '../ui/nav'
 import { AttachCerts, CertForm } from './later'
 
 /** What is worth saying there and then. That the time has not been approved, or an invoice not checked, comes with going through the job afterwards. */
-const NOW: Short['key'][] = ['certs', 'pdf', 'tasks']
+const NOW: Short['key'][] = ['certs', 'pdf', 'scenes', 'tasks']
 export function NotYet({ job: id, invoice }: { job: ID; /** Whether it has been invoiced is said here, for the creator. */ invoice?: boolean }) {
   const me = useMe()
   const job = useRow('jobs', id)
@@ -21,6 +21,7 @@ export function NotYet({ job: id, invoice }: { job: ID; /** Whether it has been 
   const ways: Partial<Record<Short['key'], [name: string, act: () => void]>> = {
     certs: ['Add certificate', () => open(me.boss ? <AttachCerts job={id} /> : <CertForm job={id} />)],
     pdf: ['View', to('certs')],
+    scenes: ['View', to('job')],
     tasks: ['View', to('job')],
     invoice: ['Add invoice', to('money')],
   }

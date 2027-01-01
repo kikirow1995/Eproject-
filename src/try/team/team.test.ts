@@ -8,6 +8,7 @@ import { addFile, handOver } from '../../certiphase/data/files'
 import { book, move } from '../../certiphase/data/acts'
 import { add, set, start, sync, theHost, useCp } from '../../certiphase/data/store'
 import { isOurs, pageOf } from '../../certiphase/model/feedback'
+import { picturesIn, worksOf } from '../../certiphase/model/scenes'
 import { type All, nothing, type Table, type Tables as Rows, TABLES } from '../../certiphase/model/types'
 import { addDays, addMonths } from '../../certiphase/model/when'
 import { startNav, useNav } from '../../certiphase/ui/nav'
@@ -48,7 +49,8 @@ describe('the made-up company', () => {
       expect(Object.values(world.all).flatMap((t) => Object.values(t)).filter((r) => !JSON.stringify(r).includes(MADE_UP))).toEqual([])
       expect(ids.filter((id) => !id.startsWith(MADE_UP)).length).toBeLessThan(15)
       expect([...everything.matchAll(/[\w.+-]+@([\w.-]+)/g)].map((m) => m[1]).filter((at) => !at.endsWith('.example'))).toEqual([])
-      expect([...everything.matchAll(/\b0\d[\d ]{8,12}\d\b/g)].map((m) => m[0]).filter((n) => !n.startsWith('01632 960'))).toEqual([])
+      // the end of somebody's mark can be all figures as well
+      expect([...everything.replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g, '').matchAll(/\b0\d[\d ]{8,12}\d\b/g)].map((m) => m[0]).filter((n) => !n.startsWith('01632 960'))).toEqual([])
       expect([...everything.matchAll(/\b[A-Z]{1,2}\d{1,2}[A-Z]? \d([A-Z]{2})\b/g)].map((m) => m[1]).filter((end) => !/^[XY]{2}$/.test(end))).toEqual([])
       expect(everything).not.toMatch(/certiphase/i)
     }
@@ -64,6 +66,21 @@ describe('the made-up company', () => {
       expect(lights.length).toBeGreaterThan(0)
       expect(lights.map((c) => c.next_on)).toEqual(lights.map((c) => addMonths(c.issued_on!, 12)))
     }
+  })
+  it('has a job in it that was made on a build, with the first scene of it done', async () => {
+    const world = company()
+    const [work, ...others] = Object.values(world.all.jobs).filter((j) => j.explain).flatMap((j) => worksOf(Object.values(world.all.scenes), j.id))
+    expect([others, work.scenes.length, work.done, work.closed]).toEqual([[], 3, 1, false])
+    const sams = backendFor(world, { id: SAM, boss: false }, () => false)
+    for (const s of work.scenes)
+      for (const path of picturesIn(s)) {
+        const drawn = await (await sams.getFile(path)).text()
+        // a picture that says the same of something twice is not shown at all
+        const twice = [...drawn.matchAll(/<\w+( [^>]*)?>/g)].filter(([tag]) => { const said = [...tag.matchAll(/ ([\w-]+)="/g)].map((m) => m[1]); return new Set(said).size !== said.length })
+        expect([path, drawn.length > 500, twice.map(([tag]) => tag)]).toEqual([path, true, []])
+      }
+    // somebody who is not on it has none of it
+    expect((await backendFor(world, { id: TOM, boss: false }, () => false).pull()).rows.scenes).toBeUndefined()
   })
   it('opens on a picture or a paper wherever there is one', async () => {
     const { all } = company()

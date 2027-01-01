@@ -699,4 +699,76 @@ describe('a customer’s answer to a quote', () => {
     app.st().undo()
     expect(app.st().project).toMatchObject({ quote: { declined: expect.any(String) }, notes: 'Typed in a cellar' })
   })
+
+  it('makes no second job where the phone has taken it in and the laptop is being worked on', async () => {
+    const { a, id, on, phone, laptop, yes } = await sent()
+    yes()
+    // the phone hears of it, and the account cannot be written to
+    s.refuse = (method, path) => (method === 'PATCH' && path.endsWith('/jobs') ? 'drop' : undefined)
+    expect((await on(phone)).st().index.map((m) => m.status)).toEqual(['booked'])
+    expect(inAccount(id).status).not.toBe('booked')
+    s.refuse = undefined
+    // meanwhile something is done on the laptop, where nothing has been heard
+    laptop.pick()
+    const busy = await page()
+    await busy.st().openProject(id)
+    busy.st().mutate((p) => void (p.notes = 'Typed on the laptop'))
+    await busy.st().closeProject()
+    for (const x of [laptop, phone, laptop, phone, laptop]) await on(x)
+    expect(jobsOf(a.firm)).toEqual(['Rewire, 12 High Street'])
+    expect(inAccount(id)).toMatchObject({ status: 'booked', notes: 'Typed on the laptop', quote: { accepted: expect.any(String) } })
+  })
+})
+
+describe('what whoever is doing the work has ticked off elsewhere', () => {
+  it('is put on by every device, and the build stays one build with all that has been done to it', async () => {
+    const a = person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const first = await page()
+    await first.st().createProject('12 High Street')
+    const id = first.st().project!.id
+    await first.st().closeProject()
+    await first.sync.syncNow()
+    const other = newDevice()
+    signIn(s, A, other)
+    const on = async (x: Device) => {
+      x.pick()
+      return page()
+    }
+    const inStep = async (x: Device) => (await on(x)).sync.syncNow()
+    await inStep(other)
+    const { stampOf } = await import('./decide')
+    const heard = async (x: Device, words: string, when: string) => {
+      const app = await on(x)
+      const { putIn } = await import('../model/store')
+      await putIn(id, (p) => void (p.occupier = words), (was) => stampOf(was, when), true)
+      return app
+    }
+    const row = () => s.jobs.get([...s.jobs.keys()].find((k) => k.includes(id))!)!
+    // on the one, which sends it, while the other is worked on and has not heard
+    await heard(d, 'one', '2099-01-01T10:00:00.000Z').then((app) => app.sync.syncNow())
+    expect(row().meta).toMatchObject({ updated: '2099-01-01T10:00:00.001Z', work: expect.any(String) })
+    const busy = await on(other)
+    await busy.st().openProject(id)
+    busy.st().mutate((p) => void (p.notes = 'Done here'))
+    await busy.st().closeProject()
+    for (const x of [other, d, other, d]) await inStep(x)
+    expect(jobsOf(a.firm)).toEqual(['12 High Street'])
+    expect(row().data).toMatchObject({ notes: 'Done here' })
+    expect(row().meta.work).toBeUndefined()
+    // heard on both, which then are the same
+    for (const x of [d, other]) await heard(x, 'two', '2099-01-01T11:00:00.000Z')
+    for (const x of [other, d, other]) await inStep(x)
+    expect(jobsOf(a.firm)).toEqual(['12 High Street'])
+    expect(row().data).toMatchObject({ notes: 'Done here', occupier: 'two' })
+    // work on both is still kept as two
+    for (const [x, words] of [[d, 'On the phone'], [other, 'On the laptop']] as const) {
+      const app = await on(x)
+      await app.st().openProject(id)
+      app.st().mutate((p) => void (p.notes = words))
+      await app.st().closeProject()
+    }
+    for (const x of [d, other, other, d]) await inStep(x)
+    expect(jobsOf(a.firm)).toEqual(['12 High Street', '12 High Street (second version)'])
+  })
 })

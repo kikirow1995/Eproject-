@@ -6,17 +6,18 @@ import { COST_KIND, MATERIAL_STATE, PAY_WAY } from '../model/choices'
 import { total } from '../model/hours'
 import { byNewest, called, clientOf, howMany, placeOf, STATUS } from '../model/jobs'
 import { owed, pounds, received } from '../model/money'
+import { worksOf } from '../model/scenes'
 import type { Filed, ID } from '../model/types'
 import { dayOf, full, lastOn, span, timeOf, today } from '../model/when'
 import { happened } from '../model/whereabouts'
-import { INK, M, paper, photo, plain, SOFT, W } from './paper'
+import { INK, M, paper, photo, plain, scenePhoto, SOFT, W } from './paper'
 import { choicesNow, listOf, useCp } from './store'
 
 /** What can be put in it, or left out. */
-export type Part = 'about' | 'done' | 'notes' | 'photos' | 'materials' | 'time' | 'certs' | 'signed'
+export type Part = 'about' | 'scenes' | 'done' | 'notes' | 'photos' | 'materials' | 'time' | 'certs' | 'signed'
 
 /** All of it, with the money and what is private, to be kept and not sent. */
-export const jobRecord = (id: ID) => jobReport(id, ['about', 'done', 'notes', 'photos', 'materials', 'time', 'certs', 'signed'], true)
+export const jobRecord = (id: ID) => jobReport(id, ['about', 'scenes', 'done', 'notes', 'photos', 'materials', 'time', 'certs', 'signed'], true)
 
 export async function jobReport(id: ID, parts: Part[], whole = false): Promise<{ blob: Blob; name: string }> {
   const { all } = useCp.getState()
@@ -45,6 +46,30 @@ export async function jobReport(id: ID, parts: Part[], whole = false): Promise<{
     heading('Description of work')
     if (j.about) text(j.about)
     if (whole && j.access) text(`Access: ${j.access}`)
+  }
+  const works = has('scenes') ? worksOf(listOf(all, 'scenes'), id) : []
+  for (const w of works) {
+    const name = works.length > 1 || w.called !== j.title ? w.called : 'Scene by scene'
+    // the picture on the left, and beside it what was to be done there. So many of them, as with the photos, and the words of them all
+    const pics = await Promise.all(w.scenes.map((s, i) => (s.pic && i < 24 ? scenePhoto({ path: s.pic, w: s.w, h: s.h, marks: s.marks }, s.view).catch(() => undefined) : undefined)))
+    w.scenes.forEach((s, i) => {
+      const pic = pics[i]
+      const wide = 74
+      const k = pic && Math.min(wide / pic.w, 62 / pic.h)
+      const tall = pic && k ? pic.h * k : 0
+      room(Math.max(24, tall + 4) + (i ? 0 : 14))
+      if (!i) heading(name)
+      const [top, page] = [on.y, d.getNumberOfPages()]
+      if (pic && k) d.addImage(pic.data, 'JPEG', M, top, pic.w * k, tall, undefined, 'FAST')
+      const at = pic ? { x: M + wide + 6, w: W - 2 * M - wide - 6 } : { x: M, w: W - 2 * M }
+      on.y = top + 1
+      text([`Scene ${i + 1}`, s.name].filter(Boolean).join('. '), { ...at, bold: true, gap: 1 })
+      if (s.words) text(s.words, { ...at, gap: 1 })
+      if (s.done_at || w.closed) text(s.done_at ? `Completed ${full(dayOf(s.done_at))}` : 'Completed', { ...at, size: 9, rgb: SOFT, gap: 1 })
+      // more words than picture can have gone on to another page, and then the picture is above them on the one before
+      if (d.getNumberOfPages() === page) on.y = Math.max(on.y, top + tall)
+      on.y += 5
+    })
   }
   const tasks = listOf(all, 'tasks').filter((t) => t.job_id === id && (whole || t.done_at)).sort((a, b) => a.sort - b.sort)
   if (has('done') && tasks.length) {

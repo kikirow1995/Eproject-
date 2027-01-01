@@ -3,18 +3,22 @@
 
 export interface Here {
   updated: string
+  /** When somebody last did something to it, where what has happened since was only heard from elsewhere (workOf in the model). */
+  work?: string
 }
 /** How they stood when they were last the same. */
 export interface Base {
   /** None for one that is not known to be there yet. */
   rev: number
   updated: string
+  work?: string
   /** What has been sent from here since, by when each was changed. It may have got there with nothing heard back. */
   sent?: string[]
 }
 export interface There {
   rev: number
   updated: string
+  work?: string
   deleted: boolean
 }
 
@@ -37,29 +41,37 @@ export type Step =
   /** Gone from both. */
   | 'forget'
 
+const workIn = (x: Here): string => x.work ?? x.updated
+/** Nobody has done anything to it since: all that has happened was heard from elsewhere, and it says so itself. */
+const onlyHeard = (x: Here, base: Base | undefined): boolean => !!base && x.work !== undefined && x.work === workIn(base)
+/** How one stands, to be kept. */
+export const standsAt = (rev: number, x: Here): Base => ({ rev, updated: x.updated, ...(workIn(x) === x.updated ? {} : { work: x.work }) })
+
 export function decide(here: Here | undefined, base: Base | undefined, there: There | undefined): Step {
   if (!here) {
     if (!there || there.deleted) return base ? 'forget' : 'nothing'
     if (!base) return 'pull'
     // deleted here; but somebody has worked on it since, and work is never thrown away
-    return there.rev === base.rev ? 'delete' : 'pull'
+    return there.rev === base.rev || onlyHeard(there, base) ? 'delete' : 'pull'
   }
   if (!there) return 'add'
   const mine = !base || here.updated !== base.updated
   const theirs = !base || there.rev !== base.rev
-  if (there.deleted) return mine ? 'push' : 'drop'
+  if (there.deleted) return mine && !onlyHeard(here, base) ? 'push' : 'drop'
   if (!mine && !theirs) return 'nothing'
   // saved, but the answer never came back
-  if (here.updated === there.updated) return 'note'
+  if (here.updated === there.updated && workIn(here) === workIn(there)) return 'note'
   if (!theirs) return 'push'
-  return mine ? 'both' : 'pull'
+  // what was heard on one of them is heard again on the other, where it is not there yet. Only what somebody has done has to be kept
+  if (!mine || onlyHeard(here, base)) return 'pull'
+  return onlyHeard(there, base) ? 'push' : 'both'
 }
 
 /**
  * What is there was sent from here, and only the answer never came back, as when a phone is put away just then: that is how
  * the two stand now. Without this, the next thing done here would be taken for work on a second device.
  */
-export const landed = (base: Base | undefined, there: Pick<There, 'rev' | 'updated'> | undefined): Base | undefined => (there && base?.sent?.includes(there.updated) ? { rev: there.rev, updated: there.updated } : base)
+export const landed = (base: Base | undefined, there: Omit<There, 'deleted'> | undefined): Base | undefined => (there && base?.sent?.includes(there.updated) ? standsAt(there.rev, there) : base)
 
 /**
  * When a job was last changed, once a customer's answer has been put on it. Every device that hears of the answer
@@ -67,7 +79,7 @@ export const landed = (base: Base | undefined, there: Pick<There, 'rev' | 'updat
  */
 export const stampOf = (updated: string, when: string): string => new Date(Math.max(Date.parse(updated) || 0, Date.parse(when) || 0) + 1).toISOString()
 
-/** All that has been done to the one in the account since they were the same is that an answer was put on it. */
+/** All that has been done to the one in the account since they were the same is that an answer was put on it, by an app from before a build said so itself. */
 export function onlyAnswered(base: Base, there: There, answers: readonly string[]): boolean {
   let at = [base.updated, ...(base.sent ?? [])]
   // there may be more than one quote on it, each with an answer

@@ -77,7 +77,7 @@ export const drawnFrom = (index: readonly ProjectMeta[], boss = false): Drawn[] 
     })
 
 /** A job there and a visit to one, as far as is wanted to say how it stands. */
-export type HeldJob = Pick<Job, 'id' | 'number' | 'title' | 'status' | 'eproject' | 'created_at' | 'finished_at'>
+export type HeldJob = Pick<Job, 'id' | 'number' | 'title' | 'status' | 'eproject' | 'created_at' | 'finished_at'> & Partial<Pick<Job, 'explain'>>
 export type HeldVisit = Pick<Visit, 'id' | 'job_id' | 'starts' | 'ends'>
 /** The jobs there that are drawn up here, each with how it stands: "Scheduled Tue 5 Jan". Where one here is several there, the last that was made comes first. */
 export function jobsThere(jobs: readonly HeldJob[], visits: readonly HeldVisit[], now = new Date().toISOString()): TheirJob[] {
@@ -92,7 +92,7 @@ export function jobsThere(jobs: readonly HeldJob[], visits: readonly HeldVisit[]
       const at = next.get(j.id)
       const { name } = STATUS[j.status]
       const says = isDone(j) ? `${name}${j.status === 'finished' && j.finished_at ? ` ${brief(dayOf(j.finished_at))}` : ''}` : !at || j.status === 'cancelled' ? name : j.status === 'booked' ? `${name} ${short(dayOf(at))}` : `${name}, next visit ${short(dayOf(at))}`
-      return [{ id: j.id, number: j.number, title: j.title, eproject: j.eproject, says, made: j.created_at }]
+      return [{ id: j.id, number: j.number, title: j.title, eproject: j.eproject, says, ...(j.explain ? { explain: j.explain } : {}), ...(j.status === 'cancelled' ? { cancelled: true as const } : {}), ...(isDone(j) ? { done: true as const } : {}), ...(j.status === 'closed' ? { away: true as const } : {}), made: j.created_at }]
     })
     .sort((a, b) => b.made.localeCompare(a.made))
     .map(({ made: _m, ...j }) => j)

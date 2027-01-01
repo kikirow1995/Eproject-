@@ -68,7 +68,7 @@ export function fakeServer() {
     const at = Number(q.get('offset') ?? 0)
     const n = Number(q.get('limit') ?? 1000)
     const cols = (q.get('select') ?? '*').split(',')
-    const cut = rows.slice(at, at + n).map((r) => (cols.includes('*') ? r : Object.fromEntries(cols.map((c) => (c.includes(':') ? [c.split(':')[0], r.data?.updated ?? null] : [c, r[c]])))))
+    const cut = rows.slice(at, at + n).map((r) => (cols.includes('*') ? r : Object.fromEntries(cols.map((c) => (c.includes(':') ? [c.split(':')[0], c.split(':')[1].split(/->>?/).reduce((x: any, k) => x?.[k], r) ?? null] : [c, r[c]])))))
     if (accept.includes('vnd.pgrst.object')) return cut.length === 1 ? json(cut[0]) : json({ code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned', details: '', hint: null }, 406)
     return json(structuredClone(cut), 200, { 'content-range': `${at}-${at + cut.length - 1}/${rows.length}` })
   }

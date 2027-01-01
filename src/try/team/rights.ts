@@ -43,6 +43,7 @@ export const CREW: Partial<Record<Table, Partial<Record<Op['do'], Rule>>>> = {
   people: { set: self },
   jobs: { set: ({ row, was, me }) => !!was.staff?.includes(me) && Object.keys(row).every((k) => k === 'status') },
   tasks: { add: ({ now, on }) => on(now), set: ({ was, on }) => on(was), del: byThem },
+  scenes: { set: ({ was, on }) => on(was) },
   visits: { add: (x) => alone(x.now, x.me) && loose(x), set: ({ was, now, me }) => was.by_id === me && alone(was, me) && alone(now, me), del: ({ was, me }) => was.by_id === me && alone(was, me) },
   times: { add: (x) => own(x) && loose(x), set: (x) => own(x) && loose(x) && x.was.state !== 'agreed' && x.now.state !== 'agreed', del: (x) => own(x) && x.was.state !== 'agreed' },
   notes: { add: ({ now, on }) => on(now) && !now.hidden, set: (x) => byThem(x) && !x.now.hidden, del: byThem },

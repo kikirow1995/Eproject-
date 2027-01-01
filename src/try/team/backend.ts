@@ -7,6 +7,7 @@ import { carry, refusal, visibleTo } from '../../certiphase/data/rules'
 import type { Somebody } from '../../certiphase/model/access'
 import type { Feedback } from '../../certiphase/model/feedback'
 import { measure } from '../../certiphase/model/measure'
+import { isThere } from '../../certiphase/model/scenes'
 import { type All, type Bonus, type ID, type Metric, type Row, SINCE, type Table, TABLES } from '../../certiphase/model/types'
 import { range } from '../../certiphase/model/when'
 import { MADE_UP } from '../../account/state'
@@ -177,7 +178,9 @@ export function backendFor(world: World, me: { id: ID; boss: boolean }, left: ()
     async putFile(path, file) {
       if (!left()) world.files.set(path, file)
     },
-    async getFile(path) {
+    async getFile(at) {
+      // the pictures of a job that was made on a build are EProject's
+      const path = isThere(at) ?? at
       const file = world.files.get(path) ?? (await (await import('./pictures')).madeUp(path, world.all))
       if (!file) throw new Refused('This file is no longer available.')
       return file

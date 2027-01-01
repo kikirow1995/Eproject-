@@ -105,6 +105,7 @@ export function hostOf(who: Who): Host {
     // read and shown on the device itself, as the real one does it
     readCertificate: async (pdf) => (await import('../../account/certiphaseCerts')).readCertificate(pdf),
     openPdf: async (pdf) => (await import('../../platform/pdf')).openPdf(pdf),
+    marked: async (picture, on) => (await import('../../features/Marks')).withMarks(picture, on),
     // on the device it is among the creator's own, by the name that the real one of the same day has: a payroll, or a calendar to be put on a phone
     save: async (blob, name) => void (await sendFile(blob, `Made up - ${name}`, name)),
     signOut: () => void import('../ways').then((w) => w.stop()),

@@ -49,8 +49,23 @@ describe('looking for something in the archive', () => {
   })
 })
 
+const scene = (id: string, x: object = {}) => ({ id, job_id: '1', eproject: 'home', explain: 'e', step: id, sort: 1, called: 'Garage supply', say: 'Gate code from the office', name: '', words: 'New board by the door', done_at: null, closed_at: null, shut_at: null, photos: [], created_at: '', ...x }) as never
+describe('a job that was made on a build', () => {
+  it('is found by what its scenes say, and by what it is called there', () => {
+    const all = and(company(), 'scenes', scene('a'), scene('b', { sort: 2, words: 'Duct under the patio' }))
+    expect([find(all, 'garage supply'), find(all, 'gate code'), find(all, 'patio'), find(all, 'by the door')]).toEqual(Array(4).fill([['1', 'Scenes']]))
+  })
+})
+
 describe('what is not on a job yet', () => {
   const said = (all: All, id = '1') => missing(all, all.jobs[id]).map((s) => s.words)
+  it('has the scenes that nobody ticked, where it was finished without them', () => {
+    const shut = { closed_at: '2026-03-01', shut_at: '2026-03-01' }
+    const with2 = (x: object, y: object) => said(and(company(), 'scenes', scene('a', x), scene('b', { sort: 2, ...y })))
+    expect(with2({ ...shut, done_at: '2026-03-01' }, shut)).toContain('1 scene not ticked as completed')
+    expect(with2(shut, shut)).toContain('2 scenes not ticked as completed')
+    expect(with2({ done_at: '2026-03-01' }, { done_at: '2026-03-01' }).join()).not.toContain('scene')
+  })
   it('is said a thing at a time, and never when it is there', () => {
     let all = company()
     expect(said(all)).toEqual(['No certificate attached', 'Not invoiced'])

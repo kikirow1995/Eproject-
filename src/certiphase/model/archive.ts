@@ -4,6 +4,7 @@
 import { STATUS, called, clientOf, howMany, jobMatches, oneLine, placeOf, plain, wordsIn } from './jobs'
 import { standingOf } from './charge'
 import { balance, owed, pounds, received } from './money'
+import { notTicked } from './scenes'
 import type { All, Cert, Client, Day, Filed, ID, Job, Payment, Row } from './types'
 import { dayOf, full, month } from './when'
 
@@ -30,8 +31,8 @@ export interface Folder {
   left: number
 }
 
-type Bits = { [T in 'certs' | 'payments' | 'charges' | 'notes' | 'files' | 'bills' | 'tasks' | 'materials' | 'visits' | 'times' | 'costs' | 'reviews']: Map<ID, All[T][ID][]> }
-const TABLES = ['certs', 'payments', 'charges', 'notes', 'files', 'bills', 'tasks', 'materials', 'visits', 'times', 'costs', 'reviews'] as const
+type Bits = { [T in 'certs' | 'payments' | 'charges' | 'notes' | 'files' | 'bills' | 'tasks' | 'scenes' | 'materials' | 'visits' | 'times' | 'costs' | 'reviews']: Map<ID, All[T][ID][]> }
+const TABLES = ['certs', 'payments', 'charges', 'notes', 'files', 'bills', 'tasks', 'scenes', 'materials', 'visits', 'times', 'costs', 'reviews'] as const
 const sorted = new Map<keyof Bits, { from: object; by: Map<ID, Row[]> }>()
 let last: { all?: All; bits?: Bits } = {}
 /** Everything that is on a job, by the job. Each table is gone through again only once something in it has changed. */
@@ -157,8 +158,8 @@ export function wordsOf(all: All, f: Folder): Hit[] {
   const { job: j, client: c } = f
   const bits = bitsOf(all)
   const m = all.money[j.id]
-  const some = <T extends keyof Bits>(t: T, where: string, words: (r: All[T][ID]) => (string | number | null | undefined)[]): Hit[] =>
-    (bits[t].get(j.id) ?? []).map((r) => ({ where, words: words(r as never).filter((x) => x !== '' && x !== null && x !== undefined).join(' ') })).filter((h) => h.words)
+  const some = <T extends keyof Bits>(t: T, where: string, words: (r: All[T][ID]) => (string | number | false | null | undefined)[]): Hit[] =>
+    (bits[t].get(j.id) ?? []).map((r) => ({ where, words: words(r as never).filter((x) => x !== '' && x !== false && x !== null && x !== undefined).join(' ') })).filter((h) => h.words)
   return [
     { where: 'Job', words: [j.number, called(j), j.kind, j.site, j.address, j.postcode, STATUS[j.status].name, full(f.on)].filter(Boolean).join(' ') },
     { where: 'Client', words: [c?.name, c?.contact, c?.phone, c?.phone2, c?.email, c?.address, c?.postcode, j.contact, j.contact_phone].filter(Boolean).join(' ') },
@@ -168,6 +169,7 @@ export function wordsOf(all: All, f: Folder): Hit[] {
     ...some('payments', 'Payments', (x) => [pounds(x.pence), x.note]),
     ...some('notes', 'Notes', (x) => [x.text]),
     ...some('tasks', 'Checklist', (x) => [x.text]),
+    ...some('scenes', 'Scenes', (x) => [x.sort === 1 && x.called, x.sort === 1 && x.say, x.name, x.words]),
     ...some('materials', 'Materials', (x) => [x.name, x.code, howMany(x)]),
     ...some('bills', 'Supplier invoices', (x) => [x.supplier, x.number, pounds(Number(x.net_pence) + Number(x.vat_pence)), x.record_only && x.net_pence !== null ? '(record only)' : '']),
     ...some('files', 'Photos and documents', (x) => [x.name.replace(/^(IMG|DSC|PXL)?[\s_-]*[\d_-]+\.\w+$/i, ''), x.caption]),
@@ -231,7 +233,7 @@ function near(s: string, words: string[]): string {
 // ── before it is put away ──
 
 export interface Short {
-  key: 'certs' | 'pdf' | 'invoice' | 'paid' | 'bills' | 'times' | 'tasks'
+  key: 'certs' | 'pdf' | 'invoice' | 'paid' | 'bills' | 'times' | 'tasks' | 'scenes'
   words: string
 }
 /** What somebody might want to see to first. None of it stops a job being put away. */
@@ -246,6 +248,7 @@ export function missing(all: All, job: Job): Short[] {
   const bills = (bits.bills.get(job.id) ?? []).filter((b) => b.state === 'new').length
   const times = (bits.times.get(job.id) ?? []).filter((t) => t.state !== 'agreed').length
   const tasks = (bits.tasks.get(job.id) ?? []).filter((t) => !t.done_at).length
+  const scenes = notTicked(bits.scenes.get(job.id) ?? [], job.id).length
   const out: (Short | false)[] = [
     !f.certs.length && { key: 'certs', words: 'No certificate attached' },
     bare > 0 && { key: 'pdf', words: n(bare, 'certificate without a file', 'certificates without a file') },
@@ -253,6 +256,7 @@ export function missing(all: All, job: Job): Short[] {
     !!m?.invoiced_on && !m.paid_on && { key: 'paid', words: f.left > 0 ? `${pounds(f.left)} unpaid` : 'Payment not recorded' },
     bills > 0 && { key: 'bills', words: n(bills, 'supplier invoice to check', 'supplier invoices to check') },
     times > 0 && { key: 'times', words: n(times, 'time entry not approved', 'time entries not approved') },
+    scenes > 0 && { key: 'scenes', words: n(scenes, 'scene not ticked as completed', 'scenes not ticked as completed') },
     tasks > 0 && { key: 'tasks', words: n(tasks, 'checklist item outstanding', 'checklist items outstanding') },
   ]
   return out.filter((x) => !!x)

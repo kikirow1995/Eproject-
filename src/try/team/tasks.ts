@@ -28,6 +28,8 @@ const samsJob = (): ID | undefined => {
   const mine = rows('jobs').filter((j) => j.staff.includes(SAM))
   return rows('times').find((t) => t.staff_id === SAM && t.job_id && !t.ends)?.job_id ?? (mine.find((j) => j.status === 'going') ?? mine.find((j) => j.status === 'booked'))?.id
 }
+/** The next scene to be done of the job that was made on a build. */
+const drawn = () => rows('scenes').filter((s) => !s.done_at).sort((a, b) => a.sort - b.sort)[0] ?? rows('scenes')[0]
 const finished = () => rows('jobs').filter((j) => j.status === 'finished').sort((a, b) => ((a.finished_at ?? '') < (b.finished_at ?? '') ? 1 : -1))
 /** Sent back since, for another visit, or waiting for one from the start. */
 const sentBack = (job: ID | null): boolean => !!job && (team.was?.all.jobs[job]?.status === 'unfinished' || any('notes', (n, was) => !was && n.outcome === 'unfinished' && n.job_id === job))
@@ -91,6 +93,11 @@ const SAMS: Said[] = [
     id: 'list', part: 'At work', name: 'Tick something off the job’s checklist', at: () => ({ page: 'job', id: samsJob() }),
     say: 'Under Checklist, tick what has been done.',
     worked: () => all([any('tasks', (t, was) => t.done_at && !was?.done_at && t.done_by === SAM), 'Nothing on a job’s checklist has been ticked.']),
+  },
+  {
+    id: 'scenes', part: 'At work', name: 'Go through a job that was drawn in EProject', at: () => ({ page: 'job', id: drawn()?.job_id }),
+    say: 'Press View scenes and go from one to the next. Each has a picture and what needs doing. Press Mark as completed on one that has been done.',
+    worked: () => all([any('scenes', (s, was) => s.done_at && !was?.done_at && s.done_by === SAM), 'No scene has been marked as completed.'], [any('scenes', (s) => s.to_hear), 'It is ticked here, but EProject has not been told.']),
   },
   {
     id: 'finish', part: 'At work', name: 'Finish a job', at: () => ({ page: 'job', id: samsJob() }),

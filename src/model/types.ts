@@ -1110,6 +1110,11 @@ export interface Project {
   example?: ExampleId | 'house' | 'plots'
   created: string
   updated: string
+  /**
+   * The last change to it was only heard from elsewhere (an answer to a quote, or something ticked off by whoever is doing it), and
+   * every device puts that on for itself: when that was, and when somebody last did something to it.
+   */
+  heard?: { at: string; was: string }
   supply: Supply
   buildings: Building[]
   boards: Board[]
@@ -1501,6 +1506,13 @@ export interface ExplainStep {
   done?: string
   /** What it was like when it came from a customer, in short: what has been changed in it since is the electrician's, and stays. */
   came?: string
+  told?: Told
+}
+
+/** What was last heard from Certiphase about something being done: when it was said there, and whether it then stood as done here. */
+export interface Told {
+  at: string
+  done: boolean
 }
 
 /** A job on a build, told in scenes one after another. */
@@ -1529,6 +1541,13 @@ export interface Explain {
   /** A customer's own, made on their copy; and once they have sent it, the request it went with. */
   own?: boolean
   sent?: ID
+  /**
+   * For whoever has the company's jobs in Certiphase as well (account/goesOver.ts): what the job that is made for it there goes by, or nothing
+   * at all in it where it is not to be there; and the one there that it is only a part of, which comes before that. Not set: nobody has said.
+   */
+  over?: string
+  within?: string
+  told?: Told
 }
 
 /** Who a read-only copy came from, and when it was made. */
@@ -1615,6 +1634,8 @@ export interface ProjectMeta {
   clientName: string
   created?: string
   updated: string
+  /** When somebody last did something to it, where what has happened since was only heard from elsewhere. */
+  work?: string
   counts: { buildings: number; circuits: number; points: number; certificates: number }
   kind?: 'house' | 'site'
   /** Left out for a home. */

@@ -4,7 +4,7 @@ import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
 import { merged, threeWays, tookIn } from './settle'
 import { settleAddresses } from './address'
-import { nowIso, tradeOf, uid } from './basics'
+import { nowIso, tradeOf, uid, workOf } from './basics'
 import { create } from 'zustand'
 import { keep, kept } from '../platform/kept'
 import { borrow, putPictures, sweepPictures } from '../platform/pictures'
@@ -19,7 +19,7 @@ import type { FinishOn } from './finishing'
 import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './filing'
 import {
   addBuilding, addLevel, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, ensureGrounds, finishPictures, followFacings, followNotes, isOpen, jobLines, keepIssued, keepNotes, keepPhotos, keepPrices, keepRegister,
-  linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, ROAD_KIND, settleAttics, settleTicks, sharedBy, shortList, stairRise, stillStands, stillTheirs, stillWished, sweepLib, upgradeStair, usesOf,
+  linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, ROAD_KIND, settleAttics, settleTicks, sharedBy, shortList, stairRise, stillStands, stillTheirs, stillWished, sweepLib, untied, upgradeStair, usesOf,
   whereFor, withFurniture, withJob,
 } from './job'
 import type { ConservatoryPart } from './library'
@@ -481,6 +481,7 @@ export function metaOf(p: Project): ProjectMeta {
     ...(p.shared ? {} : { client: { ...p.client } }),
     created: p.created ?? '',
     updated: p.updated,
+    ...(workOf(p) === p.updated ? {} : { work: workOf(p) }),
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
     ...(p.premises && p.premises !== 'domestic' ? { premises: p.premises } : {}),
@@ -1154,15 +1155,20 @@ export async function addQuietly(p: Project): Promise<boolean> {
 /**
  * Change a job wherever it is: the one that is open, one that is being looked at as the client sees it, or one that is
  * not open at all. It is not one for Undo. For what comes from the account, and for work that was still being got ready
- * when whoever was doing it moved on. False: it is not on the device any more.
+ * when whoever was doing it moved on. False: it is not on the device any more. `heard`: it is no work of anybody's here, and every
+ * device that hears of it puts it on for itself (see decide.ts in the account).
  */
-export async function putIn(id: ID, fn: (p: Project) => void, stamp: (updated: string) => string = nowIso): Promise<boolean> {
+export async function putIn(id: ID, fn: (p: Project) => void, stamp: (updated: string) => string = nowIso, heard = false): Promise<boolean> {
   await withJob()
   const { getState: get, setState: set } = useStore
   const kv = await storage()
   // a client or an address put right from elsewhere goes on to the certificates still being written, as it does on the job itself
   const too = (p: Project): Project => draftsFollow(produce(p, (d) => void fn(d)), p)
-  const as = (p: Project): Project => keepPrices(produce(too(p), (d) => void (d.updated = stamp(p.updated))), tradeOf(get().settings))
+  const dated = (d: Project, p: Project) => {
+    d.updated = stamp(p.updated)
+    if (heard) d.heard = { at: d.updated, was: workOf(p) }
+  }
+  const as = (p: Project): Project => keepPrices(produce(too(p), (d) => dated(d, p)), tradeOf(get().settings))
   const open = get().own ?? get().project
   if (open?.id === id) {
     const next = as(open)
@@ -1646,7 +1652,7 @@ export const useStore = create<State>((set, get) => ({
     const from = onScreen() ? (get().own ?? get().project) : await kv.get<Project>(`project:${id}`).catch(() => undefined)
     if (!from) return undefined
     const to = uid()
-    const as = (q: Project): Project => (q.id === id ? { ...q, id: to, name: name ?? q.name, ...(q.from ? { from: { ...q.from, id: to } } : {}) } : q)
+    const as = (q: Project): Project => (q.id === id ? { ...q, id: to, name: name ?? q.name, ...(q.from ? { from: { ...q.from, id: to } } : {}), ...(q.explains ? { explains: q.explains.map(untied) } : {}) } : q)
     await put(kv, as(migrate(from)))
     // the guided demo numbers its papers as it goes: once its house is a job like any other, the next one follows on
     passNumbers([as(migrate(from))])

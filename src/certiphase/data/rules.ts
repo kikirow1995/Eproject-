@@ -12,7 +12,7 @@ import { invoiced } from '../model/charge'
 import { owed, paidInFull, pounds } from '../model/money'
 import { inTurn, rateOn } from '../model/rates'
 import { howOften, peopleFor } from '../model/todos'
-import { type Alert, type All, type AsFiled, type Bonus, type Client, type Cost, type Done, type Handover, type ID, type Job, type Kit, type Logged, type Moment, type Pass, type Rate, type Row, type Status, type Table, TABLES, type Tables, type Time, type Todo, type Visit, type Withheld } from '../model/types'
+import { type Alert, type All, type AsFiled, type Bonus, type Client, type Cost, type Done, type Handover, type ID, type Job, type Kit, type Logged, type Moment, type Pass, type Rate, type Row, type Scene, type Status, type Table, TABLES, type Tables, type Time, type Todo, type Visit, type Withheld } from '../model/types'
 import { between, dayOf, short, timeOf, today } from '../model/when'
 
 export interface Who {
@@ -33,11 +33,12 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   rates: () => ({ staff_id: '', from_on: today(), hour_pence: 0, cost_pence: 0 }),
   clients: () => ({ name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '', archived: false }),
   client_notes: () => ({ notes: '' }),
-  jobs: () => ({ number: '', title: '', kind: '', status: 'new', urgent: false, client_id: null, site: '', address: '', postcode: '', contact: '', contact_phone: '', access: '', about: '', due_on: null, hours: null, staff: [], returns: 0, eproject: null, finished_at: null, finished_by: null, closed_at: null, filed: null, by_id: null }),
+  jobs: () => ({ number: '', title: '', kind: '', status: 'new', urgent: false, client_id: null, site: '', address: '', postcode: '', contact: '', contact_phone: '', access: '', about: '', due_on: null, hours: null, staff: [], returns: 0, eproject: null, explain: null, finished_at: null, finished_by: null, closed_at: null, filed: null, by_id: null }),
   money: () => ({ basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '' }),
   payments: () => ({ job_id: '', on_day: today(), pence: 0, how: 'bank', note: '', by_id: null }),
   charges: () => ({ job_id: '', on_day: today(), number: '', labour_pence: 0, material_pence: 0, other_pence: 0, other_for: '', vat_pence: 0, by_id: null }),
   tasks: () => ({ job_id: '', text: '', sort: 0, done_at: null, done_by: null, by_id: null }),
+  scenes: () => ({ job_id: '', eproject: '', explain: '', step: '', sort: 0, called: '', say: '', view: 'plan', name: '', words: '', pic: '', w: 4, h: 3, marks: [], photos: [], done_at: null, done_by: null, closed_at: null, ticked_at: null, shut_at: null, to_hear: false }),
   visits: () => ({ job_id: null, kind: 'job', title: '', starts: '', ends: '', all_day: false, staff: [], notes: '', by_id: null }),
   times: () => ({ staff_id: '', job_id: null, kind: 'job', starts: '', ends: null, break_mins: 0, outcome: null, note: '', state: 'open', query: '', agreed_by: null, agreed_at: null }),
   notes: () => ({ job_id: '', text: '', outcome: null, hidden: false, by_id: null }),
@@ -169,6 +170,8 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
   }
   if (op.t === 'files' && op.do !== 'add' && Object.values(all.handovers).some((h) => h.signed_at && h.sign_id === op.key)) return 'This signature belongs to a signed equipment list, so it can no longer be changed.'
   if (op.t === 'costs' && op.do !== 'del' && typeof op.row.vat_pence === 'number' && op.row.vat_pence !== old?.vat_pence && op.row.vat_pence > Number(op.row.pence ?? old?.pence ?? 0)) return 'The VAT cannot be more than the amount paid.'
+  // they are made, changed and taken away on the build: here they are ticked
+  if (op.t === 'scenes' && (op.do !== 'set' || Object.keys(op.row).some((k) => k !== 'done_at' && k !== 'done_by'))) return NOT_YOURS
   if (me.boss) return undefined
   if (op.t === 'rates' || op.t === 'client_notes' || op.t === 'withheld') return NOT_YOURS
   const now = op.at ?? new Date().toISOString()
@@ -189,7 +192,7 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
     if (d.said === 'done' && all.todos[d.todo_id].photo && !Object.values(all.files).some((f) => f.for_id === op.key && f.staff_id === me.id)) return 'This task needs a photo before it can be sent as completed.'
   }
   if (op.t === 'ticks' || op.t === 'payments' || op.t === 'charges' || op.t === 'links') return NOT_YOURS
-  if (op.do !== 'add' && ['tasks', 'notes', 'files', 'materials', 'certs', 'bills'].includes(op.t) && old?.job_id && all.jobs[old.job_id]?.status === 'closed') return 'This job has been archived, so its records can no longer be changed. Speak to your manager if something needs correcting.'
+  if (op.do !== 'add' && ['tasks', 'scenes', 'notes', 'files', 'materials', 'certs', 'bills'].includes(op.t) && old?.job_id && all.jobs[old.job_id]?.status === 'closed') return 'This job has been archived, so its records can no longer be changed. Speak to your manager if something needs correcting.'
   if (op.do !== 'add' && op.t === 'files' && (isTicked(all, old?.for_id ?? null) || isPassed(all, all.dones[old?.for_id ?? '']))) return 'This has been signed off, so its photos can no longer be changed.'
   if (op.t === 'answers') {
     const a = { ...old, ...(op.do === 'del' ? {} : op.row) } as never as Tables['answers']
@@ -267,6 +270,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
       ...more,
       status,
     })
+    // what it is made of on the build is done with it, and is not once it is opened again. The database does the same: private.cp_scenes_shut
+    if (done !== (j.status === 'finished' || j.status === 'closed')) for (const s of d.list('scenes')) if (s.job_id === id) d.change('scenes', s.id, { closed_at: done ? (d.all.jobs[id].finished_at ?? now) : null, shut_at: now, to_hear: true })
     noteDown(id, 'status', status, { was: was.status, returns: was.returns })
     if (me.boss) return
     // set back by whoever has just changed it, what the creator has not read of that goes with it, and they were told how it stood before that at the time
@@ -292,7 +297,7 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     // something else, or somebody else, had put it under way before that. The clock of a phone can be ahead of the account’s, which put down the two at one moment
     if (l?.detail !== 'going' || !l.was || !['new', 'booked', 'unfinished'].includes(l.was) || (ago(l.created_at, x.created_at) > 0 && l.created_at !== x.updated_at) || (l.by_id !== x.staff_id && l.by_id !== me.id)) return
     const since = (r: { job_id: ID | null; updated_at: Moment }) => r.job_id === j.id && ago(l.created_at, r.updated_at) >= 0
-    if (d.list('times').some((y) => y.job_id === j.id && y.id !== x.id && (!y.ends || since(y))) || (['notes', 'files', 'materials', 'certs', 'tasks', 'bills', 'costs'] as const).some((t) => (d.list(t) as { job_id: ID | null; updated_at: Moment }[]).some(since))) return
+    if (d.list('times').some((y) => y.job_id === j.id && y.id !== x.id && (!y.ends || since(y))) || (['notes', 'files', 'materials', 'certs', 'tasks', 'bills', 'costs'] as const).some((t) => (d.list(t) as { job_id: ID | null; updated_at: Moment }[]).some(since)) || d.list('scenes').some((x) => !!x.ticked_at && since({ job_id: x.job_id, updated_at: x.ticked_at }))) return
     d.drop('log', l.id)
     // booked in, or taken out of the calendar, in the meantime
     const other = d.list('log').some((c) => c.job_id === j.id && (c.what === 'booked' || c.what === 'unbooked') && ago(l.created_at, c.created_at) >= 0)
@@ -336,7 +341,7 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'jobs') {
       // what a supplier has charged keeps its scans, for the creator alone
       for (const page of d.list('bills').flatMap((b) => [b.file_id, ...b.pages])) if (page && d.all.files[page]?.job_id === op.key) d.change('files', page, { job_id: null, hidden: true })
-      for (const x of ['tasks', 'visits', 'notes', 'files', 'materials', 'certs', 'payments', 'charges', 'log'] as const) for (const r of d.list(x)) if (r.job_id === op.key) drop(x, r.id)
+      for (const x of ['tasks', 'scenes', 'visits', 'notes', 'files', 'materials', 'certs', 'payments', 'charges', 'log'] as const) for (const r of d.list(x)) if (r.job_id === op.key) drop(x, r.id)
       for (const v of Object.values(from.visits)) if (v.job_id === op.key) visitGone(v)
       d.drop('money', op.key)
       for (const x of ['times', 'bills', 'costs', 'reviews'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.change(x, r.id, { job_id: null })
@@ -379,6 +384,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'materials' && !me.boss && patch.pence === null && (old as Tables['materials']).by_id !== me.id) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'pence'))
     if ((t === 'bills' || t === 'costs') && !me.boss && 'record_only' in patch) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'record_only'))
     if (t === 'tasks' && 'done_at' in patch) patch = { ...patch, done_by: patch.done_at ? me.id : null }
+    // ticked already, it stays as it was ticked. The database does the same: private.cp_scene_before
+    if (t === 'scenes') patch = 'done_at' in patch && !!patch.done_at !== !!(old as Scene).done_at ? { done_at: patch.done_at, done_by: patch.done_at ? me.id : null, ticked_at: now, to_hear: true } : {}
     if (t === 'answers') patch = { ...patch, said_at: now }
     if (t === 'ticks' || t === 'passes') patch = { ...patch, ticked_at: now }
     if (t === 'dones') patch = { ...patch, said_at: now }
@@ -642,7 +649,7 @@ export function visibleTo(all: All, me: Who): All {
   for (const t of ['answers', 'ticks'] as const) keep(t, ((r: { staff_id: ID; bonus_id: ID }) => own(r) || shared.has(r.bonus_id)) as never)
   keep('jobs', (r) => mine.has(r.id))
   keep('clients', (r) => clients.has(r.id))
-  for (const t of ['tasks', 'materials', 'certs', 'log'] as const) keep(t, onJob as never)
+  for (const t of ['tasks', 'scenes', 'materials', 'certs', 'log'] as const) keep(t, onJob as never)
   keep('visits', (r) => r.staff.includes(me.id))
   for (const t of ['times', 'leave', 'targets', 'counts', 'awards', 'seen', 'quals', 'costs', 'dones', 'passes', 'handovers'] as const) keep(t, own as never)
   keep('notes', (r) => !r.hidden && onJob(r))

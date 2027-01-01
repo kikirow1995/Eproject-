@@ -20,6 +20,7 @@ import { Dotted, Place, useClientOf, Ways } from '../ui/jobbits'
 import { LiveDay } from '../ui/liveday'
 import { close, go, oops, open, say, turn, useNav } from '../ui/nav'
 import { PHOTO_KINDS, SeeFile, Shots } from '../ui/photos'
+import { Scenes } from '../ui/scenes'
 import { FILE_KIND } from '../model/choices'
 import { Stars } from '../ui/bonusbits'
 import { BookIn, putJob } from './BookIn'
@@ -172,7 +173,7 @@ function MoreFor({ job }: { job: Job }) {
   }
   /** Another like it: what it is, how it is charged and what there is to do, and nothing that has been done, invoiced or paid. */
   const twice = () => {
-    const { id: _i, created_at: _c, updated_at: _u, number: _n, status: _s, finished_at: _f, finished_by: _fb, closed_at: _cl, filed: _fi, returns: _r, eproject: _e, by_id: _b, due_on: _d, ...rest } = job
+    const { id: _i, created_at: _c, updated_at: _u, number: _n, status: _s, finished_at: _f, finished_by: _fb, closed_at: _cl, filed: _fi, returns: _r, eproject: _e, explain: _x, by_id: _b, due_on: _d, ...rest } = job
     const id = add('jobs', rest)
     if (isHourly(m)) add('money', { id, basis: 'hourly', rate_pence: m!.rate_pence, markup: m!.markup, vat_rate: m!.vat_rate })
     else if (m && m.quote_pence !== null) add('money', { id, quote_pence: m.quote_pence })
@@ -212,6 +213,7 @@ function Overview({ job }: { job: Job }) {
           {job.about ? <p className="cp-words">{job.about}</p> : <p className="cp-3">No description added.</p>}
           {job.access && <div style={{ marginTop: 14 }}><Note as="info"><b className="cp-b">Access notes</b><div className="cp-words">{job.access}</div></Note></div>}
         </Card>
+        <Scenes job={job} />
         <Tasks job={job} />
         <Pictures job={job} />
         <Notes job={job} few />

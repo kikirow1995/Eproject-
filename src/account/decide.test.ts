@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { NeedsSignal } from '../platform/pdf'
 import { NOT_DOWNLOADED } from '../ui/lazy'
-import { type Base, clean, decide, type Here, landed, noSignal, onlyAnswered, stampOf, type There } from './decide'
+import { type Base, clean, decide, type Here, landed, noSignal, onlyAnswered, stampOf, standsAt, type There } from './decide'
 
 const here = (updated = 'a'): Here => ({ updated })
 const base = (rev = 1, updated = 'a'): Base => ({ rev, updated })
@@ -30,6 +30,49 @@ describe('keeping a device and the account in step', () => {
   it('never loses work changed here, whatever the account says', () => {
     for (const b of [undefined, base()])
       for (const t of [undefined, there(1), there(2, 'c'), there(2, 'c', true)]) expect(['add', 'push', 'both']).toContain(decide(here('mine'), b, t))
+  })
+})
+
+describe('what is only heard from elsewhere, which each device puts on for itself', () => {
+  /** As it is once something was heard: changed since, with nobody having done anything to it since `a`. */
+  const told = (at: string, work = 'a') => ({ updated: at, work })
+  it('goes to the account, and comes from it, as anything else does', () => {
+    expect(decide(told('b'), base(), there())).toBe('push')
+    expect(decide(here(), base(), { ...there(2), ...told('b') })).toBe('pull')
+  })
+  it('is the same where both have heard the same', () => expect(decide(told('b'), base(), { ...there(2), ...told('b') })).toBe('note'))
+  it('never makes two of one: what somebody has done stands, on whichever side it is', () => {
+    // heard here, worked on there
+    expect(decide(told('b'), base(), there(2, 'c'))).toBe('pull')
+    // worked on here, heard there
+    expect(decide(here('c'), base(), { ...there(2), ...told('b') })).toBe('push')
+    // heard on both, and not as much on one as on the other
+    expect(decide(told('b'), base(), { ...there(2), ...told('bb') })).toBe('pull')
+    // at the very same moment
+    expect(decide(told('b'), base(), there(2, 'b'))).toBe('pull')
+    expect(decide(here('b'), base(), { ...there(2), ...told('b') })).toBe('push')
+  })
+  it('hides no work: where there is some on both sides, both are kept', () => {
+    expect(decide(told('d', 'c'), base(), there(2, 'b'))).toBe('both')
+    expect(decide(here('b'), base(), { ...there(2), ...told('d', 'c') })).toBe('both')
+    expect(decide(told('d', 'c'), base(), { ...there(2), ...told('f', 'e') })).toBe('both')
+    // nothing is known of how they stood before
+    expect(decide(told('b'), undefined, there())).toBe('both')
+  })
+  it('is no reason to bring one back that has been deleted, or to keep one', () => {
+    expect(decide(undefined, base(), { ...there(2), ...told('b') })).toBe('delete')
+    expect(decide(told('b'), base(), there(2, 'a', true))).toBe('drop')
+    expect(decide(told('d', 'c'), base(), there(2, 'a', true))).toBe('push')
+  })
+  it('is kept with how the two stand, for the next time', () => {
+    const now = standsAt(2, told('b'))
+    expect(now).toEqual({ rev: 2, updated: 'b', work: 'a' })
+    expect(standsAt(2, { updated: 'b', work: 'b' })).toEqual({ rev: 2, updated: 'b' })
+    // once more here, and something done there; and the other way about
+    expect(decide(told('c'), now, there(3, 'z'))).toBe('pull')
+    expect(decide(here('z'), now, { ...there(3), ...told('c') })).toBe('push')
+    expect(decide(here('z'), now, there(3, 'y'))).toBe('both')
+    expect(landed({ ...base(), sent: ['b'] }, { ...there(2), ...told('b') })).toEqual(now)
   })
 })
 

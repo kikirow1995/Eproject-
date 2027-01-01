@@ -3,7 +3,7 @@
 // given what it needs from it: who is signed in, the way to the account system, and the jobs and certificates.
 
 import { useEffect, useMemo } from 'react'
-import { Certiphase, getReady, type Host, leaveFor, type Rates, useCp, wake } from '../certiphase'
+import { Certiphase, getReady, type Host, leaveFor, type Rates, useCp, used, wake } from '../certiphase'
 import { live } from '../certiphase/data/live'
 import type { Drawn } from '../certiphase/host'
 import { testersOf } from '../certiphase/model/testers'
@@ -19,13 +19,15 @@ import { drawnFrom, jobsThere, papersOn, projectFor, putRight } from './certipha
 import { bringAgain, link, linkSoon, onChanged } from './certiphaseLink'
 import { own } from './certiphaseOwn'
 import { requested } from './certiphaseRequests'
+import { hearOfScenes } from './certiphaseScenes'
 import { ADDRESS, setSide } from './side'
 import { goOutBy, toEProject } from './Sides'
 import { lookNow, setLook, useSkin } from './skin'
 import { inEProject, onTeam, type Standing, useAccount } from './state'
 import { useFeedback } from './feedback'
+import { markThem } from './goesOver'
 import { countNews, syncNow } from './sync'
-import { setTheirJobs, setTheirs, setTheirTesters } from './theirs'
+import { both, setTheirJobs, setTheirs, setTheirScenes, setTheirTeam, setTheirTesters } from './theirs'
 import { keepLearning, trainingFor } from './training'
 
 const now = useStore.getState
@@ -58,7 +60,16 @@ const eproject: NonNullable<Host['eproject']> = {
   client: async (id) => (await jobAt(id))?.client,
   async open(id, at) {
     await now().openProject(id)
-    if ((now().own ?? now().project)?.id === id) now().setUi({ ...(at === 'faults' ? { tab: 'notes', noteShow: 'fault' } : {}), from: { label: 'Certiphase', ui: { screen: 'certiphase' } } })
+    const p = now().own ?? now().project
+    if (p?.id !== id) return
+    const from = { label: 'Certiphase', ui: { screen: 'certiphase' as const } }
+    now().setUi({ ...(at === 'faults' ? { tab: 'notes', noteShow: 'fault' } : {}), from })
+    const job = typeof at === 'object' ? p.explains?.find((e) => e.id === at.job) : undefined
+    if (!job || typeof at !== 'object') return
+    // at the scene that was on the screen there, or the first that is still to be done
+    const i = job.steps.findIndex((s) => s.id === at.scene)
+    ;(await import('../features/explaining')).openJob(job.id, i < 0 ? undefined : i)
+    now().setUi({ from })
   },
   async make(job, client) {
     const p = projectFor(job, client)
@@ -124,6 +135,7 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   ...(me.role === 'creator' ? { requests: requested } : {}),
   training: trainingFor(me),
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true, feedback: itsFeedback } : { back: () => setSide('eproject') }),
+  marked: async (picture, on) => (await import('../features/Marks')).withMarks(picture, on),
   // everything that reads one is a good deal to fetch, and is only wanted once there is one to read
   readCertificate: async (pdf) => (await import('./certiphaseCerts')).readCertificate(pdf),
   openPdf: async (pdf) => (await import('../platform/pdf')).openPdf(pdf),
@@ -181,18 +193,54 @@ function tellOfJobs(): void {
   const tell = (s: There) => void (theirs(s) && setTheirJobs(jobsThere(Object.values(s.all.jobs), Object.values(s.all.visits))))
   // and the testers there, for a certificate here to name. Somebody else who signs in on this device has others, or none
   const list = (s: There) => setTheirTesters(theirs(s) ? testersOf(Object.values(s.all.kit), s.me.id) : [])
+  // and everybody who works there, for a job on a build here to be given to
+  const crew = (s: There) => setTheirTeam(theirs(s) ? Object.values(s.all.staff).flatMap((x) => (x.active ? [x.name] : [])) : [])
   list(useCp.getState())
-  useCp.subscribe((s, was) => void ((s.all.kit !== was.all.kit || s.phase !== was.phase || s.me !== was.me) && list(s)))
-  useAccount.subscribe((s, was) => void (s.me?.id !== was.me?.id && list(useCp.getState())))
+  crew(useCp.getState())
+  useCp.subscribe((s, was) => {
+    const other = s.phase !== was.phase || s.me !== was.me
+    if (other || s.all.kit !== was.all.kit) list(s)
+    if (other || s.all.staff !== was.all.staff) crew(s)
+  })
+  useAccount.subscribe((s, was) => {
+    if (s.me?.id === was.me?.id) return
+    list(useCp.getState())
+    crew(useCp.getState())
+  })
   tell(useCp.getState())
   useCp.subscribe((s, was) => void ((s.all.jobs !== was.all.jobs || s.all.visits !== was.all.visits || s.phase !== was.phase) && tell(s)))
+  // the jobs on a build that are there as well: which each of them is, what has been said of them there, and the ones that have still to go
+  const made = (s: There) => {
+    if (!theirs(s)) return
+    setTheirScenes(Object.values(s.all.scenes), s.has.includes('scenes'))
+    void markThem().catch((e) => console.warn('A job could not be marked for Certiphase:', e))
+  }
+  made(useCp.getState())
+  useCp.subscribe((s, was) => void ((s.all.scenes !== was.all.scenes || s.has !== was.has || s.phase !== was.phase) && made(s)))
+  hearOfScenes()
 }
 
-/** Before it is opened: what was kept of it on the device is read, so that it is all there when it is. */
+/**
+ * Before it is opened: what was kept of it on the device is read, so that it is all there when it is. For whoever has the company's builds as well, it goes on
+ * being asked from then on with the other side on the screen: what is said here of a job on a build is on the build in moments, and not when this is next opened.
+ */
+function ready(): void {
+  const me = useAccount.getState().me
+  if (me && !me.madeUp && me.role !== 'employee' && onTeam(me) && now().ui.screen !== 'certiphase') void getReady(hostFor(me), !!both())
+}
+let warmed = false
 export function warm(): void {
   tellOfJobs()
-  const me = useAccount.getState().me
-  if (me && !me.madeUp && me.role !== 'employee' && onTeam(me) && now().ui.screen !== 'certiphase') void getReady(hostFor(me))
+  ready()
+  if (warmed) return
+  warmed = true
+  // somebody else, or the same again once they have signed back in
+  useAccount.subscribe((s, was) => void (s.me?.id !== was.me?.id && ready()))
+  const known = () => now().ui.screen !== 'certiphase' && !!both() && useCp.getState().me.id === both()
+  for (const e of ['pointerdown', 'keydown'] as const) addEventListener(e, () => void (known() && used()), { capture: true, passive: true })
+  const back = () => void (document.visibilityState === 'visible' && known() && wake())
+  for (const e of ['online', 'pageshow'] as const) addEventListener(e, back)
+  document.addEventListener('visibilitychange', back)
 }
 
 export default function CertiphaseScreen() {

@@ -29,7 +29,21 @@ const room = (night: boolean) => {
   return wall(night ? '#4a4d58' : '#efe3cb', night ? '#3a2f28' : '#b58d62') + box(0, 0, 1200, 60, night ? '#565a66' : '#fbf6ea') + box(760, 210, 270, 300, night ? '#1d2536' : '#9ec3df', 'stroke="#fff" stroke-width="16"') + box(120, 520, 500, 170, night ? '#33384a' : '#5c7892', 'rx="28"') + box(150, 440, 440, 130, night ? '#3b4156' : '#6b88a3', 'rx="28"') + (night ? line('M600 60v90', '#22252d', 5) + dot(600, 176, 30, '#c8b98a') : lit)
 }
 
+/** A room as it is on a plan, and a wall of it as it is seen square-on, with what is to be done lit up in red: as EProject takes them. */
+const LIT = '#ff2d2d'
+const plan = (inside: string) =>
+  box(0, 0, 1200, 900, '#fff') + box(170, 130, 860, 620, '#f4f5f6') + line('M640 750H1030V130H170V750H470', '#2c3238', 22) + line('M470 750A170 170 0 0 1 640 580V750', '#8b939b', 3) + line('M420 130h260', '#fff', 14) + line('M420 122h260M420 138h260', '#2c3238', 3) +
+  box(181, 141, 120, 470, '#e3e6e9', 'stroke="#aab1b8" stroke-width="3"') + box(199, 420, 84, 120, '#fff', 'rx="10" stroke="#8b939b" stroke-width="3"') + text(440, 420, 34, 'Utility room', 'text-anchor="middle" fill="#5b646d"') + inside
+const double = (x: number, y: number, lit: boolean) => `<g transform="translate(${x} ${y})" fill="none" stroke="${lit ? LIT : '#39424b'}" stroke-width="6">${lit ? dot(0, -12, 62, 'none', `stroke="${LIT}" stroke-width="7" opacity=".55"`) : ''}<path d="M-34 0a34 34 0 0 1 68 0zM0 -34v-22M-16 -50h32"/></g>`
+const lamp = (x: number, y: number, lit: boolean) => `<g transform="translate(${x} ${y})" fill="none" stroke="${lit ? LIT : '#39424b'}" stroke-width="6">${lit ? dot(0, 0, 72, 'none', `stroke="${LIT}" stroke-width="7" opacity=".55"`) : ''}<circle r="34"/><path d="M-24 -24L24 24M24 -24L-24 24"/></g>`
+
 const PICS: Record<string, () => string> = {
+  'plan-sockets': () => plan(double(560, 196, true) + double(820, 196, true) + lamp(640, 360, false) + text(560, 290, 30, 'S4', `text-anchor="middle" fill="${LIT}" font-weight="700"`) + text(820, 290, 30, 'S5', `text-anchor="middle" fill="${LIT}" font-weight="700"`)),
+  'plan-light': () => plan(double(560, 196, false) + double(820, 196, false) + lamp(640, 360, true) + line('M640 434V610Q640 690 720 690', LIT, 5, 'stroke-dasharray="18 14"') + dot(736, 690, 15, LIT) + text(790, 701, 30, 'Switch', `fill="${LIT}" font-weight="700"`)),
+  'wall-sockets': () =>
+    box(0, 0, 1200, 900, '#fff') + box(80, 120, 1040, 640, '#f4f1ea', 'stroke="#2c3238" stroke-width="8"') + box(80, 470, 1040, 30, '#cfd4d9', 'stroke="#8b939b" stroke-width="3"') + box(120, 520, 330, 236, '#e3e6e9', 'rx="8" stroke="#aab1b8" stroke-width="3"') + dot(285, 640, 78, '#fff', 'stroke="#8b939b" stroke-width="6"') +
+    many(2, (i) => `<g transform="translate(${500 + i * 320} 330) scale(.5)">${socket(0, 0)}</g>` + box(488 + i * 320, 318, 170, 110, 'none', `rx="12" stroke="${LIT}" stroke-width="8"`)) +
+    line('M1010 374V756', LIT, 4, 'stroke-dasharray="14 12"') + line('M980 374h60M980 756h60', LIT, 4) + text(960, 590, 30, '1100 mm', `text-anchor="end" fill="${LIT}" font-weight="700"`),
   wall: () => bare + box(440, 380, 320, 210, '#5b6168', 'rx="8"') + box(458, 398, 284, 174, '#3b4046', 'rx="5"') + line('M600 0v398', '#8c9196', 40) + line('M560 470q40 60 90 10M585 430q10 70 60 60M640 430q-20 60 20 90', '#a9793f', 11),
   socket: () => wall() + socket(454, 400),
   'fuse-box': () =>

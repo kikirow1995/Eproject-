@@ -136,6 +136,7 @@ async function answered(at: PaperAt, said: 'yes' | 'no' | null, when: string, by
         if (q) fn(q, d)
       },
       (was) => stampOf(was, when),
+      true,
     )
   if (!said) {
     const mine = got.q.answered && ['accepted', 'declined'].includes(quoteStep(got.q))

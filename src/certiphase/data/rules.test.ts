@@ -76,6 +76,60 @@ const NOT_YOURS = 'You do not have permission to make that change, so it has bee
 beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(at) }))
 afterEach(() => void vi.useRealTimers())
 
+describe('the scenes of a job that was made on a build', () => {
+  const scene = (step: string, job_id = 'j') => ({ id: step, job_id, eproject: 'home', explain: 'e1', step, sort: 1, done_at: null, done_by: null, closed_at: null, ticked_at: null, shut_at: null, to_hear: false, created_at: at, updated_at: at })
+  /** They come from the account: nobody makes one here. */
+  const withTwo = (more: Parameters<typeof office>[0] = {}) => {
+    const o = office({ jobs: { j: { number: 'CP-1', staff: ['sam'], status: 'going', ...more.jobs?.j } } })
+    o.all = { ...o.all, scenes: { s1: scene('s1'), s2: scene('s2') } as never }
+    return o
+  }
+  const says = (o: ReturnType<typeof office>) => Object.values(o.all.scenes).map((s) => [!!s.done_at, s.done_by, s.ticked_at, !!s.closed_at, s.shut_at, s.to_hear])
+  it('are ticked by whoever is on the job, which says who by and is for the build to hear', () => {
+    const o = withTwo()
+    expect(o.done(sam, 5, 'set', 'scenes', 's1', { done_at: minute(5) })).toBeFalsy()
+    expect(says(o)).toEqual([[true, 'sam', minute(5), false, null, true], [false, null, null, false, null, false]])
+    // ticked already, it stays as it was ticked
+    o.done(boss, 6, 'set', 'scenes', 's1', { done_at: minute(6) })
+    expect(o.all.scenes.s1).toMatchObject({ done_at: minute(5), done_by: 'sam', ticked_at: minute(5) })
+    o.done(boss, 7, 'set', 'scenes', 's1', { done_at: null })
+    expect(o.all.scenes.s1).toMatchObject({ done_at: null, done_by: null, ticked_at: minute(7), to_hear: true })
+  })
+  it('are not made, changed or deleted here by anybody', () => {
+    const o = withTwo()
+    expect([boss, sam].flatMap((who) => [o.done(who, 1, 'set', 'scenes', 's1', { words: 'x' }), o.done(who, 1, 'set', 'scenes', 's1', { ticked_at: null }), o.done(who, 1, 'del', 'scenes', 's1'), o.done(who, 1, 'add', 'scenes', 's3', scene('s3'))])).toEqual(Array(8).fill(NOT_YOURS))
+  })
+  it('are finished with as the job is, and are not once it is opened again', () => {
+    const o = withTwo()
+    o.done(sam, 1, 'set', 'scenes', 's1', { done_at: minute(1) })
+    o.done(boss, 9, 'set', 'jobs', 'j', { status: 'finished' })
+    expect(says(o)).toEqual([[true, 'sam', minute(1), true, minute(9), true], [false, null, null, true, minute(9), true]])
+    // put away, nothing more is said about it
+    o.done(boss, 10, 'set', 'jobs', 'j', { status: 'closed' })
+    expect(o.all.scenes.s2.shut_at).toBe(minute(9))
+    expect(o.done(sam, 11, 'set', 'scenes', 's2', { done_at: minute(11) })).toContain('archived')
+    o.done(boss, 12, 'set', 'jobs', 'j', { status: 'going' })
+    expect(says(o).map((x) => x.slice(3))).toEqual([[false, minute(12), true], [false, minute(12), true]])
+  })
+  it('go with the job when it is deleted, and only come to whoever is on it', () => {
+    const o = withTwo()
+    expect(Object.keys(visibleTo(o.all, sam).scenes)).toEqual(['s1', 's2'])
+    expect(Object.keys(visibleTo(o.all, ann).scenes)).toEqual([])
+    o.done(boss, 3, 'del', 'jobs', 'j')
+    expect(o.all.scenes).toEqual({})
+  })
+  it('count as something done on it, when the time that put it under way is taken out again', () => {
+    const clocked = (tick: boolean) => {
+      const o = withTwo({ jobs: { j: { status: 'new' } } })
+      o.done(sam, 20, 'add', 'times', 't', { staff_id: 'sam', job_id: 'j', kind: 'job', starts: minute(20) })
+      if (tick) o.done(sam, 21, 'set', 'scenes', 's1', { done_at: minute(21) })
+      o.done(sam, 22, 'del', 'times', 't')
+      return o.stands()[0]
+    }
+    expect([clocked(false), clocked(true)]).toEqual(['new', 'going'])
+  })
+})
+
 describe('somebody who has been taken off a job', () => {
   const on = { staff_id: 'sam', job_id: 'j', kind: 'job', starts: at }
   const off = (was: { [T in Table]?: Record<string, Partial<Tables[T]>> } = {}) => {

@@ -12,6 +12,7 @@ import { breakFor, leftOn } from '../model/hours'
 import { called, goesOn } from '../model/jobs'
 import { measure } from '../model/measure'
 import { pounds } from '../model/money'
+import { sceneCalled } from '../model/scenes'
 import type { ID, Job, Outcome } from '../model/types'
 import { dayOf, endsAt, nextDay, saying, span, timeOf, today } from '../model/when'
 import { Tag } from '../ui/brand'
@@ -20,6 +21,7 @@ import { Area, Btn, Chip, Field, Named, Note, Pick, Sheet, Tick, Toggle, useNow,
 import { useClientOf } from '../ui/jobbits'
 import { close, open, oops, say, useShut } from '../ui/nav'
 import { AddPhotos, isPhoto, Shots, Sign } from '../ui/photos'
+import { tickScene, useWorks } from '../ui/scenes'
 import { AfterVisit } from './Charges'
 import { NotYet } from './Missing'
 import { Breaks, TimeForm } from './Times'
@@ -156,6 +158,7 @@ export function WrapUp({ job: given, as }: { job: Job; as?: Outcome }) {
   const visits = useRows('visits')
   const photos = useMemo(() => files.filter((f) => f.job_id === job.id && isPhoto(f)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)), [files, job.id])
   const tasks = useRows('tasks').filter((t) => t.job_id === job.id && !t.done_at)
+  const scenes = useWorks(job.id).flatMap((w) => (w.closed ? [] : w.scenes.flatMap((s, i) => (s.done_at ? [] : [{ s, n: i + 1 }]))))
   const words = [why, note.trim()].filter(Boolean).join('. ')
   const ready = !!how && (!here || s.ok) && (how !== 'unfinished' || !!words)
   const shut = useShut()
@@ -251,10 +254,15 @@ export function WrapUp({ job: given, as }: { job: Job; as?: Outcome }) {
       )}
       {how === 'finished' && (
         <>
-          {(choices.wrap.length > 0 || tasks.length > 0) && (
+          {(choices.wrap.length > 0 || tasks.length > 0 || scenes.length > 0) && (
             <div className="cp-field">
               <span className="cp-label">Completion checklist</span>
               <div>
+                {scenes.map(({ s, n }) => (
+                  <Tick key={s.id} on={false} set={() => tickScene(s, true)}>
+                    {sceneCalled(s, n)}
+                  </Tick>
+                ))}
                 {tasks.map((t) => (
                   <Tick key={t.id} on={false} set={() => set('tasks', t.id, { done_at: new Date().toISOString() })}>
                     {t.text}

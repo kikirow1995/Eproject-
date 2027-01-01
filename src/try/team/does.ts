@@ -63,6 +63,7 @@ const DOES: Record<string, () => unknown> = {
     // the job in hand may have nothing left on its list: then something is put on it first
     set('tasks', left?.id ?? add('tasks', { job_id: job.id, text: 'Label the circuits', sort: 9 }), { done_at: new Date().toISOString() })
   },
+  'employee/scenes': () => set('scenes', the(rows('scenes').filter((s) => !s.done_at).sort((a, b) => a.sort - b.sort)[0], 'scene that is still to be done').id, { done_at: new Date().toISOString() }),
   async 'employee/finish'() {
     const job = samsJob()
     const customer = all().clients[job.client_id ?? '']?.name ?? ''

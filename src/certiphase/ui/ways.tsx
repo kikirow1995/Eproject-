@@ -4,6 +4,7 @@ import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, Chart
 import { useWaiting } from '../data/feedback'
 import { stop, theHost, useCp } from '../data/store'
 import { naming, toGo } from '../data/waiting'
+import type { AtScene } from '../host'
 import type { Counts } from './counts'
 import { sure } from './kit'
 import { leaveFor, oops, type Page } from './nav'
@@ -115,8 +116,8 @@ export const titleOf = (page: Page, boss: boolean): string => SHORT[page] ?? way
 
 /** Out of the section and back to the rest of the app. */
 export const toEProject = () => void leaveFor(() => theHost().back?.())
-/** To a job there, with this page to come back to. 'faults': to what looks out of place on it. */
-export const openThere = (id: string, at?: 'faults') => void leaveFor(() => theHost().eproject?.open(id, at), true).catch(oops)
+/** To a job there, with this page to come back to. 'faults': to what looks out of place on it. Or to one of the scenes that it is shown in. */
+export const openThere = (id: string, at?: 'faults' | AtScene) => void leaveFor(() => theHost().eproject?.open(id, at), true).catch(oops)
 
 /** To what has been said about EProject, which is kept there. */
 export const toItsFeedback = () => void leaveFor(() => theHost().feedback?.(), true)

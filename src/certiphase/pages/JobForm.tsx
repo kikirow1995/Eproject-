@@ -7,6 +7,7 @@ import { add, change, del, set, theHost, useChoices, useCp, useRow, useRows, use
 import type { JobSaid } from '../host'
 import { CLIENT_KIND } from '../model/choices'
 import { inOneLine, matches, nextNumber, onlyChanged, plainName, textTo, whatsappTo } from '../model/jobs'
+import { isPart } from '../model/scenes'
 import { saysMore } from '../model/there'
 import type { Client, ClientKind, ID, Job } from '../model/types'
 import { addDays, at, dayOf, endsAt, long, nextDay, short, timeOf, today } from '../model/when'
@@ -334,7 +335,9 @@ function saveJob(job: Job, to: Partial<Job>, draft: ClientDraft | undefined, als
   set('jobs', job.id, row)
   const { clients } = useCp.getState().all
   const is = { ...job, ...row }
-  const there = theHost().eproject && job.eproject ? passOn(job.eproject, { job, client: clients[job.client_id ?? ''] }, { job: is, client: clients[is.client_id ?? ''] }, also) : undefined
+  // one of several jobs on a build has a name and a number of its own: of what is changed on it, only who it is for is the same for the build
+  const part = isPart(job, Object.values(useCp.getState().all.scenes))
+  const there = theHost().eproject && job.eproject ? passOn(job.eproject, { job, client: clients[job.client_id ?? ''] }, { job: part ? job : is, client: clients[is.client_id ?? ''] }, also) : undefined
   there?.catch(oops)
   say('Job updated', {
     name: 'Undo',
@@ -374,7 +377,8 @@ export function EditJob({ job }: { job: Job }) {
   const wrong = long_ === undefined || long_ < 0
   const to = { ...x, number: x.number.trim() || job.number, title: x.title.trim(), due_on: x.due_on || null, hours: wrong ? job.hours : long_ || null }
   // offered once there is something for it to say
-  const there = useThere(job) && (!!draft?.name.trim() || saysMore(job, { ...job, ...to }))
+  const part = isPart(job, useRows('scenes'))
+  const there = useThere(job) && (!!draft?.name.trim() || saysMore(job, part ? { ...job, client_id: to.client_id } : { ...job, ...to }))
   const [tried, setTried] = useState(false)
   const save = () => {
     if (!used && !wrong && (draft ? draft.name.trim() : x.client_id || !typed[0].trim())) return saveJob(job, to, draft, there && also)

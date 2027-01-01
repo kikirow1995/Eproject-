@@ -115,6 +115,10 @@ describe('jobs that are there, said here', () => {
   it('has the last that was made first, where one here is several there', () => {
     expect(jobsThere([there({}), there({ id: 'b', number: 'CP-27-0001', created_at: '2027-01-02T09:00:00.000Z' })], [], NOW).map((j) => j.number)).toEqual(['CP-27-0001', 'CP-26-0412'])
   })
+  it('say which of the jobs on the build each was made for, and whether there is anything more to do', () => {
+    const more = (x: Partial<Job>) => { const { explain, done, away, cancelled } = jobsThere([there(x)], [], NOW)[0]; return [explain, done, away, cancelled] }
+    expect([more({ explain: 'e1' }), more({ explain: null, status: 'finished' }), more({ status: 'closed' }), more({ status: 'cancelled' })]).toEqual([['e1', undefined, undefined, undefined], [undefined, true, undefined, undefined], [undefined, true, true, undefined], [undefined, undefined, undefined, true]])
+  })
 })
 
 describe('a job there that has been changed since', () => {

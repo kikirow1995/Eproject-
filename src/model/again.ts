@@ -2,6 +2,7 @@
 // written up at the first one belongs to that one, and comes only if it is asked for.
 
 import { unread } from './assets'
+import { untied } from './explain'
 import type { Project } from './types'
 
 export interface Bring {
@@ -29,6 +30,7 @@ export function startAgain(p: Project, bring: Bring): void {
   leaveAsked(p, bring)
   if (!bring.results) leaveResults(p)
   if (!bring.notes) leaveNotes(p)
+  else if (p.explains) p.explains = p.explains.map(untied)
   if (!bring.log && p.progress) p.progress = { ...p.progress, days: [], stages: p.progress.stages.map((s) => ({ ...s, done: 0 })), start: undefined, due: undefined }
   if (!bring.log) {
     delete p.extras

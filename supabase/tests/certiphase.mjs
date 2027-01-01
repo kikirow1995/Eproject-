@@ -70,8 +70,8 @@ const today = (n = 0) => new Date(Date.now() + n * 86400000).toISOString().slice
 // what the last run left behind, which some of the counts below would take for their own
 sql('delete from cp_links; delete from cp_todos; delete from cp_handovers; delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits')
 
-// nor is a creator out of another of these files told of what goes on in this one, as though there were two
-sql('set session_replication_role = replica; update cp_staff set active = false where boss')
+// nor is a creator out of another of these files told of what goes on in this one, as though there were two; nor are there two of anybody else, by name
+sql('set session_replication_role = replica; update cp_staff set active = false')
 
 // ── the creator adds people ──
 const boss = await join('boss', { role: 'engineer', company: 'Certiphase Electrical' })
@@ -125,7 +125,7 @@ const jo = await (async () => {
 }
 
 // ── nobody else gets anywhere near it ──
-const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log', 'rates', 'client_notes', 'withheld']
+const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log', 'rates', 'client_notes', 'withheld', 'scenes']
 for (const t of tables) {
   is(`signed out: nothing in ${t}`, (await call(`/rest/v1/cp_${t}?select=*`)).ok, false)
   is(`an outsider: nothing in ${t}`, [(await outsider.get(`cp_${t}?select=id`)).rows, (await customer.get(`cp_${t}?select=id`)).rows], [0, 0])
@@ -576,7 +576,7 @@ const sam2 = await as(sam.email, sam.id)
   await sam.set(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`, { record_only: false, note: 'Again' })
   is('or undo what the creator chose', sql(`select record_only, note from cp_bills where job_id = '${j.id}' and by_id = '${sam.id}'`), 't|Again')
   await boss.del(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`)
-  is('the app is told that there is a place for it', (await sam.rpc('cp_pull')).data.has, ['record_only'])
+  is('the app is told that there is a place for it', (await sam.rpc('cp_pull')).data.has, ['record_only', 'scenes'])
   await boss.set(`cp_bills?id=eq.${b.id}`, { record_only: false })
   await boss.set(`cp_costs?id=eq.${own.id}`, { record_only: false })
   is('and it can be added again', worth(), 13500 + 7130 + 1149 + 2300)
@@ -986,6 +986,213 @@ const stands = async (j) => (await boss.get(`cp_jobs?id=eq.${j.id}&select=status
 const news = async (who, ref) => JSON.parse(sql(`select coalesce(json_agg(a.title order by a.at desc), '[]') from cp_alerts a where a.to_id = '${who.id}' and a.ref = '${ref}'`))
 /** As if that much time had gone by since. */
 const longAgo = (t, key, columns, by) => sql(`set session_replication_role = replica; update cp_${t} set ${columns.map((c) => `${c} = ${c} - interval '${by}'`).join(', ')} where ${key}`)
+
+// ── the jobs on a build, which are jobs here as well ──
+{
+  // the company's own builds are those of the creator who has been here the longest: this one, and not one that another of these files has made
+  sql(`set session_replication_role = replica; update profiles set created_at = (select min(created_at) from profiles) - interval '1 day' where id = '${boss.id}'`)
+  const creators = sql('select private.creators_firm()')
+  /** Somebody who draws for the company, on the team or not. */
+  const draws = async (name, team) => {
+    const called = `${name[0].toUpperCase()}${name.slice(1)} Field`
+    await boss.fn('billing', { do: 'add-engineer', email: mail(name), name: called, link: true })
+    const key = sql(`select id from profiles where email = '${mail(name)}'`)
+    await call(`/auth/v1/admin/users/${key}`, { token: SERVICE, key: SERVICE, method: 'PUT', body: { password: PASS, email_confirm: true, user_metadata: { name: called, agreed: 'true' } } })
+    sql(`update profiles set agreed_at = now() where id = '${key}'`)
+    if (team) await boss.fn('people', { do: 'invite', role: 'employee', email: mail(name), name: called, link: true })
+    return as(mail(name), key)
+  }
+  const [mat, una] = [await draws('mat', true), await draws('una', false)]
+  is('two who draw for the company, and only one of them on the team', [(await mat.stand()).firm?.id, (await mat.stand()).team, (await una.stand()).firm?.id, (await una.stand()).team], [creators, true, creators, false])
+
+  const here = `home-${run}`
+  const day = today()
+  const step = (n, more = {}) => ({ id: `s${n}`, pic: `p${n}-${run}`, w: 4, h: 3, view: 'plan', marks: [], words: `Do part ${n}. Then tidy up.`, ...more })
+  const work = (key, more = {}) => ({ id: key, name: '', created: ago(0), steps: [step(1), step(2)], ...more })
+  const about = { id: here, name: '4 Orchard Way', client: { name: `Robin Ash ${run}`, email: mail('robin'), phone: '01632 960111', address: '4 Orchard Way', postcode: 'BA13 4QQ' }, siteAddress: '4 Orchard Way\nWestbury', sitePostcode: 'BA13 4QQ' }
+  let now = []
+  /** The build as somebody's app saves it. */
+  const save = async (who, explains, more = {}, build = here) => {
+    const row = { meta: { id: build, name: about.name }, data: { ...about, ...more, id: build, explains }, updated: new Date().toISOString(), deleted_at: null }
+    const r = sql(`select count(*) from jobs where firm_id = '${creators}' and id = '${build}'`) === '0' ? await who.add('jobs?select=id', { firm_id: creators, id: build, ...row }) : await who.set(`jobs?firm_id=eq.${creators}&id=eq.${build}&select=id`, row)
+    if (build === here) now = explains
+    return r.ok && r.rows === 1
+  }
+  /** The same jobs, with something changed about one of them, or about a scene of it. */
+  const but = (key, fn) => now.map((e) => (e.id === key ? fn(structuredClone(e)) : e))
+  const scene = (key, n, fn) => but(key, (e) => ({ ...e, steps: e.steps.map((s) => (s.id === `s${n}` ? fn(s) : s)) }))
+  const job = async (key, what = 'title,status,about') => (await boss.get(`cp_jobs?id=eq.${key}&select=${what}`)).data[0]
+  const rows = async (explain, what = 'step,words,done_at', build = here) => (await boss.get(`cp_scenes?eproject=eq.${build}&explain=eq.${explain}&select=${what}&order=sort`)).data
+  const ticked = async (explain) => (await rows(explain)).map((x) => !!x.done_at)
+  /** Which of its scenes the build is still to be told something about. */
+  const untold = async (explain) => (await rows(explain, 'to_hear')).map((x) => x.to_hear)
+  const heard = (s, x) => ({ ...s, done: x.done_at ? day : undefined, told: { at: x.ticked_at, done: !!x.done_at } })
+
+  const one1 = id()
+  is('a build is saved with a job that nobody has said anything about', [await save(mat, [work('e1')]), (await rows('e1')).length], [true, 0])
+  is('or that is still being made: it is not here', [await save(mat, [work('e1', { over: 'soon' })]), (await rows('e1')).length], [true, 0])
+  sql('delete from cp_alerts')
+  is('it is to be here', await save(mat, [work('e1', { over: one1, say: 'Key is with the neighbour', urgent: true, due: today(3), who: `Sam Carter and ben` })]))
+  const made = await job(one1, 'number,title,status,about,urgent,due_on,site,address,postcode,staff,eproject,explain,by_id,client_id')
+  is('it has a number, what it is called, and where it is', [!!made.number, made.title, made.status, made.about, made.urgent, made.due_on, made.site, made.address, made.postcode, made.eproject, made.explain], [true, 'Do part 1', 'new', 'Key is with the neighbour', true, today(3), '', '4 Orchard Way\nWestbury', 'BA13 4QQ', here, 'e1'])
+  is('those who are to do it are on it, and whoever made it', [made.staff.length, [sam, ben, mat].every((x) => made.staff.includes(x.id)), made.by_id === mat.id], [3, true, true])
+  is('whoever it is for is a client, once', [(await boss.get(`cp_clients?email=eq.${encodeURIComponent(mail('robin'))}&select=id,name,phone,address`)).data], [[{ id: made.client_id, name: `Robin Ash ${run}`, phone: '01632 960111', address: '4 Orchard Way' }]])
+  is('they are told, and so is the creator', [await news(sam, one1), await news(ben, one1), await news(mat, one1), await news(boss, one1)], [[`You have been assigned to ${made.number}`], [`You have been assigned to ${made.number}`], [], [`New job from Mat: ${made.number}`]])
+  is('it has both of its scenes, in turn', await rows('e1', 'step,sort,called,say,words,view,pic,w,h,done_at,closed_at'), [1, 2].map((n) => ({ step: `s${n}`, sort: n, called: 'Do part 1', say: n === 1 ? 'Key is with the neighbour' : '', words: `Do part ${n}. Then tidy up.`, view: 'plan', pic: `jobs/${creators}/p${n}-${run}`, w: 4, h: 3, done_at: null, closed_at: null })))
+  is('whoever is on it has them, and nobody else', [(await sam.get(`cp_scenes?job_id=eq.${one1}&select=id`)).rows, (await jo.get(`cp_scenes?job_id=eq.${one1}&select=id`)).rows, (await amy.get('cp_scenes?select=id')).rows, (await una.get('cp_scenes?select=id')).rows, (await outsider.get('cp_scenes?select=id')).rows, (await customer.get('cp_scenes?select=id')).rows, (await call('/rest/v1/cp_scenes?select=id')).ok], [2, 0, 0, 0, 0, 0, false])
+  is('they come with everything else that is on a job', [(await pull(sam, 'scenes')).filter((x) => x.job_id === one1).length, (await sam.rpc('cp_pull')).data.has], [2, ['record_only', 'scenes']])
+  is('saved again as it is, nothing is sent again', [await save(mat, but('e1', (e) => ({ ...e, folder: 'Kitchen' }))), (await pull(sam, 'scenes', new Date(Date.now() + 1000).toISOString())).length], [true, 0])
+
+  // the pictures
+  const photo = (who, path, method = 'GET') => call(`/storage/v1/object/${method === 'GET' ? 'authenticated/' : ''}files/${path}`, { token: who.token, method, ...(method === 'POST' ? { body: 'picture', headers: { 'content-type': 'image/jpeg' } } : {}) })
+  for (const p of ['p1', 'p2', 'loose', 'extra']) await photo(mat, `jobs/${creators}/${p}-${run}`, 'POST')
+  is('an employee can see the picture of a scene that they are to do', [(await photo(sam, `jobs/${creators}/p1-${run}`)).ok, (await photo(ben, `jobs/${creators}/p2-${run}`)).ok], [true, true])
+  is('and nothing else of the build, nor can anybody who is not on it', [(await photo(sam, `jobs/${creators}/loose-${run}`)).ok, (await photo(amy, `jobs/${creators}/p1-${run}`)).ok, (await photo(customer, `jobs/${creators}/p1-${run}`)).ok, (await photo(outsider, `jobs/${creators}/p1-${run}`)).ok], [false, false, false, false])
+  is('nor put another in its place', (await photo(sam, `jobs/${creators}/p1-${run}`, 'POST')).ok, false)
+  is('a photo that goes with a scene as well', [(await photo(sam, `jobs/${creators}/extra-${run}`)).ok, await save(mat, scene('e1', 2, (s) => ({ ...s, photos: [{ id: `extra-${run}`, w: 3, h: 4 }] }))), (await photo(sam, `jobs/${creators}/extra-${run}`)).ok, (await rows('e1', 'photos'))[1].photos], [false, true, true, [{ h: 4, w: 3, path: `jobs/${creators}/extra-${run}`, marks: [] }]])
+
+  // ticking them
+  const [r1] = await rows('e1', 'id')
+  is('whoever is on it ticks one off', [(await sam.set(`cp_scenes?id=eq.${r1.id}`, { done_at: new Date().toISOString() })).rows, (await rows('e1', 'done_by')).map((x) => x.done_by)], [1, [sam.id, null]])
+  is('and can change nothing else', [(await sam.set(`cp_scenes?id=eq.${r1.id}`, { words: 'x' })).ok, (await boss.set(`cp_scenes?id=eq.${r1.id}`, { ticked_at: null })).ok, (await sam.del(`cp_scenes?id=eq.${r1.id}`)).ok, (await boss.add('cp_scenes', { job_id: one1, eproject: here, explain: 'e1', step: 'x' })).ok], [false, false, false, false])
+  is('nor can anybody who is not on it', [(await amy.set(`cp_scenes?id=eq.${r1.id}`, { done_at: null })).rows, (await una.set(`cp_scenes?id=eq.${r1.id}`, { done_at: null })).rows], [0, 0])
+  is('that is for the build to hear', await untold('e1'), [true, false])
+  is('a build that has not heard of it yet does not undo it', [await save(una, scene('e1', 2, (s) => ({ ...s, words: 'Do part 2 again.' }))), await ticked('e1'), (await rows('e1'))[1].words], [true, [true, false], 'Do part 2 again.'])
+  is('and it is still to hear', await untold('e1'), [true, false])
+  let t = (await rows('e1', 'done_at,ticked_at'))[0]
+  is('it hears of it, and that is no news here', [!!t.ticked_at, await save(mat, scene('e1', 1, (s) => heard(s, t))), await ticked('e1'), (await rows('e1', 'done_by,ticked_at'))[0].done_by === sam.id, (await rows('e1', 'ticked_at'))[0].ticked_at === t.ticked_at], [true, true, [true, false], true, true])
+  is('and has nothing more to hear', await untold('e1'), [false, false])
+  is('not done after all, said on the build', [await save(mat, scene('e1', 1, ({ done: _, ...s }) => s)), await ticked('e1'), await untold('e1')], [true, [false, false], [false, false]])
+  is('and then it is', [await save(mat, scene('e1', 1, (s) => ({ ...s, done: day }))), await ticked('e1'), (await rows('e1', 'done_by'))[0].done_by === mat.id], [true, [true, false], true])
+  await sam.set(`cp_scenes?id=eq.${r1.id}`, { done_at: null })
+  is('taken off again here, a device that is behind says what it said before', [await save(una, but('e1', (e) => ({ ...e, folder: 'Hall' }))), await ticked('e1')], [true, [false, false]])
+  t = (await rows('e1', 'done_at,ticked_at'))[0]
+  is('it hears of that', [await save(mat, scene('e1', 1, (s) => heard(s, t))), await ticked('e1')], [true, [false, false]])
+  const older = now
+  await sam.set(`cp_scenes?id=eq.${r1.id}`, { done_at: new Date().toISOString() })
+  t = (await rows('e1', 'done_at,ticked_at'))[0]
+  await save(mat, scene('e1', 1, (s) => heard(s, t)))
+  is('one that heard less than the last is not taken to have said so', [await save(una, older), await ticked('e1')], [true, [true, false]])
+  await save(mat, scene('e1', 1, (s) => heard(s, t)))
+  is('with nobody signed in to it, it is the same', [sql(`update jobs set data = jsonb_set(data, '{explains,0,steps,1,done}', '"${day}"') where firm_id = '${creators}' and id = '${here}'; select count(*) from cp_scenes where eproject = '${here}' and explain = 'e1' and done_at is not null`)], ['2'])
+  now = JSON.parse(sql(`select data -> 'explains' from jobs where firm_id = '${creators}' and id = '${here}'`))
+
+  // all of it
+  is('the last of them, and the job is finished', [(await job(one1)).status, (await job(one1, 'finished_by')).finished_by], ['finished', null])
+  is('which the creator is told', (await news(boss, one1))[0], `${made.number} completed`)
+  is('one not done after all, and it is open again, as it was', [await save(mat, scene('e1', 2, ({ done: _, ...s }) => s)), (await job(one1)).status, await ticked('e1')], [true, 'new', [true, false]])
+  is('closed as it is, it is finished', [await save(mat, but('e1', (e) => ({ ...e, closed: day }))), (await job(one1, 'status,finished_by')), await ticked('e1'), (await rows('e1', 'closed_at,shut_at')).map((x) => [!!x.closed_at, x.shut_at])], [true, { status: 'finished', finished_by: mat.id }, [true, false], [[true, null], [true, null]]])
+  is('by name', (await news(boss, one1))[0], `${made.number} completed by Mat`)
+  is('and opened', [await save(mat, but('e1', ({ closed: _, ...e }) => e)), (await job(one1)).status, (await rows('e1', 'closed_at')).map((x) => x.closed_at)], [true, 'new', [null, null]])
+  await boss.set(`cp_jobs?id=eq.${one1}`, { status: 'going' })
+  is('finished here, that is kept for the build', [(await sam.set(`cp_jobs?id=eq.${one1}`, { status: 'finished' })).rows, (await rows('e1', 'closed_at,shut_at')).map((x) => [!!x.closed_at, !!x.shut_at])], [1, [[true, true], [true, true]]])
+  let c = (await rows('e1', 'closed_at,shut_at'))[0]
+  is('all of it is to be told', [await untold('e1'), await save(una, but('e1', (e) => ({ ...e, folder: 'Kitchen' }))), await untold('e1'), (await job(one1)).status], [[true, true], true, [true, true], 'finished'])
+  is('it hears of it, and nothing comes of that', [await save(una, but('e1', (e) => ({ ...e, closed: day, told: { at: c.shut_at, done: true } }))), (await job(one1, 'status,finished_by'))], [true, { status: 'finished', finished_by: sam.id }])
+  is('which was the last it had to hear', await untold('e1'), [false, false])
+  is('not finished after all, said on the build', [await save(mat, but('e1', ({ closed: _, ...e }) => e)), (await job(one1)).status, (await rows('e1', 'closed_at')).map((x) => x.closed_at)], [true, 'going', [null, null]])
+
+  // finished here with all of it ticked, and one of those is not done after all
+  await save(mat, but('e1', (e) => ({ ...e, steps: e.steps.map((s) => ({ ...s, done: day })) })))
+  await boss.set(`cp_jobs?id=eq.${one1}`, { status: 'going' })
+  c = (await rows('e1', 'closed_at,shut_at'))[0]
+  await save(mat, but('e1', (e) => ({ ...e, told: { at: c.shut_at, done: false } })))
+  is('all of it ticked there and finished here', [(await boss.set(`cp_jobs?id=eq.${one1}`, { status: 'finished' })).rows, await ticked('e1'), (await rows('e1', 'closed_at')).every((x) => x.closed_at)], [1, [true, true], true])
+  is('which the build has already: there is nothing to tell it', [await save(una, but('e1', (e) => ({ ...e, folder: 'Hall' }))), await untold('e1')], [true, [false, false]])
+  c = (await rows('e1', 'closed_at,shut_at'))[0]
+  is('the build hears of that with nothing more to put down', [await save(una, but('e1', (e) => ({ ...e, told: { at: c.shut_at, done: false } }))), (await job(one1)).status], [true, 'finished'])
+  is('and then one is not done after all: the job is open, and nothing says that it is finished with', [await save(mat, scene('e1', 2, ({ done: _, ...s }) => s)), (await job(one1)).status, await ticked('e1'), (await rows('e1', 'closed_at')).map((x) => x.closed_at)], [true, 'going', [true, false], [null, null]])
+
+  // what is said of it there is said of it here
+  is('called something else there, and for another day', [await save(mat, but('e1', (e) => ({ ...e, name: 'Move two sockets', due: today(5), urgent: undefined, say: 'Key is in the safe' }))), await job(one1, 'title,due_on,urgent,about'), [...new Set((await rows('e1', 'called')).map((x) => x.called))]], [true, { title: 'Move two sockets', due_on: today(5), urgent: false, about: 'Key is in the safe' }, ['Move two sockets']])
+  await boss.set(`cp_jobs?id=eq.${one1}`, { title: 'Sockets, 4 Orchard Way', due_on: today(9) })
+  is('what has been put another way here stays', [await save(mat, but('e1', (e) => ({ ...e, name: 'Move three sockets', due: today(6), say: 'No key' }))), await job(one1, 'title,due_on,about')], [true, { title: 'Sockets, 4 Orchard Way', due_on: today(9), about: 'No key' }])
+  is('somebody else is to do it', [await save(mat, but('e1', (e) => ({ ...e, who: 'Amy Hale, Ben Hale' }))), (await job(one1, 'staff')).staff.map((x) => [sam, ben, mat, amy].findIndex((p) => p.id === x)).sort(), (await news(amy, one1)).length, (await news(ben, one1)).length], [true, [1, 2, 3], 1, 1])
+  is('a scene more, and one less', [await save(mat, but('e1', (e) => ({ ...e, steps: [step(3, { view: 'walk', name: 'Cooker', words: '' }), e.steps[0]] }))), await rows('e1', 'step,sort,view,name'), await ticked('e1')], [true, [{ step: 's3', sort: 1, view: 'walk', name: 'Cooker' }, { step: 's1', sort: 2, view: 'plan', name: '' }], [false, true]])
+
+  // part of another, out of here, and back
+  const other = await one(boss, 'jobs', { title: 'The whole kitchen', eproject: here })
+  const e2 = id()
+  sql(`delete from cp_alerts`)
+  is('an engineer cannot put one with a job that they are not on', [await save(mat, [...now, work('e2', { within: other.id })]), (await rows('e2')).length], [true, 0])
+  is('the creator can', [await save(boss, but('e2', (e) => ({ ...e, folder: 'Kitchen' }))), (await rows('e2', 'job_id')).map((x) => x.job_id)], [true, [other.id, other.id]])
+  is('and it is called what it was, and finished when that is', [await save(boss, but('e2', (e) => ({ ...e, name: 'Under the sink', closed: day }))), await job(other.id, 'title,status')], [true, { title: 'The whole kitchen', status: 'new' }])
+  is('finished here, all of what it is made of is', [(await boss.set(`cp_jobs?id=eq.${other.id}`, { status: 'finished' })).rows, (await rows('e2', 'shut_at')).every((x) => x.shut_at)], [1, true])
+  await boss.set(`cp_jobs?id=eq.${other.id}`, { status: 'new' })
+  is('a job of its own instead', [await save(boss, but('e2', ({ within: _, closed: _c, ...e }) => ({ ...e, over: e2 }))), await job(e2, 'title,status,staff'), (await rows('e2', 'job_id')).every((x) => x.job_id === e2)], [true, { title: 'Under the sink', status: 'new', staff: [] }, true])
+  is('nobody is told of what the creator does', [await news(boss, e2)], [[]])
+  is('not to be here: it is gone, and the job with it', [await save(mat, but('e2', (e) => ({ ...e, over: '' }))), (await rows('e2')).length, (await job(e2)).status], [true, 0, 'cancelled'])
+  is('to be here after all', [await save(mat, but('e2', (e) => ({ ...e, over: e2 }))), (await rows('e2')).length, (await job(e2)).status], [true, 2, 'new'])
+  const without = now.filter((e) => e.id !== 'e2')
+  const withIt = now
+  is('deleted on the build, and put back', [await save(mat, without), (await rows('e2')).length, (await job(e2)).status, await save(mat, withIt), (await rows('e2')).length, (await job(e2)).status], [true, 0, 'cancelled', true, 2, 'new'])
+  await one(boss, 'notes', { job_id: e2, text: 'Been to look' })
+  is('deleted there once something has been done here, the job stays', [await save(mat, without), (await rows('e2')).length, (await job(e2)).status], [true, 0, 'new'])
+  await save(mat, withIt)
+  await boss.set(`cp_jobs?id=eq.${e2}`, { status: 'finished' })
+  is('and what has been finished keeps its scenes', [await save(mat, without), (await rows('e2')).length, (await job(e2)).status], [true, 2, 'finished'])
+  await save(mat, withIt)
+  await boss.set(`cp_jobs?id=eq.${e2}`, { status: 'closed' })
+  const put = (await rows('e2', 'id,step'))[0]
+  is('put away, it is kept as it was', [await save(mat, but('e2', (e) => ({ ...e, name: 'Something else', steps: [step(2)] }))), (await rows('e2')).length, (await job(e2)).title, (await boss.set(`cp_jobs?id=eq.${e2}`, { staff: [sam.id] })).rows, (await sam.set(`cp_scenes?id=eq.${put.id}`, { done_at: new Date().toISOString() })).ok], [true, 2, 'Under the sink', 1, false])
+  await boss.set(`cp_scenes?id=eq.${put.id}`, { done_at: new Date().toISOString() })
+  const [late] = await rows('e2', 'step,done_at,ticked_at')
+  is('the build is still told of it', [await untold('e2'), await save(mat, but('e2', (e) => ({ ...e, closed: day, told: { at: new Date(Date.now() + 1000).toISOString(), done: true }, steps: [step(1), step(2)].map((s) => (s.id === late.step ? heard(s, late) : s)) }))), await untold('e2')], [[true, true], true, [false, false]])
+  await boss.set(`cp_jobs?id=eq.${e2}`, { status: 'finished' })
+  is('deleted here, it is not made again', [(await boss.del(`cp_jobs?id=eq.${e2}`)).rows, await save(mat, but('e2', (e) => ({ ...e, name: 'Once more' }))), (await rows('e2')).length, await job(e2)], [1, true, 0, undefined])
+
+  // who can put one here
+  const [e3, e4] = [id(), id()]
+  is('somebody who only draws for the company cannot', [await save(una, [...now, work('e3', { over: e3 })]), await job(e3), (await rows('e3')).length], [true, undefined, 0])
+  is('though it goes the next time that somebody on the team saves it', [await save(mat, but('e3', (e) => ({ ...e, who: 'nobody here' }))), (await job(e3, 'staff')).staff], [true, [mat.id]])
+  is('and then what they change is changed here', [await save(una, scene('e3', 1, (s) => ({ ...s, words: 'Said by Una' }))), (await rows('e3'))[0].words], [true, 'Said by Una'])
+  is('another build of the same is not one more of its jobs', [await save(mat, now, {}, `${here}-2`), sql(`select count(*) from cp_scenes where eproject = '${here}-2'`), (await rows('e3')).length], [true, '0', 2])
+  is('another company’s are nothing to do with this one', [(await outsider.add('jobs?select=id', { firm_id: (await outsider.stand()).firm.id, id: `theirs-${run}`, meta: {}, data: { ...about, explains: [work('e4', { over: e4 })] }, updated: ago(0) })).ok, await job(e4)], [true, undefined])
+  is('done before it is here, it is finished', [await save(mat, [...now, work('e5', { over: e4, steps: [step(1, { done: today(-3) }), step(2, { done: today(-2) })] })]), await job(e4, 'status').then((x) => x.status), (await job(e4, 'finished_at')).finished_at.slice(0, 10)], [true, 'finished', today(-2)])
+
+  // nobody's work is turned away for the sake of any of this
+  const odd = [null, 3, 'x', [], {}, { id: 7, over: id() }, { id: 'a b', over: id() }, { id: 'o1', over: id(), steps: 'none' }, { id: 'o2', over: id(), name: { x: 1 }, who: 4, due: '2027-02-31', say: ['x'], steps: [null, 3, 'x', {}, { id: 's1', words: 5, w: 'big', h: -1, marks: {}, photos: [null, { id: 'not one' }, { id: 'ok' }], done: 'yes', told: { at: 'never' } }] }, { id: 'o3', over: 'x'.repeat(300), within: 'nobody', steps: [] }, { id: 'o4', over: id(), name: 'n'.repeat(5000), say: 's'.repeat(50000), steps: [step(1, { words: 'w'.repeat(50000), name: 'n'.repeat(999) })] }]
+  const was = now
+  is('whatever is on a build, it is saved', [await save(mat, [...now, ...odd]), (await rows('o2', 'step,words,w,h,photos')), (await rows('o4', 'called,words')).map((x) => [x.called.length, x.words.length])], [true, [{ step: 's1', words: '', w: 4, h: 3, photos: [{ h: 3, w: 4, path: `jobs/${creators}/ok`, marks: [] }] }], [[200, 8000]]])
+  is('with no jobs on it at all too', [await save(mat, 'none'), await save(mat, null), await save(mat, undefined), await save(mat, was)], [true, true, true, true])
+  sql('alter table cp_scenes rename to cp_scenes_gone')
+  is('and if this were broken', await save(mat, but('e3', (e) => ({ ...e, name: 'Still saved' }))))
+  sql('alter table cp_scenes_gone rename to cp_scenes')
+
+  // what a customer asks for
+  const pip = await join('pip', { role: 'customer' })
+  const ask = async (title) => {
+    const r = (await pip.add('requests', { kind: 'work', firm_id: creators, title, details: '', place: '4 Orchard Way', days: [{ day: today(12), half: '' }] })).data[0]
+    await pip.rpc('send_request', { request: r.id })
+    return r
+  }
+  const q = await ask('A light by the shed')
+  const mine = id()
+  is('put on the build, it is not here until it is said yes to', [await save(boss, [...now, work('q1', { ask: q.id }), work('e6', { over: mine })]), (await rows('q1')).length, (await rows('e6')).length], [true, 0, 2])
+  await boss.rpc('move_request', { request: q.id, what: { job: here, name: '4 Orchard Way' } })
+  await boss.rpc('move_request', { request: q.id, what: { day: today(12) } })
+  is('said yes to, its scenes are on the job that is made for it, and not on one for something else on that build', [(await boss.get(`requests?id=eq.${q.id}&select=cp_job`)).data[0].cp_job === q.id, (await rows('q1', 'job_id')).map((x) => x.job_id === q.id), (await job(q.id)).title, (await job(mine)).title], [true, [true, true], 'A light by the shed', 'Do part 1'])
+  const done = async () => !!(await boss.get(`requests?id=eq.${q.id}&select=done_at`)).data[0].done_at
+  is('ticked off on the build, it is finished here and done for them', [await save(boss, but('q1', (e) => ({ ...e, steps: e.steps.map((s) => ({ ...s, done: day })) }))), (await job(q.id)).status, await done()], [true, 'finished', true])
+  is('and not after all', [await save(boss, scene('q1', 1, ({ done: _, ...s }) => s)), (await job(q.id)).status, await done()], [true, 'booked', false])
+  is('done, said of what they asked for, it is finished here', [(await boss.rpc('move_request', { request: q.id, what: { done: true } })).ok, (await job(q.id)).status, (await rows('q1', 'closed_at,shut_at')).every((x) => x.closed_at && x.shut_at)], [true, 'finished', true])
+  is('and not', [(await boss.rpc('move_request', { request: q.id, what: { done: false } })).ok, (await job(q.id)).status], [true, 'booked'])
+  is('the customer sees none of it', [(await pip.get('cp_scenes?select=id')).rows, (await pip.get('cp_jobs?select=id')).rows], [0, 0])
+
+  // put on a job after it was made, somebody has its scenes with the rest of it
+  const since = new Date(Date.now() + 15000).toISOString()
+  is('whoever is put on a job later has its scenes', [(await pull(jo, 'scenes')).length, (await boss.set(`cp_jobs?id=eq.${mine}`, { staff: [jo.id] })).rows, (await pull(jo, 'scenes')).map((x) => x.explain), sql(`select count(*) from cp_scenes where job_id = '${mine}' and updated_at > '${since}'`)], [0, 1, ['e6', 'e6'], '0'])
+  const clock = async (what) => {
+    const t = (await jo.add('cp_times', { staff_id: jo.id, job_id: mine, starts: ago(0.01) })).data[0]
+    await what?.()
+    await jo.del(`cp_times?id=eq.${t.id}`)
+    return (await job(mine)).status
+  }
+  is('their time on it taken out again, the job is as it was, but for one that they have ticked a scene of', [await clock(), await clock(() => jo.set(`cp_scenes?explain=eq.e6&eproject=eq.${here}&step=eq.s1`, { done_at: new Date().toISOString() }))], ['new', 'going'])
+  is('something ticked', await untold('e6'), [true, false])
+  is('the build deleted, the jobs stay', [(await boss.set(`jobs?firm_id=eq.${creators}&id=eq.${here}&select=id`, { deleted_at: new Date().toISOString() })).rows, (await rows('e6')).length, (await job(mine)).status], [1, 2, 'going'])
+  is('and there is nothing left to tell it', await untold('e6'), [false, false])
+}
 
 // ── what things cost is the creator's ──
 {

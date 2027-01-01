@@ -2,12 +2,13 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Feedback } from '../model/feedback'
+import { isThere } from '../model/scenes'
 import type { ID, Measure, Table } from '../model/types'
 import { type Account, Away, type Backend, type Invited, NotOnTeam, NotSetUp, type Pulled, Refused } from './backend'
 import type { Op } from './rules'
 
 const BUCKET = 'certiphase'
-/** Where EProject keeps its own, with the pictures that go with what is said about the app. */
+/** Where EProject keeps its own: the pictures of the jobs on a build, and those that go with what is said about the app. */
 const SHARED = 'files'
 const SAME: Table[] = ['answers', 'ticks', 'links', 'dones', 'passes', 'client_notes']
 interface Wrong {
@@ -101,7 +102,8 @@ export function live(db: SupabaseClient, asked: <T>(fn: 'people', body: Record<s
       if (error) throw fileWrong(error)
     },
     async getFile(path) {
-      const { data, error } = await files.download(path)
+      const there = isThere(path)
+      const { data, error } = await (there ? db.storage.from(SHARED).download(there) : files.download(path))
       if (!error) return data
       const why = fileWrong(error)
       throw why instanceof Refused ? new Refused('That file could not be found.') : why

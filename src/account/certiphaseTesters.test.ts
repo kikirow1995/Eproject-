@@ -41,6 +41,16 @@ describe('the testers on the company’s list of equipment', () => {
     has(kit('1', { ident: 'MT-0533', retired: true }))
     expect(list()).toEqual([])
   })
+  it('come with the names of everybody who works there now, for a job on a build to be given to', async () => {
+    const { one } = await opened('creator')
+    const { useCp } = await import('../certiphase/data/store')
+    const { useTheirs } = await import('./theirs')
+    const staff = (...some: [string, boolean][]) => Object.fromEntries(some.map(([name, active], i) => [`${i}`, { id: `${i}`, name, active }])) as never
+    useCp.setState((x) => ({ phase: 'ready', me: { ...x.me, id: A, boss: true }, all: { ...x.all, staff: staff(['Sam Carter', true], ['Jo Bright ', true], ['Ali Khan', false], ['', true]) } }))
+    expect(useTheirs.getState().team).toEqual(['Jo Bright', 'Sam Carter'])
+    one.useAccount.setState((x) => ({ me: { ...x.me!, id: B } }))
+    expect(useTheirs.getState().team).toEqual([])
+  })
   it('are nobody else’s who signs in on the same device', async () => {
     const { one, has, list } = await opened('creator')
     has(kit('1', { ident: 'MT-0533' }))

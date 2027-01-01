@@ -107,7 +107,7 @@ export const Shots = ({ files, children }: { files: Filed[]; children?: ReactNod
 )
 
 /** What is over the whole screen while something is looked at. */
-function Over({ name, title, under, acts, children, foot, way, from }: { name: string; title: ReactNode; under?: ReactNode; acts?: ReactNode; children: ReactNode; foot?: ReactNode; /** On to the next one, or back to the one before, where there is one. */ way?: (n: 1 | -1) => void; from?: [number, number] }) {
+export function Over({ name, title, under, acts, children, foot, way, from, className }: { className?: string; name: string; title: ReactNode; under?: ReactNode; acts?: ReactNode; children: ReactNode; foot?: ReactNode; /** On to the next one, or back to the one before, where there is one. */ way?: (n: 1 | -1) => void; from?: [number, number] }) {
   const box = useRef<HTMLDivElement>(null)
   const down = useRef<number | undefined>(undefined)
   useEffect(() => box.current?.focus(), [])
@@ -135,7 +135,7 @@ function Over({ name, title, under, acts, children, foot, way, from }: { name: s
   }, [])
   return (
     <div
-      className="cp-look"
+      className={cls('cp-look', className)}
       ref={box}
       tabIndex={-1}
       role="dialog"
@@ -191,7 +191,7 @@ const PdfFoot = ({ zoom, setZoom, pages, blob, name }: { zoom: number; setZoom: 
   </footer>
 )
 /** A photo: all of it to begin with, and nearer to whatever is in it that has to be read. */
-function Photo({ src, name, zoom, setZoom, bad }: { src: string; name: string; zoom: number; setZoom: (z: number) => void; bad: () => void }) {
+export function Photo({ src, name, zoom, setZoom, bad }: { src: string; name: string; zoom: number; setZoom: (z: number) => void; bad: () => void }) {
   const roll = useRef<HTMLDivElement>(null)
   const to = useZoom(roll, zoom, setZoom)
   const all = `${zoom * 100}%`
@@ -204,7 +204,7 @@ function Photo({ src, name, zoom, setZoom, bad }: { src: string; name: string; z
 }
 /** How near a press of the button, or two on the photo, goes. */
 const NEAR = 2.5
-const Nearer = ({ zoom, setZoom }: { zoom: number; setZoom: (z: number) => void }) => (
+export const Nearer = ({ zoom, setZoom }: { zoom: number; setZoom: (z: number) => void }) => (
   <button type="button" className="cp-round" aria-label={zoom > 1 ? 'Zoom out' : 'Zoom in'} title={zoom > 1 ? 'Zoom out' : 'Zoom in'} onClick={() => setZoom(zoom > 1 ? 1 : NEAR)}>
     {zoom > 1 ? <ZoomOut size={21} /> : <ZoomIn size={21} />}
   </button>
@@ -212,7 +212,7 @@ const Nearer = ({ zoom, setZoom }: { zoom: number; setZoom: (z: number) => void 
 const pageCount = (n: number | undefined) => (n ? `${n} ${n === 1 ? 'page' : 'pages'}` : '')
 
 /** It could not be fetched. With no signal it is asked for again by itself, as soon as there is one. */
-function NotHere({ what, again }: { what: 'image' | 'file'; again: () => void }) {
+export function NotHere({ what, again }: { what: 'image' | 'file'; again: () => void }) {
   const online = useCp((s) => s.online)
   return online ? (
     <div className="cp-col" style={{ alignItems: 'center' }}>

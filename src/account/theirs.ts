@@ -3,7 +3,7 @@
 // for it. Only for the creator, but for the jobs: the engineers who work for them have those on both sides as well.
 
 import { create } from 'zustand'
-import type { Client as Row, ID as RowId } from '../certiphase/model/types'
+import type { Client as Row, ID as RowId, Scene } from '../certiphase/model/types'
 import type { Linked } from '../certiphase/host'
 import { BOXES, clientsOf, nameKey, type Client } from '../model/party'
 import { isAside, useStore } from '../model/store'
@@ -20,11 +20,17 @@ export interface TheirJob {
   title: string
   eproject: ID
   says: string
+  /** The job on that build that it was made for, and no more than that. */
+  explain?: ID
+  cancelled?: true
+  done?: true
+  /** It has been archived there, and is kept as it was. */
+  away?: true
 }
 export const resting = (): Linked => ({ busy: false, clients: 0, certs: 0, left: 0, stuck: [], gone: 0 })
 
-/** `who` and `whose`: whose list of customers and of jobs it is. Nobody else who signs in here is shown it. */
-export const useTheirs = create<{ who?: ID; list: Theirs[]; whose?: ID; jobs: TheirJob[]; at: Linked }>(() => ({ list: [], jobs: [], at: resting() }))
+/** `who` and `whose`: whose list of customers and of jobs it is. Nobody else who signs in here is shown it. `scenes`: which of those each of the jobs on the builds here is there, and `takes`: whether the account has a place for them yet. `team`: the names of everybody who works there. */
+export const useTheirs = create<{ who?: ID; list: Theirs[]; whose?: ID; jobs: TheirJob[]; scenes: Readonly<Record<string, RowId>>; takes: boolean; team: readonly string[]; at: Linked }>(() => ({ list: [], jobs: [], scenes: {}, takes: false, team: [], at: resting() }))
 
 const boss = () => {
   const me = useAccount.getState().me
@@ -35,7 +41,7 @@ export function setTheirs(list: Theirs[]): void {
   if (who) useTheirs.setState({ who, list })
 }
 /** Whoever has the company's jobs on both sides: somebody on the team with an EProject of their own has other jobs in it. */
-const both = () => {
+export const both = (): ID | undefined => {
   const me = useAccount.getState().me
   return me && !me.madeUp && onTeam(me) && inEProject(me) && (me.role === 'creator' || (me.role === 'engineer' && me.ours !== false)) ? me.id : undefined
 }
@@ -43,6 +49,24 @@ export function setTheirJobs(jobs: TheirJob[]): void {
   const whose = both()
   const had = useTheirs.getState()
   if (whose && (had.whose !== whose || JSON.stringify(had.jobs) !== JSON.stringify(jobs))) useTheirs.setState({ whose, jobs })
+}
+const sceneKey = (build: ID, job: ID) => `${build} ${job}`
+/** The scenes there, as far as says which job each of them is of. `place`: the account has been brought up to date with there being any. Put on a build before that, the mark that makes one a job there would be made nothing of. */
+export function setTheirScenes(rows: readonly Pick<Scene, 'eproject' | 'explain' | 'job_id'>[], place: boolean): void {
+  const scenes = both() ? Object.fromEntries(rows.map((r) => [sceneKey(r.eproject, r.explain), r.job_id])) : {}
+  const takes = place && !!both()
+  const had = useTheirs.getState()
+  if (had.takes !== takes || JSON.stringify(had.scenes) !== JSON.stringify(scenes)) useTheirs.setState({ scenes, takes })
+}
+/** Everybody who works there: a job on a build that one of them is named on is theirs there as well. */
+export function setTheirTeam(names: readonly string[]): void {
+  const team = both() ? [...new Set(names.map((x) => x.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : []
+  if (useTheirs.getState().team.join('\n') !== team.join('\n')) useTheirs.setState({ team })
+}
+/** The job there that one on a build here is, or is a part of. */
+export function jobFor(build: ID, job: ID): TheirJob | undefined {
+  const id = useTheirs.getState().scenes[sceneKey(build, job)]
+  return id ? jobsOf(build).find((j) => j.id === id) : undefined
 }
 /** The testers on the list of equipment there, for a certificate here to name. */
 export const setTheirTesters = (list: Listed[]): void => void useListed.setState({ list: both() ? list : [] })

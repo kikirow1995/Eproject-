@@ -4,8 +4,9 @@
 import type { jsPDF } from 'jspdf'
 import { LOGO } from '../ui/brand'
 import { blobOf } from './files'
-import type { Filed } from '../model/types'
-import { choicesNow } from './store'
+import { thereAt } from '../model/scenes'
+import type { Filed, ScenePic } from '../model/types'
+import { choicesNow, theHost } from './store'
 
 export const M = 16
 export const W = 210
@@ -47,6 +48,17 @@ export async function photo(f: Filed) {
   const url = URL.createObjectURL(await blobOf(f.path, false))
   try {
     return await asImage(url, 1100)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+/** One that is kept in EProject, with what was drawn on it by hand. A plan is dark on white on paper, whatever the colours of the screen it was taken on. */
+export async function scenePhoto(p: ScenePic, view: string) {
+  const url = URL.createObjectURL(await blobOf(thereAt(p.path), false))
+  try {
+    const mark = theHost().marked
+    const to = mark && (p.marks.length || view === 'plan' || view === 'wall') ? await mark(url, { ...p, view }).catch(() => url) : url
+    return await asImage(to, 1100)
   } finally {
     URL.revokeObjectURL(url)
   }

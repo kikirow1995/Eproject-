@@ -256,7 +256,13 @@
   gap: 3px;
   min-width: 0;
 }
-.explain-say .chip {
+.explain-chips {
+  gap: 5px;
+}
+.explain-chips:empty {
+  display: none;
+}
+.explain-chips .chip {
   max-width: 100%;
 }
 .explain-play-it {

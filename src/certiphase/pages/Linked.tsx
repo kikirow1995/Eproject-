@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { set, theHost, useCp, useMe, useRows } from '../data/store'
 import type { Linked, Stuck } from '../host'
 import { inOneLine } from '../model/jobs'
+import { isPart } from '../model/scenes'
 import { couldBe, drawnFor, nameOf, onItSaid } from '../model/there'
 import type { Client, Job } from '../model/types'
 import { dayOf, full } from '../model/when'
@@ -130,6 +131,7 @@ export function InEProject({ job }: { job: Job }) {
   const me = useMe()
   const jobs = useRows('jobs')
   const drawn = useDrawn()
+  const part = isPart(job, useRows('scenes'))
   const [busy, setBusy] = useState(false)
   if (!host.eproject) return null
   const there = job.eproject ? drawn.find((d) => d.id === job.eproject) : undefined
@@ -147,7 +149,8 @@ export function InEProject({ job }: { job: Job }) {
         <div className="cp-btns">
           <Btn onClick={() => openThere(there.id)}><DraftingCompass size={16} />Open in EProject</Btn>
           {!!there.has?.look && <Btn onClick={() => openThere(there.id, 'faults')}><TriangleAlert size={16} />{some(there.has.look, 'thing')} to look at</Btn>}
-          {me.boss && <Btn as="plain" onClick={unlink}><Link2Off size={16} />Unlink</Btn>}
+          {/* what was made on the build is taken off it there */}
+          {me.boss && !part && <Btn as="plain" onClick={unlink}><Link2Off size={16} />Unlink</Btn>}
         </div>
       </Card>
     )

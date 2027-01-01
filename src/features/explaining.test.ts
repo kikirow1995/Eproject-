@@ -357,6 +357,18 @@ describe('a job that a customer asked for', () => {
     await settled()
     expect(told.mock.calls).toEqual([['r1', true, 'Pat'], ['r1', false, 'Pat']])
   })
+  it('is not told here of what was ticked in Certiphase: the account has told them', async () => {
+    open((d) => void (d.explains = [{ id: 'e', name: 'A job', by: 'Pat', ask: 'r1', created: '', steps: [s('1')] }]))
+    const p = st().project!
+    const updated = '2027-01-02T09:00:00.000Z'
+    useStore.setState({ project: freeze({ ...p, updated, heard: { at: updated, was: p.updated }, explains: [{ ...p.explains![0], steps: [{ ...s('1'), done: '2027-01-02', told: { at: updated, done: true } }] }] }) })
+    await settled()
+    expect(told).not.toHaveBeenCalled()
+    // what is done here after that is
+    ex.tick('e', '1')
+    await settled()
+    expect(told.mock.calls).toEqual([['r1', false, 'Pat']])
+  })
   it('has nobody to tell where it was nobody else’s', async () => {
     open((d) => void (d.explains = [{ id: 'e', name: 'A job', created: '', steps: [s('1')] }]))
     ex.tick('e', '1')

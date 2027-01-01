@@ -3,7 +3,7 @@ import type { Host } from '../host'
 import type { Backend, Pulled } from './backend'
 import { blobOf, putBlob } from './files'
 import { carry } from './rules'
-import { act, add, del, getReady, onTrouble, set, start, stop, sync, theKept, useCp } from './store'
+import { act, add, del, getReady, onTrouble, set, start, stop, sync, theKept, useCp, used } from './store'
 
 /** Somebody signed in, and how often the account was asked for what there is. `slow`: an answer that is waited for. */
 function somebody(id: string, boss = true) {
@@ -70,6 +70,35 @@ describe('going over to Certiphase', () => {
     expect([ali.at.asked, useCp.getState().phase]).toEqual([0, 'loading'])
     await start(ali.host)
     expect([ali.at.asked, useCp.getState().phase]).toEqual([1, 'ready'])
+  })
+  it('goes on asking from the start for whoever has the builds as well, though it has never been opened', async () => {
+    const ali = somebody('ali', false)
+    vi.setSystemTime(Date.now() + 600_000)
+    await getReady(ali.host, true)
+    expect([ali.at.asked, useCp.getState().phase]).toEqual([1, 'ready'])
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(ali.at.asked).toBe(2)
+    // and sooner while the app is in use
+    used()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ali.at.asked).toBe(3)
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(ali.at.asked).toBe(5)
+    // opened at last, it is all there, and it is not begun again
+    const { seen, off } = watching()
+    await start(ali.host)
+    off()
+    expect([seen, useCp.getState().phase]).toEqual([[], 'ready'])
+  })
+  it('asks for nothing once they have signed out', async () => {
+    const ali = somebody('ali')
+    await getReady(ali.host, true)
+    await stop()
+    const { asked } = ali.at
+    used()
+    await sync()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(ali.at.asked).toBe(asked)
   })
   it('does not wait for ever for an answer that is not coming', async () => {
     const jo = somebody('jo')

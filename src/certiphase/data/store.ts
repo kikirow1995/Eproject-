@@ -97,11 +97,11 @@ export async function start(h: Host): Promise<void> {
 }
 
 /** Nobody has opened it yet, but they may: read what is kept on the device. The account is asked for nothing, but by the creator the first time. */
-export async function getReady(h: Host): Promise<void> {
-  if (!whose && !h.backend.demo) await load(h, true)
+export async function getReady(h: Host, on = false): Promise<void> {
+  if (!whose && !h.backend.demo) await load(h, true, on)
 }
 
-async function load(h: Host, early = false): Promise<void> {
+async function load(h: Host, early = false, on = false): Promise<void> {
   const mine = ++turn
   whose = h.me.id
   ahead = early
@@ -131,7 +131,7 @@ async function load(h: Host, early = false): Promise<void> {
   if (mine !== turn) return
   const only = ahead
   ahead = false
-  if (!only) return sync()
+  if (!only || on) return sync()
   // something done with no signal the last time still has to go
   if (useCp.getState().queue.length || (!since && h.me.boss)) return sync()
   // none of it is here, and it may never be wanted: it is fetched if it is
@@ -268,6 +268,8 @@ export function unheard(): void {
 
 /** Send what is waiting, and fetch what has changed. */
 export async function sync(): Promise<void> {
+  // whoever it was has signed out: there is nobody to ask for
+  if (!whose) return
   if (going) {
     again = true
     return

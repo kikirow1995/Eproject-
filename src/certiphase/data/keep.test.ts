@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type All, type Filed, type Job, nothing, type Staff, type Visit } from '../model/types'
+import { type All, type Filed, type Job, nothing, type Scene, type Staff, type Visit } from '../model/types'
 import { dayNumber, staying } from './keep'
 
 const NOW = Date.parse('2026-12-29T09:00:00Z')
@@ -47,6 +47,11 @@ describe('what stays on a phone of the photos and papers', () => {
     expect(stay.size).toBe(26)
     expect(stay.has('jobs/open/mine.pdf')).toBe(true)
     expect([stay.has('jobs/old/p0.pdf'), stay.has('jobs/old/p20.pdf'), stay.has('jobs/old/p19.pdf')]).toEqual([true, true, false])
+  })
+  it('keeps the pictures of what is to be done on a build for as long as there is something to do', () => {
+    const scene = (id: string, job_id: string) => ({ id, job_id, pic: `jobs/firm/${id}`, photos: [{ path: `jobs/firm/${id}-photo` }], created_at: ago(90) }) as unknown as Scene
+    const a = all({ jobs: by(job('open', 'going'), job('old', 'finished')), scenes: by(scene('s1', 'open'), scene('s2', 'old')) })
+    expect([...staying(a, [], {}, false, NOW)]).toEqual(['eproject:jobs/firm/s1', 'eproject:jobs/firm/s1-photo'])
   })
   it('keeps only what is wanted for a job when there is no room for something new', () => {
     const a = all({ jobs: by(job('old', 'finished'), job('open', 'going')), files: by(paper('old', 'old', 1), paper('open', 'open', 90)) })

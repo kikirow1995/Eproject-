@@ -32,6 +32,8 @@ describe('which project is whose', () => {
   it('offers a job the ones for its client that are on no other, those at the same place first', () => {
     const all = [drawn('elsewhere', { postcode: 'LS1 1AA', updated: 9 }), drawn('here', { postcode: 'ls211aa', updated: 2 }), drawn('taken', { postcode: 'LS21 1AA' }), drawn('sample', { sample: true }), drawn('other', { client: 'Mrs Bell', postcode: 'LS21 1AA' })]
     expect(ids(couldBe(job(), client(), [{ eproject: 'taken' }], all))).toEqual(['here', 'elsewhere'])
+    // a job that was made on one is only a part of it
+    expect(ids(couldBe(job(), client(), [{ eproject: 'taken', explain: 'e1' }], all))).toContain('taken')
     // at the job's own address, where it has one
     expect(ids(couldBe(job({ address: '9 New Road', postcode: 'LS1 1AA' }), client(), [], all)).slice(0, 2)).toEqual(['elsewhere', 'here'])
   })

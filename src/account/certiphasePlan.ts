@@ -15,7 +15,7 @@ import { clientsOf, isBusiness, isPutRight, nameKey, noParty, type Client } from
 import type { CertLine, ID, Party, ProjectMeta } from '../model/types'
 
 export type Row = Pick<TheirClient, 'id' | 'name' | 'kind' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode'> & { created_at?: string; archived?: boolean }
-export type JobRow = Pick<TheirJob, 'id' | 'client_id' | 'eproject' | 'created_at' | 'status'>
+export type JobRow = Pick<TheirJob, 'id' | 'client_id' | 'eproject' | 'created_at' | 'status'> & Partial<Pick<TheirJob, 'explain' | 'finished_at'>>
 export type CertRow = Pick<TheirCert, 'id' | 'job_id' | 'client_id' | 'kind' | 'number' | 'outcome' | 'issued_on' | 'next_on' | 'file_id' | 'eproject' | 'superseded'>
 export type LinkRow = Pick<Link, 'id' | 'kind' | 'eproject' | 'client_id' | 'cert_id' | 'said'>
 
@@ -383,10 +383,15 @@ export interface CertPlan {
 export const movedOn = (l: LinkRow): LinkRow => ({ id: l.id, kind: l.kind, eproject: l.eproject, client_id: null, cert_id: null, said: { moved: true } })
 export const certLink = (cert: ID, cert_id: ID, project: ID, line: ReturnType<typeof factsOf>, row: ReturnType<typeof factsOf>): LinkRow => ({ id: idFor('link', 'cert', cert), kind: 'cert', eproject: cert, client_id: null, cert_id, said: { project, line: wordsOf(line), row: wordsOf(row) } satisfies SaidCert })
 
-/** The job there that goes with one here: the last one that was made by the day it was issued, where there are several. */
-function jobOf(project: ID, issued: string | null, jobs: readonly JobRow[]): JobRow | undefined {
+/**
+ * The job there that goes with one here: the last one that was made by the day it was issued, where there are several. One that was made for only one of the
+ * jobs on the build comes after the one that is the build itself, unless that had been finished with before then.
+ */
+export function jobOf(project: ID, issued: string | null, jobs: readonly JobRow[]): JobRow | undefined {
   const all = jobs.filter((j) => j.eproject === project && j.status !== 'cancelled').sort((a, b) => b.created_at.localeCompare(a.created_at))
-  return (issued && all.find((j) => j.created_at.slice(0, 10) <= issued)) || all.at(-1)
+  const by = issued ? all.filter((j) => j.created_at.slice(0, 10) <= issued) : []
+  const own = by.find((j) => !j.explain)
+  return (own && !(issued && own.finished_at && own.finished_at.slice(0, 10) < issued) ? own : by[0]) ?? all.filter((j) => !j.explain).at(-1) ?? all.at(-1)
 }
 
 export function planCerts(index: readonly ProjectMeta[], who: ReadonlyMap<string, ID>, there: { clients: readonly Row[]; jobs: readonly JobRow[]; certs: readonly CertRow[]; links: readonly LinkRow[] }): CertPlan {

@@ -2,6 +2,7 @@
 // results from — and cannot change. The copy holds only what was chosen to be
 // shown; everything else is left out of it, not just hidden.
 
+import { untied } from './explain'
 import { isWritten } from './notes'
 import { defaultSupply, nowIso, uid } from './ops'
 import { paperId } from './papers'
@@ -173,7 +174,7 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   // only what was marked for the client to see
   d.notebook = (d.notebook ?? []).filter((n) => n.client)
   const told = (d.explains ?? []).filter((e) => e.client)
-  if (told.length) d.explains = told
+  if (told.length) d.explains = told.map(untied)
   else delete d.explains
   // one with nothing to say yet, in words or in a photo, is only begun
   d.observations = d.observations.filter((x) => isWritten(x) || (!!x.code && d.photos?.some((y) => y.on.t === 'obs' && y.on.id === x.id && !y.private)))

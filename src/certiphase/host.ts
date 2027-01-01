@@ -3,7 +3,7 @@
 
 import type { Backend } from './data/backend'
 import type { Training } from './model/training'
-import type { Client, Day, ID, Job } from './model/types'
+import type { Client, Day, ID, Job, Scene, ScenePic } from './model/types'
 
 /** What there is on a job in EProject, to be said on the one here. Only what there is anything of. */
 export interface OnIt {
@@ -34,6 +34,11 @@ export interface Drawn {
   /** The work is finished there, or has been paid for: the last day that anything was done on it, as far as that is known. */
   done?: Day
   has?: OnIt
+}
+/** One of the jobs on a build there, and the scene of it that is meant. */
+export interface AtScene {
+  job: string
+  scene?: string
 }
 /** A quote or an invoice made in EProject. All of it is in pence. */
 export interface Paper {
@@ -221,8 +226,8 @@ export interface Host {
     lost?(id: string): Promise<'deleted' | 'unsent' | 'coming'>
     /** Who one of them is for, and all that is written down about them. */
     client(id: string): Promise<Pick<Client, 'name' | 'phone' | 'email' | 'address' | 'postcode'> | undefined>
-    /** Open one there, with a way back here kept in sight. 'faults': at what looks out of place on it. */
-    open(id: string, at?: 'faults'): unknown
+    /** Open one there, with a way back here kept in sight. 'faults': at what looks out of place on it. Or at one of the jobs on it, where it is shown scene by scene. */
+    open(id: string, at?: 'faults' | AtScene): unknown
     /** Draw a job up there, with the client and the address filled in. */
     make(job: Job, client: Client | undefined): Promise<string>
     /** Give a job there the number it has here. */
@@ -257,6 +262,8 @@ export interface Host {
   bar?: boolean
   /** What has been said about EProject is on a page there. For whoever has it. */
   feedback?: () => void
+  /** A picture from there with what has been drawn on it by hand, which is kept apart from it: the address of the one, and of the other. */
+  marked?: (picture: string, on: Pick<ScenePic, 'w' | 'h' | 'marks'> & Pick<Scene, 'view'>) => Promise<string>
   /** Read what can be read of a certificate's PDF. Nothing, where it cannot be opened: it can be kept all the same. */
   readCertificate?: (pdf: File) => Promise<CertRead | undefined>
   /** Open a PDF to be read here. One that cannot be fails, with `password` where that is why, or `signal` where it is a scan that needs one the first time. Without this, one is handed over to be opened elsewhere. */

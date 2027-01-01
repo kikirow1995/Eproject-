@@ -192,6 +192,7 @@ export function JobFile({ job }: { job: Job }) {
   const [busy, setBusy] = useState(false)
   const all = useCp((s) => s.all)
   const f = folderOf(all, job)
+  const scenes = bitsOf(all).scenes.get(job.id)?.length ?? 0
   const make = async () => {
     try {
       const { jobFile } = await import('../data/jobfile')
@@ -215,8 +216,8 @@ export function JobFile({ job }: { job: Job }) {
   }
   return (
     <Sheet mid title={`Job file: ${job.number}`} foot={done ? <Btn as="lead" big onClick={() => void handOver(done.blob, done.name)}><FileDown size={17} />Save job file</Btn> : <Btn as="lead" big busy={!!at} onClick={() => void make()}><FolderDown size={17} />Prepare job file</Btn>}>
-      <p className="cp-2">One ZIP file with a full PDF record of the job, and every original file in named folders: certificates, photos, supplier invoices, documents and the customer’s signature.</p>
-      <p className="cp-row wrap" style={{ gap: 6 }}>{([[f.certs.length, 'certificate'], [f.photos, 'photo'], [f.papers, 'document'], [f.bills, 'supplier invoice'], [f.notes, 'note'], [f.payments.length, 'payment']] as const).filter(([n]) => n > 0).map(([n, name]) => <Pill key={name}>{n} {n === 1 ? name : `${name}s`}</Pill>)}</p>
+      <p className="cp-2">One ZIP file with a full PDF record of the job, and every original file in named folders: certificates, photos, {scenes > 0 && 'scenes, '}supplier invoices, documents and the customer’s signature.</p>
+      <p className="cp-row wrap" style={{ gap: 6 }}>{([[f.certs.length, 'certificate'], [scenes, 'scene'], [f.photos, 'photo'], [f.papers, 'document'], [f.bills, 'supplier invoice'], [f.notes, 'note'], [f.payments.length, 'payment']] as const).filter(([n]) => n > 0).map(([n, name]) => <Pill key={name}>{n} {n === 1 ? name : `${name}s`}</Pill>)}</p>
       {at && <div role="status"><div className="cp-meter"><i style={{ width: `${(at[0] / at[1]) * 100}%` }} /></div><p className="cp-2 cp-sm" style={{ marginTop: 6 }}>Collecting files, {at[0]} of {at[1]}</p></div>}
       {done && (done.lost.length ? <Note><b className="cp-b">{done.lost.length} {done.lost.length === 1 ? 'file is' : 'files are'} not included</b><div>They could not be downloaded just now. Check your connection and prepare the file again for a complete copy.</div></Note> : <Note as="good">Complete: {done.files} files, {done.blob.size > 1e6 ? `${(done.blob.size / 1e6).toFixed(1)} MB` : `${Math.ceil(done.blob.size / 1000)} KB`}.</Note>)}
       <Note as="info">This includes prices, costs and private notes. To send something to the customer, use Job report instead.</Note>

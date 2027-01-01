@@ -267,6 +267,19 @@ export function company(now = new Date()): World {
   const theirs = put('bills', { supplier: SUPPLIERS[0], number: '20397', dated: dayOf(came), net_pence: 6450, vat_pence: 1290, state: 'checked', job_id: his, by_id: ALEX, file_id: put('files', { job_id: his, kind: 'invoice', path: 'made-up/invoice', thumb: 'made-up/invoice', name: 'Invoice.jpg', type: 'image/jpeg', size: 180000, by_id: ALEX }, came) }, came)
   put('materials', { job_id: his, bill_id: theirs, name: 'Surge protection device, type 2', code: 'SPD-T2', qty: 1, unit: 'each', pence: 6450, state: 'got', by_id: ALEX }, came)
 
+  // One that was made on a build in EProject, for Sam to go through scene by scene. The first of it has been done
+  const drew = past(back(2, '15:05'))
+  const scenes: [name: string, words: string, pic: string, view: string, photos: string[]][] = [
+    ['Sockets S4 and S5', 'Two double sockets over the worktop, on the ring for the kitchen. Chase the cables up from the floor void.', 'plan-sockets', 'plan', ['kitchen-bare']],
+    ['Sockets S4 and S5', 'The middle of each is 1100 mm from the floor. Leave 300 mm from the sink.', 'wall-sockets', 'wall', []],
+    ['Ceiling light', 'Move the light to the middle of the room and put a switch by the door. Make good the old hole.', 'plan-light', 'plan', []],
+  ]
+  const shown = put('jobs', { number: number(drew), title: 'Utility room: two sockets and a light', kind: 'Sockets and power', client_id: clients[5], about: 'The units are on order, so the sockets have to be in before Friday week.', due_on: addDays(day0, 9), hours: 6, staff: [SAM], eproject: 'try-utility', explain: 'utility', by_id: ALEX }, drew)
+  put('money', { id: shown, quote_pence: 38500 }, drew)
+  log(shown, ALEX, 'made', '', drew)
+  for (const [i, [name, words, pic, view, photos]] of scenes.entries())
+    put('scenes', { job_id: shown, eproject: 'try-utility', explain: 'utility', step: `s${i + 1}`, sort: i + 1, called: all.jobs[shown].title, say: i ? '' : all.jobs[shown].about, view, name, words, pic: `made-up/${pic}`, w: 1200, h: 900, marks: [], photos: photos.map((p) => ({ path: `made-up/${p}`, w: 1200, h: 900, marks: [] })), ...(i ? {} : { done_at: past(back(1, '16:10')), done_by: SAM }) }, drew)
+
   // some that nobody has been given yet
   const loose: [title: string, kind: string, client: number, pence: number, about: string, urgent: boolean][] = [
     ['Fault: consumer unit buzzing', 'Fault finding', 5, 9500, 'Rung in. The unit is buzzing, and is warm to touch. They have been told to leave it switched off.', true],

@@ -2,7 +2,7 @@
 // first: work is saved here as it is done, with or without a signal, and sent on when there is one.
 
 import { DEMO_ID, isExample } from '../model/demoid'
-import { nowIso, uid } from '../model/basics'
+import { nowIso, uid, workOf } from '../model/basics'
 import { pictureIds, placeOfNote, withJob } from '../model/job'
 import { bothChanged, threeWays, tookIn, words } from '../model/settle'
 import { isAside, nextVersion, takeFromAccount, useStore } from '../model/store'
@@ -13,7 +13,7 @@ import { LENT, lookElsewhere } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { check, db } from './api'
 import { type Request, toAnswer } from './asks'
-import { type Base, clean, decide, landed, noSignal, onlyAnswered, type There } from './decide'
+import { type Base, clean, decide, type Here, landed, noSignal, onlyAnswered, standsAt, type There } from './decide'
 import { type Offer, onTeam, type Standing, useAccount } from './state'
 
 export const FILES = 'files'
@@ -39,8 +39,11 @@ interface Line {
   id: ID
   rev: number
   updated: string
+  /** When somebody last did something to it, where that is not what it was last changed by. */
+  work?: string | null
   deleted_at: string | null
 }
+const LINE = 'firm_id,id,rev,updated,deleted_at,work:meta->>work'
 
 /** Every line of a list, however long: the account gives a thousand at a time. */
 export async function everything<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
@@ -100,7 +103,7 @@ const pause = (): number => {
 }
 
 /** How a job here and the one in the account stood when they were last the same, `there` being what the account has of it now. */
-async function lastSame(id: ID, there: Line | undefined): Promise<Base | undefined> {
+async function lastSame(id: ID, there: There | undefined): Promise<Base | undefined> {
   const kv = await storage()
   const had = await kv.get<Base>(BASE + id)
   const base = landed(had, there)
@@ -111,7 +114,7 @@ async function lastSame(id: ID, there: Line | undefined): Promise<Base | undefin
 async function onItsWay(id: ID, updated: string): Promise<void> {
   const kv = await storage()
   const base = await kv.get<Base>(BASE + id)
-  await kv.set(BASE + id, { rev: base?.rev ?? 0, updated: base?.updated ?? '', sent: [...(base?.sent ?? []).filter((x) => x !== updated), updated].slice(-60) } satisfies Base).catch(() => {})
+  await kv.set(BASE + id, { ...base, rev: base?.rev ?? 0, updated: base?.updated ?? '', sent: [...(base?.sent ?? []).filter((x) => x !== updated), updated].slice(-60) } satisfies Base).catch(() => {})
 }
 
 /** Put a job in the account as it stands here, over the version that was there when it was last looked at: `rev`, or none for a new one. False: that is not the version there now. */
@@ -131,7 +134,7 @@ async function send(m: ProjectMeta, firm: ID, rev: number | undefined): Promise<
   if (error) throw new Error(error.message)
   if (!data?.[0]) return false
   sizes.set(m.id, JSON.stringify(row.data).length)
-  await kv.set(BASE + m.id, { rev: (data[0] as { rev: number }).rev, updated: p.updated } satisfies Base)
+  await kv.set(BASE + m.id, standsAt((data[0] as { rev: number }).rev, { updated: p.updated, work: workOf(p) }))
   return true
 }
 
@@ -164,7 +167,7 @@ async function sendChanged(firm: ID): Promise<boolean> {
 async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   const kv = await storage()
   await useStore.getState().save()
-  const lines = await everything<Line>((a, b) => db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', firm).order('id').range(a, b))
+  const lines = await everything<Line>((a, b) => db.from('jobs').select(LINE).eq('firm_id', firm).order('id').range(a, b))
   const there = new Map(lines.map((x) => [x.id, x]))
   const list = () => mine((id) => there.has(id))
   let of: readonly ProjectMeta[] | undefined
@@ -177,7 +180,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   }
   for (const m of list()) {
     if (!m.from) continue
-    const { data, error } = await db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', m.from.firm).eq('id', m.from.id).maybeSingle()
+    const { data, error } = await db.from('jobs').select(LINE).eq('firm_id', m.from.firm).eq('id', m.from.id).maybeSingle()
     if (error) throw new Error(error.message)
     if (data) there.set(m.id, data as Line)
   }
@@ -190,14 +193,14 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   }
   const one = async (id: ID): Promise<void> => {
     const m = here(id)
-    const base = await lastSame(id, there.get(id))
     const line = there.get(id)
-    const other: There | undefined = line && { rev: line.rev, updated: line.updated, deleted: !!line.deleted_at }
+    const other: There | undefined = line && { rev: line.rev, updated: line.updated, ...(line.work ? { work: line.work } : {}), deleted: !!line.deleted_at }
+    const base = await lastSame(id, other)
     const at = m ? homeOf(m, firm) : { firm, id }
-    const note = (rev: number, updated: string) => kv.set(BASE + id, { rev, updated } satisfies Base)
+    const note = (rev: number, x: Here) => kv.set(BASE + id, standsAt(rev, x))
     let step = decide(m, base, other)
     // all that has happened to it there is that a customer's answer was put on it, which is put on this one as well
-    if (step === 'both' && base && onlyAnswered(base, other!, await answersTo(at))) step = 'push'
+    if (step === 'both' && base && !other!.work && onlyAnswered(base, other!, await answersTo(at))) step = 'push'
     if (step === 'both') {
       // worked on here and on another device at once. Nobody's work is thrown away: this one carries on under a name of its own
       const name = nextVersion(m!.name)
@@ -209,7 +212,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
       useStore.getState().toast(`${m!.name} was changed on another device as well. Both are kept: the one from here is now called ${name}.`, 9000)
       step = m!.from ? 'forget' : 'pull'
     }
-    if (step === 'note') await note(other!.rev, other!.updated)
+    if (step === 'note') await note(other!.rev, other!)
     else if (step === 'forget') await kv.del(BASE + id)
     else if (step === 'drop') {
       if (openId() === id) useStore.getState().toast(`${m!.name} was deleted on another device.`, 6000)
@@ -217,10 +220,10 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
       await kv.del(BASE + id)
     } else if (step === 'pull') {
       const got = await fetchJob(at.firm, at.id)
-      if (got && (await takeFromAccount({ ...got.data, id, ...(m?.from ? { from: (await kv.get<Project>(`project:${id}`))?.from ?? m.from } : {}) }, got.look))) await note(got.rev, got.data.updated ?? got.updated)
+      if (got && (await takeFromAccount({ ...got.data, id, ...(m?.from ? { from: (await kv.get<Project>(`project:${id}`))?.from ?? m.from } : {}) }, got.look))) await note(got.rev, { updated: got.data.updated ?? got.updated, work: workOf(got.data) })
     } else if (!may) return
     else if (step === 'delete') {
-      const { data, error } = await db.from('jobs').update({ deleted_at: nowIso() }).eq('firm_id', firm).eq('id', id).eq('rev', base!.rev).select('rev')
+      const { data, error } = await db.from('jobs').update({ deleted_at: nowIso() }).eq('firm_id', firm).eq('id', id).eq('rev', other!.rev).select('rev')
       if (error) throw new Error(error.message)
       if (data?.length) await kv.del(BASE + id)
     }
@@ -728,6 +731,14 @@ export async function unsentIds(): Promise<ID[]> {
   if (isAside()) return []
   const bases = await (await storage()).all<Base>(BASE)
   return mine((id) => bases.has(BASE + id)).flatMap((m) => (bases.get(BASE + m.id)?.updated === m.updated ? [] : [m.id]))
+}
+
+/** Whether the account has one just as it is here. */
+export async function isSent(id: ID): Promise<boolean> {
+  const { own, project, index } = useStore.getState()
+  const open = own ?? project
+  const at = open?.id === id ? open.updated : index.find((m) => m.id === id)?.updated
+  return !!at && (await (await storage()).get<Base>(BASE + id))?.updated === at
 }
 
 /** Another firm's job, opened by the creator: it is saved back to that firm. */

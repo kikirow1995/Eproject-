@@ -38,13 +38,13 @@ const openThere = (page: 'client' | 'job') => async (id: string): Promise<void> 
 }
 /** To a customer's page there, or to a job's. */
 export const openCustomer = openThere('client')
-const openJobThere = openThere('job')
+export const openJobThere = openThere('job')
 
-/** On the page of a job: the one there that it is, how that stands, and the way to it. Nothing, for whoever has not got the company's jobs on both sides. */
+/** On the page of a build: the job there that it is, how that stands, and the way to it. Nothing, for whoever has not got the company's jobs on both sides. One that is for a single job on the build is on the sheet of that one (InCertiphase.tsx). */
 export function JobThere({ id }: { id: ID }) {
   useTheirs((s) => s.jobs)
   useAccount((s) => s.me)
-  return jobsOf(id).map((j) => (
+  return jobsOf(id).flatMap((j) => j.explain ? [] : (
     <div key={j.id} className="note-line soft">
       <span>
         Certiphase job {j.number} · {j.says}

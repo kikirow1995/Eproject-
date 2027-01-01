@@ -4,7 +4,7 @@
 
 import { ArrowUpRight, Circle, ImageOff, Map as MapIcon, MapPin, Pencil, Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent as PE, type ReactNode } from 'react'
-import { nextLetter, ringSize } from '../model/explain'
+import { marksIn, nextLetter, ringSize } from '../model/explain'
 import type { ExplainStep, ID, Mark } from '../model/types'
 import { getPicture, getThumb } from '../platform/pictures'
 import { useSize } from '../ui/kit'
@@ -76,6 +76,9 @@ function onWhite(g: CanvasRenderingContext2D, w: number, h: number): void {
   }
   g.putImageData(px, 0, 0)
 }
+
+/** The same for a picture that comes from the account, with its marks as they were kept there. */
+export const withMarks = (data: string, s: { w: number; h: number; marks: readonly unknown[]; view: string }): Promise<string> => flattened(data, { w: s.w, h: s.h, marks: marksIn(s.marks), view: s.view as ExplainStep['view'] })
 
 /** The picture with its marks burnt in, for paper and for sending to somebody as a photo. */
 export async function flattened(data: string, s: Pick<ExplainStep, 'w' | 'h' | 'marks' | 'view'>): Promise<string> {

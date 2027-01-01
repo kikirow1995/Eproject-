@@ -3,6 +3,7 @@
 // client, certificates, test results, or other notes.
 
 import { addressLines } from './address'
+import { untied } from './explain'
 import { subjectOf } from './notes'
 import { clientCopy } from './share'
 import type { Explain, ExplainStep, ID, Note, Project, SharedCopy } from './types'
@@ -31,7 +32,7 @@ export function lookCopy(p: Project, what: What, by: SharedCopy['by'], o: { addr
     if (photos?.length) d.photos = structuredClone(photos)
   }
   if (steps) {
-    const { ask: _ask, client: _seen, came: _came, ...rest } = structuredClone(steps)
+    const { ask: _ask, client: _seen, came: _came, ...rest } = structuredClone(untied(steps))
     for (const s of rest.steps) delete s.came
     d.explains = [rest]
   }

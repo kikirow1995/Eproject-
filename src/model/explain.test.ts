@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { addStep, allNotSent, alsoShown, askedJob, beginning, bringExplain, dropAsked, editStep, explainName, finishAsked, finishIt, foldersOf, isBare, isDone, jobLines, jobsToDo, light, nextLetter, notSent, partOf, picturesOf, putWith, readExplain, removeStep, renameFolder, sayIt, settleExplains, shiftStep, soundsWrong, stepName, stepsOf, stillTheirs, toSend } from './explain'
+import { addStep, allNotSent, alsoShown, askedJob, beginning, bringExplain, dropAsked, editStep, explainName, finishAsked, finishIt, foldersOf, isBare, isDone, isOnIt, jobLines, jobsToDo, light, nextLetter, notSent, partOf, picturesOf, putOnIt, putWith, readExplain, removeStep, renameFolder, sayIt, settleExplains, shiftStep, soundsWrong, stepName, stepsOf, stillTheirs, toSend, untied } from './explain'
 import { buildDemo } from './demo'
 import { pictureIds } from './photos'
+import { lookCopy } from './shown'
 import { clientCopy } from './share'
 import type { Explain, ExplainStep, Project } from './types'
 
@@ -260,6 +261,24 @@ describe('a job on a build', () => {
   })
 })
 
+describe('who is to do a job', () => {
+  const all = ['Sam Carter', 'Jo Bright', 'Sam Reed', 'Anderson Lee']
+  it('is put on it and taken off it by name, with whoever else is on it left as they are', () => {
+    expect(putOnIt(undefined, 'Jo Bright', all)).toBe('Jo Bright')
+    expect(putOnIt('Jo Bright', 'Sam Carter', all)).toBe('Jo Bright, Sam Carter')
+    expect(putOnIt('jo bright and Sam Carter', 'Jo Bright', all)).toBe('Sam Carter')
+    expect(putOnIt('Jo Bright', 'Jo Bright', all)).toBeUndefined()
+    // somebody who does not work here stays on it too
+    expect(putOnIt('The plasterer', 'Jo Bright', all)).toBe('The plasterer, Jo Bright')
+  })
+  it('is known by a first name only where nobody else has the same', () => {
+    expect([isOnIt('jo', 'Jo Bright', all), isOnIt('Sam', 'Sam Carter', all), isOnIt(' sam   carter ', 'Sam Carter', all)]).toEqual([true, false, true])
+    expect(putOnIt('Jo', 'Jo Bright', all)).toBeUndefined()
+    // "and" within a name is part of it
+    expect(isOnIt('Anderson Lee and Jo', 'Anderson Lee', all)).toBe(true)
+  })
+})
+
 describe('what is pointed out in a scene', () => {
   const p = buildDemo()
   const [a, b] = p.points.filter((x) => x.kind === 'socket2')
@@ -392,5 +411,28 @@ describe('a customer’s job that they have changed since', () => {
     expect(e.steps[0]).not.toHaveProperty('done')
     // and it is read at the other end just as it went
     expect(readExplain(JSON.parse(JSON.stringify(e)))!.steps).toEqual(e.steps)
+  })
+})
+
+describe('a job that is in Certiphase as well', () => {
+  const at = '2026-02-01T09:00:00Z'
+  const BY = { name: 'Jo', phone: '', email: '', website: '' } as Parameters<typeof clientCopy>[1]
+  const tied = () => told('a', [step('1', { done: '2026-02-01', told: { at, done: true } }), step('2')], { over: 'c1', within: 'c2', told: { at, done: false }, client: true, who: 'Jo' })
+  it('is none of those there on a copy of the build that somebody else has', () => {
+    const e = untied(tied())
+    for (const x of ['over', 'within', 'told']) expect(e).not.toHaveProperty(x)
+    expect(e).toMatchObject({ id: 'a', who: 'Jo', steps: [{ id: '1', done: '2026-02-01' }, { id: '2' }] })
+    expect(e.steps[0]).not.toHaveProperty('told')
+    // one that is in no other place is the very same
+    const plain = told('b', [step('1')])
+    expect(untied(plain)).toBe(plain)
+  })
+  it('says nothing of it to a customer or to another engineer', () => {
+    const p = { ...buildDemo(), explains: [tied()] }
+    for (const copy of [clientCopy(p, BY), lookCopy(p, { kind: 'steps', id: 'a' }, BY)!]) {
+      const [e] = copy.explains!
+      expect([e.over, e.within, e.told, e.steps[0].told]).toEqual([undefined, undefined, undefined, undefined])
+    }
+    expect(JSON.stringify(toSend(tied()))).not.toContain('told')
   })
 })

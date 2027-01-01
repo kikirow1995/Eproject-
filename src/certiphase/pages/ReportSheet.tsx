@@ -12,7 +12,7 @@ import { Tag } from '../ui/brand'
 import { oops } from '../ui/nav'
 import { readPdf } from '../ui/photos'
 
-const NAMES: Record<Part, string> = { about: 'Description of work', done: 'Completed checklist', photos: 'Photos', certs: 'Certificates', signed: 'Customer signature', notes: 'Job notes', materials: 'Materials used (without prices)', time: 'Hours worked by employee' }
+const NAMES: Record<Part, string> = { about: 'Description of work', scenes: 'Scenes, with their pictures', done: 'Completed checklist', photos: 'Photos', certs: 'Certificates', signed: 'Customer signature', notes: 'Job notes', materials: 'Materials used (without prices)', time: 'Hours worked by employee' }
 /** What a customer is usually given. The rest is there for when they ask. */
 const USUAL: Part[] = ['about', 'done', 'photos', 'certs', 'signed']
 const KEPT = 'cp-report'
@@ -22,6 +22,7 @@ function countOf(all: All, j: Job): Record<Part, number> {
   const files = listOf(all, 'files').filter((f) => f.job_id === j.id && !f.hidden)
   return {
     about: j.about ? 1 : 0,
+    scenes: listOf(all, 'scenes').filter((s) => s.job_id === j.id).length,
     done: listOf(all, 'tasks').filter((t) => t.job_id === j.id && t.done_at).length,
     photos: files.filter((f) => f.type.startsWith('image/') && ['before', 'during', 'after', 'photo'].includes(f.kind)).length,
     certs: listOf(all, 'certs').filter((x) => x.job_id === j.id).length,

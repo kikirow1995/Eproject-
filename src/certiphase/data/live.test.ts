@@ -3,6 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Away, NotOnTeam, Refused } from './backend'
 import { live, whatWrong } from './live'
 
+describe('a picture that is asked for', () => {
+  it('comes from among the company’s own here, or from EProject’s where it is one of those', async () => {
+    const asked: string[] = []
+    const get = (async (x: RequestInfo | URL) => (asked.push(String(x instanceof Request ? x.url : x).replace('https://made-up.example/storage/v1/object/', '')), new Response('picture', { status: 200 }))) as typeof fetch
+    const to = live(createClient('https://made-up.example', 'key', { global: { fetch: get }, auth: { persistSession: false, autoRefreshToken: false } }), () => Promise.reject(new Error('Not asked for')))
+    expect([await (await to.getFile('jobs/j/a.jpg')).text(), await (await to.getFile('eproject:jobs/firm/p1')).text()]).toEqual(['picture', 'picture'])
+    expect(asked).toEqual(['certiphase/jobs/j/a.jpg', 'files/jobs/firm/p1'])
+  })
+})
+
 describe('a change on its way to the account', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())

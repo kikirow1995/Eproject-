@@ -2195,6 +2195,171 @@ button.cp-shot:hover img {
   left: auto;
   right: 10px;
 }
+/* ── a job from EProject, scene by scene ── */
+.cp-scenes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cp-scene {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px;
+  align-items: start;
+}
+.cp-scene + .cp-scene {
+  border-top: 1px solid var(--line);
+}
+/* as tall as the picture beside it, so that a thumb cannot miss it */
+.cp-scene-tick {
+  width: auto;
+  min-width: 40px;
+  min-height: 78px;
+  align-items: flex-start;
+  padding: 14px 10px 0 0;
+}
+.cp-scene-tick > .cp-grow {
+  flex: 0;
+}
+.cp-scene-in {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+  width: 100%;
+  padding: 12px 0;
+  text-align: left;
+}
+.cp-scene-in > .cp-grow {
+  min-width: 0;
+}
+.cp-scene-pic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 78px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--well);
+  color: var(--ink-3);
+  overflow: hidden;
+}
+.cp-scene-pic > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cp-scene-in:hover .cp-scene-pic {
+  border-color: var(--line-2);
+}
+.cp-scene-words {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.cp-scene-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+}
+.cp-scene-more > span {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.cp-scene-more > span > svg {
+  flex: none;
+}
+.cp-scene.done .cp-b,
+.cp-scene.done .cp-scene-words {
+  color: var(--ink-3);
+}
+/* what is to be done is read under the picture, or beside it where there is the width for that */
+.cp-look > .cp-scene-foot {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 10px;
+  align-items: stretch;
+  min-height: 0;
+  max-height: 46cqh;
+}
+.cp-scene-look {
+  container-type: size;
+}
+.cp-scene-say {
+  flex: 0 1 auto;
+  min-height: 40px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  font-size: 15px;
+}
+.cp-scene-say > .cp-b {
+  display: block;
+  margin-bottom: 2px;
+}
+.cp-scene-pics {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  overflow-x: auto;
+  touch-action: pan-x;
+}
+.cp-scene-pics > .cp-scene-pic {
+  width: 68px;
+  height: 51px;
+  border-color: #4b525b;
+  background: #1d2126;
+}
+.cp-scene-pics > .cp-scene-pic[aria-pressed='true'] {
+  border-color: var(--yellow);
+  box-shadow: 0 0 0 1px var(--yellow);
+}
+.cp-scene-does {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.cp-scene-does > .cp-check {
+  flex: 1 1 190px;
+  width: auto;
+}
+.cp-look .cp-check > i {
+  border-color: #9aa2ac;
+  background: #1d2126;
+}
+.cp-look .cp-check[aria-checked='true'] > i {
+  border-color: #fff;
+  background: #fff;
+  color: #16191d;
+}
+@media (min-width: 900px), (max-height: 520px) and (min-width: 540px) {
+  .cp-look.cp-scene-look {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) clamp(220px, 32%, 380px);
+  }
+  .cp-scene-look > header {
+    grid-column: 1 / -1;
+  }
+  .cp-look > .cp-scene-foot {
+    max-height: none;
+    padding-top: 4px;
+    padding-left: 10px;
+  }
+  .cp-scene-say {
+    flex: 1 1 auto;
+  }
+}
 .cp-sign {
   position: relative;
   border: 1px solid var(--line-2);

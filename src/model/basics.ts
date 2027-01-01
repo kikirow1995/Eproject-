@@ -6,6 +6,8 @@ import type { ID, Settings, Trade } from './types'
 export const uid = (): ID => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
 
 export const nowIso = () => new Date().toISOString()
+/** When somebody last did something to a build. What has only been heard since, which every device puts on for itself, is no work of anybody's. */
+export const workOf = (p: { updated: string; heard?: { at: string; was: string } }): string => (p.heard?.at === p.updated ? p.heard.was : p.updated)
 /** Today's date where the engineer is (not in UTC, which is yesterday or tomorrow for part of the day), yyyy-mm-dd. */
 export const today = () => {
   const d = new Date()

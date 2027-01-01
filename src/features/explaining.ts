@@ -3,6 +3,7 @@
 // from one scene to the next, and back. The pictures of the scenes, for paper and for whoever has not got the drawing, take
 // themselves as it goes along. (Where there is nothing drawn a scene is a photo, and is marked by hand: see StepSheet.tsx.)
 
+import '../account/goesOver'
 import { useAccount, type Role } from '../account/state'
 import { addStep, editExplain, editStep, finishIt, isBare, isDone, light, notSent, removeExplain, removeStep } from '../model/explain'
 import { subjectOf } from '../model/notes'
@@ -534,10 +535,11 @@ export const tick = (id: ID, step: ID): void => change((d) => editStep(d, id, st
 /** The whole of it, whatever has been ticked. */
 export const finishJob = (id: ID, done: boolean): void => change((d) => editExplain(d, id, (e) => finishIt(e, done)))
 
-// where that is all of one that a customer asked for they are told, and told again if it is not after all: by Undo as well
+// where that is all of one that a customer asked for they are told, and told again if it is not after all: by Undo as well. Of what was done in Certiphase the
+// account has told them
 useStore.subscribe((s, was) => {
   const [p, q] = [s.project, was.project]
-  if (!p || !q || p.explains === q.explains || p.id !== q.id || p.shared || !s.dirty) return
+  if (!p || !q || p.explains === q.explains || p.id !== q.id || p.shared || !s.dirty || (p.heard?.at === p.updated && p.heard !== q.heard)) return
   for (const e of p.explains ?? []) {
     const had = e.ask ? q.explains?.find((x) => x.id === e.id) : undefined
     if (!had || isDone(had) === isDone(e)) continue

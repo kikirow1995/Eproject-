@@ -3,9 +3,10 @@
 // drawing. Where nothing is drawn its scenes are photos, and they are gone through here.
 
 import { ArrowDown, ArrowUp, Check, Ellipsis, Eye, FileText, Folder, MapPin, Pencil, Play, Plus, Send, Share2, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useRole } from '../account/state'
-import { editExplain, editStep, explainName, foldersOf, isDone, removeExplain, removeStep, sayIt, shiftStep, stepName, stepsOf } from '../model/explain'
+import { useTheirs } from '../account/theirs'
+import { editExplain, editStep, explainName, foldersOf, isDone, isOnIt, putOnIt, removeExplain, removeStep, sayIt, shiftStep, stepName, stepsOf } from '../model/explain'
 import { jobCalled, whereIs } from '../model/shown'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Explain, ExplainStep, ID } from '../model/types'
@@ -18,6 +19,8 @@ import { SharedWith } from './SharedWith'
 import { shareIt } from './shareNote'
 import { EditStep } from './StepSheet'
 import './explain.css'
+
+const InCertiphase = __ACCOUNTS__ ? lazy(() => import('../account/InCertiphase')) : undefined
 
 export default function Explained() {
   const p = useProject()
@@ -194,7 +197,10 @@ function Job({ e }: { e: Explain }) {
         </section>
         {!ro && (
           <section className="col gap12 job-about" data-tour="explain-about">
-            <Typed label="Who is to do it" value={e.who} names={peopleOn(p.explains)} placeholder="A name, or leave it open" onKeep={(x) => put((d) => void (x ? (d.who = x) : delete d.who))} />
+            <div className="col gap8">
+              <Typed label="Who is to do it" value={e.who} names={peopleOn(p.explains)} placeholder="A name, or leave it open" onKeep={(x) => put((d) => void (x ? (d.who = x) : delete d.who))} />
+              <Crew who={e.who} onPick={(x) => put((d) => void (x ? (d.who = x) : delete d.who))} />
+            </div>
             <div className="col gap8">
               <Field label="Wanted by">
                 <input type="date" value={e.due ?? ''} onChange={(x) => put((d) => void (x.target.value ? (d.due = x.target.value) : delete d.due))} />
@@ -224,6 +230,11 @@ function Job({ e }: { e: Explain }) {
               onChange={(on) => put((x) => void (on ? (x.client = true) : delete x.client))}
             />
             <Toggle label={e.closed ? `All of it is done, ${fmtDate(e.closed)}` : 'All of it is done'} checked={isDone(e)} onChange={(on) => finishJob(e.id, on)} />
+            {InCertiphase && (
+              <Suspense fallback={null}>
+                <InCertiphase e={e} />
+              </Suspense>
+            )}
           </section>
         )}
       </div>
@@ -258,10 +269,30 @@ const Onward = ({ p, go, can }: { p?: ExplainStep; go: () => void; can: boolean 
     </div>
   ) : null
 
+/** Whoever works for the company: in Certiphase, for those who have it, where each of them is then told of it. For anybody else, by the company's own details. */
+const crewOf = (team: readonly string[]): readonly string[] => (team.length ? team : [...new Set(useStore.getState().settings.engineers.map((x) => x.name.trim()).filter(Boolean))])
 /** Everybody that there is a job for on this build already, and whoever works here. */
-function peopleOn(all: readonly Explain[] | undefined): string[] {
-  const { engineers } = useStore.getState().settings
-  return [...new Set([...engineers.map((x) => x.name.trim()), ...(all ?? []).map((x) => x.who?.trim() ?? '')].filter(Boolean))]
+const peopleOn = (all: readonly Explain[] | undefined): string[] => [...new Set([...crewOf(useTheirs.getState().team), ...(all ?? []).map((x) => x.who?.trim() ?? '')].filter(Boolean))]
+
+/** More of them than this would be a list to look through, and the box for it finds them as they are typed. */
+const CREW = 12
+/** Each of them to put on it, or take off it, with one press. */
+function Crew({ who, onPick }: { who: string | undefined; onPick: (who: string | undefined) => void }) {
+  const team = useTheirs((s) => s.team)
+  const all = crewOf(team)
+  if (!all.length || all.length > CREW) return null
+  return (
+    <div className="due-picks" role="group" aria-label="Give it to one of these">
+      {all.map((name) => {
+        const on = isOnIt(who, name, all)
+        return (
+          <button key={name} type="button" className={`find-chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick(putOnIt(who, name, all))}>
+            {name}
+          </button>
+        )
+      })}
+    </div>
+  )
 }
 
 const leave = (x: KeyboardEvent<HTMLInputElement>) => x.key === 'Enter' && x.currentTarget.blur()

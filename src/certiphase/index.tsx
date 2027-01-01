@@ -17,11 +17,11 @@ import { leaveFor, startNav } from './ui/nav'
 import { fetchPieces } from './ui/pieces'
 
 export type { Host, Linked, Rates } from './host'
-export { putAway, useCp, wake } from './data/store'
+export { putAway, useCp, used, wake } from './data/store'
 export { arriveAt, leaveFor } from './ui/nav'
 
-/** Nobody has opened it yet, but they may: what is kept on the device is read, and the rest of its pages are fetched. */
-export const getReady = (host: Host): Promise<void> => read(host).then(() => fetchPieces(host.me.boss))
+/** Nobody has opened it yet, but they may: what is kept on the device is read, and the rest of its pages are fetched. `on`: and the account is asked from now on what has changed, as it is once it has been opened. */
+export const getReady = (host: Host, on = false): Promise<void> => read(host, on).then(() => fetchPieces(host.me.boss))
 
 export function Certiphase({ host }: { host: Host }) {
   const [night, flip] = useNight()

@@ -363,7 +363,7 @@ describe('an account that has not been brought up to date yet', () => {
     acc.at.away = true
     app = await opened()
     await app.start(acc.host())
-    expect([app.useCp.getState().phase, app.useCp.getState().latest, app.useCp.getState().has]).toEqual(['ready', true, ['record_only']])
+    expect([app.useCp.getState().phase, app.useCp.getState().latest, app.useCp.getState().has]).toEqual(['ready', true, [...SINCE]])
   })
   it('is not told that a receipt is only kept with a job until it says by name that it has a place for that', async () => {
     acc.at.has = undefined

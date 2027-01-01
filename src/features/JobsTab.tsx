@@ -2,7 +2,7 @@
 // whatever folders they have been put in, with what there is still to do first.
 
 import { CalendarDays, Check, ChevronDown, ClipboardPlus, Clock, Folder, Pencil, Play, Plus, Search, Send, UserRound, X } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useRole } from '../account/state'
 import { today, uid } from '../model/basics'
 import { dayWord } from '../model/dates'
@@ -18,6 +18,9 @@ import { PhotoStep } from './Frames'
 import { StepPicture } from './Marks'
 import { SharedWith } from './SharedWith'
 import './explain.css'
+
+/** The number that a job has in Certiphase, for whoever has both. */
+const NumberThere = __ACCOUNTS__ ? lazy(() => import('../account/InCertiphase').then((m) => ({ default: m.NumberThere }))) : undefined
 
 type Show = 'open' | 'done' | 'all'
 
@@ -246,27 +249,30 @@ function Card({ e }: { e: Explain }) {
             {[stepsOf(e), !ro && ticked && !done ? `${ticked} done` : '', e.by, fmtDate(e.updated ?? e.created)].filter(Boolean).join(' · ')}
             {!ro && <SharedWith id={e.id} />}
           </span>
-          {(done || e.urgent || e.who || e.due || (theirs && e.sent)) && (
-            <span className="row wrap" style={{ gap: 5 }}>
-              {done && (
-                <span className="chip ok">
-                  <Check size={12} /> Done
-                </span>
-              )}
-              {e.urgent && !done && <span className="chip bad">Urgent</span>}
-              {e.who && (
-                <span className="chip">
-                  <UserRound size={12} /> {e.who}
-                </span>
-              )}
-              {e.due && !done && (
-                <span className={`chip ${late ? 'bad' : 'blue'}`}>
-                  {late ? <Clock size={12} /> : <CalendarDays size={12} />} {late ? `Was wanted ${dayWord(e.due, now)}` : `Wanted ${dayWord(e.due, now)}`}
-                </span>
-              )}
-              {theirs && e.sent && <span className="chip ok">Sent</span>}
-            </span>
-          )}
+          <span className="row wrap explain-chips">
+            {done && (
+              <span className="chip ok">
+                <Check size={12} /> Done
+              </span>
+            )}
+            {e.urgent && !done && <span className="chip bad">Urgent</span>}
+            {e.who && (
+              <span className="chip">
+                <UserRound size={12} /> {e.who}
+              </span>
+            )}
+            {e.due && !done && (
+              <span className={`chip ${late ? 'bad' : 'blue'}`}>
+                {late ? <Clock size={12} /> : <CalendarDays size={12} />} {late ? `Was wanted ${dayWord(e.due, now)}` : `Wanted ${dayWord(e.due, now)}`}
+              </span>
+            )}
+            {theirs && e.sent && <span className="chip ok">Sent</span>}
+            {NumberThere && !ro && (
+              <Suspense fallback={null}>
+                <NumberThere build={p.id} job={e.id} />
+              </Suspense>
+            )}
+          </span>
         </span>
       </button>
       {e.steps.some((s) => onDrawing(p, s)) && (

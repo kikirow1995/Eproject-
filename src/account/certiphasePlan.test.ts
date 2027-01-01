@@ -6,7 +6,7 @@ import { idFor } from '../certiphase/model/ids'
 import { FORM_NAME, isSheet } from '../certs/names'
 import type { CertLine, Party, ProjectMeta } from '../model/types'
 import { ownPath } from '../certiphase/model/own'
-import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, kindSaid, type LinkRow, movedOn, oldFiles, ONE_OF_SEVERAL, oldPdfs, onlyPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
+import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, jobOf, type JobRow, KIND, kindOf, kindSaid, type LinkRow, movedOn, oldFiles, ONE_OF_SEVERAL, oldPdfs, onlyPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
 import { withTheirs } from './theirs'
 
 const PAT: Party = { name: 'Pat Lowe', phone: '07700 900123', email: 'pat@example.com', address: '4 Mill Lane\nOtley', postcode: 'LS21 1AA' }
@@ -149,6 +149,19 @@ describe('a customer', () => {
 
 const line = (id: string, x: Partial<CertLine> = {}): CertLine => ({ id, formId: 'eicr', no: `N-${id}`, status: 'issued', updated: '', issued: '2026-11-04', due: '2031-11-04', result: 'ok', ...x })
 const cert = (id: string, x: Partial<CertRow> = {}): CertRow => ({ id, job_id: null, client_id: null, kind: KIND.eicr, number: '', outcome: null, issued_on: null, next_on: null, file_id: 'f1', eproject: null, superseded: false, ...x })
+describe('the job there that a certificate goes on', () => {
+  const on = (issued: string | null, ...jobs: Partial<JobRow>[]) => jobOf('home', issued, jobs.map((x, i) => cpJob(`j${i + 1}`, { eproject: 'home', ...x })))?.id
+  it('is the one that the build itself is, and not one that was made for one of the jobs on it', () => {
+    expect(on('2026-10-20', { created_at: '2026-10-01' }, { created_at: '2026-10-15', explain: 'e1' })).toBe('j1')
+    expect(on(null, { created_at: '2026-10-15', explain: 'e1' }, { created_at: '2026-10-16' })).toBe('j2')
+  })
+  it('is the later one where the build’s own had been finished with by then, or where there is no other', () => {
+    expect(on('2026-10-20', { created_at: '2026-10-01', finished_at: '2026-10-05T16:00:00Z', status: 'finished' }, { created_at: '2026-10-15', explain: 'e1' })).toBe('j2')
+    expect(on('2026-10-04', { created_at: '2026-10-01', finished_at: '2026-10-05T16:00:00Z', status: 'finished' }, { created_at: '2026-10-15', explain: 'e1' })).toBe('j1')
+    expect([on('2026-10-20', { explain: 'e1' }), on('2026-10-20', { explain: 'e1', status: 'cancelled' }), on('2026-10-20')]).toEqual(['j1', undefined, undefined])
+  })
+})
+
 const cpJob = (id: string, x: Partial<JobRow> = {}): JobRow => ({ id, client_id: 'r1', eproject: null, created_at: '2026-10-01T09:00:00Z', status: 'booked', ...x })
 const WHO = new Map([['pat lowe', 'r1']])
 const plan = (index: ProjectMeta[], x: { jobs?: JobRow[]; certs?: CertRow[]; links?: LinkRow[]; clients?: Row[] } = {}) => planCerts(index, WHO, { clients: x.clients ?? [row('r1', PAT)], jobs: x.jobs ?? [], certs: x.certs ?? [], links: x.links ?? [] })

@@ -63,7 +63,7 @@ function ours(): { id: ID; firm: ID } | undefined {
 const COLUMNS: { [T in keyof There]: (keyof There[T][number])[] } = {
   clients: ['id', 'name', 'kind', 'phone', 'phone2', 'email', 'address', 'postcode', 'archived', 'created_at'],
   links: ['id', 'kind', 'eproject', 'client_id', 'cert_id', 'said'],
-  jobs: ['id', 'number', 'title', 'status', 'client_id', 'eproject', 'site', 'address', 'postcode', 'created_at', 'finished_at'],
+  jobs: ['id', 'number', 'title', 'status', 'client_id', 'eproject', 'explain', 'site', 'address', 'postcode', 'created_at', 'finished_at'],
   certs: ['id', 'job_id', 'client_id', 'kind', 'number', 'outcome', 'issued_on', 'next_on', 'file_id', 'eproject', 'superseded'],
   files: ['id', 'path', 'name', 'type', 'thumb'],
   visits: ['id', 'job_id', 'starts', 'ends'],

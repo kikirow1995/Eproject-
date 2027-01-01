@@ -4,6 +4,7 @@
 
 import { isLive } from '../model/jobs'
 import { ownName } from '../model/own'
+import { picturesIn } from '../model/scenes'
 import type { All } from '../model/types'
 
 const DAY = 86400000
@@ -28,18 +29,19 @@ export function staying(all: All, waiting: string[], opened: Opened, short = fal
   for (const s of Object.values(all.staff)) if (s.photo) stay.add(s.photo)
   const soon = new Set(Object.values(all.visits).filter((v) => Date.parse(v.ends) > now - DAY && Date.parse(v.starts) < now + AHEAD * DAY).map((v) => v.job_id))
   const lately: { path: string; last: number; size: number }[] = []
-  for (const f of Object.values(all.files)) {
-    const job = all.jobs[f.job_id ?? '']
-    const wanted = !!job && (isLive(job) || soon.has(job.id))
-    const put = (path: string, days: number, size: number) => {
-      const last = Math.max(Date.parse(f.created_at) || 0, (opened[path] ?? 0) * DAY)
-      if (wanted) stay.add(path)
-      else if (!short && now - last < days * DAY) lately.push({ path, last, size })
-    }
-    put(f.path, FULL, f.size)
-    // one of the company's own certificates has the PDF that it came from where the rest have their small copy
-    if (f.thumb) put(f.thumb, ownName(f.path) ? FULL : SMALL, 40000)
+  const put = (on: { job_id: string | null; created_at: string }, path: string, days: number, size: number) => {
+    const job = all.jobs[on.job_id ?? '']
+    const last = Math.max(Date.parse(on.created_at) || 0, (opened[path] ?? 0) * DAY)
+    if (job && (isLive(job) || soon.has(job.id))) stay.add(path)
+    else if (!short && now - last < days * DAY) lately.push({ path, last, size })
   }
+  for (const f of Object.values(all.files)) {
+    put(f, f.path, FULL, f.size)
+    // one of the company's own certificates has the PDF that it came from where the rest have their small copy
+    if (f.thumb) put(f, f.thumb, ownName(f.path) ? FULL : SMALL, 40000)
+  }
+  // the pictures of what was made on a build, whose size is not known here
+  for (const s of Object.values(all.scenes)) for (const path of picturesIn(s)) put(s, path, FULL, 250000)
   let room = ROOM
   for (const x of lately.sort((a, b) => b.last - a.last)) if ((room -= x.size) >= 0) stay.add(x.path)
   return stay

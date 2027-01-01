@@ -144,6 +144,8 @@ export interface Job extends Row {
   staff: ID[]
   returns: number
   eproject: string | null
+  /** The one of the jobs on that build that it was made for, where it was made for one. */
+  explain: string | null
   finished_at: Moment | null
   finished_by: ID | null
   closed_at: Moment | null
@@ -206,6 +208,44 @@ export interface Task extends Row {
   done_at: Moment | null
   done_by: ID | null
   by_id: ID | null
+}
+
+/** A picture among EProject's own files, with what has been drawn on it by hand, as it is kept there. */
+export interface ScenePic {
+  path: string
+  w: number
+  h: number
+  marks: readonly unknown[]
+}
+/** One scene of a job on a build in EProject: a picture of it, and what is to be done there. They are made and changed there. Here they are ticked off, and a tick is the same on both sides. */
+export interface Scene extends Row {
+  job_id: ID
+  /** The build, the job on it, and the scene, as they are known there. */
+  eproject: string
+  explain: string
+  step: string
+  sort: number
+  /** What that job is called, and, with the first of its scenes, what else there is to know about it. */
+  called: string
+  say: string
+  view: string
+  /** What it shows, and what is to be done. */
+  name: string
+  words: string
+  /** Where its picture is there. None, where there is no more to it than words. */
+  pic: string
+  w: number
+  h: number
+  marks: readonly unknown[]
+  photos: ScenePic[]
+  done_at: Moment | null
+  done_by: ID | null
+  /** That job has been finished with, whatever was ticked. */
+  closed_at: Moment | null
+  /** When each of those was last said on this side, and whether the build has still to be told of it. */
+  ticked_at: Moment | null
+  shut_at: Moment | null
+  to_hear: boolean
 }
 
 export type VisitKind = 'job' | 'quote' | 'training' | 'meeting' | 'other' | 'own'
@@ -630,6 +670,7 @@ export interface Tables {
   payments: Payment
   charges: Charge
   tasks: Task
+  scenes: Scene
   visits: Visit
   times: Time
   notes: Note
@@ -662,7 +703,7 @@ export interface Tables {
 export type Table = keyof Tables
 export type All = { [T in Table]: Record<ID, Tables[T]> }
 
-export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'rates', 'clients', 'client_notes', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'withheld', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
+export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'rates', 'clients', 'client_notes', 'jobs', 'money', 'payments', 'charges', 'tasks', 'scenes', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'withheld', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
 /** The ones that came later. An account that has not been brought up to date has none of them, and nothing is sent to it for them. */
 export const LATER: Table[] = ['payments', 'links', 'answers', 'ticks']
 /** And the columns. */
@@ -675,9 +716,9 @@ export const HOURLY_IN: Partial<Record<Table, string[]>> = { money: ['basis', 'r
 /** And after those: rates that hold from a day, notes for the creator alone, and the bonuses that are not to be given in a place of their own. */
 export const LATEST: Table[] = ['rates', 'client_notes', 'withheld']
 export const LATEST_IN: Partial<Record<Table, string[]>> = { costs: ['vat_pence', 'paid_on'], bonuses: ['off_on'] }
-/** What has been added to a table since. An account says by name which of these it has a place for (Pulled.has). */
-export type Since = 'record_only'
-export const SINCE: readonly Since[] = ['record_only']
+/** What has been added since: to a table, or as a table of its own. An account says by name which of these it has a place for (Pulled.has). */
+export type Since = 'record_only' | 'scenes'
+export const SINCE: readonly Since[] = ['record_only', 'scenes']
 export const SINCE_IN: Partial<Record<Table, readonly Since[]>> = { bills: ['record_only'], costs: ['record_only'] }
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 

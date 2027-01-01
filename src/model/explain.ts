@@ -159,6 +159,20 @@ export function finishIt(e: Explain, done: boolean): void {
   if (e.steps.every((s) => s.done)) for (const s of e.steps) delete s.done
 }
 
+/** The names of whoever is to do it, however they were put: "Sam and Jo", or with a comma. The account reads them the same way, to find them in Certiphase. */
+const namesIn = (who: string | undefined): string[] => (who ?? '').split(/\s*(?:[,;/&+]|\band\b)\s*/i).filter(Boolean)
+const plainly = (x: string): string => x.trim().replace(/\s+/g, ' ').toLowerCase()
+const firstOf = (x: string): string => plainly(x).split(' ')[0]
+/** Whether this is somebody by the whole of their name, or by the first of it where nobody else on the list has the same. */
+const isThem = (said: string, name: string, all: readonly string[]): boolean => plainly(said) === plainly(name) || (plainly(said) === firstOf(name) && all.filter((x) => firstOf(x) === firstOf(name)).length === 1)
+/** Whether they are one of those who are to do it. `all`: everybody that it could be given to. */
+export const isOnIt = (who: string | undefined, name: string, all: readonly string[]): boolean => namesIn(who).some((x) => isThem(x, name, all))
+/** With them put on it, or taken off where they were on it. */
+export function putOnIt(who: string | undefined, name: string, all: readonly string[]): string | undefined {
+  const had = namesIn(who)
+  return (isOnIt(who, name, all) ? had.filter((x) => !isThem(x, name, all)) : [...had, name]).join(', ') || undefined
+}
+
 /** How many of the jobs on a build there is still something to do of. */
 export const jobsToDo = (p: Pick<Project, 'explains'>): number => (p.explains ?? []).filter((e) => !isDone(e)).length
 /** The same ones, as they stand in the lists of all the builds there are: what each is called, for when and for whom. */
@@ -245,7 +259,7 @@ function readPanels(x: unknown): PanelPlaces | undefined {
 const readPhoto = (x: unknown): ScenePhoto | undefined => {
   const a = x as Record<string, unknown> | null
   if (!a || !name(a.id) || !num(a.w) || !num(a.h) || a.w <= 0 || a.h <= 0) return undefined
-  const marks = (Array.isArray(a.marks) ? a.marks : []).slice(0, MOST.marks).flatMap((m) => readMark(m) ?? [])
+  const marks = marksIn(a.marks)
   return { id: a.id, w: a.w, h: a.h, ...(marks.length ? { marks } : {}) }
 }
 
@@ -262,6 +276,8 @@ function readLooked(x: unknown): Looked | undefined {
   if ((l.mode === '3d' || l.mode === 'walk') && three(l.eye) && three(l.to)) return { mode: l.mode, eye: l.eye, to: l.to, ...size(l), ...(name(l.buildingId) ? { buildingId: l.buildingId } : {}), ...(name(l.levelId) ? { levelId: l.levelId } : {}), ...(l.whole === true ? { whole: true } : {}) }
   return undefined
 }
+
+export const marksIn = (x: unknown): Mark[] => (Array.isArray(x) ? x : []).slice(0, MOST.marks).flatMap((m) => readMark(m) ?? [])
 
 /** What a customer sent, as far as it is what it should be: it was written on somebody else's phone. */
 export function readExplain(x: unknown): Explain | undefined {
@@ -284,7 +300,7 @@ export function readExplain(x: unknown): Explain | undefined {
         ...(on ? { on } : {}),
         ...(typeof s.name === 'string' && s.name ? { name: str(s.name, 200) } : {}),
         ...(at ? { at } : {}),
-        marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, MOST.marks).flatMap((m) => readMark(m) ?? []),
+        marks: marksIn(s.marks),
         words: str(s.words, MOST.words),
         ...(from ? { from } : {}),
         ...(Array.isArray(s.lit) ? { lit: s.lit.slice(0, MOST.lit).flatMap((x) => readLit(x) ?? []) } : {}),
@@ -299,7 +315,14 @@ export function readExplain(x: unknown): Explain | undefined {
 }
 
 /** A customer's own, as it goes with what they ask for. */
-export const toSend = (e: Explain): Pick<Explain, 'id' | 'name' | 'created' | 'steps'> => ({ id: e.id, name: e.name.trim(), created: e.created, steps: e.steps.map(({ done: _done, ...s }) => s) })
+export const toSend = (e: Explain): Pick<Explain, 'id' | 'name' | 'created' | 'steps'> => ({ id: e.id, name: e.name.trim(), created: e.created, steps: e.steps.map(({ done: _done, told: _told, ...s }) => s) })
+
+/** Without what says which job it is in Certiphase: on a copy that somebody else has, or a second version of the build, it is none of those. */
+export function untied(e: Explain): Explain {
+  if (e.over === undefined && !e.within && !e.told && !e.steps.some((s) => s.told)) return e
+  const { over: _over, within: _within, told: _told, ...rest } = e
+  return { ...rest, steps: e.steps.map(({ told: _t, ...s }) => s) }
+}
 
 /** What goes with what a customer has asked for, over and above what they have shown. */
 export interface Asked {
