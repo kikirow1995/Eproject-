@@ -1051,7 +1051,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Under the floor',
-        say: 'Floor shows what runs under this storey. Upstairs, with the Joists layer on, you see the joists the cables cross or run along.',
+        say: 'Underfloor shows what runs below this storey. Upstairs, with the Joists layer on, you see the joists the cables cross or run along.',
         at: '.facebar',
         ui: on('f', { face: 'floor', layers: { ...defaultLayers, structure: true } }),
       },
@@ -1154,7 +1154,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Reading by reading',
-        say: 'Point readings sets what you measured at each item beside what is expected there. One socket in the garage reads high.',
+        say: 'Every point sets what you measured at each item beside what is expected there. One socket in the garage reads high.',
         ui: (c) => ({ testView: 'points', activeCircuitId: c.id.garageSockets }),
       },
       {
@@ -1387,7 +1387,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Test what plugs in',
-        say: 'For PAT testing, Go round and test takes what plugs in room by room: the television, the kettle, the fridge. What is not on the drawing yet is added as you come to it.',
+        say: 'PAT testing takes you through what plugs in, room by room: the television, the kettle, the fridge. What is not on the drawing yet is added as you come to it.',
         at: first('.pat-row', '.pat-top'),
         ui: { tab: 'assets', pat: 'round' },
       },

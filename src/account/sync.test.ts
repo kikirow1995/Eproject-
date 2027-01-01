@@ -422,6 +422,32 @@ describe('how soon a change is sent', () => {
   })
 })
 
+describe('a great many jobs', () => {
+  it('are put in order once for each look at the account, and not once for each of them', async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    for (let i = 0; i < 12; i++) await one.st().createProject(`House ${i}`)
+    await one.st().closeProject()
+    await one.sync.syncNow()
+    expect(jobsOf(one.who().me!.firm!.id)).toHaveLength(12)
+    // nothing has changed since: how often is the whole of the list gone through to find that out?
+    const index = [...one.st().index]
+    let n = 0
+    Object.defineProperty(index, 'filter', { value: (...a: Parameters<(typeof index)['filter']>) => (n++, Array.prototype.filter.apply(index, a)) })
+    one.useStore.setState({ index })
+    await one.sync.syncNow()
+    expect(n).toBeGreaterThan(0)
+    expect(n).toBeLessThan(6)
+    expect(await one.sync.unsentIds()).toEqual([])
+    // one that is changed afterwards still goes, as it is by then
+    await one.st().openProject(one.st().index[3].id)
+    one.st().mutate((p) => void (p.notes = 'Key under the mat'))
+    await one.sync.syncNow()
+    expect([...s.jobs.values()].filter((r) => r.data.notes === 'Key under the mat')).toHaveLength(1)
+  })
+})
+
 describe('a new phone', () => {
   it('has the jobs worked on last first', async () => {
     person(s, A, 'engineer', 'Alan')

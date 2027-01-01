@@ -9,6 +9,8 @@ export function toCircuit(id: ID, patch: Partial<UI> = {}) {
   const { project: p, ui, jump } = useStore.getState()
   if (p) jump({ tab: 'model', activeCircuitId: id, ...storeyOf(p, id, ui.levelId), ...patch })
 }
+/** It by itself on the drawing, with all of it in view. What was picked there before, such as its board, is let go of: the panel for that would lie over it. */
+export const showCircuit = (id: ID, patch: Partial<UI> = {}) => toCircuit(id, { solo: id, selection: null, fitNonce: (useStore.getState().ui.fitNonce ?? 0) + 1, ...patch })
 
 /** Which view the drawing is gone on with in: for somebody who is at it already the one they are in, and for somebody from another page the plan. */
 export const atDrawing = (): Partial<UI> => (useStore.getState().ui.tab === 'model' ? {} : { mode: '2d' })

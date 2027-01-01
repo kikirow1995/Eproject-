@@ -126,7 +126,7 @@ export function subjectOf(p: Project, on: About, at?: Note['at']): Subject | und
     }
     case 'roofwin': {
       const f = findRoofWindow(p, on.id ?? '')
-      return f && { name: f.w.kind === 'dormer' ? 'Dormer' : 'Roof window', where: placeWords(p, f.b, f.l, roomAt(f.l, v(f.w.x, f.w.y))?.name), target: { t: 'roofwin', id: f.w.id } }
+      return f && { name: f.w.kind === 'dormer' ? 'Dormer' : 'Skylight', where: placeWords(p, f.b, f.l, roomAt(f.l, v(f.w.x, f.w.y))?.name), target: { t: 'roofwin', id: f.w.id } }
     }
     case 'stair':
       for (const b of p.buildings)

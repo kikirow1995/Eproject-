@@ -305,7 +305,7 @@ export function NotesTab() {
   return (
     <>
       <div className="topbar">
-        <div className={`title ellipsis ${look ? '' : 'desk-only'}`}>{look ? 'Shared with you' : lists ? 'Notes, observations and faults' : 'Notes and observations'}</div>
+        <div className={`title ellipsis ${look ? '' : 'desk-only'}`}>{look ? 'Shared with you' : lists ? 'Notes, observations, faults' : 'Notes and observations'}</div>
         <span className="grow" />
         <UndoRedo />
         {!look && (

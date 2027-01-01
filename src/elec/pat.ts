@@ -63,7 +63,7 @@ export function judgePat(r: Partial<Omit<PatRecord, 'cls'>> & Pick<PatRecord, 'c
   if (elec?.fuse && fuse > elec.fuse) {
     marks.fuse = elec.read?.fuse ? 'bad' : 'warn'
     if (elec.read?.fuse) why.push(`${fuse} A fuse, and it needs ${elec.fuse} A`)
-    else look = `${fuse} A fuse: ${elec.fuse} A is usual for one of these. See its plate`
+    else look = `${fuse} A fuse: ${elec.fuse} A is usual for one of these. Check its plate`
   }
   if (most.earth !== undefined && r.earthOhm !== undefined && r.earthOhm > most.earth + 0.0049) {
     // a long lead may well account for it: how long it is settles that

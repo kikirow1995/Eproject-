@@ -806,7 +806,7 @@ function RoofWindowEditor({ id }: { id: ID }) {
         value={w.kind}
         onChange={(k) => set((x) => void Object.assign(x, newRoofWindow(k, l)))}
         options={[
-          { value: 'window', label: 'In the slope' },
+          { value: 'window', label: 'Skylight' },
           { value: 'dormer', label: 'Dormer' },
         ]}
       />
@@ -1010,7 +1010,7 @@ function PointEditor({ id }: { id: ID }) {
               {zs && <Heed k={`pz:${id}`} kind="pz" level={zs.level} title={pt.label || k.label} text={zs.text} />}
             </>
           ) : (
-            <div className="small muted">This point is on the circuit but has no cable to the board yet. Use “Wire” to join it.</div>
+            <div className="small muted">This point is on the circuit, but no cable goes to it yet. Draw one to it with the Cable tool.</div>
           )}
         </div>
       )}
@@ -1269,8 +1269,8 @@ function BuildingEditor({ id }: { id: ID }) {
       <Text label="Building name" value={b.name} onChange={(v) => set((x) => void (x.name = v), `bdn${id}`)} />
       {code}
       <div className="grid c2">
-        <Num label="Site X" unit="m" value={b.origin.x} dp={2} required onChange={(v) => set((x) => void (x.origin.x = v!), `bdx${id}`)} />
-        <Num label="Site Y" unit="m" value={b.origin.y} dp={2} required onChange={(v) => set((x) => void (x.origin.y = v!), `bdy${id}`)} />
+        <Num label="Across the plan" unit="m" value={b.origin.x} dp={2} required onChange={(v) => set((x) => void (x.origin.x = v!), `bdx${id}`)} />
+        <Num label="Down the plan" unit="m" value={b.origin.y} dp={2} required onChange={(v) => set((x) => void (x.origin.y = v!), `bdy${id}`)} />
       </div>
       <Field label="Turned" hint="Clockwise, about the middle of the building.">
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -1473,7 +1473,7 @@ export function Inspector() {
     case 'roofwin': {
       const f = findRoofWindow(p, sel.id)
       if (!f) return null
-      title = f.w.kind === 'dormer' ? 'Dormer' : 'Roof window'
+      title = f.w.kind === 'dormer' ? 'Dormer' : 'Skylight'
       body = <RoofWindowEditor id={sel.id} />
       break
     }

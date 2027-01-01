@@ -2,7 +2,7 @@
 // kind of room it is. Nothing of its pattern: that is what the 3D is for, and here it would be in the way of the wiring.
 
 import { useMemo } from 'react'
-import { useShelf } from '../features/useShelf'
+import { useOwnShelf } from '../features/useShelf'
 import { libOf } from '../model/library'
 import type { ID, Project } from '../model/types'
 
@@ -47,7 +47,7 @@ export function tintsOf(p: Pick<Project, 'lib'>): Tints {
 /** Nothing where there is none to show, and then nothing has been fetched for it either. */
 export function useTints(p: Project, on: boolean): Tints | undefined {
   const wanted = on && anyLaid(p)
-  const shelf = useShelf(wanted)
+  const shelf = useOwnShelf(wanted)
   const lib = p.lib
   // one function for as long as it would say the same, so that nothing is drawn again for it: `shelf` is there for when they have come
   // eslint-disable-next-line react-hooks/exhaustive-deps

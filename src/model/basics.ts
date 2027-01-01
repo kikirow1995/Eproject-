@@ -18,7 +18,17 @@ export function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-export const money = (n: number): string => `${n < 0 ? '−' : ''}£${Math.abs(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/**
+ * What writes a day out in one way. It is slow to make, and every line of a long list has a day on it: it is made once, when it is first
+ * wanted. What is no day at all, which a certificate from another program may have on it, would stop it, and the page with it: it says so instead.
+ */
+export const dayWriter = (how: Intl.DateTimeFormatOptions): ((day: Date) => string) => {
+  let writer: Intl.DateTimeFormat | undefined
+  return (day) => (isNaN(day.getTime()) ? String(day) : (writer ??= new Intl.DateTimeFormat('en-GB', how)).format(day))
+}
+/** The same for the pence. */
+let pence: Intl.NumberFormat | undefined
+export const money = (n: number): string => `${n < 0 ? '−' : ''}£${(pence ??= new Intl.NumberFormat('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(Math.abs(n))}`
 /** To the nearest pound, where it is only to give an idea. */
 export const pounds = (n: number): string => money(Math.round(n)).slice(0, -3)
 

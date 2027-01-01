@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { RANK, brief, chosen, namedFrom, namesFor, type Name, type Placed } from './names'
+import { RANK, beside, brief, chosen, namedFrom, namesFor, type Name, type Placed } from './names'
 
 const name = (x: number, y: number, far: number, more: Partial<Placed> = {}): Placed => ({ x, y, w: 80, h: 20, far, rank: 1, ...more })
 const mark = (x: number, y: number, far: number): Placed => ({ x, y, w: 22, h: 22, far, rank: RANK.mark, mark: true })
 
 describe('which names are shown', () => {
+  it('leaves out that of what is picked for whoever stands right beside it, and does not have it come and go at the line', () => {
+    expect([3, 2.6, 2.4, 2.2].map((far) => beside(far, true))).toEqual([false, false, false, true])
+    expect([2.2, 2.4, 2.6, 2.8].map((far) => beside(far))).toEqual([true, true, true, false])
+  })
   it('lets the nearer win where two would lie over one another', () => {
     expect(chosen([name(0, 0, 9), name(30, 5, 4), name(300, 0, 20)], 10)).toEqual([false, true, true])
   })

@@ -1237,6 +1237,12 @@ export function removeBoard(p: Project, id: ID, keep = false) {
 
 /** `keep`: what its boards feed on other storeys stays, waiting to be wired again. */
 export function removeLevelItems(p: Project, levelId: ID, keep: boolean) {
+  // what is wired from a board that goes loses all of its cables with it. So the boards go first: otherwise the wiring would be joined up again round each of three
+  // hundred things as it went, and all for nothing. Only where another circuit has a cable to one of them does it matter that they go one by one before it
+  const boards = p.boards.filter((x) => x.levelId === levelId)
+  const going = new Set(p.circuits.filter((c) => boards.some((b) => b.id === c.boardId)).map((c) => c.id))
+  const on = new Set(p.points.filter((x) => x.circuitId && going.has(x.circuitId)).map((x) => x.id))
+  if (!p.cables.some((k) => !going.has(k.circuitId) && (on.has(k.a.id) || on.has(k.b.id)))) for (const b of boards) removeBoard(p, b.id, keep)
   for (const pt of p.points.filter((x) => x.levelId === levelId)) removePoint(p, pt.id)
   for (const b of p.boards.filter((x) => x.levelId === levelId)) removeBoard(p, b.id, keep)
   p.assets = p.assets.filter((a) => a.levelId !== levelId)

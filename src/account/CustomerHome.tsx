@@ -263,7 +263,7 @@ function Build({ m, since }: { m: ProjectMeta; /** What has been tested since, a
         </div>
       )}
       <div className="tiny muted">
-        {[!m.only && n.circuits && `${n.circuits} circuit${n.circuits === 1 ? '' : 's'}`, !m.only && n.points && `${n.points} points`, n.certificates && `${n.certificates} certificate${n.certificates === 1 ? '' : 's'}`].filter(Boolean).join(', ')}
+        {[!m.only && n.circuits && `${n.circuits} circuit${n.circuits === 1 ? '' : 's'}`, !m.only && n.points && `${n.points} point${n.points === 1 ? '' : 's'}`, n.certificates && `${n.certificates} certificate${n.certificates === 1 ? '' : 's'}`].filter(Boolean).join(', ')}
         {n.circuits + n.points + n.certificates > 0 ? '. ' : ''}From {m.sharedBy}, {fmtDate(m.sharedAt)}.
       </div>
       <div className="acts build-acts">

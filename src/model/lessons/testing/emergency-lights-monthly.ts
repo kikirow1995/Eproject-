@@ -23,7 +23,7 @@ export default {
     },
     {
       title: 'What you need',
-      words: '- The key for the test switch\n- The list of every fitting, with its number, and the log book\n- A torch, for rooms with no windows\nPick a quiet time in daylight, and tell people. Some of their lights may go out for a few minutes.',
+      words: '- The key for the test switch\n- The list of every fitting, with its number, and the log book\n- A torch, for rooms with no windows\nChoose a quiet time in daylight, and tell people. Some of their lights may go out for a few minutes.',
       show: { t: 'kit', things: ['key', 'form', 'book', 'torch'] },
     },
     {

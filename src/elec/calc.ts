@@ -969,6 +969,8 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
 
 let memoProject: Project | null = null
 let memo = new Map<ID, CircuitResult>()
+/** The same job as it was before that: what follows a change holds the job as it was against the job as it is, turn and turn about. Nothing of another job is kept here. */
+let before: { p: Project | null; m: Map<ID, CircuitResult> } = { p: null, m: memo }
 /** Each circuit's last result, with everything it was worked out from. */
 let kept = new Map<ID, { from: unknown[]; result: CircuitResult }>()
 
@@ -1017,6 +1019,13 @@ const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x
 export function calcAll(p: Project): Map<ID, CircuitResult> {
   const still = Object.isFrozen(p)
   if (still && memoProject === p) return memo
+  if (still && before.p === p) {
+    const back = before
+    before = { p: memoProject, m: memo }
+    memoProject = back.p
+    memo = back.m
+    return memo
+  }
   const m = new Map<ID, CircuitResult>()
   const j = jobOf(p)
   if (still) {
@@ -1029,6 +1038,7 @@ export function calcAll(p: Project): Map<ID, CircuitResult> {
       m.set(c.id, now.result)
     }
     kept = next
+    before = memoProject?.id === p.id ? { p: memoProject, m: memo } : { p: null, m }
     memoProject = p
     memo = m
   } else whileStill(() => p.circuits.forEach((c) => m.set(c.id, calc(p, j, c))))

@@ -188,7 +188,7 @@ export function FromDrawing() {
   const all = missing.flatMap((x) => x.ids)
   return (
     <div className="card tight row wrap from-drawing" data-edit>
-      <span className="small muted">On the drawing, but not here</span>
+      <span className="small muted">On the drawing, but not on this list</span>
       {missing.map((x) => (
         <button key={x.kind} className="btn sm" title="Put on the register" onClick={() => onRegister(...x.ids.map((pointId) => ({ pointId })))}>
           <Plus size={14} /> {x.ids.length === 1 ? kindName(x.kind).replace(/ supply$/i, '') : count(x.ids.length, kindName(x.kind))}

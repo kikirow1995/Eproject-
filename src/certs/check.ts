@@ -556,10 +556,10 @@ function rules(form: FormDef, cert: Certificate, p: Project, today: string, comp
   // ── the project has moved on since the certificate was filled from it ──
   if (movedOn(p, cert))
     gap('moved', 'warn', 'Something in the job has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true, ...all('job', 'moved', [readingsMark(p, cert.covers, cert.formId)]) })
-  for (const { id, title, more, came, now } of newOnLists(form, cert, p)) {
+  for (const { id, title, more, came, now, gone } of newOnLists(form, cert, p)) {
     const has = (x: readonly Row[], what: string) => (x.length ? [`${x.length === 1 ? 'one has' : `${x.length} have`} ${what}`] : [])
-    const says = [...(more.length ? [`${more.length === 1 ? 'one on the job is' : `${more.length} on the job are`} not on it`] : []), ...has(came, `been ${came.every((r) => r.result === 'Pass' || r.result === 'Fail') ? 'tested' : 'seen to'} since it was filled in`), ...has(now, 'changed on the job')]
-    gap('moved', 'warn', `${title}: ${list(says)}.`, id, undefined, { pull: true, ...all(id, 'moved', [...more, ...came, ...now].map((r) => `${r.rid} ${r.date ?? ''} ${r.result ?? ''}`.trim())) })
+    const says = [...(more.length ? [`${more.length === 1 ? 'one on the job is' : `${more.length} on the job are`} not on it`] : []), ...has(came, `been ${came.every((r) => r.result === 'Pass' || r.result === 'Fail') ? 'tested' : 'seen to'} since it was filled in`), ...has(now, 'changed on the job'), ...(gone.length ? [`${gone.length === 1 ? 'one is' : `${gone.length} are`} no longer on the job`] : [])]
+    gap('moved', 'warn', `${title}: ${list(says)}.`, id, undefined, { pull: true, ...all(id, 'moved', [...[...more, ...came, ...now].map((r) => `${r.rid} ${r.date ?? ''} ${r.result ?? ''}`.trim()), ...gone.map((r) => `${r.rid} gone`)]) })
   }
   for (const { id, was, now } of newCounts(form, cert, p).filter((x) => where.has(x.id)))
     gap('moved', 'warn', `“${short(where.get(id)!.def.label)}” says ${was}, and the job has ${now} now.`, sec(id), id, { mark: { of: [was, now] }, fix: { label: `Make it ${now}`, values: { [id]: now }, alone: true } })

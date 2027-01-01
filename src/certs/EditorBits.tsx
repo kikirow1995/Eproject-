@@ -21,11 +21,16 @@ import type { FormDef } from './schema'
 
 export const NOTHING: Looked = { open: [], know: [], fine: [] }
 
+/** A certificate, and the job as it was with it. */
+export interface With {
+  cert: Certificate
+  p: Project
+}
 /**
- * What there is to say about it. While somebody may be typing it is worked out again once they have stopped for a moment: on a
- * big report it takes longer than a key does. What has been answered for goes from the list at once.
+ * The two of them as they were when somebody last stopped typing for a moment, for whatever is worked out from them that takes longer
+ * than a key does and can wait until then.
  */
-export function useLooked(form: FormDef, cert: Certificate, p: Project, company: Settings['company'] | undefined, { on, typing, gaps }: { on: boolean; typing: boolean; /** False: nothing of what is only missing. */ gaps?: boolean }): Looked {
+export function useRested(cert: Certificate, p: Project, typing = true): With {
   const now = useMemo(() => ({ cert, p }), [cert, p])
   const [held, setHeld] = useState(now)
   useEffect(() => {
@@ -33,9 +38,17 @@ export function useLooked(form: FormDef, cert: Certificate, p: Project, company:
     const t = window.setTimeout(() => setHeld(now), 400)
     return () => window.clearTimeout(t)
   }, [held, now])
-  const at = typing && held.cert.checked === cert.checked && held.p.checked === p.checked ? held : now
-  return useMemo(() => (on ? lookOver(form, at.cert, at.p, undefined, company, gaps) : NOTHING), [form, at, company, on, gaps])
+  // what has been answered for, and what has been brought up to date with the job, goes at once
+  const same = held.cert.checked === cert.checked && held.p.checked === p.checked && held.cert.pulled?.at === cert.pulled?.at && held.cert.pulled?.mark === cert.pulled?.mark
+  return typing && same ? held : now
 }
+
+/** What there is to say about the two as they were then. */
+export const useFound = (form: FormDef, at: With, company: Settings['company'] | undefined, on: boolean, gaps?: boolean): Looked =>
+  useMemo(() => (on ? lookOver(form, at.cert, at.p, undefined, company, gaps) : NOTHING), [form, at, company, on, gaps])
+/** What there is to say about it: while somebody may be typing, as it was when they last stopped. */
+export const useLooked = (form: FormDef, cert: Certificate, p: Project, company: Settings['company'] | undefined, { on, typing, gaps }: { on: boolean; typing: boolean; /** False: nothing of what is only missing. */ gaps?: boolean }): Looked =>
+  useFound(form, useRested(cert, p, typing), company, on, gaps)
 export const useCheck = (form: FormDef, cert: Certificate, p: Project, company: Settings['company'], on: boolean): CheckRow[] => useLooked(form, cert, p, company, { on, typing: true }).open
 
 /** The heading of a part. A tap folds the part away or opens it out, and while it is away it says what is in it. */

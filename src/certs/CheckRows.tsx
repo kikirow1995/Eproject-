@@ -139,7 +139,7 @@ export function CheckRest({ know, fine, cert, setCert, onGo }: RowsProps & { kno
   return (
     <div className="cx-rests">
       {know.length > 0 && (
-        <Fold title={`Good to know: ${know.length}`} say="Nothing waits for these">
+        <Fold title={`Good to know: ${know.length}`} say="Nothing has to be done about these">
           <Found>
             {know.map((r) => (
               <Line key={r.key} r={r} onGo={() => onGo({ row: r, i: -1 })}>

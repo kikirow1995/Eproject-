@@ -443,5 +443,5 @@ export function byItself(p: Project, on: FinishOn): string {
   if (on.t === 'room' && on.part === 'walls' && findRoom(p, on.id)?.r.make) return 'As built'
   if (on.t === 'room' && on.part !== 'floor') return 'Plain white'
   const b = on.t === 'roof' ? p.buildings.find((x) => x.id === on.id) : undefined
-  return b?.roof && !roofPart(b, on.t === 'roof' ? on.part : 0)?.main ? 'As the main roof' : 'Usual'
+  return b?.roof && !roofPart(b, on.t === 'roof' ? on.part : 0)?.main ? 'As the main roof' : 'None chosen'
 }

@@ -128,7 +128,7 @@ let shelf: ReadonlyMap<ID, LibThing> = new Map()
 let reader: typeof readThing | undefined
 const told = new Set<() => void>()
 
-/** What there is of the app's own by now: nothing, until it has been asked for and has come. The families come by the alphabet, as the names of what a file gives always do: whoever shows them says which is first. */
+/** What there is of the app's own by now: nothing, until it has been asked for and has come. They come in the order of shelf/families.ts, and whoever shows them says which is first. Each is read when it is asked for, so whoever wants one asks for that one, and does not go through them all for it. */
 export const shelfNow = (): ReadonlyMap<ID, LibThing> => shelf
 
 /** To be told when it has come, and when what a job has of its own can be read. Gives back the way to stop. */
@@ -149,8 +149,7 @@ export function loadShelf(): Promise<void> {
     .then(
       (all) => {
         reader = all.readThing
-        // what is worked out from a thing is kept for as long as the thing is, and so it has to stay as it is
-        shelf = new Map(Object.values(all).flatMap((x) => (Array.isArray(x) ? x : [])).map((t) => [t.id, freeze(t, true)]))
+        shelf = all.SHELF
         for (const tell of [...told]) tell()
       },
       () => {

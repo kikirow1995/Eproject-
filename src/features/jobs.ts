@@ -175,7 +175,7 @@ export const setBooked = (m: Pick<ProjectMeta, 'id'>, on: Booked | undefined): P
   })
 export async function bookIn(m: ProjectMeta, on: Booked | undefined): Promise<void> {
   if (await setBooked(m, on))
-    didIt(on ? `${called([m])} is booked in for ${bookedWord(on, today())}` : `${called([m])} is not booked in for a day now`, () =>
+    didIt(on ? `${called([m])} is booked in for ${bookedWord(on, today())}` : `${called([m])} is no longer booked in`, () =>
       changeJob(m.id, (d) => {
         book(d, m.booked)
         if (m.status) d.status = m.status

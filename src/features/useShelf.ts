@@ -4,14 +4,14 @@ import { useEverybodys } from '../model/made'
 import type { ID, Project } from '../model/types'
 
 /** The app's own furniture, equipment and finishes, fetched if they are not here yet: whatever shows them is drawn again when they come. `wanted`: false where there is nothing of theirs to show, so that they are not fetched for nothing. */
-function useOwnShelf(wanted: boolean): ReadonlyMap<ID, LibThing> {
+export function useOwnShelf(wanted = true): ReadonlyMap<ID, LibThing> {
   useEffect(() => {
     if (wanted) void loadShelf()
   }, [wanted])
   return useSyncExternalStore(onShelf, shelfNow)
 }
 
-/** All that anybody can choose from: the app's own, and with them what everybody has been given. What somebody has made of their own is apart from these: see useMine. */
+/** All that anybody can choose from: the app's own, and with them what everybody has been given. What somebody has made of their own is apart from these: see useMine. To put the two together every one of them is read, which whoever only shows what is on a job is not to wait for: that is `useOwnShelf`, and `libOf`. */
 export function useShelf(wanted = true): ReadonlyMap<ID, LibThing> {
   const app = useOwnShelf(wanted)
   const more = useEverybodys()

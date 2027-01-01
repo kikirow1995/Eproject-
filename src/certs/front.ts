@@ -2,6 +2,7 @@
 // first page, and in what is said when it is sent. No forms are loaded for it.
 
 import { inOneLine } from '../model/address'
+import { dayWriter } from '../model/basics'
 import type { Certificate, Project } from '../model/types'
 import { addMonths, laidOn, nextDue } from './due'
 import { nextKind } from './names'
@@ -14,13 +15,15 @@ export { codesOn, isCoded, judged, resultOf, tellBy, verdictOf } from './verdict
 export type { Codes } from './verdict'
 
 const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v)
-const said = (v: string, o: Intl.DateTimeFormatOptions) => new Date(`${v}T12:00:00`).toLocaleDateString('en-GB', o)
+const at = (v: string) => new Date(`${v}T12:00:00`)
+// one of each is kept: a certificate asks for its days again at every letter that is typed in it
+const [full, ofMonth, ofYear] = [dayWriter({ day: 'numeric', month: 'long', year: 'numeric' }), dayWriter({ day: 'numeric' }), dayWriter({ day: 'numeric', month: 'long' })]
 /** A day in full: 24 December 2031. */
-export const dayInFull = (v: string): string => (isDay(v) ? said(v, { day: 'numeric', month: 'long', year: 'numeric' }) : v)
+export const dayInFull = (v: string): string => (isDay(v) ? full(at(v)) : v)
 /** From one day to another, with what they share said once: 3 to 5 March 2026. */
 export function daysInFull(from: string, to: string): string {
   if (!isDay(from) || !isDay(to) || from === to) return dayInFull(from || to)
-  const short = from.slice(0, 7) === to.slice(0, 7) ? said(from, { day: 'numeric' }) : from.slice(0, 4) === to.slice(0, 4) ? said(from, { day: 'numeric', month: 'long' }) : dayInFull(from)
+  const short = from.slice(0, 7) === to.slice(0, 7) ? ofMonth(at(from)) : from.slice(0, 4) === to.slice(0, 4) ? ofYear(at(from)) : dayInFull(from)
   return `${short} to ${dayInFull(to)}`
 }
 

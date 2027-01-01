@@ -156,8 +156,8 @@ function ModelForm({ m, from, spec }: { m: Making; from: Model; spec: ModelSpec 
           <h3>Colours</h3>
           {!!from.spec.tints?.length && <Colours t={from} tints={spec.tints!.map((x) => x.tone)} onPick={(all) => set('tints', { tints: from.spec.tints!.map((x, i) => ({ ...x, tone: all?.[i] ?? x.tone })) })} />}
           {others.length > 0 && (
-            <div className="tones" role="group" aria-label="The rest of it">
-              <span className="tiny muted">{from.spec.tints?.length ? 'The rest of it, most of it first' : 'What it is made of, most of it first'}</span>
+            <div className="tones" role="group" aria-label={from.spec.tints?.length ? 'Its other colours' : 'The colours in it'}>
+              <span className="tiny muted">{from.spec.tints?.length ? 'Its other colours' : 'The colours in it'}, the biggest part first</span>
               <div>
                 {others.map((c, i) => (
                   <AnyTone key={c} name={`Colour ${i + 1}`} now={m.tones?.[c] ?? c} on onPick={(v) => change(`tone ${c}`, () => ({ tones: { ...m.tones, [c]: v } }))} />

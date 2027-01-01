@@ -9,6 +9,7 @@ import { type Put, goingUp, roomForItem } from '../geom/geom'
 import { ROOM_TYPE, pointKind } from '../model/catalog'
 import { withJob } from '../model/job'
 import { circuitRef } from '../model/ops'
+import { count as counted } from '../model/included'
 import { FIND_GROUPS, buildIndex, find, lineFound, papersFound, tally, terms, type FindGroup, type Found } from '../model/search'
 import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
 import { migrate, readOnly, useStore, wayBack, type Target } from '../model/store'
@@ -494,7 +495,7 @@ function Tree({ p }: { p: Project }) {
   const itemRows = (n: RoomNode, pad: number) => (
     <>
       {n.boards.map((b) => (
-        <Row key={b.id} pad={pad} on={selId === b.id} icon={<span className="chip accent">DB</span>} name={b.name} sub={`${p.circuits.filter((c) => c.boardId === b.id).length} circuits`} target={{ t: 'board', id: b.id }} />
+        <Row key={b.id} pad={pad} on={selId === b.id} icon={<span className="chip accent">DB</span>} name={b.name} sub={counted(p.circuits.filter((c) => c.boardId === b.id).length, 'circuit')} target={{ t: 'board', id: b.id }} />
       ))}
       {/* the record kept for a board or a lamp post is that item: it is listed once, as the item */}
       <ThingRows list={n.assets.filter((a) => !isLinked(a) && !a.plain)} pad={pad + 6} on={selId} Row={ThingRow} />
@@ -579,7 +580,7 @@ function Tree({ p }: { p: Project }) {
                   </button>
                   <Layers size={15} />
                   <div className="grow ellipsis">{l.name}</div>
-                  <span className="tiny faint">{rooms.filter((r) => r.room).length} spaces</span>
+                  <span className="tiny faint">{counted(rooms.filter((r) => r.room).length, 'space')}</span>
                   <Go target={{ t: 'level', id: l.id }} />
                 </div>
                 {open[l.id] &&
@@ -638,7 +639,7 @@ function Tree({ p }: { p: Project }) {
                       </span>
                     }
                     name={c.name}
-                    sub={`${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} A · ${p.points.filter((x) => x.circuitId === c.id).length} points`}
+                    sub={`${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} A · ${counted(p.points.filter((x) => x.circuitId === c.id).length, 'point')}`}
                     target={{ t: 'circuit', id: c.id }}
                     walkTitle="Walk it with its wiring diagram"
                     diagram

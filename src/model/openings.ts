@@ -257,7 +257,8 @@ function placesOn(l: Level, r: Run, s: number, lo: number, hi: number, anywhere:
 /** Whether the wall at a place is glass at a height, and not the solid one that the glass stops against. */
 export function onGlass(l: Level, at: Vec2, h: number): boolean {
   const d = glassWalls(l).reduce((m, g) => (h > g.dwarf + 0.03 ? Math.min(m, closestOnSeg(at, g.a, g.b).d) : m), IN_WALL)
-  return d < IN_WALL && !levelWalls(l).some((w) => closestOnSeg(at, w.a, w.b).d < d - 1e-6)
+  // right where the two meet it is the solid one that a thing is fixed to
+  return d < IN_WALL && !levelWalls(l).some((w) => closestOnSeg(at, w.a, w.b).d < d + (w.make ? -1e-6 : 1e-6))
 }
 
 /** Whether a cable straight up or down a wall there, between two heights, goes across a door or a window, or up glass. */

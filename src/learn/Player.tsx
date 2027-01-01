@@ -148,7 +148,7 @@ export default function Player({ lesson, theme, at, go, shut, finish, called, tr
           <span className="lesson-mid">
             {decide && !last && (
               <button type="button" className="btn" onClick={decide}>
-                Yes or no
+                Say yes or no
               </button>
             )}
             {tryIt && s && (

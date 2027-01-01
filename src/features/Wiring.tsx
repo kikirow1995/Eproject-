@@ -827,13 +827,13 @@ export function LightingMethod({ circuitId, checks: may = true }: { circuitId: I
           <button
             className="btn sm"
             data-edit
-            title="Let the app lay every cable of this circuit out again. Undo brings back what you drew."
+            title="Let the app run every cable of this circuit again. Undo brings back what you drew."
             onClick={() => {
               act().mutate((d) => layAgain(d, circuitId))
-              act().toastUndo('Laid out again')
+              act().toastUndo('Wired again')
             }}
           >
-            <RefreshCw size={15} /> Lay it out for me again
+            <RefreshCw size={15} /> Wire it for me again
           </button>
         )}
       </div>

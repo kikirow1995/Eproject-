@@ -55,7 +55,7 @@ function Book({ m }: { m: ProjectMeta }) {
                 run(bookIn(m, undefined))
               }}
             >
-              Take the day off
+              Clear the day
             </button>
           )}
           <span className="grow" />

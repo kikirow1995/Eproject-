@@ -93,7 +93,7 @@ const Card = memo(function Card({ r: { c, form, no, covers, outcome, due, state,
         {!viewer && (
           <>
             {!c.file && <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => onFrom(c))}>
-              <Copy size={14} /> New from this
+              <Copy size={14} /> New one from this
             </button>}
             {c.status === 'issued' && !c.replacedBy && !c.file && (
               <button className="btn sm" title="It is locked. An amendment is a new revision of it that you can change" onClick={(e) => stop(e, () => amend(c.id))}>
@@ -195,22 +195,23 @@ export function CertsTab() {
     </div>
   )
 
-  // in the bar where there is room for them, and under it on a phone
+  // in the bar where there is room for them, and under it on a phone, where all three are to go on one line
+  const btn = phone ? 'btn sm' : 'btn'
   const others = (
     <>
-      {!viewer && all.length > 0 && (
-        <button className="btn" title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
-          <Table2 size={16} /> <span className="cx-word">CSV</span>
-        </button>
-      )}
       {!viewer && (
-        <button className="btn" title="Certificates part-filled, to start others from" aria-label="Templates" onClick={() => useStore.getState().jump({ screen: 'library', libView: 'templates' })} data-tour="cert-templates">
+        <button className={btn} title="Certificates part-filled, to start others from" aria-label="Templates" onClick={() => useStore.getState().jump({ screen: 'library', libView: 'templates' })} data-tour="cert-templates">
           <LayoutTemplate size={16} /> <span className="cx-word">Templates</span>
         </button>
       )}
       {!viewer && (
-        <button className="btn" title="Import certificates: PDFs, or photos of paper ones" aria-label="Import certificates" onClick={pick} data-tour="cert-import">
+        <button className={btn} title="Import certificates: PDFs, or photos of paper ones" aria-label="Import certificates" onClick={pick} data-tour="cert-import">
           <Upload size={16} /> <span className="cx-word">Import</span>
+        </button>
+      )}
+      {!viewer && all.length > 0 && (
+        <button className={btn} title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
+          <Table2 size={16} /> <span className="cx-word">Spreadsheet</span>
         </button>
       )}
     </>

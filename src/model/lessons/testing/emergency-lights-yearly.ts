@@ -21,7 +21,7 @@ export default {
       on: [light(1), light(2), light(4), light(7)],
     },
     {
-      title: 'Pick the day, then the lights',
+      title: 'Choose the day, then the lights',
       words: 'After it, the building has nothing to light the way out until they have charged, which can take 24 hours. So do it before a day when nobody is in.\nIf there is no such day, do half of them, where the switches let you: every other one today, and the rest next week.',
       look: { view: 'plan', building: 'Harbour House', floor: 'First floor' },
       on: [light(1), light(3), light(5), light(7)],

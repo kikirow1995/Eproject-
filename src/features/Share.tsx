@@ -165,7 +165,7 @@ export function WhatGoes({ p, o, onChange, start }: { p: Project; o: ShareOpts; 
           <div className="grow">
             <div className="bold">Certificates</div>
             <div className="tiny muted">
-              {n.certs} to go{o.certs === 'issued' && n.drafts ? ` · ${n.drafts} not yet issued stay with you` : ''}
+              {n.certs} to go{o.certs === 'issued' && n.drafts ? ` · ${n.drafts} not yet issued stay${n.drafts === 1 ? 's' : ''} with you` : ''}
             </div>
           </div>
           <Seg<ShareOpts['certs']>

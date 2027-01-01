@@ -27,7 +27,7 @@ import { FaultsButton } from './FaultsButton'
 import { GuidedTest } from './GuidedTest'
 import { NewCircuitModal } from './NewCircuit'
 import { certFor, toCertificate } from './onCert'
-import { placeOn, toCircuit, wireOn } from './onPlan'
+import { placeOn, showCircuit, wireOn } from './onPlan'
 import { Cell, ExpectedTag, limitOhm, ReadingInput, type ReadingValue, setReading, setTest, setTick, Tick } from './Reading'
 import './circuits.css'
 
@@ -144,7 +144,7 @@ function offers(p: Project, c: Circuit): { key: 'r1r2' | 'zs' | 'polarity'; shor
           }),
       })
   }
-  if (got.polarity) out.push({ key: 'polarity', short: '', words: 'Polarity right: it is at every point', take: () => takeUp([{ c, got: { polarity: true } }], `Polarity ticked for ${c.name}`) })
+  if (got.polarity) out.push({ key: 'polarity', short: '', words: 'Polarity confirmed: it is right at every point', take: () => takeUp([{ c, got: { polarity: true } }], `Polarity ticked for ${c.name}`) })
   return out
 }
 
@@ -479,7 +479,7 @@ function Schedule({ onAcross }: { onAcross: (s: AcrossStart) => void }) {
       })}
       {!p.shared && (
         <p className="tiny faint">
-          Grey figures in empty boxes are what the cable lengths give, or the limit. They are a guide for finding faults, never a substitute for a reading. “Carry readings across” writes them in as a start, marked as expected until you have measured them, and takes readings to a certificate or brings them back from one. Type what the tester shows: OL and &gt;999 are understood, and N/A or LIM where a test does not apply or cannot be done. A Zs worked out from Zdb and R1+R2 says so in the remarks.
+          Grey figures in empty boxes are what the cable lengths give, or the limit. They are a guide for finding faults, never a substitute for a reading. “{phone ? 'Carry across' : 'Carry readings across'}” writes them in as a start, marked as expected until you have measured them, and takes readings to a certificate or brings them back from one. Type what the tester shows: OL and &gt;999 are understood, and N/A or LIM where a test does not apply or cannot be done. A Zs worked out from Zdb and R1+R2 says so in the remarks.
         </p>
       )}
       {p.boards.some((b) => b.id === guide) && <GuidedTest key={guide} boardId={guide!} onClose={() => setGuide(undefined)} />}
@@ -1150,7 +1150,7 @@ export function TestTab() {
                     <button className="btn" title="Its device, its cable and the sums" onClick={() => jump({ tab: 'circuits', circuitDetail: cid })}>
                       <CircuitBoard size={16} /> Circuit details
                     </button>
-                    <button className="btn" title="Every place it goes to in order, over the plan" onClick={() => toCircuit(cid, { diagram: true, solo: cid })}>
+                    <button className="btn" title="Every place it goes to in order, over the plan" onClick={() => showCircuit(cid, { diagram: true })}>
                       <Network size={16} /> Diagram
                     </button>
                   </>

@@ -241,7 +241,7 @@ describe('the rooms', () => {
     expect([living.floor, kitchen.floor, terrace.floor]).toEqual(['floor-oak', 'floor-oak', undefined])
     putFinish(p, { t: 'room', id: living.id, part: 'walls' }, of('paint-duck-egg'))
     putFinish(p, floor, undefined)
-    expect([living.floor, living.walls, 'floor' in living, byItself(p, floor)]).toEqual([undefined, 'paint-duck-egg', false, 'Usual'])
+    expect([living.floor, living.walls, 'floor' in living, byItself(p, floor)]).toEqual([undefined, 'paint-duck-egg', false, 'None chosen'])
   })
   it('have no ceiling where they are open up to a roof of glass, or are in it', () => {
     const { p, b, bed } = house()

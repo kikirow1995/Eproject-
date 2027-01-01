@@ -3,7 +3,7 @@ import { rectPoly, v } from '../geom/geom'
 import { addBoard, addCircuit, addLevel, addPoint, addRoom, newProject } from '../model/ops'
 import { useStore } from '../model/store'
 import { takeUp } from './Dock'
-import { openStorey, placeOn, wireOn } from './onPlan'
+import { openStorey, placeOn, showCircuit, wireOn } from './onPlan'
 
 const S = () => useStore.getState()
 const base = S().ui
@@ -38,6 +38,18 @@ describe('working in 3D and on foot', () => {
     S().setUi({ tab: 'circuits', mode: '3d' })
     wireOn(ring.id)
     expect(S().ui).toMatchObject({ tab: 'model', mode: '2d' })
+  })
+
+  it('shows a circuit by itself and all of it, with nothing of what it was come to from left over it', () => {
+    const { ring } = open()
+    S().select({ t: 'board', id: S().project!.boards[0].id })
+    S().setUi({ tab: 'circuits', circuitDetail: ring.id })
+    const was = S().ui.fitNonce
+    showCircuit(ring.id)
+    expect(S().ui).toMatchObject({ tab: 'model', solo: ring.id, activeCircuitId: ring.id, selection: null })
+    expect(S().ui.fitNonce).not.toBe(was)
+    showCircuit(ring.id, { diagram: true })
+    expect(S().ui).toMatchObject({ solo: ring.id, diagram: true })
   })
 
   it('has every tool in the view that is open, but for a plot of ground, which is seen from above', () => {

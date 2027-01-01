@@ -333,7 +333,7 @@ export function buildIndex(p: Project): Found[] {
       id: a.id,
       title: a.name,
       // nobody has to be told twice that a chair is a chair
-      sub: [is !== a.name && is, [a.make, a.model].filter(Boolean).join(' '), a.serial && `s/n ${a.serial}`, a.nextDue && `due ${a.nextDue}`].filter(Boolean).join(' · '),
+      sub: [is !== a.name && is, [a.make, a.model].filter(Boolean).join(' '), a.serial && `s/n ${a.serial}`, a.nextDue && `due ${fmtDate(a.nextDue)}`].filter(Boolean).join(' · '),
       where: isLinked(a) ? (a.pointId ? wherePt.get(a.pointId) : whereBd.get(a.boardId!)) ?? '' : place({ ...a, id: `asset:${a.id}` }),
       code: a.tag,
       target,

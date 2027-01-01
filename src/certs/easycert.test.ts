@@ -219,6 +219,16 @@ describe('a certificate made in EasyCert', () => {
 
   it('has its days read however they are written', () => {
     expect(['12/03/2025', '1/2/25', 'N/A', ''].map(dayOf)).toEqual(['2025-03-12', expect.any(String), 'N/A', ''])
+    // what is no day at all is kept as it is written
+    for (const s of ['00/00/0000', '31/02/2026', '12/13/2026', '0/5/2026']) expect(dayOf(s)).toBe(s)
+    expect(dayOf('29/02/2028')).toBe('2028-02-29')
+  })
+  it('comes in, and is shown and printed, all the same where its days are none', async () => {
+    const x = await read('eicr', (t) => (/^\d\d\/\d\d\/\d{4}$/.test(t) ? '00/00/0000' : t))
+    expect(JSON.stringify(x.data)).toContain('00/00/0000')
+    const { p, c } = brought(x)
+    const said = JSON.stringify([x.data, detailsIn(x), c.issued, nextDue(c), frontOf(c, p), certLines(p), await printed(c, p)])
+    expect(said).not.toMatch(/Invalid|NaN/)
   })
 })
 

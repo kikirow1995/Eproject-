@@ -6,7 +6,7 @@ import type { Written } from '../../lessons'
 
 export default {
   title: 'Trunking and tray',
-  about: 'Pick the right one, hang it, join it, and leave room in it, so that cables go in without being cut',
+  about: 'Choose the right one, hang it, join it, and leave room in it, so that cables go in without being cut',
   level: 1,
   build: 'work',
   cover: 6,

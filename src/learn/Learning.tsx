@@ -26,11 +26,12 @@ const undo = (text: string, back: () => Promise<unknown>) => useStore.getState()
 export default function Learning() {
   const me = useAccount((s) => s.me)
   const open = useStore((s) => s.ui.lesson)
-  const { rows, ready, wrong, answered } = useLessons()
+  const { rows, ready, unread, wrong, answered } = useLessons()
   useEffect(() => void lookForLessons(true), [])
   // sent here from somewhere else in the app, it begins with what is waiting, wherever it was left the last time
   useState(() => void (useStore.getState().ui.from && (at.shelf = undefined)))
-  const all = useMemo(() => shelves(rows, ready, me?.id, answered), [rows, ready, me?.id, answered])
+  // what somebody has sent him is there to be answered, whether or not the ones that come with the app are
+  const all = useMemo(() => shelves(rows, ready ?? (unread ? [] : undefined), me?.id, answered), [rows, ready, unread, me?.id, answered])
   // one that comes with the app goes by its own name until he has answered it, and is still found by that name afterwards
   const now = open ? (['wait', 'used', 'yours', 'away'] as const).flatMap((k) => all[k].filter((x) => x.id === open || x.row?.ready === open).map((x) => ({ open, k, x })))[0] : undefined
   // what he is asked about stays in front of him as it was when he opened it, whatever is done to it meanwhile by whoever wrote it: it is that one that he answers
@@ -47,10 +48,13 @@ export default function Learning() {
     useStore.getState().setUi(is ? { slide: 0 } : { lesson: undefined, slide: undefined })
   }
   if (!me) return null
+  const creator = me.role === 'creator'
+  /** The words of those that come with the app, which nobody but him has any use for. */
+  const own = !creator || ready ? 'here' : unread ? 'none' : 'coming'
   if (one) return <Going key={held ? `${one.x.id} ${one.x.row?.v}` : one.x.id} x={one.x} shelf={one.k} again={again} />
   // the list is not shown and then taken away again under somebody who came straight to one of them
-  if (open && !rows && !wrong) return <div className="page muted">Loading…</div>
-  return <List all={all} here={!!rows} creator={me.role === 'creator'} />
+  if (open && !wrong && (!rows || own === 'coming')) return <div className="page muted">Loading…</div>
+  return <List all={all} here={!!rows} creator={creator} own={own} />
 }
 
 // ───────────────────────── One of them ─────────────────────────
@@ -80,7 +84,7 @@ function Going({ x, shelf, again }: { x: One; shelf: Shelf; again: () => void })
         finish={waits ? () => ask(true) : mine ? () => void send() : shelf === 'used' ? done : undefined}
         called={
           waits ? (
-            'Yes or no'
+            'Say yes or no'
           ) : mine ? (
             <>
               <Send size={17} /> Send it
@@ -190,10 +194,11 @@ const has = (q: string, x: One) => {
   const all = [x.lesson.title, x.lesson.about, SORT_NAME[x.lesson.sort], LEVEL_NAME[x.lesson.level], x.row?.by_name].join(' ').toLowerCase()
   return q.toLowerCase().split(/\s+/).every((w) => all.includes(w))
 }
+const ONCE = 'They are kept on this device from the first time that this page is opened with a signal.'
 /** So many, and there is a box to find one by. */
 const MANY = 12
 
-function List({ all, here, creator }: { all: Shelves; here: boolean; creator: boolean }) {
+function List({ all, here, creator, own }: { all: Shelves; here: boolean; creator: boolean; own: 'here' | 'coming' | 'none' }) {
   const { done, wrong } = useLessons()
   const offline = useAccount((s) => s.offline)
   const ask = useAsk()
@@ -214,9 +219,12 @@ function List({ all, here, creator }: { all: Shelves; here: boolean; creator: bo
     ...(all.yours.length ? [{ value: 'yours' as const, label: 'Yours' }] : []),
     ...(creator && all.away.length ? [{ value: 'away' as const, label: 'Not used' }] : []),
   ]
-  const first = creator && all.wait.length ? 'wait' : 'used'
+  // until those that come with the app are here it goes by how many there were when they were last counted
+  const counted = useLessons((s) => s.waits?.n)
+  const first = creator && (all.wait.length || (own !== 'here' && counted !== 0)) ? 'wait' : 'used'
   const shelf = SHELVES.some((s) => s.value === picked) ? picked! : first
   const list = all[shelf]
+  const lost = here && shelf === 'wait' && own === 'none'
   const sorts = SORTS.filter((s) => list.some((x) => x.lesson.sort === s))
   const only = sorts.includes(sort as Sort) ? (sort as Sort) : undefined
   const found = list.filter((x) => (!only || x.lesson.sort === only) && has(q, x))
@@ -294,15 +302,16 @@ function List({ all, here, creator }: { all: Shelves; here: boolean; creator: bo
       <div className="page" ref={page}>
         <div className="page-inner col gap12 learn-page">
           {SHELVES.length > 1 && <Seg<Shelf> value={shelf} onChange={turn} options={SHELVES} />}
-          {wrong && here && <p className="small muted">{offline ? 'There is no signal, so these are as they were the last time there was.' : 'This page cannot be brought up to date just now.'}</p>}
+          {wrong && here && !(lost && !list.length) && <p className="small muted">{offline ? 'There is no signal, so these are as they were the last time there was.' : 'This page cannot be brought up to date just now.'}</p>}
+          {lost && !!list.length && <p className="small muted">Those that come with the app cannot be fetched just now. {ONCE}</p>}
           {!!all.not && <div className="issue warn">{plural(all.not, 'lesson')} cannot be shown by this version of the app. Close it and open it again to bring it up to date.</div>}
-          {!here && wrong ? (
-            <Empty icon={<GraduationCap size={26} />} title="The lessons cannot be fetched just now" text="They are kept on this device from the first time that this page is opened with a signal.">
+          {(!here && wrong) || (lost && !list.length) ? (
+            <Empty icon={<GraduationCap size={26} />} title={lost ? 'Those that come with the app cannot be fetched just now' : 'The lessons cannot be fetched just now'} text={ONCE}>
               <button type="button" className="btn" disabled={busy} onClick={() => void go(() => lookForLessons(true))}>
                 <RotateCw size={16} /> Try again
               </button>
             </Empty>
-          ) : !here ? (
+          ) : !here || (shelf === 'wait' && own === 'coming') ? (
             <p className="small muted">One moment…</p>
           ) : !list.length ? (
             <Empty icon={<GraduationCap size={26} />} title={NONE[shelf][0]} text={NONE[shelf][1]} />

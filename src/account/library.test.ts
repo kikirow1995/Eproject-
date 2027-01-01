@@ -7,7 +7,7 @@ import { A, B, type Device, newDevice, page, signIn } from './devices'
 import { fakeServer, person } from './fakeServer'
 
 // what comes with the app is no part of this, and there is a great deal of it to be fetched each time that the app is opened
-vi.mock('../model/shelf', async () => ({ readThing: (await import('../model/readthing')).readThing }))
+vi.mock('../model/shelf', async () => ({ readThing: (await import('../model/readthing')).readThing, SHELF: new Map() }))
 
 const C = 'cccccccc-0000-4000-8000-00000000000c'
 const D = 'dddddddd-0000-4000-8000-00000000000d'

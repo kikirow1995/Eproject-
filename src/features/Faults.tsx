@@ -285,7 +285,7 @@ export function FaultList({ lots, ro, find, few, onWritten }: ListProps & { few:
         </div>
       )}
       {know.length > 0 && (
-        <Fold key={`know ${!!find}`} start={!!find} title={`Good to know: ${know.reduce((n, c) => n + c.all.length, 0)}`} say="Nothing waits for these">
+        <Fold key={`know ${!!find}`} start={!!find} title={`Good to know: ${know.reduce((n, c) => n + c.all.length, 0)}`} say="Nothing has to be done about these">
           {know.map((c) => card(c, 'open', []))}
         </Fold>
       )}

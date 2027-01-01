@@ -59,13 +59,19 @@ export const useToSee = create<{ account: number }>(() => ({ account: 0 }))
 const theirs = __ACCOUNTS__ ? Object.values(import.meta.glob<{ default: ComponentType<{ rest: readonly ReactNode[] }> }>('../account/ToSee.tsx'))[0] : undefined
 const FromAccount = theirs && lazy(() => twice(theirs))
 
+let last: { from: Parameters<typeof toDo>; lines: DayLine[] } | undefined
+/** What came of it the last time, where nothing that it goes by has changed since: whoever comes back to Home has it at once. */
+function asLast(...from: Parameters<typeof toDo>): DayLine[] {
+  if (!last || last.from.some((x, i) => x !== from[i])) last = { from, lines: toDo(...from) }
+  return last.lines
+}
 /** Everything there is to do, apart from what has been put away. */
 export function useToDo(): DayLine[] {
   const index = useStore((s) => s.index)
   const putBy = useStore((s) => s.settings.putBy)
   const f = useFiling()
   const today = localToday()
-  return useMemo(() => toDo(index, f, today, putBy), [index, f, today, putBy])
+  return useMemo(() => asLast(index, f, today, putBy), [index, f, today, putBy])
 }
 
 /** The list itself. `quiet`: with no jobs here yet, it is only there if the account has something for it. */

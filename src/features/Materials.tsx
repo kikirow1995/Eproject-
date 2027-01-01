@@ -132,7 +132,7 @@ export function Materials({ rows, t }: { rows: MatRow[]; t: Trade }) {
       </div>
       {rows.length > 0 && (
         <p className="small muted" style={{ margin: 0 }}>
-          {p.example ? 'What each costs is from your own price list. On an example it is only shown, so nothing that is tried here changes it.' : 'Type what you pay for each, once, and it is used on every job. The prices are yours alone: they never go in a client’s copy.'}{' '}
+          {p.example ? 'What each costs is from your own price list. On an example it is only shown, so nothing that is tried here changes it.' : 'Once a price is in, it is used on every job. Your prices are yours alone: they never go in a client’s copy.'}{' '}
           <button className="link" onClick={() => openSettings('prices')}>
             Your whole price list
           </button>

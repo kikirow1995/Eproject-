@@ -227,7 +227,7 @@ export function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; ki
         <div className="sum-list">
           {sum.cost > 0 && <SumRow name="Materials at cost" value={sum.cost} />}
           {sum.cost > 0 && <SumRow name={`Mark-up, ${q.markup}%`} value={sum.materials - sum.cost} />}
-          {(sum.labour !== 0 || !typed) && <SumRow name={`Labour, ${sum.hours} hours at ${money(q.rate)}`} value={sum.labour} />}
+          {(sum.labour !== 0 || !typed) && <SumRow name={`Labour, ${sum.hours} hour${sum.hours === 1 ? '' : 's'} at ${money(q.rate)}`} value={sum.labour} />}
           {sum.extras !== 0 && <SumRow name={typed ? 'Your lines' : 'Added by you'} value={sum.extras} />}
           {sum.discount > 0 && <SumRow name="Discount" value={-sum.discount} />}
           <SumRow name={q.vat === undefined ? 'Total' : 'Total before VAT'} value={sum.net} bold />

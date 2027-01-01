@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { addTest } from '../model/assets'
-import { addAsset, addPoint, newProject, today } from '../model/ops'
+import { addAsset, addPoint, newProject, removePoint, today } from '../model/ops'
 import { missTest } from '../model/patround'
 import { addDays } from '../model/quote'
 import { defaultSettings, useStore } from '../model/store'
@@ -17,7 +17,7 @@ import { verdictOf } from './front'
 import { amendCert, issueCert } from './life'
 import { certLines } from './lines'
 import { pressFix } from './looked'
-import { catchUp, newOnLists, planPull } from './merge'
+import { applyPull, catchUp, newOnLists, planPull, startTicked } from './merge'
 import { attention, isStale } from './register'
 import { boxValue, counted, rows, tblKey } from './schema'
 
@@ -123,6 +123,44 @@ describe('a certificate of appliances that was begun half way round', () => {
     upToDate(c, p)
     expect(rows(c.data, 'items').map((r) => r.tag)).toEqual(there.map(([tag]) => tag))
     expect(planPull(FORM.pat, c, p, S).tables.map((x) => x.rows.map((r) => r.tag))).toEqual([['APP-4', 'APP-5']])
+  })
+
+  it('says when something on it has been deleted, and takes its line off unless that says what was found', () => {
+    const { p, all, c } = halfway()
+    // the toaster was tested and thrown away, and the fan is somebody's own that went home before anybody got to it
+    p.assets = p.assets.filter((a) => a !== all[1] && a !== all[4])
+    expect(said(c, p)).toMatchObject([{ section: 'items', pull: true, text: 'Equipment inspected and tested: 2 are no longer on the job.' }])
+    expect(isStale(p, c)).toBe(true)
+    const plan = planPull(FORM.pat, c, p, S)
+    expect(plan.goneThings.map((x) => [x.label.split(',')[0], x.found])).toEqual([['APP-2 Toaster', true], ['APP-5 Fan', false]])
+    expect(upToDate(c, p)).toBe(0)
+    expect(rows(c.data, 'items').map((r) => [r.tag, r.result])).toEqual([['APP-1', 'Pass'], ['APP-2', 'Pass'], ['APP-3', ''], ['APP-4', '']])
+    // it has been said, and is not said again
+    expect([said(c, p), isStale(p, c)]).toEqual([[], false])
+  })
+
+  it('and whoever looks at what is new can take that one off as well, or leave them both', () => {
+    const go = (take: { goneThings: boolean; goneFound: boolean }) => {
+      const { p, all, c } = halfway()
+      // a line that was written by hand is of nothing on the job, and stays
+      rows(c.data, 'items').push({ tag: 'HIRED', desc: 'Drill' })
+      p.assets = p.assets.filter((a) => a !== all[1] && a !== all[4])
+      const plan = planPull(FORM.pat, c, p, S)
+      applyPull(c, FORM.pat, plan, { diffs: startTicked(plan), added: true, gone: true, tables: true, obs: true, ...take }, p, S)
+      return rows(c.data, 'items').map((r) => r.tag)
+    }
+    expect(go({ goneThings: true, goneFound: true })).toEqual(['APP-1', 'APP-3', 'APP-4', 'HIRED'])
+    expect(go({ goneThings: false, goneFound: false })).toEqual(['APP-1', 'APP-2', 'APP-3', 'APP-4', 'APP-5', 'HIRED'])
+  })
+
+  it('and an amendment is of what was there when it went out', () => {
+    const { p, all, c } = halfway()
+    issueCert(p, c.id, S, FORM.pat)
+    const next = amendCert(p, c.id)!
+    p.assets = p.assets.filter((a) => a !== all[4])
+    expect([said(next, p), isStale(p, next)]).toEqual([[], false])
+    upToDate(next, p)
+    expect(rows(next.data, 'items')).toHaveLength(5)
   })
 
   it('says it otherwise of one that could not be tested, and of one that was only moved', () => {
@@ -257,6 +295,25 @@ describe('what is drawn, or put on the register, after its certificate was begun
     expect(isStale(p, c)).toBe(true)
     upToDate(c, p)
     expect([rows(c.data, list).length, said(c, p), isStale(p, c)]).toEqual([2, [], false])
+  })
+  it.each(LISTS)('is said to be gone from %s once it is deleted, and one press takes it off', (id, list, kind) => {
+    const p = newProject('Hall')
+    const [first, second, third] = [1, 3, 5].map((x) => addPoint(p, kind, { ...at(p), x }))
+    const c = newCertificate(id, p, S)
+    p.certificates = [c]
+    removePoint(p, first.id)
+    expect(said(c, p)).toMatchObject([{ section: list, pull: true }])
+    expect(said(c, p)[0].text).toMatch(/: one is no longer on the job\.$/)
+    expect(isStale(p, c)).toBe(true)
+    upToDate(c, p)
+    expect([rows(c.data, list).map((r) => r.rid), said(c, p), isStale(p, c)]).toEqual([[second.id, third.id], [], false])
+    // what somebody found at one before it went is theirs to take off
+    const box = Object.keys(rows(c.data, list)[0]).find((k) => !['rid', 'ref', 'no', 'location', 'type', 'exp'].includes(k))!
+    rows(c.data, list)[1][box] = 'Seen'
+    removePoint(p, third.id)
+    expect(said(c, p)[0].text).toMatch(/: one is no longer on the job\.$/)
+    upToDate(c, p)
+    expect([rows(c.data, list).map((r) => r.rid), said(c, p)]).toEqual([[second.id, third.id], []])
   })
 
   it('goes for an extinguisher too', () => {

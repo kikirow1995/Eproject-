@@ -644,8 +644,8 @@ function BoardReads({ i }: { i: number }) {
       {asked.includes('spdType') && <PressRow label="Surge device" fact mark={`b${i}:spdType`} options={['None', ...new Set([...SPDS, ...(blank(spd) || notHere(spd) ? [] : [spd])])]} value={notHere(spd) ? 'None' : (spd ?? '')} onChange={(v) => putBoard(i, (x) => withSpd(x, v === 'None' ? 'N/A' : v))} />}
       <ReadBox label="Zdb" unit="Ω" mark={`b${i}:zdb`} value={b.f.zdb ?? ''} onChange={put('zdb', true)} presses={[...at('ze', 'Ze'), { says: 'LIM', v: 'LIM' }]} />
       <ReadBox label="Ipf" unit="kA" mark={`b${i}:ipf`} value={b.f.ipf ?? ''} onChange={put('ipf', true)} presses={[...at('ipf', 'Origin'), { says: 'LIM', v: 'LIM' }]} />
-      <PressRow label="Supply polarity right" mark={`b${i}:polarity`} options={['Yes', 'No']} value={b.f.polarity ?? ''} onChange={put('polarity')} />
-      {(b.f.phases === '3' || (!blank(b.f.phaseSeq) && !notHere(b.f.phaseSeq))) && <PressRow label="Phase sequence right" mark={`b${i}:phaseSeq`} options={['Yes', 'No', 'N/A']} value={b.f.phaseSeq ?? ''} onChange={put('phaseSeq')} />}
+      <PressRow label="Supply polarity confirmed" mark={`b${i}:polarity`} options={['Yes', 'No']} value={b.f.polarity ?? ''} onChange={put('polarity')} />
+      {(b.f.phases === '3' || (!blank(b.f.phaseSeq) && !notHere(b.f.phaseSeq))) && <PressRow label="Phase sequence confirmed" mark={`b${i}:phaseSeq`} options={['Yes', 'No', 'N/A']} value={b.f.phaseSeq ?? ''} onChange={put('phaseSeq')} />}
       {((!blank(spd) && !notHere(spd)) || (!blank(b.f.spdStatus) && !notHere(b.f.spdStatus))) && <PressRow label="Surge device shows" mark={`b${i}:spdStatus`} options={['Operational', 'Not operational', 'N/A']} value={b.f.spdStatus ?? ''} onChange={put('spdStatus')} />}
       <button type="button" className="btn sm qk-self" onClick={() => setAll(true)}>
         Everything about this board

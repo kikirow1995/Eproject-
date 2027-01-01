@@ -1,5 +1,6 @@
 import { ArrowLeft, CircleHelp, CircuitBoard, Copy, Lightbulb, Maximize, Minus, Pencil, Play, Plus, RotateCcw, RotateCw, Trash2, X, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { count } from '../model/included'
 import { resetParts, setOperate, standing, workPart } from '../model/operate'
 import { uid } from '../model/ops'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
@@ -803,7 +804,7 @@ export function LabHome() {
                     <span className="grow" style={{ minWidth: 0 }}>
                       <span className="bold lab-card-title">{s.name}</span>
                       <span className="tiny muted">
-                        {s.parts.filter((q) => q.kind !== 'node').length} parts · {s.wires.length} wires
+                        {count(s.parts.filter((q) => q.kind !== 'node').length, 'part')} · {count(s.wires.length, 'wire')}
                       </span>
                     </span>
                     <button

@@ -83,7 +83,7 @@ const ThingsPanel = soon(() => import('./ThingsPanel').then((m) => m.default), M
 const FACES: { id: Face; label: string; short: string; icon: ReactNode; title: string }[] = [
   { id: 'plan', label: 'Floor plan', short: 'Plan', icon: <Grid2x2 size={15} />, title: 'The storey from above' },
   { id: 'ceiling', label: 'Ceiling', short: 'Ceiling', icon: <PanelTop size={15} />, title: 'What runs above the ceiling — and where each cable comes up into it' },
-  { id: 'floor', label: 'Under floor', short: 'Underfloor', icon: <PanelBottom size={15} />, title: 'What runs under the floor — and where each cable comes down into it' },
+  { id: 'floor', label: 'Underfloor', short: 'Underfloor', icon: <PanelBottom size={15} />, title: 'What runs under the floor — and where each cable comes down into it' },
   { id: 'wall', label: 'Wall', short: 'Wall', icon: <BrickWall size={15} />, title: 'One wall, square-on: put things at the height you want and draw cables up, down and along it' },
 ]
 
@@ -619,7 +619,7 @@ export function ModelTab() {
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
                   Asset
                 </span>
-                <select className="input" style={{ height: 36, width: 230 }} value={ui.placeAsset} onChange={(e) => setUi({ placeAsset: e.target.value })} aria-label="What the asset is">
+                <select className="input" style={{ height: 36, width: 230, minWidth: 150 }} value={ui.placeAsset} onChange={(e) => setUi({ placeAsset: e.target.value })} aria-label="What the asset is">
                   <optgroup label={onGrounds ? 'Out of doors' : 'In a building'}>
                     {ASSET_TYPES.filter((t) => !!t.outdoor === onGrounds).map((t) => (
                       <option key={t.id} value={t.id}>
@@ -644,7 +644,7 @@ export function ModelTab() {
                   <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
                     Lay
                   </span>
-                  <select className="input" style={{ width: 150 }} value={gk.id} onChange={(e) => setUi({ groundKind: e.target.value as GroundKind, groundLevel: undefined })} aria-label="What to lay" data-tour="garden-kind">
+                  <select className="input" style={{ width: 150, minWidth: 116 }} value={gk.id} onChange={(e) => setUi({ groundKind: e.target.value as GroundKind, groundLevel: undefined })} aria-label="What to lay" data-tour="garden-kind">
                     {GROUND_KINDS.map((k) => (
                       <option key={k.id} value={k.id}>
                         {k.label}
@@ -765,8 +765,8 @@ export function CircuitsPanel() {
         <button className="btn sm" onClick={() => setUi({ hidden: {}, solo: undefined })}>
           <Eye size={15} /> Show all
         </button>
-        <button className="btn sm" onClick={() => setUi({ hidden: Object.fromEntries(p.circuits.map((c) => [c.id, !allHidden])), solo: undefined })}>
-          <EyeOff size={15} /> {allHidden ? 'Unhide all' : 'Hide all'}
+        <button className="btn sm" disabled={allHidden} onClick={() => setUi({ hidden: Object.fromEntries(p.circuits.map((c) => [c.id, true])), solo: undefined })}>
+          <EyeOff size={15} /> Hide all
         </button>
         <span className="grow" />
         <Toggle label="Cable runs" checked={ui.layers.cables} onChange={(v) => chooseLayers({ cables: v })} />
@@ -812,7 +812,7 @@ export function CircuitsPanel() {
                     }}
                     title="Show only this circuit"
                   >
-                    Solo
+                    Only this
                   </button>
                   <button
                     className="icon-btn sm"
@@ -1209,7 +1209,7 @@ function LevelsPanel() {
             <LandPlot size={16} /> Arrange the site
           </button>
         </div>
-        <div className="tiny faint">FFL is the finished floor level in metres above the building datum; H is the floor-to-ceiling height.</div>
+        <div className="tiny faint">FFL is the finished floor level: how far that floor is above the ground. H is from the floor to the ceiling. Both are in metres.</div>
       </div>
     </Modal>
   )

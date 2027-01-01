@@ -97,7 +97,7 @@ const TABLE = {
   oh: { name: 'Rooms with nothing under them', group: 'build', obs: false },
   wg: { name: 'Walls that stop short', group: 'build', obs: false },
   po: { name: 'Rooms over each other', group: 'build', obs: false },
-  rv: { name: 'Roof windows with no room for them', group: 'build', obs: false },
+  rv: { name: 'Skylights and dormers that do not fit', group: 'build', obs: false },
   sz: { name: 'Sizes to check', group: 'build', obs: false },
   s2: { name: 'Stairs with one switch', group: 'place', obs: false },
   rl: { name: 'Rooms with no light', group: 'unfinished', obs: false },

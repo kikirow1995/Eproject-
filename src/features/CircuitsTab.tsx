@@ -210,7 +210,7 @@ export function Circuits({ onPlain }: { /** Back to the board as a customer has 
                             {!onPlain && <CircuitChip p={p} r={r} />}
                           </div>
                           <div className="small muted">
-                            {deviceShort(c.ocpd)} · {CABLE_TYPE[c.cable].short} {c.csa}/{c.cpc} mm² · {c.method} · {r.lengthSource === 'none' ? 'no length' : `${r.totalLength.toFixed(0)} m`}
+                            {deviceShort(c.ocpd)} · {CABLE_TYPE[c.cable].short} {c.csa}/{c.cpc} mm² · method {c.method} · {r.lengthSource === 'none' ? 'no length' : `${r.totalLength.toFixed(0)} m`}
                           </div>
                           <div className="small mono">
                             VD {r.vdPct !== undefined ? `${r.vdPct.toFixed(1)} %` : '—'} · Zs {r.lengthSource === 'none' ? '—' : fmtOhm(r.zsDesign)} / {limitOhm(r.zsMax)} Ω · Iz {r.Iz?.toFixed(0) ?? '—'} A

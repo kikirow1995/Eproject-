@@ -167,6 +167,14 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   const lines = await everything<Line>((a, b) => db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', firm).order('id').range(a, b))
   const there = new Map(lines.map((x) => [x.id, x]))
   const list = () => mine((id) => there.has(id))
+  let of: readonly ProjectMeta[] | undefined
+  let by = new Map<ID, ProjectMeta>()
+  /** One of them as it is now. They are put in order once for each time that something has changed, and not once for each of them. */
+  const here = (id: ID): ProjectMeta | undefined => {
+    const { index } = useStore.getState()
+    if (index !== of) [of, by] = [index, new Map(list().map((m) => [m.id, m]))]
+    return by.get(id)
+  }
   for (const m of list()) {
     if (!m.from) continue
     const { data, error } = await db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', m.from.firm).eq('id', m.from.id).maybeSingle()
@@ -178,10 +186,10 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   const settled = (id: ID): boolean => {
     const base = bases.get(BASE + id)
     const line = there.get(id)
-    return !!base && !!line && !line.deleted_at && line.rev === base.rev && list().find((m) => m.id === id)?.updated === base.updated
+    return !!base && !!line && !line.deleted_at && line.rev === base.rev && here(id)?.updated === base.updated
   }
   const one = async (id: ID): Promise<void> => {
-    const m = list().find((x) => x.id === id)
+    const m = here(id)
     const base = await lastSame(id, there.get(id))
     const line = there.get(id)
     const other: There | undefined = line && { rev: line.rev, updated: line.updated, deleted: !!line.deleted_at }
@@ -231,7 +239,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
     } catch (e) {
       if (noSignal(e)) throw e
       // one that the account will not take is no reason to keep the others waiting
-      const name = list().find((m) => m.id === id)?.name ?? 'A job'
+      const name = here(id)?.name ?? 'A job'
       console.warn(`${name} is not in step with the account:`, e)
       stuck.push(name)
     }

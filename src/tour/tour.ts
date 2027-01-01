@@ -6,7 +6,7 @@ import { uid } from '../model/ops'
 import type { Project } from '../model/types'
 import { storage, type KV } from '../platform/storage'
 import { useAccount } from '../account/state'
-import { PHONE, SIDEWAYS } from '../ui/kit'
+import { PHONE } from '../ui/kit'
 import { hush, makeHand, pointTo, pressDown, seen, speak, Stopped } from './hand'
 import { keptName } from './house'
 import { readMark, writeMark, type Mark } from './mark'
@@ -51,10 +51,8 @@ export const current = (): Show | undefined => show
 /** A phone, upright or on its side: the tools, the tray and the panels lie over a good part of the drawing. */
 const small = () => typeof window !== 'undefined' && !!window.matchMedia && (window.matchMedia(PHONE).matches || window.matchMedia('(max-height: 520px)').matches)
 
-/** On its side a phone has not the height for the tools and the drawing: with the tools of a tab out they lie over most of what is being drawn. */
-const sideways = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(SIDEWAYS).matches
-/** Those tools were put away for what one of them has done to be seen. They are back for the next step. */
-let putAway = false
+/** The tool that was put away for what it has done to be seen: with the words of a demo over it as well, a phone has not the height for the tools, the tray and the drawing. It is taken up again for the next step. */
+let putAway: UI['tool'] | undefined
 
 /** On a phone what lies over the drawing changes from step to step, so the drawing is fitted again into what is left clear. */
 function refit() {
@@ -197,6 +195,7 @@ async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number
   if (how === 'jump' || !ctx) {
     await rebuild(i, my)
     if (my !== token) return
+    putAway = undefined
   }
   const c = ctx!
   const st = () => useStore.getState()
@@ -205,8 +204,8 @@ async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number
   // what the step before said is not left lying over what this one is about
   if (how === 'forward') useStore.setState({ said: undefined })
   // on to another page: nothing of the one before is left lying over it
-  const to: Partial<UI> = { ...(putAway ? { dockGroup: undefined } : {}), ...resolve(step.ui, c, p0!) }
-  putAway = false
+  const to: Partial<UI> = { ...(putAway ? { dockGroup: undefined, tool: putAway } : {}), ...resolve(step.ui, c, p0!) }
+  putAway = undefined
   if (to.screen || to.tab) world?.away()
   st().setUi(to)
   refit()
@@ -235,12 +234,18 @@ async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number
   }
   const p1 = st().project
   const after: Partial<UI> = { ...resolve(step.after, c, p1!) }
-  if (p1 && step.run && sideways()) {
+  if (p1 && step.run && small()) {
     const now = { ...st().ui, ...after }
-    putAway = now.screen === 'project' && now.tab === 'model' && (now.tool !== 'select' || !!now.dockGroup)
+    if (now.screen === 'project' && now.tab === 'model' && (now.tool !== 'select' || !!now.dockGroup)) putAway = now.tool
     if (putAway) {
-      after.dockGroup = 'none'
+      // the tray of items is taller than the tools are: it goes too, as it does when Done is pressed
+      const away: Partial<UI> = { dockGroup: 'none', ...(putAway === 'point' || putAway === 'board' ? { tool: 'select' } : {}) }
+      Object.assign(after, away)
       pointTo(undefined)
+      // what is left comes down to where they were a moment after they go: the drawing is fitted into what is clear then
+      st().setUi(away)
+      await wait(60)
+      if (my !== token) return
     }
   }
   if (p1 && (step.fit || (small() && Object.keys(after).length))) after.fitNonce = Date.now()

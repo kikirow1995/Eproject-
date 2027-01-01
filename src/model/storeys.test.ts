@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { goingUp, levelAbove, levelBelow, levelTags, levelWalls, rectPoly, stairTo, toSite, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { settleAttics } from './attic'
-import { addAsset, addBoard, addBuilding, addCircuit, addLevel, addOpening, addPoint, addRoom, addStair, addWall, fedFrom, newProject, outsideLike, removeBoard, removeBuilding, removeCircuit, removeLevel, wallsLike } from './ops'
+import { buildDemo } from './demo'
+import { addAsset, addBoard, addBuilding, addCircuit, addLevel, addOpening, addPoint, addRoom, addStair, addWall, connect, fedFrom, newProject, outsideLike, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, wallsLike } from './ops'
+import type { Project } from './types'
 import { addGround, laidOut } from './ground'
 import { ensureGrounds } from './site'
 import { addBasement, setStoreyHeight, turnBuilding } from './storeys'
@@ -147,6 +149,41 @@ describe('what is only wired from what is going', () => {
     expect(kept.p.boards).toEqual([])
     expect(kept.p.circuits).toEqual([])
     expect(kept.p.cables).toEqual([])
+  })
+
+  it('leaves the rest as it would be with each thing taken out by itself first, though it is not done like that', () => {
+    const demo = buildDemo()
+    // and as it is where a circuit that stays goes by way of a socket on one that does not
+    const mixed = structuredClone(demo)
+    const near = mixed.points.find((x) => x.levelId === mixed.boards[0].levelId && /socket/.test(x.kind) && x.circuitId)!
+    const up = { ...near, levelId: mixed.buildings[0].levels.find((l) => l.id !== near.levelId)!.id }
+    const other = addBoard(mixed, { buildingId: up.buildingId, levelId: up.levelId, x: up.x, y: up.y, angle: 0, h: 1.4 })
+    const its = addCircuit(mixed, other.id, 'radial')
+    const far = addPoint(mixed, 'socket2', { buildingId: up.buildingId, levelId: up.levelId, x: up.x + 1, y: up.y, angle: up.angle, h: 0.45 }, its.id)
+    connect(mixed, its.id, { t: 'b', id: other.id }, { t: 'p', id: near.id })
+    connect(mixed, its.id, { t: 'p', id: near.id }, { t: 'p', id: far.id })
+    let left = 0
+    for (const from of [demo, mixed])
+      for (const { id: levelId, buildingId } of from.buildings.flatMap((b) => b.levels.map((l) => ({ id: l.id, buildingId: b.id }))))
+        for (const keep of [false, true]) {
+          const go = (first: (p: Project) => void) => {
+            const p = structuredClone(from)
+            first(p)
+            removeLevel(p, buildingId, levelId, keep)
+            // a cable that has been put in afresh has an id of its own every time
+            return { ...p, cables: p.cables.map((k) => ({ ...k, id: from.cables.some((q) => q.id === k.id) ? k.id : 'new' })) }
+          }
+          const at = go(() => {})
+          left += at.cables.length
+          expect(at).toEqual(
+            go((p) => {
+              if (p.buildings.find((b) => b.id === buildingId)!.levels.filter((l) => !l.attic).length < 2) return
+              for (const x of p.points.filter((q) => q.levelId === levelId)) removePoint(p, x.id)
+              for (const x of p.boards.filter((q) => q.levelId === levelId)) removeBoard(p, x.id, keep)
+            }),
+          )
+        }
+    expect(left).toBeGreaterThan(50)
   })
 
   it('stays when only the board goes, or only the circuit', () => {

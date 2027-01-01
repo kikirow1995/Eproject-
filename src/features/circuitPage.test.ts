@@ -3,7 +3,7 @@
 import { createElement, type FunctionComponent, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addBoard, addCircuit, addPoint, closeRing, connect, newProject } from '../model/ops'
+import { addBoard, addCircuit, addPoint, closeRing, connect, feedBoard, newProject } from '../model/ops'
 import { clientCopy, defaultShare } from '../model/share'
 import { type UI, useStore } from '../model/store'
 import type { ID, Project } from '../model/types'
@@ -56,6 +56,29 @@ function rings() {
   p.cables = p.cables.filter((k) => ![k.a.id, k.b.id].every((id) => id === one || id === two))
   return { p, open: open.id, round: round.id, gap: gap.id }
 }
+
+describe('what a circuit carries', () => {
+  it('goes by the board that it goes to, and offers that beside a figure that somebody typed in', () => {
+    const p = newProject('A job')
+    const [b, l] = [p.buildings[0], p.buildings[0].levels[0]]
+    const at = (x: number) => ({ buildingId: b.id, levelId: l.id, x, y: 0, h: 1.5, angle: 0 })
+    const [main, far] = [addBoard(p, at(0)), addBoard(p, at(20))]
+    const c = addCircuit(p, main.id, 'submain')
+    c.ocpd = { ...c.ocpd, rating: 32 }
+    feedBoard(p, far.id, c.id)
+    const box = () => {
+      const got = drawn(p, CircuitEditor, { id: c.id, onClose: () => {} })
+      return { usual: /placeholder="([^"]*)"/.exec(got.slice(got.lastIndexOf('Design current Ib')))?.[1], says: got.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') }
+    }
+    expect(box().usual).toBe('32 (its device)')
+    addCircuit(p, far.id, 'radial20')
+    expect(box().usual).toBe('20 (what it feeds)')
+    expect(box().says).not.toContain('Go by that')
+    // one from when each of them began with 50 A of its own
+    c.ib = 50
+    expect(box().says).toContain('What it feeds comes to 20.0 A Go by that')
+  })
+})
 
 describe('a circuit that is not finished', () => {
   const page = (p: Project, id: ID) => words(p, CircuitEditor, { id, onClose: () => {} })

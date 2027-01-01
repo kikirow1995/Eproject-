@@ -6,7 +6,7 @@ import { tradeOf } from '../model/quote'
 import { isAside, useStore } from '../model/store'
 import type { Project } from '../model/types'
 import { storage } from '../platform/storage'
-import { SIDEWAYS } from '../ui/kit'
+import { PHONE } from '../ui/kit'
 import { DEMO_NAME, keptName, settleOld } from './house'
 import { readMark, writeMark } from './mark'
 import { JOB } from './script'
@@ -201,17 +201,36 @@ describe('a demo, and the work of whoever is watching it', () => {
     await leaveTour(false)
   }, 20000)
 
-  it('puts the tools of a tab away on a phone held sideways, for what one of them has done to be seen, and has them back for the next step', async () => {
+  it.each([
+    ['held sideways', '(max-height: 520px)'],
+    ['held upright', PHONE],
+  ])('puts the tools and the tray away on a phone %s, for what one of them has done to be seen, and has them back for the next step', async (_, its) => {
     const at = JOB.steps.findIndex((s) => s.title === 'Choose an item')
     await startAt('job', at - 1)
     pauseTour()
     expect(S().ui).toMatchObject({ tool: 'board', dockGroup: undefined })
-    vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === SIDEWAYS }) })
+    vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === its }) })
+    const went: string[] = []
+    const stop = useStore.subscribe((s, was) => {
+      if (s.ui.dockGroup === 'none' && was.ui.dockGroup !== 'none') went.push('away')
+      if (s.ui.fitNonce !== was.ui.fitNonce) went.push('fitted')
+    })
     await startAt('job', at - 1)
+    stop()
     pauseTour()
-    expect(S().ui).toMatchObject({ tool: 'board', dockGroup: 'none' })
+    expect(S().ui).toMatchObject({ tool: 'select', dockGroup: 'none' })
+    // what is left only comes down once they have gone, so the drawing is fitted after that
+    expect(went.slice(-2)).toEqual(['away', 'fitted'])
     await next()
     expect(S().ui).toMatchObject({ tool: 'point', dockGroup: undefined })
+    // the next two go on with the tool that is in hand, and say nothing of it themselves
+    await next()
+    expect(S().ui).toMatchObject({ tool: 'select', dockGroup: 'none' })
+    const held: string[] = []
+    const watch = useStore.subscribe((s, was) => void (s.ui.tool !== was.ui.tool && held.push(s.ui.tool)))
+    await next()
+    watch()
+    expect(held).toEqual(['point', 'select'])
     vi.unstubAllGlobals()
     await leaveTour(false)
   }, 20000)

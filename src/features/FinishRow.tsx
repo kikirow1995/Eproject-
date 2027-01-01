@@ -9,7 +9,7 @@ import type { ID, Project } from '../model/types'
 import { dress } from './dress'
 import './finishes.css'
 import { HIGH, swatchOn, WIDE } from './swatch'
-import { useShelf } from './useShelf'
+import { useOwnShelf } from './useShelf'
 import { faceNow, isFetched, isOld, nameOf, wornNow } from './worn'
 
 /** The picture of a finish, which comes when there is a moment to draw it: until then it is as it looks from a way off. */
@@ -21,13 +21,13 @@ export function Swatch({ s }: { s: Surface | undefined }) {
 
 /** What has been chosen for something, by name, for whoever only looks at it. */
 export function Finishes({ p, of }: { p: Project; of: ID[] }) {
-  useShelf(of.some((id) => !isOld(id)))
+  useOwnShelf(of.some((id) => !isOld(id)))
   return <>{[...new Set(of)].map((id) => nameOf(id, p)).join(', ')}</>
 }
 
 export function FinishRow({ on, label }: { on: FinishOn; label: string }) {
   const p = useProject()
-  useShelf(isFetched(p, on))
+  useOwnShelf(isFetched(p, on))
   if (!isThere(p, on)) return null
   return (
     <button type="button" className="fin-row" onClick={() => dress(on)} aria-label={`${label}: choose a finish`}>

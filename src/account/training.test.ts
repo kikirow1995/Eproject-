@@ -102,6 +102,16 @@ describe('training from the account', () => {
     expect(on.size).toBe(0)
   })
 
+  it('counts those that wait once a page that says how many is up, and not before', async () => {
+    const all = (await readyLessons()).length
+    const training = trainingFor(await be(made.me))
+    await lookForLessons()
+    expect([training.now().waits, useLessons.getState().ready]).toEqual([0, undefined])
+    const stop = training.watch(() => {})
+    await vi.waitFor(() => expect(training.now().waits).toBe(all), { timeout: 5000 })
+    stop()
+  })
+
   it('tells the creator how many wait and who has completed which, and takes him to where they are approved', async () => {
     await approved()
     await be(SAM)

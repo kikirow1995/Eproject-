@@ -85,6 +85,10 @@ const out: typeof fetch = async (input, init) => {
   if (looks) waiting.add(stop)
   try {
     return await Promise.race([fetch(input, init).then(whole), stopped])
+  } catch (e) {
+    // a device with no signal at all knows it. Left to itself, what looks something up tries three times more, and a page says that it is loading for seven seconds
+    if (looks && e instanceof TypeError && navigator.onLine === false) throw Object.assign(new TypeError(e.message), { code: 'ABORT_ERR' })
+    throw e
   } finally {
     waiting.delete(stop)
     asked--

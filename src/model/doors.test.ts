@@ -151,6 +151,57 @@ describe('coming in', () => {
       })
     })
 
+  /** The app on a device with nothing on it, with a library that comes when it is let come here, and not when the machine has a moment. */
+  const waiting = async () => {
+    d = fakeDevice()
+    const real = await vi.importActual<typeof import('./shelf')>('./shelf')
+    let come = () => {}
+    const here = new Promise<void>((done) => (come = done))
+    const asked = vi.fn(async () => (await here, real))
+    vi.doMock('./shelf', asked)
+    const a = await app()
+    const { libOf } = await import('./library')
+    return { a, come: () => come(), onTheWay: () => vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1), { interval: 5 }), looks: () => a.S().project?.assets.map((x) => libOf(a.S().project!, x.lib)?.name) }
+  }
+
+  it('lets the library come first, where it is on the device, so that nothing on the job is a plain box for a blink', async () => {
+    for (const door of ['opened', 'brought in', 'looked at']) {
+      const { a, come, onTheWay, looks } = await waiting()
+      const p = furnished()
+      if (door === 'opened') await a.takeFromAccount(p)
+      const first: unknown[] = []
+      const stop = a.useStore.subscribe((s, was) => void (s.project && !was.project && first.push(looks())))
+      const going = door === 'opened' ? a.S().openProject(p.id) : door === 'brought in' ? a.S().importProject(p) : a.S().lookAt(p)
+      await onTheWay()
+      expect(a.S().project, door).toBeNull()
+      come()
+      await going
+      stop()
+      expect(first, door).toEqual([['Our chair', 'TV, 43 inch']])
+    }
+    vi.doUnmock('./shelf')
+  })
+
+  it('has what is done while the library is on its way, and what comes in then', async () => {
+    for (const typed of [false, true]) {
+      const { a, come, onTheWay } = await waiting()
+      await a.S().createProject('Plain')
+      const plain = a.S().project!.id
+      const p = furnished()
+      await a.takeFromAccount(p)
+      const going = a.S().openProject(p.id)
+      await onTheWay()
+      if (typed) a.S().mutate((x) => void (x.ref = 'typed meanwhile'))
+      await a.takeFromAccount({ ...furnished(), id: p.id, name: 'Furnished, and painted', updated: '2099-01-01T00:00:00Z' })
+      expect(a.S().project?.id).toBe(plain)
+      come()
+      await going
+      expect(a.S().project?.name).toBe('Furnished, and painted')
+      expect((d.kept.get(`project:${plain}`) as Project).ref).toBe(typed ? 'typed meanwhile' : '')
+    }
+    vi.doUnmock('./shelf')
+  })
+
   it('does not fetch the library for a job with nothing out of it', async () => {
     const asked = vi.fn(async () => vi.importActual<typeof import('./shelf')>('./shelf'))
     vi.doMock('./shelf', asked)

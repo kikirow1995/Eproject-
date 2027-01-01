@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { CABLE_TYPE, CABLE_TYPES, OCPD_TYPE, OCPD_TYPES, REF_METHODS, noZs } from '../../elec/bs7671'
 import { calcAll, isBuried } from '../../elec/calc'
 import { sizeText, usualCpc } from '../../elec/cables'
+import { count } from '../../model/included'
 import { readOnly, useStore } from '../../model/store'
 import type { Board, CableTypeId, Circuit, Project } from '../../model/types'
 import { FindBox } from '../../ui/Arrange'
@@ -384,7 +385,7 @@ export function PickBoard({ p, title, boards, onPick, onClose }: { p: Project; t
             <CircuitBoard size={18} />
             <span>
               {b.name}
-              <small>{[p.buildings.length > 1 ? p.buildings.find((x) => x.id === b.buildingId)?.name : '', `${p.circuits.filter((c) => c.boardId === b.id).length} circuits`].filter(Boolean).join(' · ')}</small>
+              <small>{[p.buildings.length > 1 ? p.buildings.find((x) => x.id === b.buildingId)?.name : '', count(p.circuits.filter((c) => c.boardId === b.id).length, 'circuit')].filter(Boolean).join(' · ')}</small>
             </span>
           </button>
         ))}

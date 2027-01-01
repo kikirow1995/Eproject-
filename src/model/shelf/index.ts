@@ -1,52 +1,60 @@
-// The app's own shelf: the furniture, the equipment and the finishes that come with it. It is fetched the first time that a job which uses
-// one of them is opened, or that there is something to choose from, so that nobody waits for a hundred sofas before they see their jobs.
+// The app's own shelf, as it is fetched: the first time that a job which uses one of its things is opened, or that there is something to
+// choose from, so that nobody waits for a hundred sofas before they see their jobs. What is on it is in families.ts. Each thing is read when
+// somebody asks for that one, and with the shelf comes what reads those that people have made themselves.
 //
-// To add a family, write a file of it beside this one, as seating.ts is, and put a line for it at the foot of this one. In that file:
-// - An `id` is a plain name of its own ('office-chair'), and is for ever. Jobs and customers' copies go by it: it is never changed, never
-//   used again for something else, and never taken out. One that is to look different keeps its id, and its `v` goes up by one.
-// - `w`, `d` and `ht` are what its shapes come to. shelf.test.ts measures them, and says what they ought to be.
-// - Its letters are one to four capitals that no other family has. All that plugs in is numbered under APP.
-// - `solid` is for what nobody would step over or push past: a wardrobe, racking, a bed, a van. A chair is not, or a furnished room
-//   could not be walked through. `top` is for what other things are stood on.
-// - Then look at it: `picture` and `above` in look3.ts show it from the front and from above.
-//
-// Nothing brings this file in with a plain `import`, or the first page would wait for all of it. It is had through library.ts, which puts
-// every list of things that it finds here on the shelf: `loadShelf` fetches it, and `shelfNow` and `libOf` look on it.
+// Nothing brings this file in with a plain `import`, or the first page would wait for all of it. It is had through library.ts: `loadShelf`
+// fetches it, and `shelfNow` and `libOf` look on it.
+
+import type { LibThing } from '../library'
+import type { ID } from '../types'
+import { LINES } from './lines'
 
 export { readThing } from '../readthing'
 
-export { SEATING } from './seating'
-export { TABLES } from './tables'
-export { SCREENS } from './screens'
-export { LOUNGE } from './lounge'
-export { DINING } from './dining'
-export { BEDROOM } from './bedroom'
-export { STORAGE } from './storage'
-export { KITCHEN } from './kitchen'
-export { BATHROOM } from './bathroom'
-export { SERVICES } from './services'
-export { DECOR } from './decor'
-export { OFFICE } from './office'
-export { SHOP } from './shop'
-export { BAR } from './bar'
-export { SCHOOL } from './school'
-export { HEALTH } from './health'
-export { WAREHOUSE } from './warehouse'
-export { WORKSHOP } from './workshop'
-export { GARDEN } from './garden'
-export { PLANTING } from './planting'
-export { VEHICLES } from './vehicles'
-export { COOKING } from './cooking'
-export { LAUNDRY } from './laundry'
-export { CLIMATE } from './climate'
-export { CARE } from './care'
-export { SOUND } from './sound'
-export { COMPUTERS } from './computers'
-export { LAMPS } from './lamps'
-export { TOOLS } from './tools'
-export { CATERING } from './catering'
-export { CLINIC } from './clinic'
-export { GARDENTOOLS } from './gardentools'
-export { LEADS } from './leads'
-export { SURFACES } from '../surfaceList'
-export { BUILDING } from './parts'
+/** As it is for good: what is worked out from a thing is kept for as long as the thing is. */
+const still = <T>(x: T): T => {
+  if (typeof x !== 'object' || !x) return x
+  for (const y of Object.values(x)) still(y)
+  return Object.freeze(x)
+}
+
+/** Things by their ids. It is a map like any other to whoever has it, and the same thing comes back every time; to go through all of them is to read all of them. */
+class Shelf implements ReadonlyMap<ID, LibThing> {
+  readonly #all: Map<ID, string | LibThing>
+  constructor(lines: string) {
+    const start = '{"id":"'.length
+    this.#all = new Map(lines.split('\n').map((x) => [x.slice(start, x.indexOf('"', start)), x]))
+  }
+  get size() {
+    return this.#all.size
+  }
+  has(id: ID) {
+    return this.#all.has(id)
+  }
+  get(id: ID): LibThing | undefined {
+    const x = this.#all.get(id)
+    if (typeof x !== 'string') return x
+    const t = still(JSON.parse(x) as LibThing)
+    this.#all.set(id, t)
+    return t
+  }
+  keys() {
+    return this.#all.keys()
+  }
+  *entries(): Generator<[ID, LibThing], undefined> {
+    for (const id of this.#all.keys()) yield [id, this.get(id)!]
+    return undefined
+  }
+  *values(): Generator<LibThing, undefined> {
+    for (const id of this.#all.keys()) yield this.get(id)!
+    return undefined
+  }
+  [Symbol.iterator]() {
+    return this.entries()
+  }
+  forEach(tell: (t: LibThing, id: ID, all: ReadonlyMap<ID, LibThing>) => void) {
+    for (const [id, t] of this) tell(t, id, this)
+  }
+}
+
+export const SHELF: ReadonlyMap<ID, LibThing> = new Shelf(LINES)

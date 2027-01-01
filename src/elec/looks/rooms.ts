@@ -500,5 +500,5 @@ function noRoomInTheRoof(t: Things, s: Storey): Look[] {
   const holes = roofForm(s.b)?.holes ?? []
   return list
     .filter((w) => !holes.some((h) => h.id === w.id))
-    .map((w) => look('rv', w.id, { level: 'warn', title: w.kind === 'dormer' ? 'Dormer' : 'Roof window', where: t.whereIn(s, roomAt(s.l, w)), target: { t: 'roofwin', id: w.id }, text: `The roof has no room for this ${w.kind === 'dormer' ? 'dormer' : 'window'} where it is, so it is left out. Move it along the slope, make it smaller, or make the roof steeper.` }))
+    .map((w) => look('rv', w.id, { level: 'warn', title: w.kind === 'dormer' ? 'Dormer' : 'Skylight', where: t.whereIn(s, roomAt(s.l, w)), target: { t: 'roofwin', id: w.id }, text: `The roof has no room for this ${w.kind === 'dormer' ? 'dormer' : 'skylight'} where it is, so it is left out. Move it along the slope, make it smaller, or make the roof steeper.` }))
 }

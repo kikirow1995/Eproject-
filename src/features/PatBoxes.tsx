@@ -97,7 +97,7 @@ export function PatBoxes({ rec, set, plate, setPlate, onEnter }: Plate & { rec: 
   const ohm = (n: number) => `${Number(n.toFixed(2))} Ω`
   /** The first time, what nobody has seen yet of this one. */
   const usual = [rec.usual?.cls && 'class', rec.usual?.fuse && 'fuse'].filter(Boolean)
-  const first = !usual.length ? 'With no figures, it passes or fails by the look of it' : plate ? `Its ${usual.join(' and ')} ${usual.length > 1 ? 'are' : 'is'} what is usual for one of these. See its plate` : 'Its class is not known yet. See its plate'
+  const first = !usual.length ? 'With no figures, it passes or fails by the look of it' : plate ? `Its ${usual.join(' and ')} ${usual.length > 1 ? 'are' : 'is'} what is usual for one of these. Check its plate` : 'Its class is not known yet. Check its plate'
   const said = why.length ? `${why.join('. ')}.` : (ask ?? (says === 'pass' ? 'The figures pass' : look ? '' : first))
   /** Enter goes on to the box after this one, and out of the last of them. */
   const on = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -136,7 +136,7 @@ export function PatBoxes({ rec, set, plate, setPlate, onEnter }: Plate & { rec: 
       </div>
       <div className="pat-read" onKeyDown={on}>
         {rec.cls === 'I' && (
-          <Read kind="ohm" name="Earth" label="Earth continuity" unit="Ω" v={rec.earthOhm} set={(earthOhm) => set({ earthOhm })} how={marks.earth ?? 'ok'} most={most.lead ? `${ohm(most.earth!)} at most, ${ohm(most.lead)} of it for its lead` : '0.1 Ω at most, and its lead'} />
+          <Read kind="ohm" name="Earth" label="Earth continuity" unit="Ω" v={rec.earthOhm} set={(earthOhm) => set({ earthOhm })} how={marks.earth ?? 'ok'} most={most.lead ? `${ohm(most.earth!)} at most, ${ohm(most.lead)} of it for its lead` : '0.1 Ω plus its lead at most'} />
         )}
         <Read kind="ir" name="Insulation" label="Insulation resistance" unit="MΩ" v={rec.irMOhm} set={(irMOhm) => set({ irMOhm })} how={marks.ir ?? 'ok'} most={`${most.ir} MΩ at least`} />
       </div>

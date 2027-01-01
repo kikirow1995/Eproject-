@@ -583,4 +583,8 @@
   .lesson-back:has(+ .lesson-mid > .btn + .btn) > span {
     display: none;
   }
+  .lesson-mid:has(> .btn + .btn) + .lesson-next {
+    min-width: 0;
+    padding: 0 11px;
+  }
 }

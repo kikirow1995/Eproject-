@@ -63,7 +63,7 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
           <div className="cx-banner cx-ok" style={{ marginTop: 0 }}>
             <CheckCircle2 size={18} style={{ color: 'var(--ok)' }} />
             <div className="cx-grow">
-              <b>{fine.length ? 'There is nothing left to look at.' : 'Nothing missing, and nothing out of place.'}</b> Once issued it is locked, dated today, and keeps your company details as they are now.
+              <b>{fine.length ? 'There is nothing left to look at.' : 'Nothing missing, and nothing looks wrong.'}</b> Once issued it is locked, dated today, and keeps your company details as they are now.
             </div>
           </div>
         ) : (
@@ -274,6 +274,8 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
   const [tables, setTables] = useState(!cert.rev)
   const [obs, setObs] = useState(!cert.rev)
   const [goneObs, setGoneObs] = useState(false)
+  const [goneThings, setGoneThings] = useState(!cert.rev)
+  const [goneFound, setGoneFound] = useState(false)
   const [before, setBefore] = useState(false)
   const size = planSize(plan)
   const another = names && own && circuit !== (cert.covers?.[0] ?? '')
@@ -282,6 +284,8 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
     if (!n.delete(i)) n.add(i)
     setTake(n)
   }
+  const [bare, found] = [false, true].map((x) => plan.goneThings.filter((g) => g.found === x))
+  const named = (x: typeof bare) => `${x.slice(0, 3).map((g) => g.label).join('; ')}${x.length > 3 ? '…' : ''}`
   const newCircuits = plan.newRows.length + plan.newBoards.reduce((n, b) => n + b.circuits.length, 0)
   const row = (ch: Change, i: number) => (
     <div key={i} className="small" style={{ padding: '4px 6px' }}>
@@ -289,7 +293,7 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
     </div>
   )
   const apply = () => {
-    setCert((c) => applyPull(c, form, plan, { diffs: take, added, gone, tables, obs, goneObs, before }, p, settings, opts))
+    setCert((c) => applyPull(c, form, plan, { diffs: take, added, gone, tables, obs, goneObs, goneThings, goneFound, before }, p, settings, opts))
     onClose()
     toast('Filled from the job')
   }
@@ -350,6 +354,8 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
           />
         )}
         {plan.gone.length > 0 && <Toggle label={`Take off ${plan.gone.length} circuit${plan.gone.length === 1 ? '' : 's'} no longer there: ${plan.gone.slice(0, 3).map((g) => g.label).join('; ')}${plan.gone.length > 3 ? '…' : ''}`} checked={gone} onChange={setGone} />}
+        {bare.length > 0 && <Toggle label={`Take off ${bare.length} no longer on the job: ${named(bare)}`} checked={goneThings} onChange={setGoneThings} />}
+        {found.length > 0 && <Toggle label={`Take off ${found.length} no longer on the job, with what was found: ${named(found)}`} checked={goneFound} onChange={setGoneFound} />}
         {plan.tables.length > 0 && <Toggle label={plan.tables.map((t) => `${t.more ? 'Add to' : 'Fill in'} “${t.title}”: ${t.rows.length} from the job`).join('; ')} checked={tables} onChange={setTables} />}
         {plan.newObs.length > 0 && <Toggle label={`Add ${plan.newObs.length} open observation${plan.newObs.length === 1 ? '' : 's'}`} checked={obs} onChange={setObs} />}
         {plan.goneObs.length > 0 && <Toggle label={`Take off ${plan.goneObs.length} observation${plan.goneObs.length === 1 ? '' : 's'} put right or deleted on the job: ${plan.goneObs[0].label}${plan.goneObs.length > 1 ? '…' : ''}`} checked={goneObs} onChange={setGoneObs} />}

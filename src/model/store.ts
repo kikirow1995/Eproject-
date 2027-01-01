@@ -1013,6 +1013,18 @@ function upgrade(p: Project): Project {
 
 /** Until the shelf is here, whatever is out of the library is drawn as a plain box. Nobody waits for it, and it is not fetched for a job with nothing of the kind. */
 const shelfFor = (p: Project) => void (usesOf(p).size && loadShelf())
+/** How long one that is about to be shown waits for it at the most, milliseconds. */
+const MOMENT = 250
+/** The shelf is on the device as a rule, and comes sooner than a plan is drawn. So a job that is about to be shown lets it come first: otherwise all that is in it would be plain boxes for a blink, and drawn a second time. */
+async function shelfFirst(raw: Project): Promise<void> {
+  let wanted = false
+  try {
+    wanted = usesOf(raw).size > 0
+  } catch {
+    // it is damaged, which whoever works it out says
+  }
+  if (wanted) await Promise.race([loadShelf(), new Promise((done) => setTimeout(done, MOMENT))])
+}
 
 /**
  * Jobs are put on the screen, and taken off it, one at a time and in the order that was asked for: what was pressed last
@@ -1096,7 +1108,7 @@ export function wayBack(s: { ui: UI; project: Project | null; own: Project | nul
   const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, pat, noteShow, libView, libKind, thingId, jobsAt, jobsShow, jobsSide, calc, person, lesson, slide } = u
   const page = () => {
     if (tab === 'certs' && certId) return 'the certificate'
-    if (tab === 'assets' && pat) return 'the PAT round'
+    if (tab === 'assets' && pat) return 'PAT testing'
     if (tab !== 'more') return PAGE[tab]
     if (moreView === 'prices') return pricePage === 'invoice' ? 'the invoice' : pricePage === 'materials' ? 'the materials' : 'the quote'
     return moreView === 'photos' ? 'the photos' : moreView === 'files' ? 'the files' : PAGE.more
@@ -1389,6 +1401,7 @@ export const useStore = create<State>((set, get) => ({
 
   async importProject(p, file) {
     await inTurn(() => onItsWay(p.name, p.points?.length))
+    await shelfFirst(p)
     await get().save()
     leaveClientView()
     const kv = await storage()
@@ -1512,6 +1525,7 @@ export const useStore = create<State>((set, get) => ({
     const from = wayBack(get())
     await inTurn(async () => {
       await onItsWay(p.name, p.points?.length)
+      await shelfFirst(p)
       await get().save()
       leaveClientView()
       show(worked(p))
@@ -1535,9 +1549,12 @@ export const useStore = create<State>((set, get) => ({
       leaveClientView()
       const kv = await storage()
       const read = () => kv.get<Project>(`project:${id}`).catch(() => undefined)
+      const line = () => get().index.find((m) => m.id === id)
+      const was = line()
       let raw = await read()
-      // something was done to the job on the screen while this was being read: that is kept as well, and it may be this very job
-      if (get().dirty) {
+      if (raw) await shelfFirst(raw)
+      // something was done to the job on the screen while this was being read: that is kept as well, and it may be this very job. Or a newer copy of it has come in
+      if (get().dirty || line() !== was) {
         await get().save()
         raw = await read()
       }

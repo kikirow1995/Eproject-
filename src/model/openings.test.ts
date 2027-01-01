@@ -169,6 +169,8 @@ describe('room on a wall for a cable', () => {
     expect([v(2, 5), v(4, 4), v(2, 3)].map((q) => [0.45, 1.2].map((h) => onGlass(l, q, h)))).toEqual([[false, true], [false, true], [false, false]])
     // a hand's breadth from the glass, on the wall that it stops against
     expect(onGlass(l, v(3.9, 3), 1.2)).toBe(false)
+    // and right in the corner, where they meet and neither is nearer
+    expect([v(0, 3), v(4, 3)].map((q) => onGlass(l, q, 1.2))).toEqual([false, false])
     expect(acrossOpening(l, v(2, 5), 0.45, 2.4)).toBe(true)
     // from a socket on the low wall it goes round to the house at the height of the socket
     expect(flat(besideIt(l, v(3, 5), 0.45, 0.45, 2.5))).toEqual([[3, 5], [4, 5], [4, 3], [3.9, 3]])

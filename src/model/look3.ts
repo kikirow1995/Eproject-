@@ -179,20 +179,17 @@ const ringOf = (n: number): P2[] => {
 }
 
 const ENDS = [1, -1]
-/** The 24 corners of a block, four to each side of it. With its edges taken off each side stops short of the next one. */
+/** The 24 corners of any block, four to each side of it: towards which end of it each of them is, across, up and out. Two of every three things are made of nothing else. */
+const END = [0, 1, 2].flatMap(() => ENDS.flatMap((x) => ENDS.flatMap((y) => ENDS.flatMap((z) => [x, y, z]))))
+/** And which way it looks, which is the way that its side does. */
+const LOOKS = END.map((e, i) => (i % 3 === Math.floor(i / 24) ? e : 0))
+/** The corners of a block. With its edges taken off each side stops short of the next one. */
 function corners([w, h, d]: V3, off: number): Pick<Solid, 'at' | 'way'> {
   const half = [w / 2, h / 2, d / 2]
-  const c = Math.min(off, ...half.map((x) => x * 0.98))
-  const at: number[] = []
-  const way: number[] = []
-  for (let a = 0; a < 3; a++)
-    for (const x of ENDS)
-      for (const y of ENDS)
-        for (const z of ENDS) {
-          at.push(...[x, y, z].map((e, i) => e * (half[i] - (i === a ? 0 : c))))
-          way.push(...[x, y, z].map((e, i) => (i === a ? e : 0)))
-        }
-  return { at, way }
+  const c = Math.min(off, half[0] * 0.98, half[1] * 0.98, half[2] * 0.98)
+  const at = new Array<number>(72)
+  for (let i = 0; i < 72; i++) at[i] = END[i] * (half[i % 3] - (LOOKS[i] ? 0 : c))
+  return { at, way: LOOKS }
 }
 /** The triangles of a block, which are the same for every one: its six sides, and where its edges are off the strips and the corners between them, which cost no corners of their own and are as good as round, since the light runs from one side to the next across them. */
 function faces(soft: boolean): number[] {

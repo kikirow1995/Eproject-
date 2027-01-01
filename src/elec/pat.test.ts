@@ -57,7 +57,7 @@ describe('what the figures of a PAT test come to', () => {
 
   it('fails nothing for a fuse that is bigger than is usual, unless its plate says so', () => {
     const lamp = { cls: 'II', fuse: '5', irMOhm: 299 } as const
-    expect(judgePat(lamp, { cls: 'II', fuse: 3 })).toEqual({ says: 'pass', why: [], look: '5 A fuse: 3 A is usual for one of these. See its plate', marks: { fuse: 'warn' } })
+    expect(judgePat(lamp, { cls: 'II', fuse: 3 })).toEqual({ says: 'pass', why: [], look: '5 A fuse: 3 A is usual for one of these. Check its plate', marks: { fuse: 'warn' } })
     expect(judgePat({ cls: 'II', fuse: '5' }, { cls: 'II', fuse: 3 })).toMatchObject({ says: undefined, why: [] })
     expect(judgePat(lamp, { cls: 'II', fuse: 3, read: { fuse: true } })).toMatchObject({ says: 'fail', why: ['5 A fuse, and it needs 3 A'], look: undefined, marks: { fuse: 'bad' } })
     expect(judgePat(lamp, { cls: 'II', fuse: 5, read: { fuse: true } })).toMatchObject({ says: 'pass', look: undefined, marks: {} })

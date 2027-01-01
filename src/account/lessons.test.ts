@@ -5,6 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
 
+/** The words of those that come with the app are a file of their own, and this device has never had it: whether it can be fetched, and how often it was only put on the device. */
+const words = vi.hoisted(() => ({ gone: false, brought: 0 }))
+vi.mock('../learn/ready', async (is) => {
+  const real = await is<typeof import('../learn/ready')>()
+  return { ...real, readyLessons: () => (words.gone ? Promise.reject(new Error('Failed to fetch')) : real.readyLessons()), bringWords: () => (words.brought++, real.bringWords()) }
+})
+
 import { readyLessons } from '../learn/ready'
 import { shelves } from '../learn/shelf'
 import type { Lesson } from '../model/lessons'
@@ -33,8 +40,8 @@ const later = (q: object, when: Promise<void>): object =>
       return (...a: unknown[]) => later(x.apply(o, a) as object, when)
     },
   })
-/** Somebody has signed in, on a device of their own, and has been brought up to date. */
-async function be(id: string): Promise<void> {
+/** Somebody has signed in, on a device of their own, and has been brought up to date. `page`: they have opened the page. */
+async function be(id: string, page = true): Promise<void> {
   await (await storage()).set('lessons', undefined)
   const server = openServer(made.tables, made.files, id)
   const from = (name: string) => {
@@ -46,7 +53,7 @@ async function be(id: string): Promise<void> {
   useAccount.setState({ me: undefined, lessons: undefined })
   const { data } = await db.rpc('standing')
   useAccount.setState({ me: data as Standing, phase: 'in' })
-  await lookForLessons(true)
+  await lookForLessons(page)
 }
 const boss = () => be(made.me)
 const robin = () => be(who('robin@carter.example'))
@@ -77,6 +84,61 @@ describe('who has them', () => {
     await robin()
     expect(now()).toMatchObject({ wait: [], used: [], away: [], yours: [] })
     expect([useAccount.getState().lessons, useLessons.getState().ready]).toEqual([0, undefined])
+  })
+
+  it('counts what somebody has sent for the menu without the words of those that come with the app', async () => {
+    await robin()
+    await sendLesson(await keepLesson(await mine('Change a light')))
+    await be(made.me, false)
+    expect(useAccount.getState().lessons).toBe(1)
+    expect([useLessons.getState().ready, useLessons.getState().waits]).toEqual([undefined, undefined])
+    await lookForLessons(true)
+    expect([useLessons.getState().waits?.n, useAccount.getState().lessons]).toEqual([(await readyLessons()).length + 1, 1])
+  })
+
+  it('has the rest where those that come with the app cannot be fetched, and has them once they can', async () => {
+    await robin()
+    await sendLesson(await keepLesson(await mine('Change a light')))
+    words.gone = true
+    await boss()
+    expect(useLessons.getState()).toMatchObject({ unread: true, wrong: false, ready: undefined, waits: undefined })
+    expect(useLessons.getState().rows).toHaveLength(1)
+    expect(useAccount.getState().lessons).toBe(1)
+    words.gone = false
+    await lookForLessons(true)
+    expect(useLessons.getState().unread).toBe(false)
+    expect(now().wait).toHaveLength((await readyLessons()).length + 1)
+  })
+
+  it('has their words put on his device again by each new version of the app, where he has had them, and goes through none of them for it', async () => {
+    const KEPT = 'lessons'
+    /** The app is opened again: another version of it than the one that he had them in, where that is given. */
+    const again = async (was?: string) => {
+      const kv = await storage()
+      const kept = (await kv.get<object>(KEPT))!
+      await be(made.me, false)
+      words.brought = 0
+      useAccount.setState({ me: undefined })
+      await kv.set(KEPT, was === undefined ? kept : { ...kept, words: was })
+      useAccount.setState({ me: (await db.rpc('standing')).data as Standing })
+      await lookForLessons()
+      await new Promise((done) => setTimeout(done, 20))
+      return [words.brought, useLessons.getState().ready] as const
+    }
+    // he has never been to the page: nothing is fetched for him, whichever version it is
+    await be(made.me, false)
+    expect(await again()).toEqual([0, undefined])
+    await boss()
+    expect(await again()).toEqual([0, undefined])
+    expect(await again('1 Dec 2026, 09:00')).toEqual([1, undefined])
+    // and that is that until the next one
+    expect(await again()).toEqual([0, undefined])
+    // one who had them before this was written down
+    const kv = await storage()
+    const { words: _, ...before } = (await kv.get<{ words: string; waits: object }>(KEPT))!
+    expect(before.waits).toBeDefined()
+    await kv.set(KEPT, before)
+    expect(await again()).toEqual([1, undefined])
   })
 
   it('does not even ask for whoever is not one of his', async () => {

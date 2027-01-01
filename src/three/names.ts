@@ -220,6 +220,11 @@ interface Label {
 const EDGE = 6
 /** The one thing that is picked, which is asked about: the tape comes before all others as well, but has its place on the line that was measured. */
 const picked = (n: Name) => n.rank === RANK.tape && n.look === 'tag'
+/**
+ * Whether somebody on foot stands right beside what is picked. Its name is to tell it from the others across a room: this close there is a ring round
+ * it, and what is picked is written under the view. A step back and forth over the line does not have it come and go.
+ */
+export const beside = (far: number, on?: boolean) => far < (on ? 2.3 : 2.7)
 
 export class Names {
   group = new THREE.Group()
@@ -344,6 +349,7 @@ export class Names {
       if (v3.z > 1 || Math.abs(v3.x) > 1.15 || Math.abs(v3.y) > 1.15) continue
       // what is just the other side of a wall is worth knowing of; what is beyond that only gets in the way
       if (l.n.look !== 'tape' && far > NEXT_DOOR && behind?.(l.n.at)) continue
+      if (behind && picked(l.n) && beside(far, l.a > 0.3)) continue
       const h = Math.max(LEAST, Math.min(MOST, (l.n.size * k) / far))
       const mark = MARKS.has(l.n.look)
       // until it has been drawn, about as wide as so many letters are

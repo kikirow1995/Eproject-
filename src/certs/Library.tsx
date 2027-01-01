@@ -254,7 +254,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
       )}
       {!!list.length && (
         <button className="btn" title="Save this list as a spreadsheet" aria-label="Save this list as a spreadsheet" onClick={() => run(whole(list).then((rows) => downloadText(registerCsv(rows), `certificate-register-${today()}.csv`, 'text/csv')))}>
-          <Table2 size={16} /> <span className="cx-word">CSV</span>
+          <Table2 size={16} /> <span className="cx-word">Spreadsheet</span>
         </button>
       )}
       <button className="btn" title="Import certificates: PDFs, or photos of paper ones" aria-label="Import certificates" onClick={pick} data-tour="lib-import">

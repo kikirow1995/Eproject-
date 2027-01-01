@@ -45,10 +45,11 @@ export function isAnother(a: string, b: string): boolean {
   return x !== y && [x, y].every((n) => /^\d{9,}$/.test(n))
 }
 
-/** A day as it is kept here, or what it says instead. */
+/** A day as it is kept here, or what it says instead: a box that nobody filled in may say 00/00/0000, and there is no 31st of February. */
 export function dayOf(s: string): string {
   const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s.trim())
-  return m && +m[2] <= 12 && +m[1] <= 31 ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s.trim()
+  const day = m && new Date(Date.UTC(+m[3], +m[2] - 1, +m[1]))
+  return m && day?.getUTCMonth() === +m[2] - 1 && day.getUTCDate() === +m[1] ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s.trim()
 }
 
 /** Why one of theirs stays the PDF it is: it is of no kind that is known here, too little of what is on it is where it was looked for, or there are more than one in it. */

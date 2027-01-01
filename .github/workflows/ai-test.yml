@@ -70,6 +70,8 @@ jobs:
       - name: The account system
         run: |
           node supabase/board/kit.mjs
+          # its ports are kept for it: anything else that is fetched meanwhile may be given one of them
+          sudo sysctl -qw net.ipv4.ip_local_reserved_ports=54320-54329
           npx --yes "$CLI" start > "$RUNNER_TEMP/start.log" 2>&1 </dev/null || { echo "::error::$(tail -c 1500 "$RUNNER_TEMP/start.log" | tr '\n' ' ')"; exit 1; }
           npx --yes "$CLI" status -o env 2>/dev/null | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY)=' | sed 's/"//g; s/^ANON_KEY/ANON/; s/^SERVICE_ROLE_KEY/SERVICE/' >> "$GITHUB_ENV"
       - name: The app and its server functions

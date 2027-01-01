@@ -19,6 +19,8 @@ export function readyLessons(): Promise<Lesson[]> {
   got.catch(() => (got = undefined))
   return got
 }
+/** Have their words put on the device, and nothing made of them yet. They are all in one file (vite.config.ts), so that any one of them brings the rest. */
+export const bringWords = async (): Promise<void> => void (READY[0] && (await twice(READY[0].load)))
 /** What is wrong with one of them on the build that it is shown on, slide by slide. */
 export async function wrongWith(id: string): Promise<string[]> {
   const x = READY.find((y) => y.id === id)

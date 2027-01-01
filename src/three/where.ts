@@ -218,7 +218,7 @@ export function targetName(p: Project, t: Target): string {
       return (b && roofForm(b)?.parts[t.part ?? 0]?.title) || 'Roof'
     }
     case 'roofwin':
-      return findRoofWindow(p, t.id)?.w.kind === 'dormer' ? 'Dormer' : 'Roof window'
+      return findRoofWindow(p, t.id)?.w.kind === 'dormer' ? 'Dormer' : 'Skylight'
     case 'building':
       return named(p.buildings, 'Building')
     case 'cable':

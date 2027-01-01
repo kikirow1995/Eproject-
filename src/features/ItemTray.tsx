@@ -91,7 +91,7 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
   }, [])
 
   let status: ReactNode
-  if (boardTool) status = onGrounds ? 'Tap where the feeder pillar stands' : noBoard ? 'Tap a wall where the consumer unit is' : 'Tap a wall where the board is'
+  if (boardTool) status = `On ${onGrounds ? 'the ground' : 'a wall'} — ${!noBoard ? 'then say what feeds it' : !ui.autoWire ? 'nothing is wired to it' : loose ? `${loose} item${loose === 1 ? ' waits' : 's wait'} for it` : 'items are wired to it'}`
   else if (manual) {
     const from = ui.chainFrom ?? chainTail(p, manual.id)
     status = (

@@ -3,7 +3,7 @@
 
 import type { CalendarEvent } from '../platform/calendar'
 import { inOneLine } from './address'
-import { addDays } from './basics'
+import { addDays, dayWriter } from './basics'
 import { allNotes, equipmentOf, typeName } from './job'
 import type { Booked, Project, ProjectMeta } from './types'
 
@@ -21,6 +21,9 @@ export function daysOf(b: Booked): string[] {
 /** How many days from one to another. */
 export const daysTo = (from: string, to: string): number => Math.round((at(to).getTime() - at(from).getTime()) / 86400000)
 
+const near = dayWriter({ weekday: 'short', day: 'numeric', month: 'short' })
+const farOff = dayWriter({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+
 /** A day as it is said: today, tomorrow, Thu 26 Mar, with the year only where it is far enough off to be in doubt. */
 export function dayWord(iso: string, today: string): string {
   const n = daysTo(today, iso)
@@ -28,19 +31,19 @@ export function dayWord(iso: string, today: string): string {
   if (n === 1) return 'tomorrow'
   if (n === -1) return 'yesterday'
   if (isNaN(n)) return iso
-  return at(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(Math.abs(n) > 180 ? { year: 'numeric' } : {}) })
+  return (Math.abs(n) > 180 ? farOff : near)(at(iso))
 }
 
 /** The same at the start of a line. */
 export const dayTitle = (iso: string, today: string): string => dayWord(iso, today).replace(/^./, (c) => c.toUpperCase())
 
-/** What writes them, with the year and without. They are slow to make, and every line of a long list has a day on it. */
-let [withYear, noYear]: (Intl.DateTimeFormat | undefined)[] = []
+const withYear = dayWriter({ day: 'numeric', month: 'short', year: 'numeric' })
+const noYear = dayWriter({ day: 'numeric', month: 'short' })
 /** A day in as few letters as say which it is: 24 Dec, with the year where it was another one. */
 export const dayShort = (iso: string, today: string): string => {
   const day = at(iso.slice(0, 10))
   if (isNaN(day.getTime())) return iso
-  return iso.slice(0, 4) === today.slice(0, 4) ? (noYear ??= new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })).format(day) : (withYear ??= new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })).format(day)
+  return (iso.slice(0, 4) === today.slice(0, 4) ? noYear : withYear)(day)
 }
 
 /** The day a job is booked in for, as it is said: with how many days, where it is more than one. */

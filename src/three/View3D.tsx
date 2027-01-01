@@ -437,7 +437,7 @@ export function View3D() {
           <button className="btn sm primary" onClick={() => viewer.current?.teleport(ui.target!)}>
             Go
           </button>
-          <button className="icon-btn sm" onClick={() => setUi({ target: undefined, highlightCables: [] })} aria-label="Clear target">
+          <button className="icon-btn sm" onClick={() => setUi({ target: undefined, highlightCables: [] })} aria-label="Close">
             <X size={16} />
           </button>
         </div>

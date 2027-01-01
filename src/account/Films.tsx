@@ -40,7 +40,8 @@ export default function FilmsScreen() {
             {FILMS.map((f) => (
               <article key={f.id} className="card film-card" data-film={f.id}>
                 <button className="film-face" onClick={() => setPlaying(f)} aria-label={`Play “${called(f)}”`}>
-                  <img src={filmFile(f.id, 'poster.jpg')} alt="" width={1600} height={900} loading="lazy" />
+                  {/* with no signal there is none, and the mark of a broken picture says nothing to anybody */}
+                  <img src={filmFile(f.id, 'poster.jpg')} alt="" width={1600} height={900} loading="lazy" onError={(e) => void (e.currentTarget.style.visibility = 'hidden')} />
                   <i>
                     <Play size={26} fill="currentColor" />
                   </i>

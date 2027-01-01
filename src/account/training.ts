@@ -4,7 +4,7 @@
 import type { Training } from '../certiphase/model/training'
 import { trainingFrom } from '../learn/training'
 import { useStore } from '../model/store'
-import { doneLesson, lookForLessons, useLessons, whoHasDone } from './lessons'
+import { doneLesson, lookForLessons, sayHowMany, useLessons, whoHasDone } from './lessons'
 import { lookNow } from './skin'
 import { type Standing, useAccount } from './state'
 
@@ -23,6 +23,10 @@ const forAll = trainingFrom({
 })
 const forCreator: Training = {
   ...forAll,
+  watch(told) {
+    const stop = [forAll.watch(told), sayHowMany()]
+    return () => stop.forEach((f) => f())
+  },
   approve: () => useStore.getState().setUi({ screen: 'learning', lesson: undefined, slide: undefined, from: { label: 'Certiphase', ui: { screen: 'certiphase' } } }),
   completed: whoHasDone,
 }

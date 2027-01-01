@@ -89,7 +89,7 @@ export function BoardBoxes({ id }: { id: ID }) {
               className="btn sm"
               onClick={() => {
                 setMain(() => {})
-                st().toastUndo(`${b.name} is as it says`)
+                st().toastUndo('The main switch and surge protection go on certificates now')
               }}
             >
               <Check size={14} /> This is what is there
@@ -180,8 +180,8 @@ export function BoardReadings({ id, rest }: { id: ID; rest?: boolean }) {
         </div>
       )}
       <div className="ticked">
-        {!rest && <Toggle label="Polarity right" checked={!!b.polarity} onChange={(v) => set((x) => void (x.polarity = v || undefined))} />}
-        {b.phases === 3 && <Toggle label="Phase sequence right" checked={!!b.phaseSeq} onChange={(v) => set((x) => void (x.phaseSeq = v || undefined))} />}
+        {!rest && <Toggle label="Polarity confirmed" checked={!!b.polarity} onChange={(v) => set((x) => void (x.polarity = v || undefined))} />}
+        {b.phases === 3 && <Toggle label="Phase sequence confirmed" checked={!!b.phaseSeq} onChange={(v) => set((x) => void (x.phaseSeq = v || undefined))} />}
         {b.spd && <Toggle label="Surge device shows it is working" checked={!!b.spdOk} onChange={(v) => change(id, (x) => void (x.spdOk = v || undefined), undefined, v || undefined)} />}
       </div>
     </>

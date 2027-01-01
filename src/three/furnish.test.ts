@@ -125,6 +125,21 @@ describe('the furniture of a storey', () => {
     expect([corners(seen(f).group), f.grips.size]).toEqual([0, 0])
   })
 
+  it('is as big from the start as it is going to be, and is not copied from one drawing to a bigger one as each thing comes', () => {
+    const { p, b, l, put } = house(30)
+    models().filter((t) => t.spec.stands === 'floor').slice(0, 200).forEach((t, i) => put(t, 1 + (i % 25), 1 + (Math.floor(i / 25) % 5)))
+    const f = new Furnished(paint)
+    f.lay({ p, b, l, things: p.assets })
+    const lists = Object.getPrototypeOf(Float32Array.prototype) as Float32Array
+    const [filled, cut] = [vi.spyOn(lists, 'set'), vi.spyOn(lists, 'slice')]
+    const all = meshes(seen(f).group)
+    expect([filled.mock.calls.length, cut.mock.calls.length]).toEqual([0, 0])
+    filled.mockRestore()
+    cut.mockRestore()
+    // and there is no more to them than what the things are made of
+    expect(all.reduce((n, m) => n + m.geometry.getAttribute('position').count, 0)).toBe(p.assets.reduce((n, a) => n + shapesOf(models().find((t) => t.id === a.lib)!).reduce((k, x) => k + x.form.at.length / 3, 0), 0))
+  })
+
   it('has what is seen through in a drawing of its own', () => {
     expect(CLEAR).toBe(GLASS)
     const { p, b, l, put } = house()

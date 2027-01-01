@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv, type ViteDevServer } from 'vite'
+import { defineConfig, loadEnv, runnerImport, type ViteDevServer } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { type Film, FILMS } from './src/films/films.ts'
 import { filmPage, saidIn } from './src/films/page.ts'
@@ -41,6 +41,25 @@ const films = (mode: string) => {
         answer.setHeader('content-type', 'text/html; charset=utf-8')
         answer.end(page(f))
       })
+    },
+  }
+}
+
+// The furniture, the equipment and the finishes are made out of their shapes here, once, and not on every phone: the built app has
+// only what `LINES` in src/model/shelf/lines.ts comes to, and none of the files that it comes from.
+const shelfLines = () => {
+  let done = false
+  return {
+    name: 'shelf-lines',
+    apply: 'build' as const,
+    async load(id: string) {
+      if (!/[\\/]src[\\/]model[\\/]shelf[\\/]lines\.ts$/.test(id)) return null
+      const { module } = await runnerImport<{ LINES: string }>(id, { configFile: false, logLevel: 'error' })
+      done = true
+      return `export const LINES = ${JSON.stringify(module.LINES)}`
+    },
+    generateBundle() {
+      if (!done) throw new Error('What is on the shelf was not written down: is lines.ts somewhere else now?')
     },
   }
 }
@@ -90,6 +109,7 @@ export default defineConfig((({ mode }: { mode: string }) => ({
     react(),
     accounts(mode) && headers,
     films(mode),
+    shelfLines(),
     firstPage(mode),
     mode !== 'embed' && VitePWA({
       // a newer version takes over once it is on the device, so that loading the app again always gives the newest. The files
@@ -119,8 +139,9 @@ export default defineConfig((({ mode }: { mode: string }) => ({
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,ttf}'],
         // the first three come with jsPDF for putting web pages into a PDF, which this app never does. The two after them open scans that few people
-        // ever have: they are fetched with the first PDF somebody opens (src/platform/pdf.ts), and kept by public/older.js from then on
-        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*', '**/jbig2-*', '**/openjpeg-*', 'older.js', 'films/**'],
+        // ever have: they are fetched with the first PDF somebody opens (src/platform/pdf.ts), and kept by public/older.js from then on. So are the words of
+        // the lessons that come with the app, from the first time that they are fetched: only the creator is ever shown those (src/account/lessons.ts)
+        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*', '**/jbig2-*', '**/openjpeg-*', '**/lesson-words-*', 'older.js', 'films/**'],
         // the page of a film is one of its own, and not somewhere in the app
         navigateFallbackDenylist: [/\/films\//],
         importScripts: ['older.js'],

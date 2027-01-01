@@ -369,12 +369,12 @@ function MoreOfAssets({ onClose }: { onClose: () => void }) {
       <div className="do-list">
         {!ro && (kit.some(toTest) || p.buildings.some((b) => b.levels.some((l) => l.rooms.length))) && (
           <Do icon={<Plug size={18} />} small="Room by room, what is due first" onClick={run(() => setUi({ pat: 'round' }))}>
-            Go round and test
+            PAT testing
           </Do>
         )}
         {!ro && (
-          <Do icon={pat ? <FileText size={18} /> : <FilePlus2 size={18} />} small={pat ? nameAndNo(pat) : 'Its form, with every appliance here on it'} onClick={run(() => toForm('pat'))}>
-            {pat ? 'Open the PAT register' : 'PAT register'}
+          <Do icon={pat ? <FileText size={18} /> : <FilePlus2 size={18} />} small={pat ? nameAndNo(pat) : 'With every appliance here on it'} onClick={run(() => toForm('pat'))}>
+            {pat ? 'Open the PAT certificate' : 'PAT certificate'}
           </Do>
         )}
         {dates.length > 0 && (
@@ -536,7 +536,7 @@ function Register() {
         <span className="grow desk-only" />
         <UndoRedo />
         {p.assets.length > 0 && (
-          <button className="icon-btn" title="More: PAT register, due dates to your calendar, spreadsheets, numbering" aria-label="More for the assets" onClick={() => setMore(true)}>
+          <button className="icon-btn" title="More: PAT testing and its certificate, due dates to your calendar, spreadsheets, numbering" aria-label="More for the assets" onClick={() => setMore(true)}>
             <MoreHorizontal size={18} />
           </button>
         )}

@@ -1,10 +1,13 @@
+/// <reference types="node" />
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { POINT_KINDS } from '../catalog'
 import { LIMITS, type LibThing, type ModelSpec } from '../library'
 import { bake, measure, picture } from '../look3'
 import { readThing } from '../readthing'
 import { ASSET_TYPES } from '../site'
-import * as shelf from './index'
+import * as shelf from './families'
+import { LINES } from './lines'
 
 const all: LibThing[] = Object.values(shelf).flatMap((x) => (Array.isArray(x) ? x : []))
 const models = all.filter((t): t is LibThing & { spec: ModelSpec } => t.spec.t === 'model')
@@ -74,6 +77,38 @@ describe('what comes with the app', () => {
   })
 })
 
+describe('what is written down of it', () => {
+  afterEach(() => void vi.restoreAllMocks())
+
+  it('is a line to each thing, and each is the same again once it has been read, and can no more be changed', async () => {
+    const { SHELF } = await import('./index')
+    expect(LINES.split('\n')).toHaveLength(all.length)
+    expect([...SHELF]).toEqual(all.map((t) => [t.id, t]))
+    const loose = (x: unknown): boolean => typeof x === 'object' && !!x && (!Object.isFrozen(x) || Object.values(x).some(loose))
+    expect([...SHELF.values()].filter(loose)).toEqual([])
+  })
+
+  it('is read no further than it is asked for, and only once', async () => {
+    vi.resetModules()
+    const { SHELF } = await import('./index')
+    const read = vi.spyOn(JSON, 'parse')
+    expect([SHELF.size, SHELF.has('office-chair'), SHELF.has('sedan-chair'), [...SHELF.keys()].length, SHELF.get('sedan-chair')]).toEqual([all.length, true, false, all.length, undefined])
+    expect(read).toHaveBeenCalledTimes(0)
+    const chair = SHELF.get('office-chair')
+    expect([chair?.name, SHELF.get('office-chair') === chair, read.mock.calls.length]).toEqual(['Office chair', true, 1])
+    const told: string[] = []
+    SHELF.forEach((t, id) => void (t.id === id && told.push(id)))
+    expect([told, read.mock.calls.length, [...SHELF.values()].includes(chair!), read.mock.calls.length]).toEqual([all.map((t) => t.id), all.length, true, all.length])
+  })
+
+  it('is what the app is built with, in place of all that it was made from', async () => {
+    const config = (await import(/* @vite-ignore */ resolve('vite.config.ts'))).default as (env: { mode: string }) => { plugins: { name?: string; load?: (id: string) => Promise<string | null> }[] }
+    const { load } = config({ mode: 'production' }).plugins.flat().find((x) => x && x.name === 'shelf-lines')!
+    expect(await load!(resolve('src/model/shelf/lines.ts'))).toBe(`export const LINES = ${JSON.stringify(LINES)}`)
+    expect(await load!(resolve('src/model/shelf/index.ts'))).toBe(null)
+  })
+})
+
 describe('fetching it', () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -104,7 +139,7 @@ describe('fetching it', () => {
     let signal = false
     const asked = vi.fn(async () => {
       if (!signal) throw new Error('no signal')
-      return vi.importActual<typeof shelf>('./index')
+      return vi.importActual<typeof import('./index')>('./index')
     })
     vi.doMock('./index', asked)
     const { loadShelf, onShelf, shelfNow } = await import('../library')

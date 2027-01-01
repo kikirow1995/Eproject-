@@ -467,7 +467,16 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     const plan = planPull(form, cert, p, settings)
     let left = 0
     setCert((c) => void (left = catchUp(plan, c, form, p, settings)))
-    said(left ? `Brought up to date. ${left === 1 ? 'One box' : `${left} boxes`} you changed here ${left === 1 ? 'was' : 'were'} left as ${left === 1 ? 'it was' : 'they were'}` : 'Brought up to date')
+    const kept = cert.rev ? 0 : plan.goneThings.filter((x) => x.found).length
+    said(
+      [
+        'Brought up to date',
+        left && `${left === 1 ? 'One box' : `${left} boxes`} you changed here ${left === 1 ? 'was' : 'were'} left as ${left === 1 ? 'it was' : 'they were'}`,
+        kept && `${kept === 1 ? 'One line' : `${kept} lines`} for what is no longer on the job ${kept === 1 ? 'was' : 'were'} left, as ${kept === 1 ? 'it says' : 'they say'} what was found`,
+      ]
+        .filter(Boolean)
+        .join('. '),
+    )
   }
   const remove = () => deleteCertificate(cert)
   const afresh = async () => {
@@ -581,7 +590,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           <FileDown size={16} /> {busy ? 'Working…' : 'PDF'}
         </button>
         {!viewer && (
-          <button className="icon-btn" onClick={() => setSheet('more')} aria-label="More" title="More: templates, another one from this, the wrong form or job, delete" data-tour="cert-more">
+          <button className="icon-btn" onClick={() => setSheet('more')} aria-label="More" title="More: templates, a new one from this, the wrong form or job, delete" data-tour="cert-more">
             <MoreHorizontal size={19} />
           </button>
         )}

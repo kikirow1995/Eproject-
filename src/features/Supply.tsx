@@ -101,7 +101,7 @@ export function SupplyReadings() {
         </button>
       )}
       <div className="ticked">
-        <Toggle label="Supply polarity right" checked={s.polarityConfirmed} onChange={(v) => set((x) => void (x.polarityConfirmed = v))} />
+        <Toggle label="Supply polarity confirmed" checked={s.polarityConfirmed} onChange={(v) => set((x) => void (x.polarityConfirmed = v))} />
         <Toggle label="Earthing conductor connected and continuous" checked={!!s.earthChecked} onChange={(v) => set((x) => void (x.earthChecked = v || undefined))} />
         <Toggle label="Main bonding connected and continuous" checked={!!s.bondChecked} onChange={(v) => set((x) => void (x.bondChecked = v || undefined))} />
       </div>
@@ -174,7 +174,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
                 data-tour="supply-said"
                 onClick={() => {
                   st().mutate((d) => say(d.supply, ...SUPPLY_BOXES))
-                  st().toastUndo('The supply is as it says')
+                  st().toastUndo('The supply goes on certificates now')
                 }}
               >
                 <Check size={14} /> This is what is there

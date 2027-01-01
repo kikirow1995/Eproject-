@@ -265,7 +265,7 @@ export function DiagramHud({ pose }: { pose?: Pose | null }) {
           ) : (
             <>
               <button className={`btn sm ${ui.solo === c.id ? 'on' : ''}`} title="Show only this circuit" aria-pressed={ui.solo === c.id} onClick={() => setUi({ solo: ui.solo === c.id ? undefined : c.id })}>
-                Solo
+                Only this
               </button>
               {switched && (
                 <button className="btn sm" title="See this circuit drawn out and work its switches" aria-label="Work its switches" onClick={() => jump({ tab: 'circuits', labId: `live:${c.id}` })}>

@@ -21,7 +21,7 @@ export default {
       show: { t: 'press', keys: ['Notes'] },
     },
     {
-      title: 'Open it, and pick them',
+      title: 'Open it, and choose them',
       words: 'Press More, and then Send to a customer or engineer. Your customers are in the list: tap a name. If they are not in it, put in their email address, and look at it twice.',
       warn: 'One wrong letter, and a stranger has a plan of somebody’s home.',
       show: { t: 'press', keys: ['More'] },

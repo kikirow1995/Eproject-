@@ -13,7 +13,7 @@ import { circuitRef, duplicateCircuit, joinRingGap, moveCircuit, nextSlot, ringG
 import { useProject, useStore } from '../model/store'
 import { nameByPlace, roomsServed } from '../model/ways'
 import { NotesOn } from './NoteBits'
-import { placeOn, toCircuit, toTests } from './onPlan'
+import { placeOn, showCircuit, toCircuit, toTests } from './onPlan'
 import { PlateBoxes } from './Plate'
 import { limitOhm } from './Reading'
 import { calculateFor } from './tools/job'
@@ -261,7 +261,9 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
   // what it comes to when nothing is typed in for it, and where that is from
   const autoIb = designCurrent(p, { ...c, ib: undefined })
   const plate = plateLoad(c, mine, p.supply.u0)
-  const from = plate ? 'plate' : c.kind === 'ring' ? 'for a ring' : fed.length ? 'what it feeds' : 'its device'
+  // a board with nothing on it yet has nothing to go by
+  const feeds = fed.some((b) => p.circuits.some((x) => x.boardId === b.id))
+  const from = plate ? 'plate' : c.kind === 'ring' ? 'for a ring' : feeds ? 'what it feeds' : 'its device'
   const slot = nextSlot(p, c.boardId, c.phase)
   const gap = ringGap(p, id)
   // nothing in the tables for it: the maker's figure is what there is
@@ -269,6 +271,10 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
   const sockets = mine.some((x) => x.kind.startsWith('socket'))
   const go = (patch: Parameters<typeof toCircuit>[1]) => {
     toCircuit(id, patch)
+    onClose()
+  }
+  const show = (patch?: Parameters<typeof toCircuit>[1]) => {
+    showCircuit(id, patch)
     onClose()
   }
   const place = () => {
@@ -314,7 +320,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             <Copy size={16} /> <span>Copy</span>
           </button>
           <span className="grow" />
-          <button className="btn foot-short" onClick={() => go({ diagram: true, solo: id })}>
+          <button className="btn foot-short" onClick={() => show({ diagram: true })}>
             <Network size={16} /> Diagram
           </button>
           <button
@@ -327,7 +333,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             <Activity size={16} /> Test it
           </button>
           {points || c.kind === 'distribution' ? (
-            <button className="btn primary" onClick={() => go({ solo: id })}>
+            <button className="btn primary" onClick={() => show()}>
               <Eye size={16} /> Show it on the drawing
             </button>
           ) : (
@@ -518,9 +524,9 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               min={0}
               placeholder={`${f1(autoIb, Number.isInteger(autoIb) ? 0 : 1)} (${from})`}
               hint={
-                c.ib !== undefined && plate && Math.abs(c.ib - plate.amps) > 0.05 ? (
+                c.ib !== undefined && (plate || feeds) && Math.abs(c.ib - autoIb) > 0.05 ? (
                   <span className="row wrap" style={{ gap: 6 }}>
-                    What is on it comes to {plate.amps.toFixed(1)} A
+                    What {plate ? 'is on it' : 'it feeds'} comes to {autoIb.toFixed(1)} A
                     <button type="button" className="btn sm" data-edit onClick={() => set((x) => void delete x.ib)}>
                       Go by that
                     </button>
@@ -541,7 +547,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             {c.kind === 'ring' && c.lengthOverride !== undefined && (
               <Num label="Longest spur" unit="m" value={c.spurLength} dp={1} min={0} placeholder={r.ring?.spur && c.spurLength === undefined ? `${f1(r.ring.spur.m)} (as drawn)` : 'none'} hint="Off the ring, on its own" onChange={(v) => set((x) => (v ? void (x.spurLength = v) : void delete x.spurLength), `spr${id}`)} />
             )}
-            <Num label="Voltage drop limit" unit="%" value={c.maxVd} dp={1} min={0.5} placeholder={`${r.vdLimit} (default)`} onChange={(v) => set((x) => void (x.maxVd = v), `mvd${id}`)} />
+            <Num label="Voltage drop limit" unit="%" value={c.maxVd} dp={1} min={0.5} placeholder={`${r.vdLimit} (usual)`} onChange={(v) => set((x) => void (x.maxVd = v), `mvd${id}`)} />
           </div>
           <button className={`btn sm ${fromReading ? 'on' : ''}`} style={{ alignSelf: 'flex-start' }} data-edit aria-expanded={fromReading} onClick={() => setFromReading(!fromReading)}>
             <Ruler size={15} /> Length from a reading

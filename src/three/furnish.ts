@@ -183,7 +183,10 @@ export class Furnished {
   }
   private build(x: Piece) {
     this.clear(x)
-    const [solid, clear] = [new Heap(), new Heap()]
+    // each heap is as big from the start as it is going to be: one that grew as things came would be copied from one to the next ten times over for a floor of an office
+    const all = [...x.down.values()].flatMap((d) => d.shapes)
+    const heap = (see: boolean) => new Heap(all.reduce((n, f) => (isClear(f) === see ? { corners: n.corners + f.form.at.length / 3, ix: n.ix + f.form.ix.length } : n), { corners: 0, ix: 0 }))
+    const [solid, clear] = [heap(false), heap(true)]
     for (const d of x.down.values()) d.spans = d.shapes.map((f) => (isClear(f) ? clear : solid).add(f.form, d.at, f.tone, f.glow))
     for (const m of [solid.made(this.paint.things), clear.made(this.paint.glassware)])
       if (m) {

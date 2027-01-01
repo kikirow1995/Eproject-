@@ -2,10 +2,11 @@
 // certificate covers yet. No screen code in here: the list, the editor, the
 // new-certificate flow and the tests all ask the same questions.
 
+import { kept } from '../geom/still'
 import { ON_A_LOOP, POINT_KIND } from '../model/catalog'
 import { isWritten, obsWhere } from '../model/notes'
 import { circuitRef } from '../model/ops'
-import type { Board, Building, Certificate, Circuit, ID, Project } from '../model/types'
+import type { Board, Building, Certificate, Circuit, ID, Point, Project } from '../model/types'
 
 /** The forms that certify or report on circuits. */
 const CIRCUIT_FORMS = new Set(['eic', 'eicr', 'meiwc', 'meiwc-many', 'sheet-board'])
@@ -172,17 +173,21 @@ export function describeCircuits(p: Project, ids: readonly ID[] | undefined, lea
   return parts.length ? `${lead} ${parts.join('; ')}.` : ''
 }
 
+const SERVED = new WeakMap<readonly Point[], ReadonlyMap<ID, number>>()
+const DRAWN = new WeakMap<readonly Point[], ReadonlyMap<ID, number>>()
 /**
  * Outlets, lights and equipment on each circuit: what a schedule means by "points served". Switches and joints are not points. `drawn`: everything that is
  * drawn on it, a panel's loop as well, which is what the mark below has always gone by.
  */
-export function pointCounts(p: Project, drawn?: true): Map<ID, number> {
-  const out = new Map<ID, number>()
-  const panels = new Set(drawn ? [] : p.points.flatMap((x) => (x.kind === 'fire-panel' && x.circuitId ? [x.circuitId] : [])))
-  for (const x of p.points)
-    if (x.circuitId && x.kind !== 'jb' && !POINT_KIND[x.kind]?.control && !(panels.has(x.circuitId) && ON_A_LOOP.has(x.kind))) out.set(x.circuitId, (out.get(x.circuitId) ?? 0) + 1)
-  return out
-}
+export const pointCounts = (p: Project, drawn?: true): ReadonlyMap<ID, number> =>
+  // every row of every schedule asks, and it only changes with what is drawn
+  kept(drawn ? DRAWN : SERVED, p.points, () => {
+    const out = new Map<ID, number>()
+    const panels = new Set(drawn ? [] : p.points.flatMap((x) => (x.kind === 'fire-panel' && x.circuitId ? [x.circuitId] : [])))
+    for (const x of p.points)
+      if (x.circuitId && x.kind !== 'jb' && !POINT_KIND[x.kind]?.control && !(panels.has(x.circuitId) && ON_A_LOOP.has(x.kind))) out.set(x.circuitId, (out.get(x.circuitId) ?? 0) + 1)
+    return out
+  })
 
 /** FNV-1a: short, and the same on every device. */
 function hash(text: string): string {

@@ -112,8 +112,8 @@ export function PriceList() {
         <button className="btn" onClick={() => file.current?.click()}>
           <Upload size={16} /> Bring in prices
         </button>
-        <button className="btn" onClick={() => saveCsv(listCsv(all), 'price-list.csv')}>
-          <Download size={16} /> Take the list out
+        <button className="btn" title="Save the list as a spreadsheet" onClick={() => saveCsv(listCsv(all), 'price-list.csv')}>
+          <Download size={16} /> Spreadsheet
         </button>
         <input
           ref={file}

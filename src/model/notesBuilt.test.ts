@@ -95,7 +95,7 @@ describe('a note about the building itself', () => {
     expect(subjectOf(p, { t: 'roof', id: b.id, part: 0 })!.name).toBe(parts[0].title)
     expect(subjectOf(p, { t: 'roof', id: b.id, part: 9 })).toBeUndefined()
     const w = addRoofWindow(b, addAttic(b)!, 'window', v(4, 1.5))!
-    expect(subjectOf(p, { t: 'roofwin', id: w.id })!.name).toBe('Roof window')
+    expect(subjectOf(p, { t: 'roofwin', id: w.id })!.name).toBe('Skylight')
     addNote(p, { text: 'Tiles need care', on: { t: 'roof', id: b.id, part: 0 } })
     expect(notesOn(p, { t: 'roof', id: b.id, part: 0 })).toHaveLength(1)
     expect(notesOn(p, { t: 'roof', id: b.id, part: 1 })).toHaveLength(0)

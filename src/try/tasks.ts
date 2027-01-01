@@ -221,7 +221,7 @@ const BOSS = as('boss', [
   },
   {
     id: 'lesson', part: 'Library and lessons', name: 'Say yes or no to a lesson', go: to({ screen: 'learning', lesson: undefined, slide: undefined }),
-    say: 'One of those that come with the app waits for you. Open it and go through it, as whoever learns from it would. Then press Yes or no: nobody else sees it before you have said yes. One that you have said yes to can be taken away from them again.',
+    say: 'One of those that come with the app waits for you. Open it and go through it, as whoever learns from it would. Then press Say yes or no: nobody else sees it before you have said yes. One that you have said yes to can be taken away from them again.',
     worked: (now, was) => all([added(now, was, 'lessons').some((x) => x.ready), 'It is still waiting for you.']),
   },
   {

@@ -55,6 +55,8 @@ export interface PullPlan {
   newObs: ObsRow[]
   /** Observations on the certificate that have been put right or deleted in the project. */
   goneObs: { oid: string; label: string }[]
+  /** Lines of its lists that the job gave it for something that has been deleted since. `found`: it has a result, or something that was written here. */
+  goneThings: { table: string; row: number; label: string; found: boolean }[]
 }
 
 export interface PullOpts {
@@ -103,6 +105,15 @@ function lineFor(list: readonly Row[], x: Row, taken: ReadonlySet<number>): numb
   return list.findIndex((r, i) => !r.rid && !taken.has(i) && alike(r))
 }
 
+/** The lists that have a line for each thing that is drawn or on the register, known by its own. */
+const OF_THINGS: ReadonlySet<string> = new Set(['items', 'alarms', 'extinguishers', 'luminaires', 'fittings', 'devices'])
+/** Which lines of a list the job gave it for something that has been deleted since. One that somebody wrote is theirs. */
+function linesGone(p: Project, id: string, data: Record<string, unknown>, got: Record<string, unknown> | undefined): number[] {
+  if (!OF_THINGS.has(id)) return []
+  const [was, there] = [new Set(rows(got ?? {}, id).map((r) => r.rid)), new Set([...p.assets, ...p.points].map((x) => x.id))]
+  return rows(data, id).flatMap((r, i) => (r.rid && was.has(r.rid) && !there.has(r.rid) ? [i] : []))
+}
+
 /** The lines of one list that the job has something new for since it was last filled from it. */
 export interface NewOnList {
   /** The part of the form that the list is. */
@@ -114,6 +125,8 @@ export interface NewOnList {
   came: Row[]
   /** What something else has been said of since: its make, or another name for the room that it is in. */
   now: Row[]
+  /** What is on the list still, and was deleted from the job. */
+  gone: Row[]
 }
 /**
  * What has come on the job for the lists of a certificate since it was last filled from it: an alarm that was drawn, or an appliance that
@@ -133,7 +146,7 @@ export function newOnLists(form: FormDef, cert: Certificate, p: Project): NewOnL
     const lineOf = (x: Row): Row | undefined => filled.get(x.rid) ?? typed[lineFor(typed, x, new Set())]
     /** Where something is there now that was not, or has gone, and this does not say so yet. */
     const news = (x: Row, had: Row, on: Row) => s.columns.flatMap(({ id }) => (id !== 'ref' && !same(x[id], had[id]) && !same(x[id], on[id]) && (!blank(x[id]) || same(on[id], had[id])) ? [id] : []))
-    const out: NewOnList = { id: s.id, title: s.title, more: [], came: [], now: [] }
+    const out: NewOnList = { id: s.id, title: s.title, more: [], came: [], now: [], gone: cert.rev ? [] : linesGone(p, s.id, cert.data, got).map((i) => mine[i]) }
     for (const x of rows(seeds, s.id)) {
       const [had, on] = [was.get(x.rid), lineOf(x)]
       const where = had && on ? news(x, had, on) : []
@@ -141,7 +154,7 @@ export function newOnLists(form: FormDef, cert: Certificate, p: Project): NewOnL
         if (!cert.rev) out.more.push(x)
       } else if (where.length) (!blank(x.result) && (where.includes('result') || where.includes('date')) ? out.came : out.now).push(x)
     }
-    return out.more.length + out.came.length + out.now.length ? [out] : []
+    return out.more.length + out.came.length + out.now.length + out.gone.length ? [out] : []
   })
 }
 
@@ -158,7 +171,7 @@ export function newCounts(form: FormDef, cert: Certificate, p: Project): { id: s
 }
 
 export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settings, opts: PullOpts = {}): PullPlan {
-  const plan: PullPlan = { fills: [], diffs: [], before: [], newRows: [], newBoards: [], gone: [], tables: [], newObs: [], goneObs: [] }
+  const plan: PullPlan = { fills: [], diffs: [], before: [], newRows: [], newBoards: [], gone: [], tables: [], newObs: [], goneObs: [], goneThings: [] }
   const data = cert.data
   const covers = opts.covers ?? cert.covers
   const other = !!opts.of && opts.of !== cert.data.of
@@ -286,6 +299,11 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
       }
     }
     if (more.length) plan.tables.push({ key, title: sec.title, rows: more, more: now.length > 0 })
+    for (const i of linesGone(p, sec.id, data, got)) {
+      const [r, had] = [now[i], rows(got ?? {}, sec.id).find((x) => x.rid === now[i].rid)]
+      const label = [[r.tag, r.desc ?? r.type].filter(Boolean).join(' '), r.location].filter(Boolean).join(', ')
+      plan.goneThings.push({ table: key, row: i, label, found: !blank(r.result) || sec.columns.some(({ id }) => id !== 'ref' && !blank(r[id]) && !same(r[id], had?.[id])) })
+    }
   }
 
   // ── observations ──
@@ -313,7 +331,7 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
   return plan
 }
 
-export const planSize = (plan: PullPlan): number => plan.fills.length + plan.diffs.length + plan.newRows.length + plan.newBoards.length + plan.gone.length + plan.tables.length + plan.newObs.length + plan.goneObs.length
+export const planSize = (plan: PullPlan): number => plan.fills.length + plan.diffs.length + plan.newRows.length + plan.newBoards.length + plan.gone.length + plan.tables.length + plan.newObs.length + plan.goneObs.length + plan.goneThings.length
 
 /** Is there anything in a plan worth opening it for? */
 export const leftToSay = (plan: PullPlan): boolean => planSize(plan) + plan.before.length > 0
@@ -332,6 +350,9 @@ export interface Take {
   obs: boolean
   /** Take off the observations that have been put right or deleted. */
   goneObs?: boolean
+  /** Take off the lines of what was deleted: those with nothing found on them, and those that have something. */
+  goneThings?: boolean
+  goneFound?: boolean
   /** Bring over the readings from before a certificate was started afresh. */
   before?: boolean
 }
@@ -451,6 +472,11 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
   }
   // a way that was spare has something on it now
   for (const b of boards(data)) b.circuits = withoutTaken(b.circuits)
+  const deleted = plan.goneThings.filter((x) => (x.found ? take.goneFound : take.goneThings))
+  for (const key of new Set(deleted.map((x) => x.table))) {
+    const at = new Set(deleted.flatMap((x) => (x.table === key ? [x.row] : [])))
+    data[key] = ((data[key] as Row[] | undefined) ?? []).filter((_, i) => !at.has(i))
+  }
   if (take.tables)
     for (const t of plan.tables) {
       const sec = form.sections.find((x) => x.kind === 'table' && tblKey(x.id) === t.key)
@@ -475,8 +501,9 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
 
 /**
  * Bring it up to date in one go: what is empty is filled, what still says what the job said takes what it says now, and
- * anything written by hand is left, as is a line of a list that somebody took off. An amendment does not take on what has been
- * added to the job since it went out. Gives back how many boxes were left saying something else.
+ * anything written by hand is left, as is a line of a list that somebody took off. The line of something that was deleted goes, unless it
+ * says what was found: a toaster that failed and was thrown away is on it still. An amendment does not take on what has been added to the
+ * job since it went out. Gives back how many boxes were left saying something else.
  */
 export function catchUp(plan: PullPlan, cert: Certificate, form: FormDef, p: Project, s: Settings): number {
   const diffs = startTicked(plan)
@@ -484,7 +511,7 @@ export function catchUp(plan: PullPlan, cert: Certificate, form: FormDef, p: Pro
     const given = new Set(((cert.pulled?.got?.[t.key] as Row[] | undefined) ?? []).map((r) => r.rid))
     return { ...t, rows: t.rows.filter((r) => !r.rid || !given.has(r.rid)) }
   })
-  applyPull(cert, form, { ...plan, tables }, { diffs, added: !cert.rev, gone: true, tables: !cert.rev, obs: !cert.rev }, p, s)
+  applyPull(cert, form, { ...plan, tables }, { diffs, added: !cert.rev, gone: true, tables: !cert.rev, obs: !cert.rev, goneThings: !cert.rev }, p, s)
   return plan.diffs.length - diffs.size
 }
 

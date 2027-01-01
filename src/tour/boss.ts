@@ -220,12 +220,13 @@ const SECTIONS: Section[] = [
         then: '.lesson-say',
       },
       {
-        title: 'Yes or no',
+        title: 'Say yes or no',
         say: 'If it is not right, press No and say why. You can ask the AI to write one, and so can whoever works with you: each of those waits here for you as well.',
-        at: '.lesson button{Yes or no}',
+        at: '.lesson button{Say yes or no}',
         act: async (h) => {
-          await h.tap('.lesson button{Yes or no}')
+          await h.tap('.lesson button{Say yes or no}')
           await h.tap('.lesson-answer button{Yes, use it}')
+          await h.look('.learn-page .seg')
         },
         // on a phone what has come of it is said over the top of the page
         then: first('.toast', '.learn-page .seg'),

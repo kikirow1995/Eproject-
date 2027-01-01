@@ -291,7 +291,7 @@ export function LookStep() {
       ) : (
         <div className="cx-banner cx-ok">
           <Check size={18} />
-          <b className="cx-grow">{fine.length ? 'Everything has been looked at.' : 'Nothing missing, and nothing out of place.'}</b>
+          <b className="cx-grow">{fine.length ? 'Everything has been looked at.' : 'Nothing missing, and nothing looks wrong.'}</b>
         </div>
       )}
       <CheckRest know={know} fine={fine.filter((r) => !signs.includes(r.section))} cert={cert} setCert={setCert} onGo={look} />
@@ -351,7 +351,7 @@ export function SignStep({ step }: { step: Step }) {
       {!stops.length && !others && (
         <div className="qk-line small qk-still">
           <Check size={15} />
-          <span className="cx-grow">Nothing missing, and nothing out of place</span>
+          <span className="cx-grow">Nothing missing, and nothing looks wrong</span>
         </div>
       )}
       {parts.map((x) => (

@@ -13,7 +13,7 @@ import { roomNameOf } from './Diagram'
 import { CircuitSelect } from './Inspector'
 import { Colours, ThingPicture } from './ThingBits'
 import { moreLike } from './things'
-import { useShelf } from './useShelf'
+import { useOwnShelf } from './useShelf'
 import './things.css'
 
 const act = () => useStore.getState()
@@ -21,7 +21,7 @@ const DIM = { w: 'Width', d: 'Depth', ht: 'Height' } as const
 
 export default function ThingCard({ id }: { id: ID }) {
   const p = useProject()
-  useShelf()
+  useOwnShelf()
   const m = usePutting(true)
   const a = p.assets.find((x) => x.id === id)
   if (!a) return null

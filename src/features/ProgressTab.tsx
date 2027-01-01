@@ -642,7 +642,7 @@ export function ProgressTab() {
                     </div>
                     <div className="stat">
                       <b>{Math.round(f.hours)}</b>
-                      <span className="tiny muted">hours logged</span>
+                      <span className="tiny muted">hour{Math.round(f.hours) === 1 ? '' : 's'} logged</span>
                     </div>
                     {f.rate > 0 && (
                       <div className="stat">
