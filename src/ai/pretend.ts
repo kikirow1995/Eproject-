@@ -3,12 +3,13 @@
 // wants done to a job it asks the app for, and tools.ts really does it on the job that is open. That is what is being tried, all of it
 // but Claude. What it knows how to do is a short list, in pretendDoes.ts.
 
-import { type Pic, type Result, tidyResults, tidySent, titleOf } from '../../supabase/functions/_shared/chatSay'
+import { type Pic, type Result, shut, tidyResults, tidySent, titleOf } from '../../supabase/functions/_shared/chatSay'
 import { USUAL } from '../../supabase/functions/_shared/models'
+import { isOff } from '../../supabase/functions/_shared/skills'
 import { ask, Refused, whichAccount } from '../account/api'
 import { MADE_UP } from '../account/state'
 import type { ID } from '../model/types'
-import type { Row, Tables } from '../tour/server'
+import { type Row, type Tables, aiUsed } from '../tour/server'
 import { useTry } from '../try/state'
 import { answerTo, type Step, type Steps } from './pretendDoes'
 import type { Can, ChatLine, Said } from './state'
@@ -36,6 +37,10 @@ interface Talk {
   next?: Step
   /** What it has asked to have done, until that has been. */
   waits?: Call[]
+  /** What it has come to so far, in US cents. */
+  cents: number
+  /** What the creator has switched off for them: it has no way to do that. */
+  off: string[]
   /** The line that is open to whoever is listening. */
   line?: AbortController
 }
@@ -45,6 +50,9 @@ const after = (steps: Steps, got: Result[] = []): Step | undefined => {
   const next = steps.next(got)
   return next.done ? undefined : next.value
 }
+
+/** There is nothing more to come. */
+const none = function* (): Steps {}
 
 type Hear = (line: Record<string, unknown>) => void
 export interface PretendAi {
@@ -63,12 +71,16 @@ let n = 0
 /** For what is only spoken of while it is going on. */
 const mark = (what: string) => `made-up-${what}-${++n}`
 
-const SHUT = { month: 'You have used the AI as much as you can this month.', credit: 'There is no AI credit left. Put some more in to carry on.' }
+/** What the real one comes to for such a thing, near enough: a few pence for an answer, and about a pound for a house. */
+const COSTS: Record<string, number> = { build: 90, make: 12, lesson: 15 }
+const costOf = (step: Step): number => ('calls' in step ? step.calls.reduce((sum, [name]) => sum + (COSTS[name] ?? 2), 0) : 3)
+const NOT_ON = 'That has not been switched on for you. Whoever runs the app can do that.'
 /** Whether it is there for them is the made-up account's to say, as it goes by what they pay for. */
-async function letIn(): Promise<void> {
+async function letIn(): Promise<Can> {
   const can = await ask<Can>('chat', { do: 'state' })
   if (!can.may) throw new Refused('The AI has not been switched on for you.', 403)
-  if (can.why) throw new Refused(SHUT[can.why], 402)
+  if (can.why) throw new Refused(can.said ?? shut(can), 402)
+  return can
 }
 
 /** It, for whoever this is in the made-up account. */
@@ -86,11 +98,22 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
     const { chat_id: _chat, event: _event, ...said } = line
     return structuredClone(said)
   }
-  /** Something that it was waiting for is not coming. */
-  function leave(c: Chat): void {
-    for (const x of talks.get(c.id)?.waits ?? []) put(c.id, 'did', '', x.id, { name: x.name, dropped: true })
+  /** That is all of it: what it came to goes down against whoever pays for it, and what there is to say of that is said in the chat. Gives back what the chat has come to. */
+  function settle(c: Chat, hear?: Hear): number {
+    const { cents = 0 } = talks.get(c.id) ?? {}
     talks.delete(c.id)
-    Object.assign(c, { status: 'idle' } satisfies Partial<Chat>)
+    c.status = 'idle'
+    const { pence, say } = aiUsed(c, cents)
+    for (const words of say) {
+      const m = put(c.id, 'note', words)
+      hear?.({ t: 'said', m })
+    }
+    return pence
+  }
+  /** Something that it was waiting for is not coming. */
+  function leave(c: Chat): number {
+    for (const x of talks.get(c.id)?.waits ?? []) put(c.id, 'did', '', x.id, { name: x.name, dropped: true })
+    return settle(c)
   }
 
   /** From one step to the next, until there is something for the app to do or it has said all that it has to say. */
@@ -100,16 +123,14 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
     talk.line = stop
     /** Nobody is listening any more: they have stopped it, or they are somebody else by now. */
     const over = () => stop.signal.aborted || of !== whichAccount() || talks.get(c.id) !== talk || talk.line !== stop
+    if (talk.next && 'calls' in talk.next && talk.next.calls.some(([name]) => isOff(name, talk.off))) Object.assign(talk, { next: { say: NOT_ON }, steps: none() } satisfies Partial<Talk>)
     const step = talk.next
     hear({ t: 'thinking' })
     await wait(pace.thinks)
     if (over()) return
     c.last_at = now()
-    if (!step) {
-      talks.delete(c.id)
-      c.status = 'idle'
-      return hear({ t: 'end', why: 'done', pence: 0 })
-    }
+    if (!step) return hear({ t: 'end', why: 'done', pence: settle(c, hear) })
+    talk.cents += costOf(step)
     if ('calls' in step) {
       talk.next = undefined
       talk.waits = step.calls.map(([name, input]) => ({ id: mark('call'), name, input }))
@@ -127,13 +148,11 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
     talk.next = after(talk.steps)
     // the last of what it has to say is the end of it: there is nothing more to think about
     if (talk.next) return goOn(c, hear, stop)
-    talks.delete(c.id)
-    c.status = 'idle'
-    hear({ t: 'end', why: 'done', pence: 0 })
+    hear({ t: 'end', why: 'done', pence: settle(c, hear) })
   }
 
   async function send(body: Row, hear: Hear, stop: AbortController): Promise<void> {
-    await letIn()
+    const { off = [] } = await letIn()
     const s = tidySent(body)
     if (!s.words && !s.files.length) throw new Refused('There is nothing to send.', 400)
     const was = body.chat ? mine(body.chat) : undefined
@@ -153,7 +172,7 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
     if (!was) t.ai_chats.push(c)
     const line = put(c.id, 'you', s.words, null, s.files.length ? { files: s.files as Pic[] } : {})
     const steps = answerTo({ words: s.words, pics: s.files.length, role: me.role })
-    talks.set(c.id, { steps, next: after(steps) })
+    talks.set(c.id, { steps, next: after(steps), cents: 0, off })
     hear({ t: 'chat', chat: { id: c.id, title: c.title, model: c.model, effort: c.effort } })
     hear({ t: 'said', m: line })
     await goOn(c, hear, stop)
@@ -165,8 +184,7 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
     if (body.take === true && typeof body.device === 'string') c.device = body.device
     for (const { chat_id: _chat, event: _event, ...m } of lines(c.id)) if (m.id > (Number(body.after) || 0)) hear({ t: 'said', m: structuredClone(m) })
     const talk = talks.get(c.id)
-    if (!talk) c.status = 'idle'
-    if (c.status === 'idle') return hear({ t: 'end', why: 'done', pence: 0 })
+    if (!talk || c.status === 'idle') return hear({ t: 'end', why: 'done', pence: settle(c, hear) })
     if (talk!.waits) return hear({ t: 'calls', calls: talk!.waits, device: c.device })
     await goOn(c, hear, stop)
   }
@@ -196,8 +214,7 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
           return { id: mark('picture') }
         case 'stop': {
           const c = mine(body.id)
-          if (c.status !== 'idle') leave(Object.assign(c, { stopped: true }))
-          return { ok: true, pence: 0 }
+          return { ok: true, pence: c.status === 'idle' ? c.pence : leave(Object.assign(c, { stopped: true })) }
         }
         case 'delete': {
           const c = mine(body.id)

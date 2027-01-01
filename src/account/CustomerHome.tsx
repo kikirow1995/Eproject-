@@ -1,5 +1,6 @@
 import { CalendarClock, CalendarPlus, CirclePlay, Footprints, FileText, HandHelping, House as HouseIcon, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { Spent } from '../ai/Spent'
 import { dueState, runsFrom } from '../certs/due'
 import { nextWord } from '../certs/names'
 import { kindOfForm, lineShort, SIDE, sideOf } from '../certs/kinds'
@@ -67,6 +68,7 @@ export default function CustomerHome() {
         <DaysToChoose />
         <MyPapers only="waiting" />
         <Asked />
+        <Spent />
         <div className="col gap12" data-tour="builds">
           {(builds || !index.length) && <h2>{builds === 1 ? 'Your build' : 'Your builds'}</h2>}
           {!index.length && <Empty icon={<HouseIcon size={28} />} title={synced ? 'Nothing here yet' : 'Fetching your builds…'} text={synced ? `Your electrician has to share it with ${me?.email}. It will show here as soon as they do.` : undefined} />}

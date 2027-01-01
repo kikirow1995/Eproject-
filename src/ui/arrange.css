@@ -736,7 +736,8 @@
   gap: 22px;
   align-items: start;
 }
-.home-files {
+.home-files,
+.home-first {
   display: grid;
   gap: 22px;
   min-width: 0;

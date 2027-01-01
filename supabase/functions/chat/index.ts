@@ -10,7 +10,7 @@ Deno.serve(
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
     switch (body.do) {
       case 'state':
-        return chatState(k, who)
+        return chatState(k, who, body.side === 'certiphase' ? 'certiphase' : 'eproject')
       case 'file':
         return chatFile(k, who, body)
       case 'send':

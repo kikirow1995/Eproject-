@@ -5,7 +5,7 @@
 import { Circle, CircleCheck, ListChecks, LoaderCircle, RotateCcw, Users, X } from 'lucide-react'
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Modal, useLayer } from '../ui/kit'
-import { CardCompany, Paying } from './Card'
+import { CardCompany, Giving, Paying } from './Card'
 import { WhatToTry, WhoToBe, Wrong } from './List'
 import { somebody } from './people'
 import { type PersonId, useTry } from './state'
@@ -170,12 +170,13 @@ function HowFar() {
 }
 
 export default function Bar() {
-  const { on, busy, pay, card } = useTry()
+  const { on, busy, pay, card, give } = useTry()
   return (
     <>
       {on && <Strip key={on} who={on} />}
       {pay && <Paying pay={pay} />}
       {card && <CardCompany page={card} />}
+      {give && <Giving give={give} />}
       {busy ? <Cover words={busy} /> : <Wrong />}
     </>
   )

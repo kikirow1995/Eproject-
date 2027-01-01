@@ -1,7 +1,8 @@
 // Asking people to join, letting them in without paying, and closing accounts.
 
 import { Fail, fingerprint, type Firm, firmBy, isEmail, type Kit, needId, type Person, personBy, type Row, tidyEmail } from './kit.ts'
-import { membershipOf, type Package, packageFor, requestPaid, syncCustomer, syncFirm } from './money.ts'
+import { membershipOf } from './cards.ts'
+import { type Package, packageFor, requestPaid, syncCustomer, syncFirm } from './money.ts'
 import { paid } from './kit.ts'
 
 const anyone = async (k: Kit, email: string) => (await k.db<Person[]>(`profiles?email=eq.${encodeURIComponent(email)}&select=*`))[0] as Person | undefined

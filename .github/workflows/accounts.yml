@@ -24,6 +24,7 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT: ${{ secrets.SUPABASE_PROJECT }}
       STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+      # only where it was put in before the app saw to that itself: one is made the first time that it is needed
       STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       APP_URL: ${{ secrets.APP_URL }}
@@ -40,11 +41,9 @@ jobs:
           missing=
           for x in SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT; do [ -n "${!x}" ] || missing="$missing $x"; done
           [ -n "$APP_URL$FLY_APP" ] || missing="$missing FLY_APP"
-          if [ -n "$STRIPE_SECRET_KEY" ] && [ -z "$STRIPE_WEBHOOK_SECRET" ]; then missing="$missing STRIPE_WEBHOOK_SECRET"; fi
-          if [ -z "$STRIPE_SECRET_KEY" ] && [ -n "$STRIPE_WEBHOOK_SECRET" ]; then missing="$missing STRIPE_SECRET_KEY"; fi
           if [ -n "$missing" ]; then echo "::error::Still to be added under $where:$missing"; exit 1; fi
           bash .github/tidy.sh
-          [ -n "$STRIPE_SECRET_KEY" ] || echo "::notice::There are no Stripe keys yet, so nobody can pay. People can still be let in free"
+          [ -n "$STRIPE_SECRET_KEY" ] || echo "::notice::There is no Stripe key yet, so nobody can pay. People can still be let in free"
           [ -n "$ANTHROPIC_API_KEY" ] || echo "::notice::There is no Anthropic key yet, so there is no AI: no chat, and boards cannot be read from a photo. Everything else works without it"
       - name: The keys work
         run: |
@@ -56,6 +55,16 @@ jobs:
             404) echo "::error::There is no such project under that Supabase account. Check SUPABASE_PROJECT"; exit 1 ;;
             *) echo "::error::Supabase answered $code. Wait a few minutes and run this again"; exit 1 ;;
           esac
+          if [ -n "$STRIPE_SECRET_KEY" ]; then
+            case "$STRIPE_SECRET_KEY" in
+              sk_*|rk_*) ;;
+              pk_*) echo "::error::STRIPE_SECRET_KEY has the publishable key in it. The one that is wanted is beside it at Stripe, and starts sk_"; exit 1 ;;
+              *) echo "::error::That is no Stripe key. It starts sk_, and goes in STRIPE_SECRET_KEY with nothing else beside it"; exit 1 ;;
+            esac
+            code=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 -H "Authorization: Bearer $STRIPE_SECRET_KEY" https://api.stripe.com/v1/account)
+            [ "$code" != 401 ] || { echo "::error::Stripe does not know that key. Copy it again, and put it in STRIPE_SECRET_KEY"; exit 1; }
+            case "$STRIPE_SECRET_KEY" in *_test_*) echo "::notice::That Stripe key is for trying it out: no real money is taken, and only Stripe's made-up cards work" ;; esac
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -64,7 +73,8 @@ jobs:
       - name: What the server functions need to know
         run: |
           { printf 'APP_URL=%s\n' "$SITE"
-            if [ -n "$STRIPE_SECRET_KEY" ]; then printf 'STRIPE_SECRET_KEY=%s\nSTRIPE_WEBHOOK_SECRET=%s\n' "$STRIPE_SECRET_KEY" "$STRIPE_WEBHOOK_SECRET"; fi
+            if [ -n "$STRIPE_SECRET_KEY" ]; then printf 'STRIPE_SECRET_KEY=%s\n' "$STRIPE_SECRET_KEY"; fi
+            if [ -n "$STRIPE_WEBHOOK_SECRET" ]; then printf 'STRIPE_WEBHOOK_SECRET=%s\n' "$STRIPE_WEBHOOK_SECRET"; fi
           } > "$RUNNER_TEMP/keys"
           SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" secrets set --remote="$PROJECT" --env-file "$RUNNER_TEMP/keys" --yes 2>&1 | sed -uE "$HIDE"
           rm "$RUNNER_TEMP/keys"

@@ -1,6 +1,6 @@
 // The two sides of the app, by name, along the top of every page of both of them: EProject and Certiphase. It is the
 // same bar in the same place whichever is on the screen, and either is left as it was, to come back to. Only for whoever
-// has both.
+// has both: it comes as soon as the creator gives them the other one, and goes as soon as that is taken away.
 
 import { ArrowRight, Zap } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -57,30 +57,36 @@ export function JobThere({ id }: { id: ID }) {
 }
 const leave = () => (out ? out(toEProject) : toEProject())
 
-export function Sides({ children }: { children: ReactNode }) {
-  const there = useStore((s) => s.ui.screen === 'certiphase')
-  const news = useAccount((s) => s.news)
-  const asks = useAccount((s) => s.asks)
+/** `both`: whether there is a bar. The page under it is the same one either way, so that nothing half done on it is lost as the bar comes or goes. */
+export function Sides({ both, children }: { both: boolean; children: ReactNode }) {
+  const there = useStore((s) => s.ui.screen === 'certiphase') && both
   return (
-    <div className="sides">
-      <nav className="side-bar" aria-label="Switch app">
-        <button type="button" aria-current={there ? undefined : 'page'} onClick={leave}>
-          <Zap size={15} />
-          EProject
-          {there && !!asks && <span title={`${asks} waiting for an answer`}>{asks}</span>}
-          {there && <ArrowRight className="go" size={15} />}
-        </button>
-        <button type="button" aria-current={there ? 'page' : undefined} onClick={toCertiphase}>
-          <img src={logo} alt="" />
-          Certiphase
-          {!there && !!news && <span title={`${news} unread`}>{news}</span>}
-          {!there && <ArrowRight className="go" size={15} />}
-        </button>
-      </nav>
+    <div className={both ? 'sides' : 'sides one'}>
+      {both && <Bar there={there} />}
       {/* the pages of EProject have it under their own menu */}
       {there && <NewerLine />}
       <div className="side-page">{children}</div>
     </div>
+  )
+}
+function Bar({ there }: { there: boolean }) {
+  const news = useAccount((s) => s.news)
+  const asks = useAccount((s) => s.asks)
+  return (
+    <nav className="side-bar" aria-label="Switch app">
+      <button type="button" aria-current={there ? undefined : 'page'} onClick={leave}>
+        <Zap size={15} />
+        EProject
+        {there && !!asks && <span title={`${asks} waiting for an answer`}>{asks}</span>}
+        {there && <ArrowRight className="go" size={15} />}
+      </button>
+      <button type="button" aria-current={there ? 'page' : undefined} onClick={toCertiphase}>
+        <img src={logo} alt="" />
+        Certiphase
+        {!there && !!news && <span title={`${news} unread`}>{news}</span>}
+        {!there && <ArrowRight className="go" size={15} />}
+      </button>
+    </nav>
   )
 }
 /** For whoever has only the Certiphase part: there is no bar, and they are told of a newer version all the same. */

@@ -1,7 +1,9 @@
 // What people pay, kept in step with the card company. What it says is taken as the truth every time:
 // nothing here trusts a message to arrive once, or in order.
 
-import { Fail, type Firm, type Kit, type Membership, paid, type Params, type Person, firmBy, personBy, isId } from './kit.ts'
+import { cardsReady, customerOf, dropCard, isReal, membershipOf, payerOf, seeCard, shutOpen } from './cards.ts'
+import { CardRefused, Fail, type Firm, type Kit, type Membership, paid, type Params, type Person, firmBy, personBy, isId } from './kit.ts'
+import { closeTab, heardOfPayment, type PaidPage, pagePaid, pagesPaid, takeDue, tryAgain } from './tab.ts'
 
 export interface Prices {
   engineer_first: number
@@ -69,9 +71,6 @@ async function priceId(k: Kit, part: Part, pence: number, pack?: Package): Promi
   return made.id
 }
 
-export const membershipOf = async (k: Kit, who: { firm?: string; customer?: string }) =>
-  (await k.db<Membership[]>(`memberships?${who.firm ? `firm_id=eq.${who.firm}` : `customer_id=eq.${who.customer}`}&select=*`))[0] as Membership | undefined
-
 /** Engineers in a firm who need paying for: everyone who has not been removed. */
 export const headcount = async (k: Kit, firm: string) => (await k.db<{ id: string }[]>(`profiles?firm_id=eq.${firm}&status=eq.active&select=id`)).length
 
@@ -134,6 +133,8 @@ async function record(k: Kit, s: Subscription): Promise<Subscription> {
       if (active && !taken.includes(active.id)) await k.db(`packages?id=eq.${active.id}`, { method: 'PATCH', body: { status: 'ended' } })
     }
   }
+  // what was used of the AI up to now is paid for before they go
+  if (row && paid(row.status) && !paid(s.status)) await closeTab(k, kind === 'firm' ? { firm: id } : { customer: id }).catch((e) => console.error(e))
   return s
 }
 
@@ -181,31 +182,13 @@ export async function syncCustomer(k: Kit, id: string, leaving?: string): Promis
   await setLines(k, m.stripe_subscription, await customerLines(k, who, pack?.id === leaving ? undefined : pack))
 }
 
-/** The card company's number for whoever is paying, made the first time. */
-async function payer(k: Kit, who: Person, kind: 'firm' | 'customer', id: string, m: Membership | undefined): Promise<string> {
-  if (m?.stripe_customer) return m.stripe_customer
-  const c = await k.stripe<{ id: string }>('POST', 'customers', { email: who.email, name: who.name || undefined, metadata: { kind, id } }, `payer_${id}`)
-  if (m) await k.db(`memberships?id=eq.${m.id}`, { method: 'PATCH', body: { stripe_customer: c.id } })
-  else await k.db('memberships', { method: 'POST', body: { [kind === 'firm' ? 'firm_id' : 'customer_id']: id, stripe_customer: c.id } })
-  return c.id
-}
-
-/** A page to pay on that was opened and left is shut before another is made, so that nothing can be paid for twice. */
-async function shutOpen(k: Kit, customer: string): Promise<void> {
-  const left = await k.stripe<{ data: { id: string }[] }>('GET', 'checkout/sessions', { customer, status: 'open', limit: 100 })
-  // one that has been paid on in the last second cannot be shut, and is found by whoever called this
-  await Promise.all(left.data.map((s) => k.stripe('POST', `checkout/sessions/${s.id}/expire`).catch(() => undefined)))
-}
-
 /** Start paying: gives back the address of the card company's own page, so that no card number ever comes near the app. */
 export async function begin(k: Kit, who: Person, pack?: Package): Promise<{ url?: string; done?: boolean }> {
   const firm = who.role === 'customer' ? undefined : await firmBy(k, who.firm_id)
-  if (who.role === 'creator' || who.role === 'employee' || firm?.free || (who.free && !pack)) throw new Fail('There is nothing for you to pay.')
-  if (firm && firm.owner_id !== who.id) throw new Fail('Your membership is paid by whoever set up your company’s account.')
-  const kind = firm ? ('firm' as const) : ('customer' as const)
-  const id = firm ? firm.id : who.id
-  const m = await membershipOf(k, firm ? { firm: id } : { customer: id })
-  const customer = await payer(k, who, kind, id, m)
+  if (firm?.free || (who.free && !pack)) throw new Fail('There is nothing for you to pay.')
+  const p = await payerOf(k, who, 'Your membership is paid by whoever set up your company’s account.')
+  const { kind, id } = p
+  const customer = await customerOf(k, p)
   await shutOpen(k, customer)
   // paid a moment ago, and the message has not reached us yet: it must not be paid twice
   const had = await k.stripe<{ data: Subscription[] }>('GET', 'subscriptions', { customer, status: 'all', limit: 20 })
@@ -213,6 +196,7 @@ export async function begin(k: Kit, who: Person, pack?: Package): Promise<{ url?
   if (running) {
     if (!pack) {
       await record(k, running)
+      await theirCard(k, (await membershipOf(k, firm ? { firm: id } : { customer: id }))!)
       return { done: true }
     }
     await setLines(k, running.id, await customerLines(k, who, pack))
@@ -223,6 +207,7 @@ export async function begin(k: Kit, who: Person, pack?: Package): Promise<{ url?
   const s = await k.stripe<{ url: string }>('POST', 'checkout/sessions', {
     mode: 'subscription',
     customer,
+    payment_method_types: ['card'],
     line_items: line_items as unknown as Params[],
     success_url: `${k.home}/?paid=1`,
     cancel_url: `${k.home}/?paid=0`,
@@ -231,19 +216,17 @@ export async function begin(k: Kit, who: Person, pack?: Package): Promise<{ url?
   return { url: s.url }
 }
 
-/** The card company's page for changing a card, seeing receipts, and leaving. */
+/** The card company's page for seeing receipts, and leaving. The card itself is changed from the app: see giveCard. */
 export async function portal(k: Kit, who: Person): Promise<{ url: string }> {
-  const firm = who.role === 'customer' ? undefined : await firmBy(k, who.firm_id)
-  if (firm && firm.owner_id !== who.id) throw new Fail('Only whoever set up your company’s account can do that.')
-  const m = await membershipOf(k, firm ? { firm: firm.id } : { customer: who.id })
+  const { m } = await payerOf(k, who)
   if (!m?.stripe_customer) throw new Fail('There is no membership to manage yet.')
-  // what can be done there is set here: leaving, cards and receipts, but not changing the number of engineers behind the app's back
+  // what can be done there is set here: leaving and receipts, but not changing the number of engineers behind the app's back
   const all = await k.stripe<{ data: { id: string; metadata?: { app?: string } }[] }>('GET', 'billing_portal/configurations', { active: true, limit: 100 })
   const mine =
-    all.data.find((x) => x.metadata?.app === 'eproject') ??
+    all.data.find((x) => x.metadata?.app === 'eproject-receipts') ??
     (await k.stripe<{ id: string }>('POST', 'billing_portal/configurations', {
-      metadata: { app: 'eproject' },
-      features: { payment_method_update: { enabled: true }, invoice_history: { enabled: true }, subscription_cancel: { enabled: true, mode: 'at_period_end' } },
+      metadata: { app: 'eproject-receipts' },
+      features: { payment_method_update: { enabled: false }, invoice_history: { enabled: true }, subscription_cancel: { enabled: true, mode: 'at_period_end' } },
     }))
   return k.stripe<{ url: string }>('POST', 'billing_portal/sessions', { customer: m.stripe_customer, configuration: mine.id, return_url: `${k.home}/?back=1` })
 }
@@ -267,7 +250,7 @@ export async function payRequest(k: Kit, who: Person, id: string): Promise<{ url
     await requestPaid(k, id)
     return { done: true }
   }
-  const customer = await payer(k, who, 'customer', who.id, m)
+  const customer = await customerOf(k, { kind: 'customer', id: who.id, who, m })
   await shutOpen(k, customer)
   const before = await k.stripe<{ data: { payment_status: string; metadata?: { request?: string } }[] }>('GET', 'checkout/sessions', { customer, status: 'complete', limit: 100 })
   if (before.data.some((s) => s.metadata?.request === id && s.payment_status === 'paid')) {
@@ -277,6 +260,7 @@ export async function payRequest(k: Kit, who: Person, id: string): Promise<{ url
   const s = await k.stripe<{ url: string }>('POST', 'checkout/sessions', {
     mode: 'payment',
     customer,
+    payment_method_types: ['card'],
     line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: r.fee_pence, product_data: { name: `Add-on request: ${r.title}`.slice(0, 240) } } }],
     metadata: { request: id },
     success_url: `${k.home}/?request=${id}`,
@@ -289,64 +273,82 @@ export async function requestPaid(k: Kit, id: string, body: object = {}): Promis
   await k.db(`requests?id=eq.${id}&status=eq.draft`, { method: 'PATCH', body: { status: 'sent', paid_at: new Date().toISOString(), ...body } })
 }
 
-// ───────────────────────── credit for the AI ─────────────────────────
+// ───────────────────────── their card, and what it was refused for ─────────────────────────
 
-interface Bought {
-  id: string
-  payment_status: string
-  amount_total?: number
-  metadata?: { ai_credit?: string; whose?: string; by?: string; pence?: string }
+/**
+ * They have been on the card company's page, and what was paid there has been put down. See which card they pay by now: whatever the one before it would not pay is asked of
+ * it. Gives back why, if it was refused as well.
+ */
+export async function theirCard(k: Kit, m: Membership): Promise<string | undefined> {
+  const card = await seeCard(k, m)
+  if (!card.id) return undefined
+  let why: string | undefined
+  if (m.status === 'past_due' && m.stripe_customer) {
+    const left = await k.stripe<{ data: { id: string }[] }>('GET', 'invoices', { customer: m.stripe_customer, status: 'open', limit: 10 })
+    for (const x of left.data)
+      try {
+        await k.stripe('POST', `invoices/${x.id}/pay`)
+      } catch (e) {
+        if (e instanceof CardRefused) why = e.message
+        else console.error(e)
+      }
+    if (m.stripe_subscription) await refresh(k, m.stripe_subscription)
+  }
+  const person = m.customer_id ?? (await firmBy(k, m.firm_id))?.owner_id
+  const took = person ? await tryAgain(k, person, { firm: m.firm_id, customer: m.customer_id }, card.id) : undefined
+  return why ?? took?.why
 }
-/** Credit that has been paid for goes in, once however often it is heard of. */
-async function creditPaid(k: Kit, s: Bought): Promise<void> {
-  const { ai_credit: id, whose, by, pence } = s.metadata ?? {}
-  const n = Number(pence)
-  if (s.payment_status !== 'paid' || !isId(id) || (whose !== 'firm' && whose !== 'customer') || !Number.isInteger(n) || n <= 0) return
-  const [was] = await k.db<{ id: number }[]>(`ai_credit?stripe=eq.${encodeURIComponent(s.id)}&select=id`)
-  if (was) return
-  await k.db('ai_credit', { method: 'POST', body: { [whose === 'firm' ? 'firm_id' : 'customer_id']: id, what: 'bought', pence: n, by_id: isId(by) ? by : null, said: '', stripe: s.id } }).catch((e: unknown) => {
-    if (!/23505/.test(String(e))) throw e
-  })
+/** They are back from the card company's page. What was done there is looked up, as its own word of it can be a while coming. */
+export async function look(k: Kit, who: Person): Promise<{ why?: string }> {
+  const p = await payerOf(k, who)
+  const mine = () => membershipOf(k, p.firm ? { firm: p.id } : { customer: p.id })
+  if (!p.m?.stripe_customer) return {}
+  await cardsReady(k)
+  const m = await mine()
+  if (!m?.stripe_customer) return {}
+  const had = await k.stripe<{ data: Subscription[] }>('GET', 'subscriptions', { customer: m.stripe_customer, status: 'all', limit: 20 })
+  const s = had.data.find((x) => paid(x.status)) ?? had.data.find((x) => x.id === m.stripe_subscription)
+  if (s) await record(k, s)
+  await pagesPaid(k, m)
+  return { why: await theirCard(k, (await mine())!) }
 }
-/** The least and the most that can be put in at once, in pounds. */
-const [LEAST_IN, MOST_IN] = [5, 200]
-/** Put credit in for the AI, by card: the card company's page to pay on. With no amount it only sees to what has been paid for already. */
-export async function buyCredit(k: Kit, who: Person, pounds: unknown): Promise<{ url?: string; done?: boolean }> {
-  const a = await k.db<{ may: boolean; pays?: boolean; owner?: boolean }>('rpc/ai_allowed', { method: 'POST', body: { person: who.id } })
-  if (!a.may || !a.pays) throw new Fail('There is nothing for you to pay for the AI.')
-  if (!a.owner) throw new Fail('Whoever set up your company’s account puts in the credit for the AI.')
-  const whose = who.role === 'customer' ? ('customer' as const) : ('firm' as const)
-  const id = whose === 'firm' ? who.firm_id! : who.id
-  const m = await membershipOf(k, whose === 'firm' ? { firm: id } : { customer: id })
-  if (pounds === undefined && !m?.stripe_customer) return { done: true }
-  const customer = await payer(k, who, whose, id, m)
-  const before = await k.stripe<{ data: Bought[] }>('GET', 'checkout/sessions', { customer, status: 'complete', limit: 100 })
-  for (const s of before.data) if (s.metadata?.ai_credit) await creditPaid(k, s)
-  if (pounds === undefined) return { done: true }
-  const n = Number(pounds)
-  if (!Number.isInteger(n) || n < LEAST_IN || n > MOST_IN) throw new Fail(`Put in between £${LEAST_IN} and £${MOST_IN}, in whole pounds.`)
-  await shutOpen(k, customer)
-  const s = await k.stripe<{ url: string }>('POST', 'checkout/sessions', {
-    mode: 'payment',
-    customer,
-    line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: n * 100, product_data: { name: 'EProject: credit for the AI' } } }],
-    metadata: { ai_credit: id, whose, by: who.id, pence: String(n * 100) },
-    success_url: `${k.home}/?credit=1`,
-    cancel_url: `${k.home}/?credit=0`,
-  })
-  return { url: s.url }
+/** They want no card kept. Not while there is something that it pays for. */
+export async function removeCard(k: Kit, who: Person): Promise<{ done: true }> {
+  const { m, firm, id } = await payerOf(k, who)
+  if (!m?.card) return { done: true }
+  if (paid(m.status) && !m.ending) throw new Fail('Your membership is paid by this card. Put another in its place, or stop the membership first.')
+  const took = await takeDue(k, who.id, { rest: true, press: true })
+  if (took.how !== 'nothing' && took.how !== 'paid') throw new Fail('What has been used of the AI has to be paid for first.')
+  await dropCard(k, m)
+  await k.db(`ai_tabs?${firm ? `firm_id=eq.${id}` : `customer_id=eq.${id}`}`, { method: 'PATCH', body: { agreed_at: null, agreed_by: null } })
+  return { done: true }
 }
 
+interface Heard {
+  type: string
+  livemode?: boolean
+  data: { object: { id: string; subscription?: string | null; customer?: string | null; metadata?: { request?: string; ai?: string } | null }; previous_attributes?: { customer?: string } }
+}
 /** A message from the card company. It is only a nudge: what it is about is looked up afresh. */
-export async function heard(k: Kit, event: { type: string; data: { object: { id: string; subscription?: string | null; payment_status?: string; metadata?: { request?: string; ai_credit?: string } } } }): Promise<void> {
+export async function heard(k: Kit, event: Heard): Promise<void> {
+  // one about pretend cards says nothing of real ones, nor the other way about
+  if (typeof event.livemode === 'boolean' && event.livemode !== isReal(k)) return
   const o = event.data.object
+  const of = async (customer: string | null | undefined) => (customer ? (await k.db<Membership[]>(`memberships?stripe_customer=eq.${encodeURIComponent(customer)}&select=*`))[0] : undefined)
   if (event.type.startsWith('customer.subscription.')) await refresh(k, o.id)
   else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
-    if (o.subscription) await refresh(k, o.subscription)
-    else if (isId(o.metadata?.request)) {
-      const s = await k.stripe<{ payment_status: string; metadata?: { request?: string } }>('GET', `checkout/sessions/${o.id}`)
-      if (s.payment_status === 'paid' && isId(s.metadata?.request)) await requestPaid(k, s.metadata.request)
-    } else if (isId(o.metadata?.ai_credit)) await creditPaid(k, await k.stripe<Bought>('GET', `checkout/sessions/${o.id}`))
+    const s = await k.stripe<PaidPage & { subscription?: string | null; customer?: string | null; metadata?: { request?: string; ai_credit?: string } | null }>('GET', `checkout/sessions/${o.id}`)
+    if (s.subscription) await refresh(k, s.subscription)
+    else if (s.metadata?.ai_credit) await pagePaid(k, s)
+    else if (isId(s.metadata?.request) && s.payment_status === 'paid') await requestPaid(k, s.metadata.request)
+    const m = await of(s.customer)
+    if (m) await theirCard(k, m)
+  } else if (event.type.startsWith('payment_intent.')) {
+    if (o.metadata?.ai) await heardOfPayment(k, o.id)
+  } else if (event.type.startsWith('payment_method.')) {
+    // nothing is asked of a new card yet: they may be paying with it at this moment
+    const m = await of(o.customer ?? event.data.previous_attributes?.customer)
+    if (m) await seeCard(k, m)
   }
 }
 

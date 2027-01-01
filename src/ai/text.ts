@@ -62,5 +62,8 @@ export function blocksOf(text: string): Block[] {
   return out
 }
 
+/** An amount in pence, as it is on a bill: £3.40, or £10. */
+export const pounds2 = (pence: number): string => `£${(Math.round(Math.max(0, pence)) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, '')}`
+
 /** An amount in pence, as it is said. */
 export const inPence = (n: number): string => (n <= 0 ? 'nothing' : n < 1 ? 'less than 1p' : n < 99.5 ? `${Math.round(n)}p` : `£${(n / 100).toFixed(2).replace('.00', '')}`)

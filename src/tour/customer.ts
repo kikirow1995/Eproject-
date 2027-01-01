@@ -240,7 +240,7 @@ const SECTIONS: Section[] = [
     pages: ['screen:account'],
     steps: [
       { title: 'Your membership', say: 'Account shows what you pay and when it is next taken. If your electrician has let you in free, it says so.', ui: { screen: 'account' }, at: '.card{Membership}' },
-      { title: 'Stop when you like', say: 'Card, receipts and stopping is all behind this one button. Your quotes and invoices stay with you, whether you pay or not.', at: B('Card, receipts') },
+      { title: 'Stop when you like', say: 'Receipts and stopping are behind this one button, and the card that pays is beside it. Your quotes and invoices stay with you, whether you pay or not.', at: B('Receipts, and stopping') },
       { title: 'That is all of it', say: 'Everything your electrician does for you ends up here, on any phone or computer you sign in on. Leave the demo with the cross, and it is your own again.', ui: { screen: 'home' }, at: T('builds') },
     ],
   },

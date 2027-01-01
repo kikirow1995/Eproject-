@@ -3,19 +3,25 @@
 // of the tools in supabase/ai/tools.mjs, and the app of whoever is asking does it on their own job and says how it went. Nothing it can
 // ask for reaches the app's own code, this server, or anybody else's work.
 import Claude from './claude.js'
-import { clean, contentOf, endOf, filesIn, type Line, NO_MONEY, type Pic, recapOf, resultContent, tidyResults, tidySent, titleOf } from './chatSay.ts'
+import { clean, contentOf, endOf, filesIn, type Line, NO_MONEY, notFor, paidWords, type Pic, recapOf, resultContent, shut, tidyResults, tidySent, titleOf, type Why } from './chatSay.ts'
 import { Fail, isId, type Kit, needId, type Person } from './kit.ts'
-import { choices, isEffort, USUAL } from './models.ts'
+import { chosen, choices, EFFORTS, type Open } from './models.ts'
+import { isOff, type Side } from './skills.ts'
+import { takeDue } from './tab.ts'
 
 interface Chat {
   id: string
   owner_id: string
+  /** Which of the two apps it is in. */
+  side: Side
   title: string
   job_id: string | null
   job_name: string
   model: string
   effort: string
   session: string | null
+  /** Which tools its session has been given: see toolsOf. */
+  tools: string
   status: 'idle' | 'working' | 'asking'
   device: string | null
   turn_event: string | null
@@ -34,11 +40,17 @@ interface Allowed {
   pence?: number
   /** The most that the next thing asked for can come to, in US cents. */
   room?: number
-  why?: 'month' | 'credit' | null
-  models?: string[] | null
-  effort?: string
+  why?: Why | null
+  /** Which models, and how hard each can think. Nothing said is all of it. */
+  open?: Open | null
+  /** What has been switched off for them: see skills.ts. */
+  off?: string[]
   fee?: number
   rate?: number
+  /** What has been used this week and the most that can be, in pence, and whether there is a card that it is taken from. */
+  week?: number
+  limit?: number
+  card?: boolean
 }
 /** As much of what goes on in a session as is looked at here. */
 interface Happened {
@@ -65,25 +77,28 @@ const LEAST = 5
 const WATCHED = ['user.message', 'agent.message', 'agent.custom_tool_use', 'session.error', 'session.status_idle', 'session.status_running', 'session.status_terminated'] as const
 
 const AGENTS: Partial<Record<Person['role'], string>> = { creator: 'CHAT_CREATOR', engineer: 'CHAT_ENGINEER', customer: 'CHAT_CUSTOMER' }
-const setUp = (k: Kit, who: Person) => {
-  const [key, place, agent] = ['ANTHROPIC_API_KEY', 'BOARD_PLACE', AGENTS[who.role] ?? ''].map((x) => (x ? k.env(x)?.trim() : undefined))
+/** In Certiphase it is one of its own, which knows of the company's jobs and hours. */
+const IN_TEAM = 'CHAT_TEAM'
+const setUp = (k: Kit, who: Person, side: Side) => {
+  const which = side === 'certiphase' ? IN_TEAM : (AGENTS[who.role] ?? '')
+  const [key, place, agent] = ['ANTHROPIC_API_KEY', 'BOARD_PLACE', which].map((x) => (x ? k.env(x)?.trim() : undefined))
   // which of the assistant's versions it was that was put in last. With none said, nobody knows whether a chat is from before that
-  const version = k.env(`${AGENTS[who.role]}_V`)?.trim()
+  const version = k.env(`${which}_V`)?.trim()
   return key && agent && place ? { key, agent, place, version } : undefined
 }
-function claudeOf(k: Kit, who: Person) {
-  const set = setUp(k, who)
+function claudeOf(k: Kit, who: Person, side: Side) {
+  const set = setUp(k, who, side)
   if (!set) throw new Fail('The AI has not been set up yet.', 503)
   return { ...set, claude: new Claude({ apiKey: set.key, baseURL: k.env('ANTHROPIC_API'), maxRetries: 2, timeout: 60000 }) }
 }
 type Its = ReturnType<typeof claudeOf>['claude']
 
-/** A chat keeps the tools that it was begun with. One from before there were others is given what there is now, once: what it was told at the start stays as it was. */
-async function newTools(claude: Its, is: Awaited<ReturnType<Its['beta']['sessions']['retrieve']>>, agent: string, version: string | undefined) {
-  if (!version || String(is.agent.version) === version || is.metadata?.tools === version) return undefined
-  const now = await claude.beta.agents.retrieve(agent).catch(() => undefined)
-  const tools = now?.tools.flatMap((t) => (t.type === 'custom' ? [t] : []))
-  return tools?.length ? { agent: { tools }, metadata: { tools: version } } : undefined
+/** Which tools a chat ought to have, in a word: those of the assistant as it is now, less what is switched off for them. */
+const toolsOf = (version: string | number, off: readonly string[]): string => [version, ...[...off].sort()].join(' ')
+/** The assistant's tools as they are now, less those. */
+async function theTools(claude: Its, agent: string, off: readonly string[]) {
+  const now = await claude.beta.agents.retrieve(agent)
+  return now.tools.flatMap((t) => (t.type === 'custom' && !isOff(t.name, off) ? [t] : []))
 }
 
 /** What went wrong at the other end, in words. The rest of it is for the log. */
@@ -98,15 +113,30 @@ function inWords(e: unknown): string {
   return 'That did not go through. Try again.'
 }
 
-const allowed = (k: Kit, who: Person) => k.db<Allowed>('rpc/ai_allowed', { method: 'POST', body: { person: who.id } })
+const allowed = (k: Kit, who: string, side: Side) => k.db<Allowed>('rpc/ai_allowed', { method: 'POST', body: { person: who, side } })
+const short = (a: Allowed): boolean => (a.room ?? 0) < LEAST
 
-/** Whether the AI is there for whoever is asking, what they can choose between, and what they have left. */
-export async function chatState(k: Kit, who: Person) {
-  const on = !!setUp(k, who)
-  const a = await allowed(k, who)
+/** Whether the AI is there for whoever is asking, what they can choose between, what it can do for them, and how they stand. */
+export async function chatState(k: Kit, who: Person, side: Side = 'eproject') {
+  const on = !!setUp(k, who, side)
+  const a = await allowed(k, who.id, side)
   if (!a.may) return { on, may: false }
-  const { models, efforts } = choices(a.models, a.effort)
-  return { on, may: true, pays: !!a.pays, owner: !!a.owner, pence: a.pence ?? 0, why: (a.room ?? 0) < LEAST ? (a.why ?? 'credit') : null, models: models.map((m) => m.id), efforts }
+  const { models, efforts } = choices(a.open)
+  return {
+    on,
+    may: true,
+    pays: !!a.pays,
+    owner: !!a.owner,
+    pence: a.pence ?? 0,
+    why: short(a) ? (a.why ?? 'credit') : null,
+    said: short(a) ? shut(a) : undefined,
+    models: models.map((m) => m.id),
+    // for an app from before each model had its own: whatever any of them can have
+    efforts: EFFORTS.filter((e) => models.some((m) => efforts[m.id].includes(e))),
+    open: efforts,
+    off: a.off ?? [],
+    ...(a.pays ? { week: a.week ?? 0, limit: a.limit ?? 0, card: !!a.card } : {}),
+  }
 }
 
 async function mine(k: Kit, who: Person, id: string): Promise<Chat> {
@@ -135,6 +165,20 @@ async function put(k: Kit, chat: string, who: string, words: string, event: stri
 
 const centsOf = (s: { usage?: { list_cost?: { amount?: string } | null } | null } | undefined): number => Math.round(Number(s?.usage?.list_cost?.amount ?? 0)) || 0
 const settle = (k: Kit, c: Pick<Chat, 'id' | 'session'>, total: number, now: Chat['status'] | null) => k.db('rpc/ai_settle', { method: 'POST', body: { chat: c.id, its: c.session, total, now_is: now } })
+/** What is due for it is paid for, and they are told in the chat when it is, or when it could not be. Nothing of this stops what they were doing. Gives back whether there was anything to say. */
+async function payFor(k: Kit, c: Pick<Chat, 'id' | 'owner_id' | 'side'>): Promise<boolean> {
+  if (c.side !== 'eproject') return false
+  try {
+    const took = await takeDue(k, c.owner_id)
+    if (took.how === 'nothing') return false
+    const say = paidWords(took, !!(await allowed(k, c.owner_id, c.side)).owner)
+    if (say) await put(k, c.id, 'note', say, `paid ${took.id} ${took.how}`)
+    return !!say
+  } catch (e) {
+    console.error(e)
+    return false
+  }
+}
 /** What a chat has come to by now is put down, and it is asked for nothing more. */
 async function close(k: Kit, claude: Its, c: Chat): Promise<void> {
   if (!c.session) return void (await patch(k, c.id, { status: 'idle', held_cents: 0 }))
@@ -143,16 +187,18 @@ async function close(k: Kit, claude: Its, c: Chat): Promise<void> {
     throw e
   })
   await settle(k, c, centsOf(s), 'idle')
+  await payFor(k, c)
 }
 
 // ───────────────────────── pictures ─────────────────────────
 
 /** One picture, handed on to Anthropic. It is said by its number from then on, and is let go of by itself after two months. */
 export async function chatFile(k: Kit, who: Person, body: Record<string, unknown>) {
-  const { claude } = claudeOf(k, who)
-  const a = await allowed(k, who)
+  const side = sideOf(body.side)
+  const { claude } = claudeOf(k, who, side)
+  const a = await allowed(k, who.id, side)
   if (!a.may) throw new Fail('The AI has not been switched on for you.', 403)
-  if ((a.room ?? 0) < LEAST) throw new Fail(shut(a), 402)
+  if (short(a)) throw new Fail(shut(a), 402)
   const data = typeof body.data === 'string' ? body.data : ''
   if (!data || data.length > 9000000) throw new Fail('That picture is too big to send.')
   let bytes: Uint8Array<ArrayBuffer>
@@ -173,7 +219,7 @@ export async function chatFile(k: Kit, who: Person, body: Record<string, unknown
     throw new Fail(inWords(e), 502)
   }
 }
-const shut = (a: Allowed) => (a.why === 'month' ? 'You have used the AI as much as you can this month.' : 'There is no AI credit left. Put some more in to carry on.')
+const sideOf = (x: unknown): Side => (x === 'certiphase' ? 'certiphase' : 'eproject')
 
 // ───────────────────────── saying something ─────────────────────────
 
@@ -315,12 +361,17 @@ async function follow(k: Kit, claude: Its, chat: Chat, a: Allowed, write: Write,
     // that was the end of something before this, and it has gone straight on
     if (stopReason === 'end_turn' && s?.status === 'running') return false
     await settle(k, c, Math.max(cents, centsOf(s)), 'idle')
-    // they may have pressed Stop since this began to listen
-    const [was] = await k.db<Pick<Chat, 'stopped'>[]>(`ai_chats?id=eq.${c.id}&select=stopped`)
+    // they may have pressed Stop since this began to listen, or it may have begun to before what they said had gone
+    const [was] = await k.db<Pick<Chat, 'stopped' | 'turn_event'>[]>(`ai_chats?id=eq.${c.id}&select=stopped,turn_event`)
     if (stopReason === 'terminated') await patch(k, c.id, { session: null, seen_cents: 0 })
-    const end = endOf(stopReason, error, { pays: !!a.pays, stopped: !!was?.stopped })
+    const told = a.pays && (await payFor(k, c))
+    // whether anything more can be asked for now, and if not, why. Where that is the card, it has just been said
+    const now = await allowed(k, c.owner_id, c.side)
+    const no = !now.may || !short(now) || now.why === 'busy' ? undefined : told && now.why === 'card' ? '' : shut(now)
+    const end = endOf(stopReason, error, { stopped: !!was?.stopped, no })
     // one note of it, however many are listening
-    if (end.words) await put(k, c.id, 'note', end.words, c.turn_event ? `end ${c.turn_event}` : null)
+    const words = end.words ?? (end.why === 'done' ? no : undefined)
+    if (words) await put(k, c.id, 'note', words, was?.turn_event ? `end ${was.turn_event}` : null)
     await catchUp()
     write({ t: 'end', why: end.why, ...(await moneyOf(k, c.id, a)) })
     return true
@@ -377,15 +428,19 @@ async function letGo(k: Kit, claude: Its, c: Chat, why: string): Promise<void> {
 
 /** Say something in a chat, or begin one with it. What comes back is what Claude says, as it says it. */
 export async function send(k: Kit, who: Person, body: Record<string, unknown>): Promise<Response> {
-  const { claude, agent, place, version } = claudeOf(k, who)
-  const a = await allowed(k, who)
+  const old = isId(body.chat) ? await mine(k, who, body.chat) : undefined
+  const side = old?.side ?? sideOf(body.side)
+  const { claude, agent, place, version } = claudeOf(k, who, side)
+  const a = await allowed(k, who.id, side)
   if (!a.may) throw new Fail('The AI has not been switched on for you.', 403)
-  if ((a.room ?? 0) < LEAST) throw new Fail(shut(a), 402)
+  if (short(a)) throw new Fail(shut(a), 402)
   const s = tidySent(body)
   if (!s.words && !s.files.length) throw new Fail('There is nothing to send.')
-  const can = choices(a.models, a.effort)
-  const model = can.models.find((m) => m.id === body.model)?.id ?? can.models.find((m) => m.id === USUAL.model)?.id ?? can.models[0].id
-  const effort = isEffort(body.effort) && can.efforts.includes(body.effort) ? body.effort : can.efforts.includes(USUAL.effort) ? USUAL.effort : can.efforts.at(-1)!
+  const off = a.off ?? []
+  if (off.length) s.app = [s.app, notFor(off)].filter(Boolean).join('\n')
+  const pick = chosen(a.open, body.model, body.effort)
+  if (!pick) throw new Fail('The AI has not been switched on for you.', 403)
+  const { model, effort } = pick
   if (s.files.length) {
     const own = await k.db<{ id: string }[]>(`ai_files?owner_id=eq.${who.id}&id=in.(${s.files.map((f) => `"${f.id}"`).join(',')})&select=id`)
     if (own.length !== new Set(s.files.map((f) => f.id)).size) throw new Fail('One of the pictures is not there any more. Take it off and add it again.')
@@ -396,8 +451,8 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
 
   let c: Chat
   let before: { recap: string; files: Pic[] } | undefined
-  if (isId(body.chat)) {
-    c = await mine(k, who, body.chat)
+  if (old) {
+    c = old
     if (c.status === 'working' && Date.now() - Date.parse(c.last_at) < 5 * MINUTE) throw new Fail('Claude is still at work on the last thing. Press Stop first, or wait for it.', 409)
     if (c.status !== 'idle') {
       // it was left in the middle of something: that is over with first
@@ -419,7 +474,7 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
     if (!got) throw new Fail('Claude is still at work on the last thing. Press Stop first, or wait for it.', 409)
     c = got
   } else {
-    c = (await k.db<Chat[]>('ai_chats', { method: 'POST', body: { owner_id: who.id, title: titleOf(s), model, effort, ...working } }))[0]
+    c = (await k.db<Chat[]>('ai_chats', { method: 'POST', body: { owner_id: who.id, side, title: titleOf(s), model, effort, ...working } }))[0]
   }
   let line: Line | undefined
   try {
@@ -427,7 +482,7 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
     if (s.files.length) await k.db(`ai_files?owner_id=eq.${who.id}&id=in.(${s.files.map((f) => `"${f.id}"`).join(',')})`, { method: 'PATCH', body: { chat_id: c.id } })
   } catch (e) {
     // it was never asked: nothing is held for it, something else can be said, and one that was begun for this is not left behind with nothing in it
-    await (isId(body.chat) ? patch(k, c.id, { status: 'idle', held_cents: 0 }) : k.db(`ai_chats?id=eq.${c.id}`, { method: 'DELETE' })).catch((x) => console.error(x))
+    await (old ? patch(k, c.id, { status: 'idle', held_cents: 0 }) : k.db(`ai_chats?id=eq.${c.id}`, { method: 'DELETE' })).catch((x) => console.error(x))
     throw e
   }
 
@@ -438,19 +493,33 @@ export async function send(k: Kit, who: Person, body: Record<string, unknown>): 
       const room = Math.max(LEAST, Math.floor(a.room ?? LEAST))
       if (!c.session) {
         const made = await claude.beta.sessions.create({
-          agent: { type: 'agent_with_overrides', id: agent, model: { id: model, effort } },
+          // what has been switched off for them is not there to be used at all
+          agent: { type: 'agent_with_overrides', id: agent, model: { id: model, effort }, ...(off.length ? { tools: await theTools(claude, agent, off) } : {}) },
           environment_id: place,
           title: 'A chat',
           budget: { type: 'limit', max_list_cost: { amount: String(room), currency: 'USD' } },
         })
-        c = (await patch(k, c.id, { session: made.id, seen_cents: 0 })) ?? { ...c, session: made.id, seen_cents: 0 }
+        const its = { session: made.id, seen_cents: 0, tools: toolsOf(made.agent.version, off) }
+        c = (await patch(k, c.id, its)) ?? { ...c, ...its }
       } else {
         const is = await claude.beta.sessions.retrieve(c.session)
         await settle(k, c, centsOf(is), null)
         const budget = { type: 'limit' as const, max_list_cost: { amount: String(centsOf(is) + room), currency: 'USD' as const } }
-        const tools = await newTools(claude, is, agent, version)
-        // it goes on with what it had if it will not have them: only then is there anything to say about it
-        if (!tools || !(await claude.beta.sessions.update(c.session, { budget, ...tools }).catch((e) => void console.error(e)))) await claude.beta.sessions.update(c.session, { budget })
+        // it keeps the tools that it was begun with, until there are others, or some are switched off for them or on again. What it was told at the start stays as it was
+        const want = toolsOf(version ?? is.agent.version, off)
+        const has = c.tools || is.metadata?.tools || String(is.agent.version)
+        if (want === has) await claude.beta.sessions.update(c.session, { budget })
+        else {
+          try {
+            await claude.beta.sessions.update(c.session, { budget, agent: { tools: await theTools(claude, agent, off) } })
+            await patch(k, c.id, { tools: want })
+          } catch (e) {
+            // it can go on without what is new. Not with what has been taken from them
+            if (off.some((x) => !has.split(' ').includes(x))) throw e
+            console.error(e)
+            await claude.beta.sessions.update(c.session, { budget })
+          }
+        }
       }
       await follow(k, claude, c, a, write, gone, {
         say: async () => {
@@ -478,8 +547,8 @@ export async function listen(k: Kit, who: Person, body: Record<string, unknown>)
   let c = await mine(k, who, needId(body.chat))
   if (body.take === true && typeof body.device === 'string') c = (await patch(k, c.id, { device: body.device.slice(0, 80) })) ?? c
   const after = Number.isInteger(body.after) ? (body.after as number) : 0
-  const { claude } = claudeOf(k, who)
-  const a = await allowed(k, who)
+  const { claude } = claudeOf(k, who, c.side)
+  const a = await allowed(k, who.id, c.side)
   return live(async (write, gone) => {
     for (const m of await lines(k, c.id, `&id=gt.${after}`)) write({ t: 'said', m })
     if (c.status === 'idle' || !c.session) {
@@ -494,10 +563,10 @@ export async function listen(k: Kit, who: Person, body: Record<string, unknown>)
 /** What came of what the app was asked to do. Claude goes on from it, and that is what comes back. */
 export async function results(k: Kit, who: Person, body: Record<string, unknown>): Promise<Response> {
   const c = await mine(k, who, needId(body.chat))
-  const { claude } = claudeOf(k, who)
+  const { claude } = claudeOf(k, who, c.side)
   const got = tidyResults(body.results)
   if (!c.session || !got.length) throw new Fail('There is nothing waiting for that any more.', 409)
-  const a = await allowed(k, who)
+  const a = await allowed(k, who.id, c.side)
   const names = new Map((Array.isArray(body.results) ? body.results : []).map((r) => [String((r as Row).id), String((r as Row).name ?? '').slice(0, 60)]))
   return live(async (write, gone) => {
     const done = await k.db<{ event: string }[]>(`ai_said?chat_id=eq.${c.id}&who=eq.did&event=in.(${got.map((r) => `"${r.id}"`).join(',')})&select=event`)
@@ -528,24 +597,24 @@ type Row = Record<string, unknown>
 export async function stopChat(k: Kit, who: Person, id: string) {
   const c = await mine(k, who, id)
   if (c.status === 'idle') return { ok: true }
-  const { claude } = claudeOf(k, who)
+  const { claude } = claudeOf(k, who, c.side)
   await patch(k, c.id, { stopped: true })
   if (c.session) await letGo(k, claude, c, 'They pressed Stop. Leave it there and wait for what they say next.')
   await close(k, claude, c)
-  return { ok: true, ...(await moneyOf(k, c.id, await allowed(k, who))) }
+  return { ok: true, ...(await moneyOf(k, c.id, await allowed(k, who.id, c.side))) }
 }
 
 /** A chat that is not wanted any more: nothing of it is left, here or at Anthropic. */
 export async function deleteChat(k: Kit, who: Person, id: string) {
   const c = await mine(k, who, id)
-  const set = setUp(k, who)
+  const set = setUp(k, who, c.side)
   if (set && c.session) {
-    const { claude } = claudeOf(k, who)
+    const { claude } = claudeOf(k, who, c.side)
     if (c.status !== 'idle') await letGo(k, claude, c, 'They have deleted this chat.').catch((e) => console.error(e))
     await close(k, claude, c).catch((e) => console.error(e))
     if (!(await clear(k, claude, c))) throw new Fail('It could not be deleted just now. Try again in a minute.', 503)
   }
-  if (set) await dropFiles(k, claudeOf(k, who).claude, `chat_id=eq.${c.id}`)
+  if (set) await dropFiles(k, claudeOf(k, who, c.side).claude, `chat_id=eq.${c.id}`)
   await k.db(`ai_chats?id=eq.${c.id}`, { method: 'DELETE' })
   return { ok: true }
 }

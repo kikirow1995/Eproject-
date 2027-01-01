@@ -9,11 +9,11 @@ import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { Hosts } from '../ui/Hosts'
 import { Loading } from '../ui/Loading'
 import { fetchTheRest, soon, twice } from '../ui/lazy'
-import { backFromPaying, begin, check, chosen, lastRole, leave } from './api'
+import { begin, check, chosen, lastRole, leave } from './api'
 import './account.css'
 import { CONTACT } from './config'
 import { FromLink, Front, SignIn, Welcome } from './SignIn'
-import { useSide } from './side'
+import { askedByName, setSide, useSide } from './side'
 import { OneSide } from './Sides'
 import { inEProject, onTeam, useAccount } from './state'
 import { startSync } from './sync'
@@ -70,11 +70,13 @@ function usePage(): ReactNode {
     void (async () => {
       const back = new URLSearchParams(location.search)
       await begin()
-      const said = await backFromPaying()
+      if (!['paid', 'card', 'ai', 'credit', 'request', 'back'].some((x) => back.has(x))) return
+      const said = await twice(() => import('./paying')).then((m) => m.backFromPaying())
       if (!said) return
       setWord(said)
       if (back.has('request')) useStore.getState().setUi({ screen: 'requests' })
-      if (back.has('credit')) useStore.getState().setUi({ screen: 'account' })
+      // what was paid for, or paid with, is on that page
+      if (['card', 'ai', 'credit'].some((x) => back.has(x))) useStore.getState().setUi({ screen: 'account' })
       setTimeout(() => useStore.getState().toast(said, 7000), 900)
       setTimeout(() => setWord(undefined), 12000)
     })()
@@ -99,6 +101,24 @@ function usePage(): ReactNode {
     if (go()) return
     return useStore.subscribe((s, was) => void (s.ready && !was.ready && go()))
   }, [inside])
+  // what the creator gives them, or takes away, is so in a few seconds
+  const real = phase === 'in' && !!me && !me.madeUp && me.role !== 'creator'
+  useEffect(() => {
+    if (!real || isAside()) return
+    let stop: (() => void) | undefined
+    let over = false
+    const from = useAccount.getState().me
+    void twice(() => import('./watch')).then((m) => void (over || (stop = m.watchStanding(from)))).catch(() => {})
+    return () => {
+      over = true
+      stop?.()
+    }
+  }, [real])
+  // whoever used this device last had Certiphase, or they had it themselves until just now. They have only the one, and that is where they are taken
+  const stray = phase === 'in' && side === 'certiphase' && !!me && me.role !== 'employee' && !onTeam(me) && !me.madeUp
+  useEffect(() => {
+    if (stray && !askedByName()) setSide('eproject')
+  }, [stray])
   // these two are seen in a made-up company, and are never anywhere near the real one
   if (on === 'employee' || on === 'certiphase') return <OneSide>{theirs(<TeamTry who={on} />)}</OneSide>
   const was = phase === 'loading' ? lastRole() : undefined
@@ -134,7 +154,8 @@ function usePage(): ReactNode {
         {theirs(<CertiphaseScreen />)}
       </OneSide>
     )
-  if (side === 'certiphase' && !onTeam(me) && !me.madeUp) return theirs(<NotOnTeam me={me} />)
+  // it was asked for by its own address, so they know of it, and are told how whoever works there gets in
+  if (stray && askedByName()) return theirs(<NotOnTeam me={me} />)
   if (!inside)
     return (
       <>

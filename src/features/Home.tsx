@@ -5,6 +5,7 @@ import { Archive, ChevronRight, CirclePlay, FileText, House, Plus, ReceiptText, 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
+import { Spent } from '../ai/Spent'
 import { CertRow } from '../certs/CertRow'
 import { SIDE, sideOf } from '../certs/kinds'
 import { inOrder, isListed } from '../model/arrange'
@@ -127,13 +128,17 @@ export function Home() {
           <>
             <TodayList quiet lines={lines} />
             <First onStart={setStart} onFiles={pick} />
+            <Spent />
           </>
         )}
         {any && (
           <>
             {begin}
             <div className="home-two">
-              <TodayList lines={lines} />
+              <div className="home-first">
+                <TodayList lines={lines} />
+                <Spent />
+              </div>
               <div className="home-files">
                 {builds.length > 0 && (
                   <section className="home-jobs" data-tour="home-jobs">

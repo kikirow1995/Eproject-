@@ -4,14 +4,18 @@
 // and to the server's own functions, and to what the app asks for.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { choices } from '../../supabase/functions/_shared/models'
+import { paidWords, shut as whyNot, type Why } from '../../supabase/functions/_shared/chatSay'
+import { choices, type Effort, EFFORTS, type Open } from '../../supabase/functions/_shared/models'
+import { type Side, SKILLS } from '../../supabase/functions/_shared/skills'
 import type { MadeUp } from '../account/api'
 import { goodEmail, tidy } from '../account/contacts'
-import { MADE_UP, paidUp } from '../account/state'
-import { today as localToday } from '../model/ops'
+import { cardName } from '../account/card'
+import { MADE_UP, paidUp, type PayCard } from '../account/state'
+import { addDays, today as localToday } from '../model/basics'
 import type { ID } from '../model/types'
-import type { AtTheirPage, TheirPage, ToPay } from '../try/state'
+import type { AtTheirPage, GiveCard, TheirPage, ToPay } from '../try/state'
 import { boardSaid } from './aBoard'
+import { CARDS } from './cards'
 
 export type Row = Record<string, any>
 export interface Tables {
@@ -35,7 +39,10 @@ export interface Tables {
   library: Row[]
   film_card: Row[]
   ai_settings: Row[]
+  ai_people: Row[]
   ai_credit: Row[]
+  ai_tabs: Row[]
+  ai_payments: Row[]
   ai_chats: Row[]
   ai_said: Row[]
   lessons: Row[]
@@ -53,8 +60,10 @@ export interface Ways {
   up: () => Promise<void>
   /** A page that stands in for the card company's, to pay on: whether they did. In a demo everything is taken as paid. */
   pay: (x: Omit<ToPay, 'done'>) => Promise<boolean>
-  /** The one where they see to how they pay: what happened there. */
+  /** The one with their receipts, where they can stop: what happened there. */
   card: (x: Omit<TheirPage, 'done'>) => Promise<AtTheirPage | undefined>
+  /** The one where they give a card: which, if they did. */
+  give: (x: Omit<GiveCard, 'done'>) => Promise<PayCard | undefined>
   /** The app is opened again after somebody has been on a page of another's, and asks where they stand. */
   back: () => void
   /** What is asked of the AI, once it is known that it is there for them. */
@@ -161,7 +170,11 @@ const SEES: Record<Table, (r: Row) => boolean> = {
   library: (r) => (!!myFirm() && (r.firm_id === myFirm() || r.state === 'shared')) || (boss() && r.state !== 'mine'),
   film_card: boss,
   ai_settings: boss,
+  ai_people: boss,
   ai_credit: (r) => ours(r.firm_id) || r.customer_id === me.id,
+  // how it is paid for is asked about, and never read as it is kept
+  ai_tabs: () => false,
+  ai_payments: () => false,
   // a chat is between somebody and the AI: not even the creator reads another's
   ai_chats: (r) => r.owner_id === me.id,
   ai_said: (r) => by(t.ai_chats, r.chat_id)?.owner_id === me.id,
@@ -172,7 +185,7 @@ const SEES: Record<Table, (r: Row) => boolean> = {
 export const READS: Partial<Record<Table, string>> = {
   board_reads: 'id,owner_id,job_id,cert_id,about,pics,status,found,why,cents,made_at,started_at,ended_at,taken_at',
   ai_credit: 'id,at,firm_id,customer_id,what,pence,by_id,said',
-  ai_chats: 'id,owner_id,title,job_id,job_name,model,effort,status,device,pence,made_at,last_at',
+  ai_chats: 'id,owner_id,title,job_id,job_name,model,effort,status,device,pence,made_at,last_at,side',
 }
 
 // ───────────────────────── who may write what ─────────────────────────
@@ -217,7 +230,8 @@ export const RULES: Partial<Record<Table, Rule>> = {
   board_reader: { change: 'who,most', changes: boss },
   library: { add: 'id,kind,name,words,filed,spec,made,v', change: 'kind,name,words,filed,spec,made,v', adds: (r) => inLibrary(r), changes: (r) => inLibrary(r), drops: (r) => inLibrary(r) && r.from_v === null },
   film_card: { change: 'shown', changes: boss },
-  ai_settings: { change: 'company,engineers,customers,fee,rate,models,effort,turn_cents,month_cents,put_in_cents,put_in_at', changes: boss },
+  ai_settings: { change: 'company,engineers,customers,staff,fee,rate,models,effort,open,cp_open,turn_cents,month_cents,put_in_cents,put_in_at', changes: boss },
+  ai_people: { add: '*', change: '*', adds: boss, changes: boss, drops: boss },
   ai_chats: { change: 'title', changes: (r) => r.owner_id === me.id },
   lessons: { add: 'id,data', change: 'id,data', adds: (r) => r.by_id === me.id && worksFor(me.firm_id) && learns(), changes: (r) => r.by_id === me.id && !isCopy(r) && worksFor(me.firm_id), drops: (r) => r.by_id === me.id && !isCopy(r) },
   lessons_done: { add: 'lesson,v,at', change: 'lesson,v,at', adds: (r) => r.who === me.id && learns(), changes: (r) => r.who === me.id, drops: (r) => r.who === me.id },
@@ -233,6 +247,7 @@ const ONE: Partial<Record<Table, (r: Row) => unknown[]>> = {
   feedback: (r) => [r.id],
   library: (r) => [r.id],
   settings: (r) => [r.user_id],
+  ai_people: (r) => [r.id],
   lessons: (r) => [r.id],
   lessons_done: (r) => [r.who, r.lesson],
 }
@@ -256,6 +271,7 @@ const BLANK: Partial<Record<Table, Row>> = {
   library: { words: '', made: 'you', v: 1, state: 'mine', answer: '', new_to_them: false, from_id: null, from_v: null },
   lessons: { by_name: '', ready: null, v: 1, state: 'draft', answer: '', new_to_them: false, from_id: null, from_v: null, was: null },
   lessons_done: { v: 1 },
+  ai_people: { eproject: null, certiphase: null, off: [], open: null, cp_open: null, free: false, month_cents: null },
   requests: { kind: 'add', copy_id: null, title: '', details: '', place: '', done_by: '', done_on: null, files: [], wants: [], explain: null, answer: '', visit_pence: null, visited_on: null, day: null, half: '', days: [], offers: [], priority: false, picked_at: null, move_at: null, done_at: null, answered_by: null, answered_at: null, paid_at: null, changed_at: null },
 }
 /** Whoever sends something is looked up, never taken at their word. */
@@ -311,6 +327,8 @@ const SAVED: Partial<Record<Table, (r: Row, was: Row) => Row>> = {
     // what the creator says yes to is what was looked at, so one that is changed after it was offered has to be offered again
     return { changed_at: stamp(), v: other ? Math.max(was.v + 1, r.v) : was.v, ...(other && ['offered', 'taken', 'no'].includes(was.state) ? { state: 'mine', answer: '', new_to_them: false } : {}) }
   },
+  // which Claude is said in two ways, an older one among them, and the two always say the same
+  ai_settings: (r, was) => (!same(r.open, was.open) ? (opened(r.open).length ? { models: opened(r.open), effort: hardest(r.open) } : {}) : !same([r.models, r.effort], [was.models, was.effort]) ? { open: gridOf(r.models, r.effort) } : {}),
   // changed after it was sent, it has to be sent again
   lessons: (r, was) => ({ changed_at: now(), ...(same(r.data, was.data) ? {} : { v: was.v + 1, ...(['sent', 'taken', 'no'].includes(was.state) ? { state: 'draft', answer: '', new_to_them: false } : {}) }) }),
   requests: (r, was) => ({
@@ -494,7 +512,8 @@ const standing = (): Row => {
     may: customer ? canSee(me) : hasPlace(me),
     ours: !!f && f.id === creators(),
     firm: f ? { id: f.id, name: f.name, owner: f.owner_id === me.id, company: { ...f.company, logo: undefined }, badge: markOf(f.company?.logo ?? '') } : null,
-    membership: m && (customer || f?.owner_id === me.id) ? { status: m.status, seats: m.seats, monthly: m.monthly_pence, until: m.period_end, ending: m.ending } : null,
+    membership: m && (customer || f?.owner_id === me.id) ? { status: m.status, seats: m.seats, monthly: m.monthly_pence, until: m.period_end, ending: m.ending, card: m.card ?? null } : null,
+    ai: { eproject: aiMay(me, 'eproject'), certiphase: aiMay(me, 'certiphase'), mark: markOf(JSON.stringify([t.ai_settings[0].open, t.ai_settings[0].cp_open, boss() && [t.ai_settings[0].fee, t.ai_settings[0].rate], saidOf(me)])) },
   }
 }
 
@@ -571,6 +590,7 @@ const accessList = (): Row[] =>
         .map((p) => ({
           ...{ id: p.id, name: p.name, email: p.email, kind: p.role === 'employee' ? (p.was_role ?? 'engineer') : p.role, ours: (p.role === 'employee' && !p.was_role) || (p.firm_id ?? p.was_firm) === myFirm(), company: by(t.firms, p.firm_id ?? p.was_firm)?.name ?? '' },
           ...{ certiphase: hasNow(p).certiphase, eproject: hasNow(p).eproject, staff: p.staff !== undefined, joined: !!p.agreed_at, seen_at: p.agreed_at ?? null },
+          ...{ ai_eproject: aiSwitch(p, 'eproject'), ai_certiphase: aiSwitch(p, 'certiphase'), ai_own: !!saidOf(p).off.length || !!saidOf(p).open || !!saidOf(p).cp_open || saidOf(p).free || saidOf(p).month_cents !== null },
         }))
         .sort((a, b) => ((a.name || a.email).toLowerCase() < (b.name || b.email).toLowerCase() ? -1 : 1))
 
@@ -807,8 +827,9 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     const left = boardsLeft()
     if (left === null) no('Reading a board from a photo has not been switched on for you.')
     if (left === 0) no('You have had as many boards read as you can this month.')
-    if (aiAllowed(me).why === 'month') no('You have used the AI as much as you can this month.')
-    if (paysForAi(me) && creditOf(me) < 25) no('There is no AI credit left. Put some more in on the Account page, then try again.')
+    const a = aiAllowed(me)
+    // a board comes to more than a question does
+    if (a.why || (a.pays && a.room < 25)) no(NO_BOARD[(a.why as Why) ?? 'week'][a.owner ? 0 : 1])
     return put('board_reads', { owner_id: me.id, job_id: job, cert_id: cert, about, pics, status: 'sending', found: null, why: null, cents: 0, made_at: now(), started_at: null, ended_at: null, taken_at: null }).id
   },
   put_away_board_read: ({ read }) => {
@@ -823,49 +844,237 @@ const CALLS: Record<string, (b: Row) => unknown> = {
   ai_money: () => {
     if (!boss()) return null
     const used = t.ai_credit.filter((x) => x.what === 'used')
-    const purses = new Map<ID, Row[]>()
-    for (const x of t.ai_credit) purses.set(x.firm_id ?? x.customer_id, [...(purses.get(x.firm_id ?? x.customer_id) ?? []), x])
+    const purses = new Map<ID, Purse>()
+    for (const x of [...t.ai_credit, ...t.ai_tabs.filter((y) => y.agreed_at)]) if (!ofOurs(x.firm_id)) purses.set(x.firm_id ?? x.customer_id, { firm_id: x.firm_id, customer_id: x.customer_id, pays: true })
+    const taken = t.ai_payments.filter((x) => x.status === 'paid' && thisMonth(x.ended_at))
     return {
       month: [...new Set(used.filter((x) => thisMonth(x.at)).map((x) => x.by_id as ID))]
         .map((id) => ({ p: by(t.profiles, id)!, of: used.filter((x) => x.by_id === id && thisMonth(x.at)) }))
-        .map(({ p, of }) => ({ name: p.name, firm: by(t.firms, p.firm_id)?.name ?? '', role: p.role, cents: sum(of, 'cents'), pence: -sum(of, 'pence'), boards: of.filter((x) => x.board_id).length }))
+        .map(({ p, of }) => ({ id: p.id, name: p.name, firm: by(t.firms, p.firm_id)?.name ?? '', role: p.role, cents: sum(of, 'cents'), pence: -sum(of, 'pence'), boards: of.filter((x) => x.board_id).length, certiphase: 0 }))
         .sort((a, b) => b.cents - a.cents),
       purses: [...purses.values()]
-        .filter((of) => sum(of, 'pence') || of.some((x) => x.what !== 'used'))
-        .map((of) => ({ firm: of[0].firm_id, customer: of[0].customer_id, name: (by(t.firms, of[0].firm_id) ?? by(t.profiles, of[0].customer_id))?.name ?? '', pence: sum(of, 'pence'), paid: sum(of.filter((x) => x.what === 'paid' || x.what === 'bought'), 'pence') }))
+        .map((u) => ({ u, of: t.ai_credit.filter(goesOn(u)), tab: tabOf(u) }))
+        .map(({ u, of, tab }) => ({ firm: u.firm_id, customer: u.customer_id, name: (by(t.firms, u.firm_id) ?? by(t.profiles, u.customer_id))?.name ?? '', pence: sum(of, 'pence'), paid: sum(of.filter((x) => x.what === 'paid' || x.what === 'bought'), 'pence'), card: !!tab?.agreed_at && !!cardOf(u), week: tab?.week_pence ?? 1000, stuck: stuckOf(u)?.why ?? null, in: of.some((x) => x.what !== 'used') }))
+        .filter((x) => x.pence || x.paid || x.card || x.in)
         .sort((a, b) => a.name.localeCompare(b.name)),
       gone: sum(used.filter((x) => x.at >= (t.ai_settings[0].put_in_at ?? '')), 'cents'),
+      share: Math.round(shareNow() * 10000) / 10000,
+      taken: { pence: sum(taken, 'pence'), fee: sum(taken.filter((x) => x.fee !== null), 'fee'), times: taken.length },
     }
+  },
+  ai_spending: () => spending(),
+  set_ai_week: ({ pence }) => {
+    const u = purseOf(me)
+    if (!live(me) || !u.pays || !paysItself(me)) no('Only whoever pays for it can say that.')
+    if (!Number.isInteger(pence) || pence < 100 || pence > 100000) no('Say between £1 and £1,000 a week.')
+    tabFor(u).week_pence = pence
   },
 }
 
 // ───────────────────────── what the AI costs, and who has it ─────────────────────────
 
 const sum = (of: Row[], what: string): number => Math.round(of.reduce((n, x) => n + x[what], 0) * 100) / 100
-/** The creator, and those who work for the creator, do not pay for it. */
-const paysForAi = (p: Row) => p.role === 'customer' || p.firm_id !== creators()
-/** A company has one lot of credit between all of its engineers, and a customer has their own. */
-const creditOf = (p: Row): number => sum(t.ai_credit.filter((x) => (p.role === 'customer' ? x.customer_id === p.id : x.firm_id === p.firm_id)), 'pence')
-const putIn = (whose: { firm_id: ID | null; customer_id: ID | null }, what: string, pence: number, said = '', more: Row = {}) =>
-  void t.ai_credit.push({ id: Math.max(0, ...t.ai_credit.map((x) => x.id as number)) + 1, at: now(), ...whose, what, pence, by_id: me.id, said, chat_id: null, board_id: null, cents: 0, ...more })
 
-/** What somebody can have of it, what they have left, and the most that the next thing they ask for can come to. */
-function aiAllowed(p: Row): Row {
+/** Which Claude, and how hard each can think, as it is said now; and what of that an app from before this is told. */
+const gridOf = (models: string[], effort: Effort): Open => Object.fromEntries(models.map((m) => [m, EFFORTS.slice(0, EFFORTS.indexOf(effort) + 1)]))
+const opened = (open: Open): string[] => Object.keys(open).filter((m) => open[m].length).sort()
+const hardest = (open: Open): Effort | undefined => EFFORTS.filter((e) => Object.values(open).some((x) => x.includes(e))).at(-1)
+
+/** What the creator has said of somebody by name. */
+const saidOf = (p: Row): Row => by(t.ai_people, p.id) ?? BLANK.ai_people!
+/** The creator's own company. */
+const ofOurs = (firm: unknown) => !!firm && firm === creators()
+/** Whether it is switched on for somebody: as it was put for them, or else as it is for everybody like them. One who is only in Certiphase is as they were before that. */
+function aiSwitch(p: Row, side: Side): boolean {
   const [s] = t.ai_settings
-  if (!live(p)) return { may: false }
-  if (p.role === 'creator') return { may: true, pays: false, owner: true, pence: 0, room: 2000, models: null, effort: 'max' }
-  const pays = paysForAi(p)
-  if (!(p.role === 'customer' ? s.customers && canSee(p) : hasPlace(p) && (pays ? s.engineers : s.company))) return { may: false }
-  const used = sum(t.ai_credit.filter((x) => x.by_id === p.id && x.what === 'used' && thisMonth(x.at)), 'cents')
-  const pence = pays ? creditOf(p) : 0
-  const room = Math.min(s.turn_cents, s.month_cents - used, ...(pays ? [Math.floor(pence / (s.rate * (1 + s.fee / 100)))] : []))
-  return { may: true, pays, owner: p.role === 'customer' || by(t.firms, p.firm_id)?.owner_id === p.id, pence, room: Math.max(0, room), why: s.month_cents <= used ? 'month' : pays && room <= 0 ? 'credit' : null, models: s.models, effort: s.effort }
+  if (p.role === 'creator') return true
+  if (side === 'certiphase') return saidOf(p).certiphase ?? s.staff
+  const away = p.role === 'employee'
+  const [kind, firm] = away ? [p.was_role, p.was_firm] : [p.role, p.firm_id]
+  return saidOf(p).eproject ?? (kind === 'customer' ? s.customers : (away && !firm) || ofOurs(firm) ? s.company : s.engineers)
+}
+/** Whether they can have it there: it is switched on for them, and they are let in, and paid up. */
+const aiMay = (p: Row, side: Side): boolean => live(p) && aiSwitch(p, side) && (p.role === 'creator' || (side === 'certiphase' ? !!p.staff : p.role === 'customer' ? !!canSee(p) : p.role === 'engineer' && hasPlace(p)))
+
+/** Whose tab something goes on. A company has one between all of its engineers, and a customer has their own. */
+interface Purse {
+  firm_id: ID | null
+  customer_id: ID | null
+  /** They pay for it: neither the creator does, nor whoever the creator pays for. What is used in Certiphase is always the creator's. */
+  pays: boolean
+}
+const purseOf = (p: Row, side: Side = 'eproject'): Purse => {
+  const team = side === 'certiphase' || p.role === 'employee'
+  const customer = !team && p.role === 'customer'
+  return { firm_id: customer ? null : ((team ? creators() : p.firm_id) ?? null), customer_id: customer ? p.id : null, pays: !team && !ofOurs(p.firm_id) && !saidOf(p).free }
+}
+/** They are the one who pays: a customer, or whoever set the company up. */
+const paysItself = (p: Row): boolean => p.role === 'customer' || by(t.firms, p.firm_id)?.owner_id === p.id
+const goesOn = (u: Purse) => (x: Row) => (u.customer_id ? x.customer_id === u.customer_id : !!u.firm_id && x.firm_id === u.firm_id)
+const creditOf = (u: Purse): number => sum(t.ai_credit.filter(goesOn(u)), 'pence')
+const tabOf = (u: Purse): Row | undefined => t.ai_tabs.find(goesOn(u))
+const tabFor = (u: Purse): Row => tabOf(u) ?? put('ai_tabs', { firm_id: u.firm_id, customer_id: u.customer_id, agreed_at: null, agreed_by: null, week_pence: 1000 })
+const memberFor = (u: Purse): Row | undefined => t.memberships.find(goesOn(u))
+const cardOf = (u: Purse): PayCard | undefined => memberFor(u)?.card ?? undefined
+const putIn = ({ firm_id, customer_id }: Omit<Purse, 'pays'>, what: string, pence: number, said = '', more: Row = {}) =>
+  void t.ai_credit.push({ id: Math.max(0, ...t.ai_credit.map((x) => x.id as number)) + 1, at: now(), firm_id, customer_id, what, pence, by_id: me.id, said, chat_id: null, board_id: null, cents: 0, ...more })
+
+const newest = (of: Row[], when: string): Row[] => [...of].sort((a, b) => (a[when] > b[when] ? -1 : 1))
+/** How much of each pound the card company keeps, going by what it has kept so far. While that is less than ten payments, the others of the ten are taken to be for £10. */
+const shareNow = (): number => {
+  const done = newest(t.ai_payments.filter((x) => x.status === 'paid' && x.fee !== null), 'ended_at').slice(0, 50)
+  const more = Math.max(0, 10 - done.length)
+  return Math.min(0.2, (sum(done, 'fee') + 35 * more) / (sum(done, 'pence') + 1000 * more))
+}
+/** What a US cent of Anthropic's is charged at, in pence: so that the creator's part is still there once the card company has had theirs. */
+const priceNow = (): number => (t.ai_settings[0].rate * (1 + t.ai_settings[0].fee / 100)) / (1 - shareNow())
+
+/** The day here that something was on, and the Monday of this week, or of one so many weeks from it. */
+const dayOf = (when: string): string => new Date(Date.parse(when) - new Date(when).getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+const monday = (weeks = 0): string => addDays(localToday(), weeks * 7 - ((new Date(`${localToday()}T12:00:00Z`).getUTCDay() + 6) % 7))
+
+/** Below this, in US cents, there is no use in starting. */
+const LEAST = 5
+/** What somebody can have of it, how they stand, and the most that the next thing they ask for can come to. */
+function aiAllowed(p: Row, side: Side = 'eproject'): Row {
+  const [s] = t.ai_settings
+  if (!aiMay(p, side)) return { may: false }
+  if (p.role === 'creator') return { may: true, pays: false, owner: true, pence: 0, room: 2000, why: null, open: null, off: [] }
+  const x = saidOf(p)
+  const open: Open = side === 'certiphase' ? (x.cp_open ?? s.cp_open) : (x.open ?? s.open)
+  if (!opened(open).length) return { may: false }
+  const u = purseOf(p, side)
+  const is = { may: true, pays: u.pays, owner: u.pays && paysItself(p), open, off: x.off }
+  if (!u.pays) {
+    const room = Math.min(s.turn_cents, (x.month_cents ?? s.month_cents) - usedIn(p))
+    return { ...is, pence: 0, room: Math.max(0, room), why: room < LEAST ? 'month' : null }
+  }
+  const price = priceNow()
+  const had = creditOf(u)
+  const limit: number = tabOf(u)?.week_pence ?? 1000
+  const week = 0 - sum(t.ai_credit.filter((c) => goesOn(u)(c) && c.what === 'used' && dayOf(c.at) >= monday()), 'pence')
+  const card = !!tabOf(u)?.agreed_at && !!cardOf(u)
+  let room = Math.min(s.turn_cents, Math.floor((limit - week) / price))
+  let why: Why | null = room < LEAST ? 'week' : null
+  if (!card) {
+    // with no card to take it from, only what has been put in can be used
+    const left = Math.floor(had / price)
+    room = Math.min(room, left)
+    if (left < LEAST) why = 'credit'
+  } else if (stuckOf(u)) [room, why] = [0, 'card']
+  return { ...is, pence: had, room: Math.max(0, room), why, week, limit, card }
+}
+/** What they have used this month, in US cents. */
+const usedIn = (p: Row): number => sum(t.ai_credit.filter((x) => x.by_id === p.id && x.what === 'used' && thisMonth(x.at)), 'cents')
+
+// ───────────────────────── taking it ─────────────────────────
+
+/** What came of taking what is due. */
+interface Took {
+  how: 'nothing' | 'paid' | 'refused'
+  pence?: number
+  why?: string
+}
+const NOTHING: Took = { how: 'nothing' }
+const lastOf = (u: Purse): Row | undefined => newest(t.ai_payments.filter(goesOn(u)), 'asked_at')[0]
+/** The last time that it was to be taken it could not be, and £10 or more is still owed. */
+const stuckOf = (u: Purse): Row | undefined => (lastOf(u)?.status === 'refused' && creditOf(u) <= -1000 ? lastOf(u) : undefined)
+const REFUSED_CARD = CARDS.refused.last4
+/** £10 is taken for each £10 that is owed. `rest`: all that is owed. `press`: they have asked for it themselves, so it is tried again after it was refused. */
+function takeDue(u: Purse, o: { rest?: boolean; press?: boolean } = {}): Took {
+  const owed = -creditOf(u)
+  const last = lastOf(u)
+  if (!u.pays || (!o.press && (!tabOf(u)?.agreed_at || (last?.status === 'refused' && owed >= last.pence)))) return { how: 'nothing' }
+  const pence = o.rest ? Math.ceil(owed) : Math.floor(owed / 1000) * 1000
+  // under £1 the card company would keep nearly all of it
+  if (pence < (o.rest ? 100 : 1000)) return { how: 'nothing' }
+  const card = cardOf(u)
+  const why = !card ? 'There is no card to take it from.' : card.last4 === REFUSED_CARD ? 'Your card was declined.' : ''
+  paidFor(u, pence, { why, card: card?.last4 ?? null })
+  return why ? { how: 'refused', pence, why } : { how: 'paid', pence }
+}
+/** A payment for it, which the card company keeps 1.5% and 20p of. */
+function paidFor(u: Purse, pence: number, { why = '', ...more }: Row = {}): void {
+  put('ai_payments', { firm_id: u.firm_id, customer_id: u.customer_id, pence, status: why ? 'refused' : 'paid', why, fee: why ? null : Math.round(pence * 1.5 + 2000) / 100, card: null, asked_at: stamp(), ended_at: stamp(), ...more })
+  if (!why) putIn(u, 'bought', pence)
+}
+/** They pay by this card from now on, and what the last one would not pay is asked of it. */
+function newCard(u: Purse, card: PayCard): Took {
+  const m = memberFor(u) ?? put('memberships', { firm_id: u.firm_id, customer_id: u.customer_id, ...NO_MEMBERSHIP })
+  m.card = { ...card }
+  if (m.status === 'past_due' && card.last4 !== REFUSED_CARD) Object.assign(m, { status: 'active', period_end: inAMonth() })
+  const last = lastOf(u)
+  return last?.status === 'refused' && last.card !== card.last4 ? takeDue(u, { press: true }) : { how: 'nothing' }
+}
+/** Their membership has stopped, and the AI with it: what is left on the tab is taken, and nothing more is after that. */
+function tabClosed(m: Row): void {
+  const u = { firm_id: m.firm_id, customer_id: m.customer_id, pays: true }
+  const p = by(t.profiles, m.customer_id ?? by(t.firms, m.firm_id)?.owner_id)
+  // let in free, they go on with it and go on paying for it
+  if (running(m) || !p || !tabOf(u) || aiAllowed(p).may) return
+  takeDue(u, { rest: true })
+  Object.assign(tabOf(u)!, { agreed_at: null, agreed_by: null })
+}
+/** What something came to goes down against whoever pays for it, and £10 is taken each time that £10 is owed. */
+function spend(cents: number, said: string, more: Row): { pence: number; took: Took } {
+  const u = purseOf(me)
+  const pence = u.pays ? Math.round(cents * priceNow() * 10000) / 10000 : 0
+  putIn(u, 'used', pence && -pence, said, { cents, ...more })
+  return { pence, took: takeDue(u) }
+}
+/** The same for an answer of the made-up AI, where everything is tried out. Gives back what the chat has come to by now, and what there is to say of it there in the words of the real one. */
+export function aiUsed(chat: Row, cents: number): { pence: number; say: string[] } {
+  const { pence, took } = cents ? spend(cents, '', { chat_id: chat.id }) : { pence: 0, took: NOTHING }
+  Object.assign(chat, { cents: (chat.cents ?? 0) + cents, pence: Math.round((chat.pence + pence) * 10000) / 10000 })
+  const a = aiAllowed(me)
+  const told = paidWords(took, !!a.owner)
+  // where it is the card, that has just been said
+  const no = cents && a.may && a.why && !(told && a.why === 'card') ? whyNot(a) : undefined
+  return { pence: Math.round((a.pays ? chat.pence : chat.cents * t.ai_settings[0].rate) * 100) / 100, say: [told, no].filter((x): x is string => !!x) }
+}
+
+/** What has been spent on it, by the day for two weeks and by the week for twelve. The creator is told what it cost, and whoever pays what they were charged. */
+function spending(): Row | null {
+  const [s] = t.ai_settings
+  const own = aiAllowed(me)
+  const a = own.may ? own : aiAllowed(me, 'certiphase')
+  if (!a.may) return null
+  if (!boss() && !a.pays) return { kind: 'ours', part: Math.min(1, usedIn(me) / Math.max(1, saidOf(me).month_cents ?? s.month_cents)) }
+  const u = purseOf(me)
+  const used = t.ai_credit
+    .filter((x) => x.what === 'used' && (boss() || goesOn(u)(x)))
+    .map((x) => ({ d: dayOf(x.at), who: x.by_id as ID, p: boss() ? x.cents * s.rate : -x.pence, theirs: boss() && x.pence < 0, charged: -x.pence }))
+  const of = (from: string, to: string) => {
+    const all = used.filter((x) => x.d >= from && x.d < to)
+    const [mine, others] = [all.filter((x) => !x.theirs), all.filter((x) => x.theirs)]
+    return { d: from, p: sum(mine, 'p'), me: sum(mine.filter((x) => x.who === me.id), 'p'), others: sum(others, 'p'), charged: sum(others, 'charged') }
+  }
+  const week = used.filter((x) => x.d >= monday() && !x.theirs)
+  const tab = tabOf(u)
+  const stuck = stuckOf(u)
+  return {
+    kind: boss() ? 'creator' : 'pays',
+    monday: monday(),
+    days: Array.from({ length: 14 }, (_, i) => addDays(monday(-1), i)).map((d) => of(d, addDays(d, 1))),
+    weeks: Array.from({ length: 12 }, (_, i) => monday(i - 11)).map((d) => of(d, addDays(d, 7))),
+    who: [...new Set(week.map((x) => x.who))].map((id) => ({ name: by(t.profiles, id)?.name ?? '', p: sum(week.filter((x) => x.who === id), 'p') })).sort((x, y) => y.p - x.p),
+    ...(boss() ? {} : { owner: a.owner, used: a.week, limit: a.limit, left: a.pence, card_on: a.card, why: a.why, agreed: !!tab?.agreed_at }),
+    ...(a.owner && !boss() ? { card: cardOf(u) ?? null, stuck: stuck ? { why: stuck.why, bank: false, at: stuck.ended_at } : null, paid: newest(t.ai_payments.filter((x) => x.status === 'paid' && goesOn(u)(x)), 'ended_at').slice(0, 24).map((x) => ({ at: x.ended_at, pence: x.pence })) } : {}),
+  }
+}
+
+/** Why a board cannot be read just now: for whoever pays, and for the others. */
+const NO_BOARD: Record<Why, [string, string]> = {
+  month: ['You have used the AI as much as you can this month.', 'You have used the AI as much as you can this month.'],
+  week: ['That is as much of the AI as you said could be used in a week. You can raise it on the Account page.', 'Your company has used as much of the AI as it can this week. Whoever set its account up can raise that.'],
+  card: ['Your card was refused for what has been used of the AI. Put that right on the Account page, then try again.', 'The AI is stopped until your company’s card has been put right.'],
+  busy: ['Somebody else in your company is using what is left for this week. Try again in a minute.', 'Somebody else in your company is using what is left for this week. Try again in a minute.'],
+  credit: ['There is no AI credit left. Add a card on the Account page, then try again.', 'There is no AI credit left. Ask whoever set up your company’s account to add a card.'],
 }
 /** How many boards they can still have read this month. Null: none, as it has not been switched on for them. */
 function boardsLeft(): number | null {
   if (boss()) return 1000000
-  const [s] = t.ai_settings
-  if (me.role !== 'engineer' || !hasPlace(me) || !(paysForAi(me) ? s.engineers : s.company)) return null
+  if (me.role !== 'engineer' || !aiMay(me, 'eproject') || saidOf(me).off.includes('board')) return null
   return Math.max(0, t.board_reader[0].most - t.board_reads.filter((b) => b.owner_id === me.id && thisMonth(b.made_at) && (['reading', 'done'].includes(b.status) || b.cents > 0)).length)
 }
 
@@ -882,6 +1091,7 @@ const addressOf = (x: unknown): string => (goodEmail(String(x ?? '')) ? tidy(Str
 const brief = (x: unknown, most = 200): string => String(x ?? '').trim().slice(0, most)
 const running = (m: Row | undefined): m is Row => paidUp(m?.status)
 const STOPPED = { status: 'canceled', ending: false }
+const NO_MEMBERSHIP = { status: 'none', seats: 1, monthly_pence: 0, period_end: null, ending: false, card: null }
 
 const forFirm = (f: Row): { seats: number; monthly_pence: number } => {
   const seats = t.profiles.filter((p) => p.firm_id === f.id && live(p)).length
@@ -895,6 +1105,7 @@ function counted(firm: ID | undefined | null): void {
   if (!running(m)) return
   const { seats, monthly_pence } = forFirm(f!)
   Object.assign(m, f!.free || !seats ? STOPPED : { seats, monthly_pence })
+  tabClosed(m)
 }
 /** The same for a customer. `leaving`: a package that is coming to an end. When one took the place of the membership, they are not put on another price without being asked. */
 function reckoned(p: Row, leaving?: Row): void {
@@ -904,6 +1115,7 @@ function reckoned(p: Row, leaving?: Row): void {
   const pence = forCustomer(p, pack === leaving ? undefined : pack)
   Object.assign(m, !live(p) || p.role !== 'customer' || (pack && pack === leaving && pack.includes_membership) || !pence ? STOPPED : { monthly_pence: pence })
   if (!running(m)) for (const x of t.packages) if (x.customer_email === p.email && x.status === 'active') x.status = 'ended'
+  tabClosed(m)
 }
 
 interface Has {
@@ -991,7 +1203,9 @@ function otherKind(p: Row, kind: 'engineer' | 'customer'): void {
     if (running(t.memberships.find((m) => m.customer_id === p.id))) no('They are paying as a customer. Choose Free for them first, which stops the payments, then change this.')
     for (const x of t.packages) if (x.customer_email === p.email && x.status === 'offered') x.status = 'ended'
     const f = put('firms', { name: p.name, owner_id: p.id, company: { name: p.name }, free: p.free, created_at: now() })
-    for (const x of t.ai_credit) if (x.customer_id === p.id) Object.assign(x, { firm_id: f.id, customer_id: null })
+    for (const x of [...t.ai_credit, ...t.ai_payments]) if (x.customer_id === p.id) Object.assign(x, { firm_id: f.id, customer_id: null })
+    // whoever it was that said yes to paying did so for a card that stays with what they were
+    t.ai_tabs = t.ai_tabs.filter((x) => x.customer_id !== p.id)
     return void Object.assign(p, { role: 'engineer', firm_id: f.id, free: false })
   }
   const f = by(t.firms, p.firm_id)
@@ -1004,7 +1218,8 @@ function otherKind(p: Row, kind: 'engineer' | 'customer'): void {
   if (t.shown.some((x) => x.from_firm === f.id)) no('They have shared notes with another engineer, which would be lost.')
   if (t.library.some((x) => x.firm_id === f.id)) no('They have made things for the library, which would be lost. They can throw them away first.')
   if (running(t.memberships.find((m) => m.firm_id === f.id))) no('They are paying as an engineer. Choose Free for them first, which stops the payments, then change this.')
-  for (const x of t.ai_credit) if (x.firm_id === f.id) Object.assign(x, { firm_id: null, customer_id: p.id })
+  for (const x of [...t.ai_credit, ...t.ai_payments]) if (x.firm_id === f.id) Object.assign(x, { firm_id: null, customer_id: p.id })
+  t.ai_tabs = t.ai_tabs.filter((x) => x.firm_id !== f.id)
   Object.assign(p, { role: 'customer', firm_id: null, free: f.free })
   t.firms = t.firms.filter((x) => x !== f)
 }
@@ -1033,7 +1248,7 @@ const PEOPLE: Record<string, (b: Row) => unknown> = {
     }
     if (had && (had.agreed_at || !whole)) no('There is already an account with that address.')
     // one of the other kind that nobody ever finished: there is nothing in it, unless AI credit has been put in for them already
-    if (had && creditOf(had) > 0) no(`They were already asked, as ${f ? 'an engineer' : 'a customer'}, and have AI credit. Change it on their own page, under Change details, and they keep it.`)
+    if (had && creditOf(purseOf(had)) > 0) no(`They were already asked, as ${f ? 'an engineer' : 'a customer'}, and have AI credit. Change it on their own page, under Change details, and they keep it.`)
     t.profiles = t.profiles.filter((p) => p !== had)
     if (had) t.firms = t.firms.filter((x) => x !== f)
     const p = asked(email, b, b.role)
@@ -1115,12 +1330,30 @@ async function begin(pack?: Row): Promise<void> {
   if (f && f.owner_id !== me.id) no('Your membership is paid by whoever set up your company’s account.')
   const now_is = () => (f ? forFirm(f) : { seats: 1, monthly_pence: forCustomer(me, pack) })
   const m = memberOf(me)
+  const never = !m || m.status === 'none'
   if (running(m)) return void (pack && Object.assign(m, now_is()))
   // the first days are free for an engineer who has never paid before, where the creator has said how many
-  const free: number = f && !m ? t.prices[0].trial_days : 0
+  const free: number = f && never ? t.prices[0].trial_days : 0
   await paid(pack ? `${pack.name}${pack.includes_membership ? '' : ', and the membership'}` : 'The membership', now_is().monthly_pence, true, free)
   const row = m ?? put('memberships', { firm_id: f?.id ?? null, customer_id: f ? null : me.id })
   Object.assign(row, now_is(), { status: free ? 'trialing' : 'active', period_end: free ? daysAgo(-free) : inAMonth(), ending: false })
+  // the card that it was paid with pays for everything from then on
+  newCard(purseOf(me), CARDS.pays)
+}
+/** What whoever is asking pays as: their company, where they are the one who set it up, or themselves. */
+const payer = (words = 'Only whoever set up your company’s account can do that.'): Purse => {
+  if (me.role !== 'engineer' && me.role !== 'customer') no('There is nothing for you to pay.')
+  return paysItself(me) ? { ...purseOf(me), pays: true } : no(words)
+}
+const WHOSE_AI = 'Whoever set up your company’s account pays for the AI.'
+/** To where a card is given, and back. In a demo it is taken as given. */
+const cardFrom = async (u: Purse, terms?: string): Promise<void> => {
+  const was = cardOf(u)
+  const card = ways ? await still(ways.give({ ...(was && { now: cardName(was) }), ...(terms && { terms }) })) : CARDS.pays
+  if (!card) return no(was ? 'Your card has not been changed.' : 'No card has been added.')
+  const { why } = newCard(u, card)
+  noted('new card', { last4: card.last4 })
+  if (why) no(why)
 }
 const ownFirm = (): Row => {
   const f = by(t.firms, myFirm())
@@ -1135,8 +1368,8 @@ const AFTER: Record<AtTheirPage, () => Row> = {
   'carry on': () => ({ ending: false }),
   stopped: () => STOPPED,
   refused: () => ({ status: 'past_due' }),
-  paid: () => ({ status: 'active', period_end: inAMonth() }),
 }
+const TERMS = '£10 is taken from this card each time £10 of the AI has been used, and whatever is left when your membership stops. You can change the most that can be used in a week, or stop it, on your Account page.'
 
 /** What anybody can have done about what they pay, and an owner about the engineers who are paid for. */
 const BILLING: Record<string, (b: Row) => unknown> = {
@@ -1154,17 +1387,52 @@ const BILLING: Record<string, (b: Row) => unknown> = {
     if (r.fee_pence) await paid(`A request: ${r.title}`, r.fee_pence)
     sent(r)
   },
+  // whatever there is to be found out there has been put down already
+  look: () => ({}),
+  card: () => cardFrom(payer()),
+  'no-card': () => {
+    const u = payer()
+    const m = memberFor(u)
+    if (!m?.card) return
+    if (running(m) && !m.ending) no('Your membership is paid by this card. Put another in its place, or stop the membership first.')
+    if (takeDue(u, { rest: true, press: true }).how === 'refused') no('What has been used of the AI has to be paid for first.')
+    m.card = null
+    Object.assign(tabOf(u) ?? {}, { agreed_at: null, agreed_by: null })
+  },
+  'ai-yes': async () => {
+    const u = payer(WHOSE_AI)
+    if (!aiAllowed(me).owner) no('There is nothing for you to pay for the AI.')
+    // whoever goes back without giving one has said yes to nothing
+    if (!cardOf(u)) await cardFrom(u, TERMS)
+    Object.assign(tabFor(u), { agreed_at: now(), agreed_by: me.id })
+  },
+  'ai-no': () => {
+    const u = payer(WHOSE_AI)
+    if (takeDue(u, { rest: true, press: true }).how === 'refused') no('What has been used up to now has to be paid for first.')
+    Object.assign(tabFor(u), { agreed_at: null, agreed_by: null })
+  },
+  'ai-pay': async () => {
+    const u = payer(WHOSE_AI)
+    const took = takeDue(u, { rest: true, press: true })
+    if (took.how === 'paid') return { done: true, pence: took.pence }
+    const owed = Math.ceil(-creditOf(u))
+    if (owed < 100) return
+    await paid('The AI, for what has been used', owed)
+    paidFor(u, owed)
+    newCard(u, CARDS.pays)
+    return { done: true, pence: owed }
+  },
   'ai-credit': async (b) => {
-    const a = aiAllowed(me)
-    if (!a.may || !a.pays) no('There is nothing for you to pay for the AI.')
-    if (!a.owner) no('Whoever set up your company’s account puts in the credit for the AI.')
+    const u = payer('Whoever set up your company’s account puts in the credit for the AI.')
     if (b.pounds === undefined) return
     if (!Number.isInteger(b.pounds) || b.pounds < 5 || b.pounds > 200) no('Put in between £5 and £200, in whole pounds.')
     await paid('Credit for the AI', b.pounds * 100)
-    putIn(me.role === 'customer' ? { firm_id: null, customer_id: me.id } : { firm_id: me.firm_id, customer_id: null }, 'bought', b.pounds * 100)
+    paidFor(u, b.pounds * 100)
+    newCard(u, CARDS.pays)
   },
+  cards: () => (boss() ? { state: 'real', takes: true, pays: true, told: true } : no('Only the creator can see that.')),
   portal: async () => {
-    if (!ways) return no('In your own account this opens the card company’s page, where you can change your card, see what you have paid, or stop paying.')
+    if (!ways) return no('In your own account this opens the card company’s page, where you can see what you have paid, or stop paying.')
     const f = by(t.firms, myFirm())
     if (f && f.owner_id !== me.id) no('Only whoever set up your company’s account can do that.')
     const m = memberOf(me) ?? no('There is no membership to manage yet.')
@@ -1172,6 +1440,7 @@ const BILLING: Record<string, (b: Row) => unknown> = {
     const what = pack?.name ?? (m.seats > 1 ? `The membership, for ${m.seats} engineers` : 'The membership')
     const done = await still(ways.card({ what, pounds: m.monthly_pence / 100, until: m.period_end?.slice(0, 10), ending: !!m.ending, refused: m.status === 'past_due' }))
     if (done) Object.assign(m, AFTER[done]())
+    tabClosed(m)
     if (done) noted('card', { do: done })
     if (pack && !running(m)) pack.status = 'ended'
     ways.back()
@@ -1230,9 +1499,7 @@ const BOARD: Record<string, (b: Row) => unknown> = {
     const r = readOf(b.id)
     if (r.status !== 'reading' || Date.now() - Date.parse(r.started_at) < 2500) return r
     Object.assign(r, { status: 'done', found: boardSaid(), cents: ways ? 0 : 31, ended_at: now() })
-    // it is taken off the credit of whoever pays for it
-    const [s] = t.ai_settings
-    if (r.cents) putIn({ firm_id: me.firm_id, customer_id: null }, 'used', paysForAi(me) ? -r.cents * s.rate * (1 + s.fee / 100) : 0, 'A board read from a photo', { board_id: r.id, cents: r.cents })
+    if (r.cents) spend(r.cents, 'A board read from a photo', { board_id: r.id })
     return r
   },
   stop: (b) => {
@@ -1242,12 +1509,15 @@ const BOARD: Record<string, (b: Row) => unknown> = {
     return Object.assign(r, ['sending', 'reading'].includes(r.status) ? { status: 'stopped', ended_at: now() } : {})
   },
 }
-/** Whether the AI is there for whoever is asking, what they can choose between, and what they have left. */
-const aiState = (): Row => {
-  const a = aiAllowed(me)
-  if (!a.may) return { on: true, may: false }
-  const { models, efforts } = choices(a.models, a.effort)
-  return { on: true, may: true, pays: a.pays, owner: a.owner, pence: a.pence, why: a.room < 5 ? (a.why ?? 'credit') : null, models: models.map((m) => m.id), efforts }
+/** Whether the AI is there for whoever is asking, what they can choose between, what it does for them, and how they stand. */
+const aiState = ({ side }: Row): Row => {
+  const of: Side = side === 'certiphase' ? 'certiphase' : 'eproject'
+  const on = SKILLS.some((s) => s.side === of)
+  const a = aiAllowed(me, of)
+  if (!a.may) return { on, may: false }
+  const { models, efforts } = choices(a.open)
+  const { pays, owner, pence, why, off } = a
+  return { on, may: true, pays, owner, pence, why, said: why ? whyNot(a) : undefined, models: models.map((m) => m.id), efforts: EFFORTS.filter((e) => models.some((m) => efforts[m.id].includes(e))), open: efforts, off, ...(pays ? { week: a.week, limit: a.limit, card: a.card } : {}) }
 }
 
 /** What each part of the server can be asked for, by whom. */

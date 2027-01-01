@@ -1,11 +1,22 @@
 // Whether whoever is signed in can have the AI, and what they can choose. Asked for as they come in, so it is kept apart from
 // everything that is only wanted once they use it.
 
-import { choices } from '../../supabase/functions/_shared/models'
+import { chosen, type Open } from '../../supabase/functions/_shared/models'
 import { ask, Refused, whichAccount } from '../account/api'
 import { useAccount } from '../account/state'
+import { useStore } from '../model/store'
 import { useTry } from '../try/state'
-import { type Can, setCan, useAi } from './state'
+import { type Can, openAi, setCan, useAi } from './state'
+
+/** Which Claude they can choose, and how hard each can think. Before "Set up accounts" has been run the server has one list of each. */
+export const openOf = (can: Can | undefined): Open | null | undefined => (can?.open !== undefined ? can.open : can?.models && Object.fromEntries(can.models.map((m) => [m, can.efforts ?? []])))
+
+/** They have come to the most that they said could be used, or it could not be paid for. In the chat it is said there, and anywhere else it is said once, as it happens. */
+function sayIfStopped(was: Can | undefined, can: Can): void {
+  if (!was || was.why || !can.pays || (can.why !== 'week' && can.why !== 'card') || !can.said) return
+  const { up } = useAi.getState()
+  if (up !== 'open') useStore.getState().toastWith(can.said, { label: 'Open the AI', run: openAi })
+}
 
 /** Undefined: it could not be asked. */
 export async function lookForAi(): Promise<Can | undefined> {
@@ -16,12 +27,12 @@ export async function lookForAi(): Promise<Can | undefined> {
     const can = await ask<Can>('chat', { do: 'state' })
     // whoever it was asked for may have gone since, and it is not so for the next one
     if (of !== whichAccount()) return undefined
+    const { can: was, model, effort } = useAi.getState()
     setCan(can)
-    const { models, efforts } = choices(can.models, can.efforts?.at(-1))
-    const { model, effort } = useAi.getState()
-    // what was chosen before may not be theirs to choose any more
-    if (can.may && !models.some((m) => m.id === model)) useAi.setState({ model: models[0].id })
-    if (can.may && !efforts.includes(effort)) useAi.setState({ effort: efforts.at(-1)! })
+    sayIfStopped(was, can)
+    // what was chosen before may not be theirs to choose any more: then it is the nearest to it that is
+    const now = can.may && chosen(openOf(can), model, effort)
+    if (now && (now.model !== model || now.effort !== effort)) useAi.setState(now)
     return can
   } catch (e) {
     // the app is ahead of the server: "Set up accounts" has not been run since the AI came in

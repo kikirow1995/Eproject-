@@ -1,6 +1,8 @@
 // What is said to Claude for somebody in a chat, and how what comes back is taken. Nothing in here asks anybody anything, so that it can
 // be tested by itself.
 
+import { offWords } from './skills.ts'
+
 type Row = Record<string, unknown>
 const row = (x: unknown): Row => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Row) : {})
 const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
@@ -147,15 +149,45 @@ export const tidyResults = (raw: unknown): Result[] =>
 
 export const resultContent = (r: Result): Block[] => [say(r.text), ...r.pics.map((data): Block => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } }))]
 
-/** How a turn came to its end, and what is said about it where it did not end by itself. */
-export function endOf(stop: string, error: { type?: string; message?: string } | undefined, o: { pays: boolean; stopped: boolean }): { why: string; words?: string } {
+/** Why nothing can be asked for just now. `month`: as much as the creator pays for. `week`: as much as they said could be used. `card`: it would not pay. `busy`: others in the company have all that is left. `credit`: there is nothing to pay with. */
+export type Why = 'month' | 'credit' | 'week' | 'card' | 'busy'
+const pounds = (pence: number): string => `£${(pence / 100).toFixed(pence % 100 ? 2 : 0)}`
+/** The same for whoever is asking. `owner`: they are the one who pays. */
+export function shut(a: { why?: Why | null; owner?: boolean; limit?: number }): string {
+  switch (a.why) {
+    case 'month':
+      return 'You have used the AI as much as you can this month.'
+    case 'week':
+      return a.owner
+        ? `You have used the ${pounds(a.limit ?? 1000)} of AI that you set as the most for a week. It starts again on Monday, or you can raise it on the Account page.`
+        : 'Your company has used as much of the AI as it can this week. It starts again on Monday, or whoever set up its account can raise it.'
+    case 'card':
+      return a.owner ? 'The last payment for the AI did not go through, so it is stopped for now. Put that right on the Account page and it carries on.' : 'The AI is stopped until your company’s card has been put right. Ask whoever set up its account.'
+    case 'busy':
+      return 'Somebody else in your company is using what is left for this week. Try again in a minute.'
+    default:
+      return a.owner ? 'The AI is paid for as it is used, so it needs a card. Add one on the Account page.' : 'The AI is paid for as it is used, and your company has no card for it yet. Ask whoever set up its account to add one.'
+  }
+}
+/** What is said in the chat when what has been used is paid for, or could not be. */
+export function paidWords(took: { how: string; pence?: number; why?: string }, owner: boolean): string | undefined {
+  const sum = pounds(took.pence ?? 0)
+  if (took.how === 'paid') return owner ? `You have used ${sum} of the AI, so ${sum} has been taken from your card. The receipt is on its way to your email.` : `Your company has used another ${sum} of the AI. It has been paid for with the company’s card.`
+  if (!owner || (took.how !== 'refused' && took.how !== 'bank')) return undefined
+  return took.how === 'bank' ? `You have used ${sum} of the AI. Your bank wants you to confirm the payment yourself, so nothing has been taken yet. You can do that on the Account page.` : `You have used ${sum} of the AI, and it could not be taken from your card${took.why ? `: ${took.why.charAt(0).toLowerCase()}${took.why.slice(1).replace(/\.$/, '')}` : ''}. You can put that right on the Account page.`
+}
+/** What has been switched off for them, as Claude is told of it. It has no tool for any of it. */
+export const notFor = (off: readonly string[]): string => `Whoever runs the app has not switched these on for them: ${offWords(off).join('; ')}. You have no tool for them and cannot do them some other way. If they ask for one, say so in a line, and that whoever runs the app can switch it on.`
+
+/** How a turn came to its end, and what is said about it where it did not end by itself. `no`: why nothing more can be asked for now. */
+export function endOf(stop: string, error: { type?: string; message?: string } | undefined, o: { stopped: boolean; no?: string }): { why: string; words?: string } {
   if (o.stopped) return { why: 'stopped' }
   if (error?.type === 'billing_error' || /credit balance|spend limit/i.test(error?.message ?? '')) return { why: 'billing', words: NO_MONEY }
   switch (stop) {
     case 'end_turn':
       return { why: 'done' }
     case 'budget_reached':
-      return o.pays ? { why: 'budget', words: 'That is as far as the AI credit goes for one request, or as far as what is left of it. It has stopped where it was: say “carry on” and it will.' } : { why: 'budget', words: 'It has come to the most that one request can cost, so it has stopped where it was. Say “carry on” and it will.' }
+      return { why: 'budget', words: o.no !== undefined ? `It has stopped where it was. ${o.no}`.trim() : 'It has come to the most that one request can cost, so it has stopped where it was. Say “carry on” and it will.' }
     case 'refusal':
       return { why: 'refusal', words: 'Claude would not go on with that. Try asking for it another way.' }
     case 'retries_exhausted':

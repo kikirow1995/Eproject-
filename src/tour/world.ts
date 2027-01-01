@@ -81,6 +81,7 @@ const accountParts = () =>
         import('../ai/state'),
         import('../platform/me'),
         import('../platform/who'),
+        import('../ai/spend'),
       ])
     : undefined
 
@@ -101,9 +102,9 @@ export interface Stand {
 export async function makeStand(): Promise<Stand | undefined> {
   const parts = accountsOn && accountParts()
   if (!parts) return undefined
-  const [, { openServer, shutServer }, api, sync, papers, requests, people, packs, feedback, lessons, shown, boardPhoto, library, { useMaking }, { useTheirs }, { useAi }, { signedInAs }, { setWho, who }] = await parts
+  const [, { openServer, shutServer }, api, sync, papers, requests, people, packs, feedback, lessons, shown, boardPhoto, library, { useMaking }, { useTheirs }, { useAi }, { signedInAs }, { setWho, who }, { useSpend }] = await parts
   /** All that is known of the account of whoever is signed in. One that is not here would show them their own things in a demo. */
-  const theirs: AnyStore[] = [useAccount, useListed, useTested, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, lessons.useLessons, shown.useShown, boardPhoto.useBoards, library.useLibrary, useMaking, useAi]
+  const theirs: AnyStore[] = [useAccount, useListed, useTested, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, lessons.useLessons, shown.useShown, boardPhoto.useBoards, library.useLibrary, useMaking, useAi, useSpend]
   const asItIs = () => ({ of: theirs.map((s) => s.getState()), who: who(), name: useAccount.getState().me?.name })
   let had = asItIs()
   /** Somebody else has been put in their place. */

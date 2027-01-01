@@ -46,6 +46,10 @@ const { carter: CARTER, marsh: MARSH, reed: REED, spark: SPARK } = FIRMS
 /** Nothing, once all of these are so. Until then, the words for the first that is not. */
 const all = (...steps: [so: unknown, not: string][]): string | undefined => steps.find(([so]) => !so)?.[1]
 const by = (rows: Row[], id: unknown): Row | undefined => rows.find((r) => r.id === id)
+/** Two things that say the same. */
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+/** A payment for the AI that went through, and was not there at first. */
+const aiPaid = (now: Tables, was: Tables, whose: (x: Row) => unknown): boolean => added(now, was, 'ai_payments').some((x) => x.status === 'paid' && whose(x))
 /** What is in a list that was not in it at first. A job is told from another by whose it is as well. */
 const added = (now: Tables, was: Tables, list: Table): Row[] => now[list].filter((r) => !was[list].some((x) => x.id === r.id && x.firm_id === r.firm_id))
 /** They have asked for this, and it was not refused. */
@@ -139,8 +143,22 @@ const BOSS = as('boss', [
     worked: (now, was) => all([now.prices[0].customer !== was.prices[0].customer, 'The price is as it was.'], [now.ai_settings[0].customers !== was.ai_settings[0].customers, 'Customers have the AI, or not, as before.']),
   },
   {
+    id: 'ai-person', part: 'People', name: 'Say what the AI does for one person', go: () => openPeople('access'),
+    say: 'Find Lee Novak and press What the AI does. Switch something off, such as Certificates, then under Which Claude press Their own and take one of them off. It is so within a few seconds: be Lee, and it is gone from what there is to choose, and the AI says that it cannot do the other.',
+    worked: (now, was) => all([now.ai_people.some((x) => !same(x, by(was.ai_people, x.id)) && x.off.length), 'Nothing has been switched off for anybody.'], [now.ai_people.some((x) => x.open && !same(x, by(was.ai_people, x.id))), 'Nobody has a list of their own of which Claude it is.']),
+  },
+  {
+    id: 'ai-models', part: 'People', name: 'Lock a Claude, or how hard it can think, for everybody', go: () => openPeople('prices'),
+    say: 'Under The AI open Which Claude, and how hard it can think. Switch one of them off, or take High off it, and press Save. Nobody but you can choose that from then on, unless you have said otherwise for them by name.',
+    worked: (now, was) => all([!same(now.ai_settings[0].open, was.ai_settings[0].open), 'It is as it was for everybody.']),
+  },
+  {
+    id: 'ai-spent', part: 'People', name: 'See what the AI has cost you, and what others paid', go: to({ screen: 'home' }), press: true,
+    say: 'The AI this week is on the front page, with a column for each day. Press it: on the Account page it goes back twelve weeks, with who it was. What other companies used is shown by itself, with what they were charged. There is no limit on yours, and nothing on top.',
+  },
+  {
     id: 'credit', part: 'People', name: 'Put in AI credit for a company', go: () => openPeople('prices'),
-    say: 'Under Their credit press Put some in, choose Marsh & Co, and an amount. Jo Marsh has none, and cannot ask the AI anything until then.',
+    say: 'Under Those who pay for it press Give some credit, choose Marsh & Co, and an amount. Jo Marsh has none and has given no card, and cannot ask the AI anything until then.',
     worked: (now, was) => all([added(now, was, 'ai_credit').some((x) => x.firm_id === MARSH && x.pence > 0), 'No credit has been put in for Marsh & Co.']),
   },
   {
@@ -301,18 +319,28 @@ const OWNER = as('owner', [
   },
   {
     id: 'card', part: 'Paying', name: 'Stop paying, then carry on after all', go: ACCOUNT,
-    say: 'Press Card, receipts and stopping. On the page that opens press They stop it. The Account page says when it ends. Press Card, receipts on it, then They carry on after all.',
+    say: 'Press Receipts, and stopping. On the page that opens press They stop it. The Account page says when it ends. Press Receipts, then They carry on after all.',
     worked: (now) => all([did(now, 'owner', 'card', (x) => x.do === 'stop'), 'It has not been stopped.'], [!paying(now, { firm: REED })?.ending, 'It is still going to end.']),
   },
   {
+    id: 'change', part: 'Paying', name: 'Pay with another card', go: ACCOUNT,
+    say: 'Beside the card press Change it, and choose the one that ends 4444. It is the one that pays from then on, for the membership and for the AI.',
+    worked: (now) => all([did(now, 'owner', 'new card'), 'It is the same card as before.']),
+  },
+  {
     id: 'refused', part: 'Paying', name: 'See what comes of a payment that is refused', go: ACCOUNT,
-    say: 'Press Card, receipts and stopping, then The next payment is refused. The app says so, and goes on working. Then put in another card.',
+    say: 'Press Receipts, and stopping, then The next payment is refused. The app says so, and goes on working. Then press Change it, beside the card, and give another.',
     worked: (now) => all([did(now, 'owner', 'card', (x) => x.do === 'refused'), 'No payment has been refused.'], [paying(now, { firm: REED })?.status === 'active', 'It is still to be paid with another card.']),
   },
   {
-    id: 'credit', part: 'Paying', name: 'Put in some more AI credit', go: ACCOUNT,
-    say: 'Under The AI choose an amount and press Put in, then pay on the page that opens. It is there to be used at once.',
-    worked: (now, was) => all([added(now, was, 'ai_credit').some((x) => x.firm_id === REED && x.what === 'bought'), 'No credit has been bought.']),
+    id: 'ai-paid', part: 'Paying', name: 'Use the AI, and see £10 taken for it', go: ai(JOBS.weir),
+    say: 'Ask it anything. Reed Electrical has used £9.98 since the last time, so that makes it £10: the chat says that it has been taken from the card. It is on the Account page as well, under What has been taken.',
+    worked: (now, was) => all([aiPaid(now, was, (x) => x.firm_id === REED), 'Nothing has been taken for it yet.']),
+  },
+  {
+    id: 'ai-week', part: 'Paying', name: 'Set the most that can be used of the AI in a week', go: ACCOUNT,
+    say: 'Under The AI put less in the box than has been used this week, such as £1, and press Save. It stops at once for Sam and for Lee, and says when it starts again. Then put more in, and it carries on.',
+    worked: (now) => all([now.did?.some((x) => x.by === WHO.owner && x.did === 'set_ai_week'), 'The most for a week is as it was.']),
   },
   {
     id: 'details', part: 'Account', name: 'Change your phone number', go: ACCOUNT,
@@ -470,13 +498,18 @@ const UNPAID = as('unpaid', [
     worked: (now) => all([did(now, 'unpaid', 'billing/start') && paying(now, { firm: SPARK }), 'The membership has not been started.']),
   },
   {
+    id: 'ai', part: 'Paying', name: 'Start the AI, paid by the same card', after: 'unpaid/pay', go: ACCOUNT,
+    say: 'Under The AI press Start, paid by Visa ending 4242. There is nothing to pay now: £10 is taken each time that £10 of it has been used.',
+    worked: (now) => all([now.ai_tabs.some((x) => x.firm_id === SPARK && x.agreed_at) || did(now, 'unpaid', 'billing/ai-yes'), 'The AI has not been started.']),
+  },
+  {
     id: 'job', part: 'Paying', name: 'Start a job now', after: 'unpaid/pay', go: to({ screen: 'jobs' }),
     say: 'Press New job. It is made, and kept in the account.',
     worked: (now, was) => all([added(now, was, 'jobs').some((j) => j.firm_id === SPARK), 'There is no new job.']),
   },
   {
     id: 'stopped', part: 'Paying', name: 'Stop, and see the app shut again', after: 'unpaid/job', go: ACCOUNT,
-    say: 'Press Card, receipts and stopping, then The day has come, and it has stopped. The jobs are all there to look at, and none of them can be changed.',
+    say: 'Press Receipts, and stopping, then The day has come, and it has stopped. The jobs are all there to look at, and none of them can be changed.',
     worked: (now) => all([did(now, 'unpaid', 'card', (x) => x.do === 'stopped'), 'It has not stopped.'], [paying(now, { firm: SPARK })?.status === 'canceled', 'It was stopped, and has been started again.']),
   },
 ])
@@ -537,7 +570,7 @@ const CUSTOMER = as('customer', [
   },
   {
     id: 'stop', part: 'Account', name: 'Stop paying', go: ACCOUNT,
-    say: 'Press Card, receipts and stopping, then They stop it. Everything is there until the day it is paid up to, and the page says which that is.',
+    say: 'Press Receipts, and stopping, then They stop it. Everything is there until the day it is paid up to, and the page says which that is.',
     worked: (now) => all([did(now, 'customer', 'card', (x) => x.do === 'stop' || x.do === 'stopped'), 'It has not been stopped.']),
   },
   {
@@ -863,6 +896,11 @@ const SITE = as('site', [
     id: 'ask', part: 'Asking for work', name: 'Ask for something on a plot', go: REQUESTS,
     say: 'Press Request a job, say what is wanted and on which plot, choose the days that suit, and send it.',
     worked: (now, was) => all([asked(now, was, 'site', (x) => x.status !== 'draft'), 'Nothing has been asked for.']),
+  },
+  {
+    id: 'ai-refused', part: 'Paying', name: 'See £10 for the AI refused, and put it right', go: ai(COPIES.site),
+    say: 'Ask it anything, such as what a fuse is for. Rowan has used £9.98 since the last time, so that makes it £10, and the card will not pay. The chat says so, and the AI stops. On the Account page press Use another card, and give one that pays: the £10 is taken, and it carries on.',
+    worked: (now, was) => all([now.ai_payments.some((x) => x.customer_id === WHO.site && x.status === 'refused'), 'Nothing has been refused.'], [aiPaid(now, was, (x) => x.customer_id === WHO.site), 'It is still to be paid with another card.']),
   },
 ])
 

@@ -4,6 +4,7 @@ import { Field, Text } from '../ui/kit'
 import { twice } from '../ui/lazy'
 import { db, followLink, here, leaveLink, linkTrouble, sorry, whoseLink } from './api'
 import { pounds, type Standing, useAccount } from './state'
+import { teamHere } from './side'
 import { TeamWay, Waiting } from './TeamBits'
 import { Terms } from './Terms'
 
@@ -88,7 +89,7 @@ export function SignIn() {
               New here? Sign up
             </button>
           </div>
-          <TeamWay />
+          {teamHere() && <TeamWay />}
         </form>
       )}
       {view === 'pick' && (

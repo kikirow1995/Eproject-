@@ -14,6 +14,7 @@ import { Stands, tryTo } from './Account'
 import './account.css'
 import { AiPrices } from './AiMoney'
 import { ask, db } from './api'
+import { CardPayments } from './CardSteps'
 import { startOf } from './contacts'
 import { NewPerson } from './LetIn'
 import { isNewTest, lastTest, lookForDue } from './packs'
@@ -128,6 +129,7 @@ export default function PeopleScreen() {
           {view === 'prices' && (
             <>
               <PriceList all={all} />
+              <CardPayments />
               <AiPrices all={all} />
             </>
           )}

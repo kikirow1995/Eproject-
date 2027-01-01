@@ -3,7 +3,8 @@
 // when somebody opens it.
 
 import { create } from 'zustand'
-import { type Effort, USUAL } from '../../supabase/functions/_shared/models'
+import type { Why } from '../../supabase/functions/_shared/chatSay'
+import { type Effort, type Open, USUAL } from '../../supabase/functions/_shared/models'
 import { type Standing, useAccount } from '../account/state'
 import { isAside, useStore } from '../model/store'
 import { keep, kept } from '../platform/kept'
@@ -20,13 +21,25 @@ export interface Can {
   pays?: boolean
   /** They are the one who can put more in. */
   owner?: boolean
-  /** What is left, in pence. */
+  /** What they have that has been paid for and not used, in pence. Below nothing: what has been used and not paid for yet. */
   pence?: number
-  /** Why nothing can be asked just now. */
-  why?: 'month' | 'credit' | null
+  /** Why nothing can be asked just now, and the same in words for them. */
+  why?: Why | null
+  said?: string | null
+  /** Which Claude they can choose, and how hard each can think. Nothing: all of it. */
+  open?: Open | null
+  /** What it does not do for them, by its name in supabase/functions/_shared/skills.ts. */
+  off?: string[]
+  /** For whoever pays: what has been used this week, the most that can be, in pence, and whether there is a card that it is taken from. */
+  week?: number
+  limit?: number
+  card?: boolean
+  /** As the server said it before each could be locked by itself. */
   models?: string[]
   efforts?: Effort[]
 }
+/** Whether it does this for them: the creator can switch any of it off for somebody. */
+export const does = (can: Can | undefined, skill: string): boolean => !can?.off?.includes(skill)
 
 export type PicKind = 'photo' | 'plan' | 'sketch' | 'page' | 'view'
 /** A picture that went with what was said. */
@@ -135,6 +148,8 @@ export function setCan(can: Can): void {
 const asked = (me: Standing | undefined, off: boolean, can: Can | undefined, trying: boolean): boolean => {
   if (!me || (me.madeUp && !trying) || off || me.role === 'employee') return false
   if (me.role === 'creator') return true
+  // switched off for them since it was last asked what they can have
+  if (me.ai && !me.ai.eproject) return false
   const last = can ?? kept<Can>(`ai:${me.id}`)
   return !!me.may && !!last?.on && !!last.may
 }

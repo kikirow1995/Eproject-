@@ -1,15 +1,16 @@
-import { CloudOff, CreditCard, HardHat, KeyRound, LogOut, Mail, RefreshCw, UserPlus } from 'lucide-react'
+import { CloudOff, CreditCard, HardHat, KeyRound, LogOut, Mail, ReceiptText, RefreshCw, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
 import { confirmDialog, fmtDate, Modal, Text, Toggle } from '../ui/kit'
-import { AiMine } from './AiMoney'
-import { ask, check, db, here, leave, sorry } from './api'
+import { AiMine } from './AiMine'
+import { ask, check, db, here, leave, sorry, toPay } from './api'
 import { goodEmail, tidy } from './contacts'
 import { usePack } from './packs'
 import { PackOffer, PayButton } from './Paywall'
 import { Password } from './SignIn'
 import type { Handed } from './SendLink'
+import { cardEnds, cardLeft, cardName } from './card'
 import { paidUp, pounds, type Standing, useAccount } from './state'
 import { linkFor, sayTo } from './words'
 import { syncNow, unsentIds } from './sync'
@@ -123,12 +124,67 @@ function Money({ me }: { me: Standing }) {
           <PayButton body={{ do: 'start' }}>{m && m.status !== 'none' ? 'Start it again' : 'Start your membership'}</PayButton>
         </>
       )}
+      <PaysBy me={me} />
       {m && m.status !== 'none' && (
         <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => void tryTo(async () => location.assign((await ask('billing', { do: 'portal' })).url!))}>
-          <CreditCard size={16} /> Card, receipts{running && !m.ending ? ' and stopping' : ''}
+          <ReceiptText size={16} /> {running && !m.ending ? 'Receipts, and stopping' : 'Receipts'}
         </button>
       )}
       {pack && <PackOffer pack={pack} />}
+    </div>
+  )
+}
+
+/** The card that pays: for the membership, for the AI, and for anything else here. Only its last four numbers are known here, and the card company has the rest. */
+function PaysBy({ me }: { me: Standing }) {
+  const m = me.membership
+  const card = m?.card
+  const [busy, setBusy] = useState(false)
+  // they paid before there was this: what it was with is asked for, once
+  const unknown = !!m && m.status !== 'none' && card === null
+  useEffect(() => {
+    if (unknown)
+      void ask('billing', { do: 'look' })
+        .then(check)
+        .catch(() => {})
+  }, [unknown])
+  // let in free, and with nothing that a card would pay for
+  if (!card && ((me.free && !paidUp(m?.status)) || (m && m.card === undefined))) return null
+  const act = (fn: () => Promise<unknown>, done?: string) => {
+    setBusy(true)
+    void tryTo(fn, done).finally(() => setBusy(false))
+  }
+  const left = card ? cardLeft(card) : 12
+  const give = () => act(() => toPay({ do: 'card' }))
+  return (
+    <div className="pays-by" data-tour="pays-by">
+      <CreditCard size={20} color={card ? 'var(--ok)' : 'var(--muted)'} />
+      <div className="grow">
+        <div className="bold">{card ? cardName(card) : 'No card yet'}</div>
+        <div className={left < 2 ? 'small warn-text' : 'small muted'}>
+          {!card ? 'One card pays for your membership and anything else here.' : left < 1 ? `It ran out at the end of ${cardEnds(card)}. Put another in its place.` : left < 2 ? `It runs out at the end of this month, ${cardEnds(card)}.` : `Expires ${cardEnds(card)}. It pays for everything here.`}
+        </div>
+      </div>
+      <div className="acts">
+        <button className={`btn sm ${card && left > 1 ? '' : 'primary'}`} disabled={busy} onClick={give}>
+          {card ? 'Change it' : 'Add a card'}
+        </button>
+        {card && (!paidUp(m?.status) || m?.ending) && (
+          <button
+            className="btn sm ghost"
+            disabled={busy}
+            onClick={async () => {
+              if (await confirmDialog(`Remove ${cardName(card)}?`, 'Nothing more can be taken from it, so the AI stops if you pay for that. You can add a card again at any time.', 'Remove it'))
+                act(async () => {
+                  await ask('billing', { do: 'no-card' })
+                  await check()
+                }, 'Your card has been removed.')
+            }}
+          >
+            Remove
+          </button>
+        )}
+      </div>
     </div>
   )
 }

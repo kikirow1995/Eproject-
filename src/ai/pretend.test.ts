@@ -48,7 +48,7 @@ const small = new Map<string, string>()
 /** This is who is there now, in the same lists as the last. */
 async function be(id: string, on?: PersonId): Promise<void> {
   const ways: Ways = {
-    ...{ up: async () => {}, pay: async () => true, card: async () => undefined, back: () => {}, leave: async () => {} },
+    ...{ up: async () => {}, pay: async () => true, card: async () => undefined, give: async () => undefined, back: () => {}, leave: async () => {} },
     ai: { ask: (b) => openAi(made.tables, useAccount.getState().me!).ask(b), live: (...a) => openAi(made.tables, useAccount.getState().me!).live(...a) },
   }
   pretend(openServer(made.tables, made.files, id, on && ways))
@@ -314,7 +314,8 @@ describe('what needs no job', () => {
   it('is anything that the page offers to ask', async () => {
     const { readFileSync } = await import('node:fs')
     const page = readFileSync(new URL('./Chat.tsx', import.meta.url), 'utf8')
-    const offered = [...page.slice(page.indexOf('const asks = trade'), page.indexOf('return (', page.indexOf('const asks = trade'))).matchAll(/'([^']+)'/g)].map((m) => m[1])
+    // beside some of them is which of the things it does that is, where the creator can switch it off
+    const offered = [...page.slice(page.indexOf('const asks = ('), page.indexOf('const builds', page.indexOf('const asks = ('))).matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((x) => x.includes(' '))
     expect(offered).toHaveLength(14)
     for (const [i, q] of offered.entries()) {
       open([0, 1, 2, 3, 8, 9, 10].includes(i) ? buildDemo() : null)
@@ -391,14 +392,16 @@ describe('a customer who has it', () => {
 
 describe('the chat', () => {
   const chats = () => made.tables.ai_chats
-  it('is kept in the made-up account, with nothing paid, and can be gone back to', async () => {
+  it('is kept in the made-up account, with nothing paid by whoever runs the app, and can be gone back to', async () => {
     await say('Make a note that the loft is boarded')
     await say('What is still to be done on this job?')
     expect(chats()).toHaveLength(1)
     expect(chats()[0]).toMatchObject({ owner_id: made.me, title: 'Make a note that the loft is boarded', status: 'idle', pence: 0, job_id: job().id })
     expect(chats()[0].id).toMatch(new RegExp(`^${MADE_UP}[0-9a-f]{12}$`))
-    expect(made.tables.ai_credit).toEqual([])
-    expect(A().spent).toEqual({ all: 0, last: 0 })
+    // it is put down, for them to see what it comes to
+    expect(made.tables.ai_credit.map((x) => [x.what, x.pence, x.by_id, x.chat_id === chats()[0].id, x.cents > 0])).toEqual(Array(2).fill(['used', 0, made.me, true, true]))
+    const [first, second] = made.tables.ai_credit.map((x) => x.cents * 0.8)
+    expect(A().spent).toEqual({ all: expect.closeTo(first + second, 2), last: expect.closeTo(second, 2) })
     const { chat: id, said } = A()
     chat.newChat()
     expect(A().said).toEqual([])
@@ -540,7 +543,7 @@ describe('who it is there for', () => {
     // and so it is with nothing left to pay for it with
     made.tables.ai_settings[0].engineers = true
     await chat.send()
-    expect(A().trouble).toBe('There is no AI credit left. Put some more in to carry on.')
+    expect(A().trouble).toBe('The AI is paid for as it is used, so it needs a card. Add one on the Account page.')
     expect(job().notebook ?? []).toEqual([])
   })
 })

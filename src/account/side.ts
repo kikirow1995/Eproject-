@@ -19,9 +19,31 @@ const asked = (): Side | undefined => (typeof location !== 'undefined' && locati
 /** It has been read, and is taken off, or it would be asked for again each time the page is loaded. */
 const done = () => history.replaceState(history.state, '', location.pathname + location.search)
 
+let byName = !!asked()
 const start = asked() ?? read(() => sessionStorage)
 /** `side`: what to open on. `door`: which sign-in page. */
 export const useSide = create<{ side: Side; door: Side }>(() => ({ side: start ?? 'eproject', door: start ?? read(() => localStorage) ?? 'eproject' }))
+
+const HERE = 'certiphase-here'
+/** Somebody who has Certiphase has been signed in on this device. */
+export function teamWasHere(): void {
+  try {
+    localStorage.setItem(HERE, '1')
+  } catch {
+    // the sign-in page is without a button, and is the way in all the same
+  }
+}
+/** Whether anything is said of Certiphase to somebody who has not signed in: only on a device that somebody who has it uses, or where it was asked for by its own address. To everybody else there is one app, and one way in to it. */
+export const teamHere = (): boolean => {
+  if (byName) return true
+  try {
+    return !!localStorage.getItem(HERE) || localStorage.getItem(KEY) === 'certiphase'
+  } catch {
+    return false
+  }
+}
+/** It was asked for by its own address since the page was loaded. */
+export const askedByName = (): boolean => byName
 
 export function setSide(side: Side): void {
   try {
@@ -38,6 +60,7 @@ export function setSide(side: Side): void {
 export function watchAddress(): void {
   const look = () => {
     if (!asked()) return
+    byName = true
     setSide('certiphase')
     done()
   }

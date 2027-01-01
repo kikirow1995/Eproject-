@@ -392,7 +392,7 @@ describe('what it cannot do', () => {
 
 describe('in an account', () => {
   let made: Account
-  const ways: Ways = { up: async () => {}, pay: async () => true, card: async () => undefined, back: () => {}, leave: async () => {}, ai: { ask: () => ({}), live: async () => {} } }
+  const ways: Ways = { up: async () => {}, pay: async () => true, card: async () => undefined, give: async () => undefined, back: () => {}, leave: async () => {}, ai: { ask: () => ({}), live: async () => {} } }
   const who = (name: string) => made.tables.profiles.find((p) => p.name === name)!.id as string
   const be = async (name: string) => {
     pretend(openServer(made.tables, made.files, who(name), ways))

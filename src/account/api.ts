@@ -6,8 +6,8 @@ import { notBackHere, useStore } from '../model/store'
 import { STANDING } from '../platform/been'
 import { signedInAs } from '../platform/me'
 import { SERVER } from './config'
-import { setSide, watchAddress } from './side'
-import { MADE_UP, onlyLooks, onTeam, pounds, type Prices, type Standing, useAccount } from './state'
+import { setSide, teamWasHere, watchAddress } from './side'
+import { MADE_UP, onlyLooks, onTeam, type Prices, type Standing, useAccount } from './state'
 
 /** What the address said when the page was opened, before the sign-in library tidies it away. */
 const opened = typeof location === 'undefined' ? '' : location.hash
@@ -45,7 +45,7 @@ const madeUpIn = (x: unknown): boolean => (typeof x === 'string' ? x.includes(MA
 const aboutMadeUp = (body: unknown): boolean => [body].flat().some((row) => !!row && typeof row === 'object' && Object.values(row).some(madeUpIn))
 const NOT_SENT = 'That was for somebody made up, so it has not been sent.'
 /** Those of its functions that only look something up. Any other may change something, so it is waited for until it is known to have got there. */
-export const LOOKS = /\/rpc\/(standing|waiting|asking|contacts|access_list|every_note|new_notes|my_customers|my_electricians|ai_money|feedback_key_state|cp_pull|cp_measures|cp_away|cp_accounts)\b/
+export const LOOKS = /\/rpc\/(standing|waiting|asking|contacts|access_list|every_note|new_notes|my_customers|my_electricians|ai_money|ai_spending|feedback_key_state|cp_pull|cp_measures|cp_away|cp_accounts)\b/
 /** How the sign-in stands. That is looked after whoever is here, and is for no page of anybody's. The company's own lists are looked at again once it is them who is here. */
 const SIGN_IN = /\/auth\//
 /** As a browser puts it, which everything that asks is ready for. */
@@ -252,9 +252,13 @@ export async function check(): Promise<Standing | undefined> {
     }
   return me
 }
-function letIn(me: Standing, offline: boolean): void {
+function letIn(now: Standing, offline: boolean): void {
+  // it is asked every few seconds, and is nearly always as it was: then it is the same one, and no page is drawn again for it
+  const was = useAccount.getState().me
+  const me = was && JSON.stringify(was) === JSON.stringify(now) ? was : now
   useStore.setState({ locked: onlyLooks(me) })
   signedInAs(me.name)
+  if (onTeam(me)) teamWasHere()
   useAccount.setState({ me, offline, phase: useAccount.getState().phase === 'new' || !me.agreed ? 'new' : 'in' })
 }
 
@@ -406,52 +410,6 @@ export async function toPay(body: Record<string, unknown>): Promise<void> {
   const { url } = await ask('billing', body)
   if (url) location.assign(url)
   else await check()
-}
-
-/** Back from paying. The card company tells the server in its own time, so it may take a few seconds to show. */
-export async function backFromPaying(): Promise<string | undefined> {
-  const q = new URLSearchParams(location.search)
-  const paid = q.get('paid')
-  const request = q.get('request')
-  const credit = q.get('credit')
-  if (q.has('back')) {
-    // from the page for cards and receipts, where they may have changed something
-    history.replaceState(null, '', here())
-    setTimeout(() => void check(), 1500)
-    return undefined
-  }
-  if (credit) {
-    history.replaceState(null, '', here())
-    if (credit === '0') return 'Nothing has been paid.'
-    const { lookForAi } = await import('../ai/ask')
-    for (let go = 0; go < 4; go++) {
-      try {
-        // asking for no amount has the server look for whatever has been paid that it has not been told of yet
-        await ask('billing', { do: 'ai-credit' })
-        const can = await lookForAi()
-        if (can?.pence !== undefined) return `Your credit is in. You have ${pounds(Math.round(can.pence))} for the AI.`
-      } catch {
-        // it is asked again
-      }
-      await new Promise((r) => setTimeout(r, 1500))
-    }
-    return 'Your payment has not reached us yet. It can take a few minutes, and then it shows on your Account page.'
-  }
-  if (!paid && !request) return undefined
-  history.replaceState(null, '', here())
-  if (paid === '0') return 'Nothing has been paid.'
-  for (let go = 0; go < 10; go++) {
-    if (request) {
-      const { data } = await db.from('requests').select('status').eq('id', request).maybeSingle()
-      if (data && data.status !== 'draft') return 'Your request has been sent.'
-      if (go === 4) return 'If you have paid, your request will show as sent in a minute.'
-    } else {
-      const me = await check()
-      if (me?.may) return go || me.membership ? 'Your membership is up to date. Thank you.' : undefined
-    }
-    await new Promise((r) => setTimeout(r, 1200))
-  }
-  return 'Your payment has not reached us yet. It can take a few minutes: this page will catch up by itself.'
 }
 
 export async function leave(): Promise<void> {

@@ -65,6 +65,8 @@ function toDo(words, s) {
   if (/for ever/i.test(said)) return [{ thinks: 1e9 }]
   if (/no credit/i.test(said)) return [{ error: 'billing_error' }]
   if (/refuse/i.test(said)) return [{ stop: 'refusal', thinks: /think about it/i.test(said) ? 1500 : undefined }]
+  const costs = /costs (\d+)/i.exec(said)
+  if (costs) return [{ say: 'That is it.', cents: Number(costs[1]) }]
   if (/very dear/i.test(said)) return [{ calls: [['read_job', { part: 'overview' }]], cents: 900 }, { say: 'That is all of it.' }]
   if (/what were you told/i.test(said)) return [{ say: JSON.stringify({ words, pictures: s.pictures.length, model: s.agent.model, budget: s.budget?.max_list_cost?.amount }) }]
   if (/\blesson\b/i.test(said))

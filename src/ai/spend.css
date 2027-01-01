@@ -1,0 +1,207 @@
+/* What has been spent on the AI: a bar for the week, and a column for each day or week. One colour, since there is only the one thing to measure. */
+.ai-meter {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--blue-soft);
+}
+.ai-meter > i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 5px;
+  background: var(--blue);
+  transition: width 0.3s;
+}
+.ai-meter.near > i {
+  background: var(--warn);
+}
+.ai-meter.full > i {
+  background: var(--bad);
+}
+/* the amounts are beside the columns, and never under them */
+.ai-chart {
+  min-width: 0;
+  padding-left: 42px;
+}
+.ai-plot {
+  position: relative;
+  height: 132px;
+  margin-top: 16px;
+  border-bottom: 1px solid var(--line-2);
+  border-radius: 2px;
+  touch-action: pan-y;
+}
+.ai-plot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.ai-rule {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid var(--line);
+  pointer-events: none;
+}
+.ai-rule > span {
+  position: absolute;
+  right: calc(100% + 6px);
+  bottom: -7px;
+  color: var(--faint);
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.ai-cols {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.ai-cols > span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-inline: 2px;
+}
+.ai-cols > span.at {
+  background: linear-gradient(var(--blue-soft), var(--blue-soft)) center / calc(100% - 2px) 100% no-repeat;
+}
+.ai-cols i {
+  width: 100%;
+  max-width: 24px;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--blue);
+}
+.ai-most {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1.5px dashed var(--muted);
+  pointer-events: none;
+}
+.ai-most > span {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+}
+.ai-tip {
+  position: absolute;
+  bottom: calc(100% - 26px);
+  z-index: 2;
+  display: grid;
+  width: max-content;
+  max-width: 168px;
+  padding: 7px 10px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--panel-2);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.ai-tip > b {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ai-tip > span {
+  color: var(--muted);
+}
+.ai-under {
+  display: flex;
+  margin-top: 4px;
+  color: var(--faint);
+  font-size: 11px;
+}
+.ai-under > span {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+}
+.ai-under > .now {
+  color: var(--text);
+  font-weight: 650;
+}
+.ai-figures {
+  max-height: 260px;
+  overflow: auto;
+}
+.ai-figures :is(td, th) {
+  white-space: nowrap;
+}
+.ai-figures-say {
+  padding: 8px 10px;
+}
+.ai-by button {
+  min-height: 34px;
+}
+
+/* which column has been gone to with the keys, for whoever is having it read out */
+.ai-heard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* on the front page: the bar and this week's columns, side by side where there is the room */
+.ai-spent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  padding: 14px;
+}
+.ai-spent > * {
+  flex: 1 1 250px;
+  min-width: 0;
+}
+.ai-spent .ai-plot {
+  height: 64px;
+  margin-top: 12px;
+}
+.ai-spent-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ai-spent-head > svg {
+  flex: none;
+  align-self: center;
+}
+.ai-spent-head > :not(.grow) {
+  white-space: nowrap;
+}
+.ai-spent-head > b {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.ai-stopped {
+  color: var(--bad);
+  font-weight: 600;
+}
+.ai-spent-open {
+  align-self: start;
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

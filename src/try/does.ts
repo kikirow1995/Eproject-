@@ -12,6 +12,7 @@ import { answerLessons, doneLesson, lookForLessons, useLessons } from '../accoun
 import { answerIt, type AskKind, chooseDay, lookForElectricians, lookForRequests, moveIt, otherDays, type Request, useElectricians, useRequests } from '../account/requests'
 import { allUp, answerOffer, copiesOf, give, hand, invite, sendTo, sentOf, stopSharing, takeBack, takeOffer } from '../account/share'
 import { dropShown, lookForShown, openShown, showTo, stopShowing, useShown } from '../account/shown'
+import { rulesNow, saidOfThem, say, setLevel, setModel } from '../account/aiPeople'
 import { useAccount } from '../account/state'
 import { blobOf, FILES, lookForOffers, openTheirs, syncCopies } from '../account/sync'
 import { asSent, filesOf, sendPictures } from '../account/told'
@@ -34,6 +35,7 @@ import { readLesson, type Sort, type Written } from '../model/lessons'
 import { placeAuto } from '../model/auto'
 import { fillReadings } from '../model/demo'
 import { addStep } from '../model/explain'
+import { CARDS } from '../tour/cards'
 import { noJob } from '../model/jobstart'
 import { addNote } from '../model/notes'
 import { addObservation, addRoom, today, uid } from '../model/ops'
@@ -51,6 +53,7 @@ import { getPicture, putPicture } from '../platform/pictures'
 import { SIGNED } from '../model/examples/carter'
 import { day } from '../tour/firm'
 import { weekday } from '../tour/account'
+import type { Spend } from '../ai/spend'
 import type { AtTheirPage } from './state'
 import { COPIES, FIRMS, JOBS, WHO } from './people'
 import { useTry } from './state'
@@ -123,6 +126,27 @@ async function card(how: AtTheirPage): Promise<void> {
   }
   if (no) throw no
 }
+
+/** Do something that has them give a card, and give this one on the page that opens. */
+async function giving(which: keyof typeof CARDS, fn: () => Promise<unknown>): Promise<void> {
+  let been = false
+  const off = useTry.subscribe(({ give: page }) => {
+    if (!page || been) return
+    been = true
+    useTry.setState({ give: undefined })
+    page.done({ ...CARDS[which] })
+  })
+  try {
+    await fn()
+  } finally {
+    off()
+  }
+  so(been, 'Nobody was asked for a card.')
+  await check()
+}
+const newCard = (which: keyof typeof CARDS) => giving(which, () => toPay({ do: 'card' }))
+/** What has been spent on the AI, as whoever is there is told it. */
+const spent = async () => the(fine(await db.rpc('ai_spending')) as Spend | null, 'account of what has been spent')
 
 // ───────────────────────── the same for several of them ─────────────────────────
 
@@ -235,15 +259,17 @@ async function shareNote(on: ID, text: string, email: string, name: string): Pro
 /** Said to the AI, and whatever it wants done is done by the app. */
 async function tell(on: ID, words: string): Promise<void> {
   await open(on)
-  const [{ send: say }, { useAi }, { lookForAi }] = await Promise.all([import('../ai/chat'), import('../ai/state'), import('../ai/ask')])
+  const [{ send }, { useAi }, { lookForAi }] = await Promise.all([import('../ai/chat'), import('../ai/state'), import('../ai/ask')])
   const can = await lookForAi()
   so(can?.may, 'The AI is not there for them.')
-  so(!can?.why, 'There is no credit for the AI.')
+  if (can?.why) throw new Error(can.said ?? 'The AI has stopped for them.')
   useAi.setState({ chat: undefined, said: [], draft: { words, pics: [] } })
-  await say()
+  await send()
   const { trouble } = useAi.getState()
   if (trouble) throw new Error(trouble)
 }
+/** All that is said in the chat that is open, but for what was done. */
+const aiSaid = async () => (await import('../ai/state')).useAi.getState().said.map((m) => m.words).join('\n')
 /** Whatever is written to whoever runs the app. */
 const feedback = (words: string) => sendFeedback({ kind: 'idea', words, place: 'Somewhere else', device: 'Tried out by itself', trouble: '', pics: [PIC] }).then((went) => so(went, 'It has not gone.'))
 async function details(x: { name?: string; phone?: string }): Promise<void> {
@@ -273,6 +299,18 @@ const DOES: Record<string, () => unknown> = {
   'boss/prices': async () => {
     fine(await db.from('prices').update({ customer: 1200 }).eq('only_row', true))
     fine(await db.from('ai_settings').update({ customers: true }).eq('one', true))
+  },
+  'boss/ai-person': async () => {
+    await say(WHO.staff, { off: ['certificates'] })
+    const { open } = await rulesNow()
+    await say(WHO.staff, { open: the(setModel(open, 'claude-opus-5-6', false), 'other Claude') })
+    const them = await saidOfThem(WHO.staff)
+    so(them.off.includes('certificates') && !them.open?.['claude-opus-5-6']?.length, 'It is not as it was put.')
+  },
+  'boss/ai-models': async () => {
+    const { open } = await rulesNow()
+    fine(await db.from('ai_settings').update({ open: the(setLevel(open, 'claude-opus-5-6', 'high', false), 'other way for it to think') }).eq('one', true))
+    so(!(await rulesNow()).open['claude-opus-5-6'].includes('high'), 'It is as it was.')
   },
   'boss/credit': async () => void fine(await db.rpc('give_ai_credit', { firm: FIRMS.marsh, customer: null, pence: 2000, how: 'given', note: 'To begin with' })),
   'boss/theirs': async () => {
@@ -432,9 +470,28 @@ const DOES: Record<string, () => unknown> = {
   'owner/refused': async () => {
     await card('refused')
     so(me().may, 'The app is shut to them, and should not be yet.')
-    await card('paid')
+    await newCard('pays')
+    so(me().membership?.status === 'active', 'It is still to be paid.')
   },
-  'owner/credit': async () => pay({ do: 'ai-credit', pounds: 20 }),
+  'owner/change': async () => {
+    await newCard('another')
+    so(me().membership?.card?.last4 === CARDS.another.last4, 'It is the same card as before.')
+  },
+  'owner/ai-paid': async () => {
+    const was = await spent()
+    await tell(JOBS.weir, 'What is still to be done on this job?')
+    const now = await spent()
+    so(was.kind === 'pays' && now.kind === 'pays' && now.paid!.length === was.paid!.length + 1, 'Nothing has been taken for it.')
+    so((await aiSaid()).includes('has been taken from your card'), 'The chat does not say that it has been.')
+  },
+  'owner/ai-week': async () => {
+    const week = async (pence: number) => {
+      fine(await db.rpc('set_ai_week', { pence }))
+      return (await import('../ai/ask')).lookForAi()
+    }
+    so((await week(100))?.why === 'week', 'It has not stopped.')
+    so(!(await week(2000))?.why, 'It has not carried on.')
+  },
   'owner/details': () => details({ phone: '01632 960 148' }),
   'owner/company': () => S().setSettings((s) => void (s.company.phone = '01632 960 149')),
   'owner/email': async () => {
@@ -565,6 +622,11 @@ const DOES: Record<string, () => unknown> = {
   'unpaid/pay': async () => {
     await pay({ do: 'start' })
     so(me().may && !S().locked, 'It is paid for, and still shut.')
+  },
+  'unpaid/ai': async () => {
+    await ask('billing', { do: 'ai-yes' })
+    const now = await spent()
+    so(now.kind === 'pays' && now.card_on, 'It has not been started.')
   },
   'unpaid/job': () => newJob('9 Mill Lane', TONI).then((x) => the(x, 'new job')),
   'unpaid/stopped': async () => {
@@ -861,6 +923,15 @@ const DOES: Record<string, () => unknown> = {
   'site/progress': async () => {
     const { progress } = await open(COPIES.site)
     so(progress?.days.length && progress.days.every((d) => d.notes), 'The days are not there.')
+  },
+  'site/ai-refused': async () => {
+    await tell(COPIES.site, 'What is each fuse for?')
+    const was = await spent()
+    so(was.kind === 'pays' && was.stuck && was.why === 'card', 'Nothing has been refused.')
+    so((await aiSaid()).includes('could not be taken from your card'), 'The chat does not say that it has been.')
+    await newCard('pays')
+    const now = await spent()
+    so(now.kind === 'pays' && !now.stuck && !now.why, 'It has not been paid with the other.')
   },
   'site/ask': async () => send('work', { copy_id: COPIES.site, title: 'A second light by the gate of plot 3', place: 'Plot 3', days: suits(8) }),
 

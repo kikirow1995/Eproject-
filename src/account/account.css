@@ -184,11 +184,75 @@
   flex-wrap: wrap;
   gap: 4px 20px;
 }
+/* an app, and whether the AI is there for them in it */
+.app-can {
+  display: grid;
+  align-content: start;
+}
+.app-can > .switch + .switch {
+  color: var(--muted);
+}
+.can-use > .btn {
+  flex: none;
+}
 @media (max-width: 640px) {
   .can-use > .two-apps {
     flex: 1 1 100%;
     padding-left: 28px;
   }
+  .can-use > .btn {
+    margin-left: 28px;
+  }
+}
+/* which Claude somebody can have, and how hard each can think: what is open is filled in, and what is locked has a padlock on it */
+.ai-grid {
+  display: grid;
+  gap: 8px;
+}
+.ai-grid > div {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+}
+.ai-grid > .shut {
+  padding-bottom: 8px;
+  background: var(--panel-2);
+}
+.ai-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 6px;
+}
+.ai-levels > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.15;
+  cursor: pointer;
+}
+.ai-levels > button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.ai-side + .ai-side {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.ai-says {
+  display: block;
 }
 /* what has been said about the app, and what has been said back */
 .said {
@@ -333,9 +397,31 @@
 }
 
 /* an amount of their own, beside the usual ones */
-.ai-own {
-  width: 92px;
+/* the card that somebody pays by */
+.pays-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
 }
-.ai-own > label {
-  display: none;
+.pays-by > svg {
+  flex: none;
+}
+.pays-by > .grow {
+  flex: 1 1 170px;
+  min-width: 0;
+}
+.pays-by > .acts {
+  display: flex;
+  gap: 8px;
+}
+.ai-limit {
+  align-items: flex-end;
+  gap: 10px;
+}
+.ai-limit > .field {
+  flex: 0 1 260px;
 }

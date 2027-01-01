@@ -8,14 +8,12 @@ export interface Model {
   says: string
   /** US dollars for a million words' worth in, and out. */
   price: readonly [number, number]
-  /** Only offered to whoever runs the app. */
-  own?: boolean
 }
 export const MODELS: readonly Model[] = [
   { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', says: 'The best at building a property from photos and plans.', price: [4, 20] },
   { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', says: 'Half the cost. Good for questions and changes.', price: [2, 10] },
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', says: 'The quickest, and next to nothing to use. For simple questions.', price: [0.1, 0.5] },
-  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', says: 'Anthropic’s most able, at twice the cost and slower. For the very hardest.', price: [8, 40], own: true },
+  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', says: 'Anthropic’s most able, at twice the cost and slower. For the very hardest.', price: [8, 40] },
 ]
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
@@ -31,9 +29,22 @@ export const EFFORT: Record<Effort, { name: string; says: string }> = {
 /** What it is unless something else is chosen. */
 export const USUAL: { model: string; effort: Effort } = { model: 'claude-opus-5-6', effort: 'medium' }
 
-/** What somebody can choose between. `models`: what the creator lets them have; nothing said is all of them. */
-export function choices(models: readonly string[] | null | undefined, effort: string | undefined): { models: Model[]; efforts: Effort[] } {
-  const all = models ? MODELS.filter((m) => models.includes(m.id)) : [...MODELS]
-  const most = EFFORTS.indexOf(isEffort(effort) ? effort : 'high')
-  return { models: all.length ? all : [MODELS[0]], efforts: EFFORTS.slice(0, most + 1) }
+/** What the creator lets somebody have: for each model, how hard it can think. One that is not there, or has nothing in it, is locked. */
+export type Open = Record<string, readonly Effort[]>
+/** What somebody can choose between. Nothing said of what is open is all of it. */
+export function choices(open: Open | null | undefined): { models: Model[]; efforts: Record<string, Effort[]> } {
+  const efforts = Object.fromEntries(MODELS.map((m) => [m.id, EFFORTS.filter((e) => !open || open[m.id]?.includes(e))]))
+  return { models: MODELS.filter((m) => efforts[m.id].length), efforts }
+}
+/** How hard it thinks: as was asked for; or else the next below that is open to them; or else the least that is. */
+export function nearest(can: readonly Effort[], asked: unknown): Effort {
+  const want = isEffort(asked) ? asked : USUAL.effort
+  if (can.includes(want)) return want
+  return can.filter((e) => EFFORTS.indexOf(e) < EFFORTS.indexOf(want)).at(-1) ?? can[0] ?? USUAL.effort
+}
+/** Which model and how hard, out of what is open to them, as near as can be to what was asked for. Nothing: all of it is locked. */
+export function chosen(open: Open | null | undefined, model: unknown, effort: unknown): { model: string; effort: Effort } | undefined {
+  const { models, efforts } = choices(open)
+  const m = models.find((x) => x.id === model) ?? models.find((x) => x.id === USUAL.model) ?? models[0]
+  return m && { model: m.id, effort: nearest(efforts[m.id], effort) }
 }

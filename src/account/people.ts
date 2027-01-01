@@ -7,7 +7,7 @@ import type { ID, ProjectMeta } from '../model/types'
 import { db } from './api'
 import { tidy } from './contacts'
 import { type JobLine, type Pack } from './packs'
-import { type Role, useAccount } from './state'
+import { type PayCard, type Role, useAccount } from './state'
 import { everything } from './sync'
 
 export interface Firm {
@@ -39,6 +39,8 @@ export interface Member {
   monthly_pence: number
   period_end: string | null
   ending: boolean
+  /** What they pay by: its last four numbers, and when it runs out. */
+  card?: PayCard | null
 }
 export interface Job extends JobLine {
   saved_at: string
@@ -81,19 +83,23 @@ export function openPeople(view: View): void {
   useStore.getState().jump({ screen: 'people' })
 }
 
+const PAYS = 'firm_id,customer_id,status,seats,monthly_pence,period_end,ending'
+const paying = (cols: string) => everything<Member>((a, b) => db.from('memberships').select<string, Member>(cols).order('id').range(a, b))
+
 export async function lookAtPeople(): Promise<void> {
   const who = useAccount.getState().me?.id
   if (usePeople.getState().who !== who) usePeople.setState({ who, all: undefined, view: 'engineers', q: '', show: 'all', firm: undefined })
   try {
-    const [firms, people, paying, packs, jobs, copies] = await Promise.all([
+    const [firms, people, pay, packs, jobs, copies] = await Promise.all([
       everything<Firm>((a, b) => db.from('firms').select('id,name,owner_id,free,created_at').order('created_at').range(a, b)),
       everything<Person>((a, b) => db.from('profiles').select('id,role,email,name,phone,status,free,firm_id,agreed_at,created_at').order('created_at').range(a, b)),
-      everything<Member>((a, b) => db.from('memberships').select('firm_id,customer_id,status,seats,monthly_pence,period_end,ending').order('id').range(a, b)),
+      // from before the card was kept with it there is no such thing to ask for, and the rest is there all the same
+      paying(`${PAYS},card`).catch(() => paying(PAYS)),
       everything<Pack>((a, b) => db.from('packages').select('*').neq('status', 'ended').order('next_test').order('id').range(a, b)),
       everything<Job>((a, b) => db.from('jobs').select('firm_id,id,meta,saved_at').is('deleted_at', null).order('saved_at', { ascending: false }).order('id').range(a, b)),
       everything<CopyOf>((a, b) => db.from('copies').select('firm_id,job_id,customer_email,to_name,name,shared_at').order('id').range(a, b)),
     ])
-    usePeople.setState({ all: { firms, people, paying, packs, jobs, copies }, wrong: false })
+    usePeople.setState({ all: { firms, people, paying: pay, packs, jobs, copies }, wrong: false })
   } catch (e) {
     console.warn('People could not be looked for:', e)
     usePeople.setState({ wrong: true })

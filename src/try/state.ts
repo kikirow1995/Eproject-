@@ -2,6 +2,7 @@
 // tried. Small, because the door to the app asks: the made-up world itself is only fetched when somebody goes in (world.ts).
 
 import { create } from 'zustand'
+import type { PayCard } from '../account/state'
 
 /** Everybody there is to be. Who each of them is, is in people.ts. */
 export type PersonId = 'boss' | 'owner' | 'staff' | 'free' | 'unpaid' | 'customer' | 'package' | 'let-in' | 'not-paid' | 'asked' | 'home' | 'trade' | 'site' | 'work' | 'employee' | 'certiphase'
@@ -19,9 +20,9 @@ export interface ToPay {
   done: (paid: boolean) => void
 }
 
-/** What can happen on the card company's own page. `stop`: at the end of what is paid for. `carry on`: not after all. `stopped`: that day has come. `refused` and `paid`: how it went when the next payment was asked for. */
-export type AtTheirPage = 'stop' | 'carry on' | 'stopped' | 'refused' | 'paid'
-/** The page where they see to how they pay: it stands in for the card company's as well. */
+/** What can happen on the card company's own page. `stop`: at the end of what is paid for. `carry on`: not after all. `stopped`: that day has come. `refused`: how it went when the next payment was asked for. */
+export type AtTheirPage = 'stop' | 'carry on' | 'stopped' | 'refused'
+/** The page with their receipts, where they can stop: it stands in for the card company's as well. */
 export interface TheirPage {
   /** What they pay for. */
   what: string
@@ -37,6 +38,16 @@ export interface TheirPage {
   done: (what?: AtTheirPage) => void
 }
 
+/** And the one where somebody gives the card that pays from then on. */
+export interface GiveCard {
+  /** The one that pays now, in words. */
+  now?: string
+  /** What they say yes to by giving one. */
+  terms?: string
+  /** Back to the app, with the card that they gave, if they did. */
+  done: (card?: PayCard) => void
+}
+
 export interface TryState {
   /** Who they are now. Not set: themselves, with everything of their own. */
   on?: PersonId
@@ -44,6 +55,7 @@ export interface TryState {
   busy?: string
   pay?: ToPay
   card?: TheirPage
+  give?: GiveCard
   /** What there is to try is up over the page. */
   list?: boolean
   /** What has been tried, by the name of the task: it worked, or what was missing or what they wrote about it. */

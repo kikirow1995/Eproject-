@@ -1,24 +1,34 @@
-// Who can use which of the two: EProject, and Certiphase, which is for the people who work for the creator. Each is given
+// Who can use which of the two: EProject, and Certiphase, which is for the people who work for the creator; and whether the AI is there for them. Each is given
 // and taken away on its own, and only by the creator. The same list is under App access in Certiphase, in the same words.
 
-import { ArrowRight, Building2, HardHat, UserRound } from 'lucide-react'
+import { ArrowRight, Building2, HardHat, SlidersHorizontal, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { type App, APPS, askAbout, called, saidOf, type Somebody, whoIs } from '../certiphase/model/access'
 import type { ID } from '../model/types'
 import { useTry } from '../try/state'
 import { Chips, Some } from '../ui/Arrange'
 import { confirmDialog, Toggle } from '../ui/kit'
+import { PopUp } from '../ui/ErrorBoundary'
+import { sheet } from '../ui/lazy'
 import { tryTo } from './Account'
 import './account.css'
+import { type AiRules, isIn, rulesNow, say, switchTo } from './aiPeople'
 import { ask, db, whichAccount } from './api'
+import type { Them } from './PersonAi'
 import { toCertiphase } from './Sides'
 import { useAccount } from './state'
 import { everything } from './sync'
+
+const PersonAi = sheet<{ p: Them; rules: AiRules; onChange: () => unknown; onClose: () => void }>(() => import('./PersonAi').then((m) => m.PersonAi), () => useAccount.getState().me?.role === 'creator')
 
 interface Has extends Somebody {
   id: ID
   staff: boolean
   joined: boolean
+  /** Whether the AI is switched on for them in each of the two, and whether anything else has been said of it by name. */
+  ai_eproject?: boolean
+  ai_certiphase?: boolean
+  ai_own?: boolean
 }
 /** The account system is from before this could be asked of it. */
 class Old extends Error {}
@@ -43,6 +53,11 @@ export function AccessList({ q, onChange }: { q: string; onChange: () => unknown
   useEffect(() => void (trying && import('../try/people').then((m) => setSeen(m.PEOPLE.filter((x) => x.team).map((x) => x.name).join(' and as ')))), [trying])
   const [wrong, setWrong] = useState<string>()
   const [which, setWhich] = useState('all')
+  const [rules, setRules] = useState<AiRules>()
+  /** Whose AI is being seen to. */
+  const [ai, setAi] = useState<ID>()
+  // from before there was a switch for each of them, there are only the two for the apps
+  useEffect(() => void rulesNow().then(setRules, () => {}), [])
   const load = useCallback(async () => {
     try {
       const of = whichAccount()
@@ -66,13 +81,20 @@ export function AccessList({ q, onChange }: { q: string; onChange: () => unknown
     await tryTo(() => ask('people', { do: 'access', id: p.id, [app]: on }), `${saidOf(p, app, on)}.`)
     await Promise.all([load(), onChange()])
   }
+  const changeAi = async (p: Has, side: App, on: boolean) => {
+    // it is seen to have gone over at once. Nothing is lost by it, and it can be put back as quickly, so nobody is asked
+    setList((l) => l?.map((x) => (x.id === p.id ? { ...x, [`ai_${side}`]: on } : x)))
+    await tryTo(() => say(p.id, switchTo(p, side, on, rules!)), `The AI is ${on ? 'on' : 'off'} for ${called(p)}${side === 'certiphase' ? ' in Certiphase' : ''}.`)
+    await load()
+  }
   const words = q.toLowerCase().split(/\s+/)
   const matching = (list ?? []).filter((p) => words.every((w) => `${p.name} ${p.email} ${p.company}`.toLowerCase().includes(w)))
   const now = WHICH.find((w) => w.id === which)!
   const found = matching.filter(now.has)
+  const its = list?.find((p) => p.id === ai)
   return (
     <>
-      <p className="small muted">Each person has a switch for each app. Turning one on never turns the other on, and only you can change them.</p>
+      <p className="small muted">Each person has a switch for each app{rules ? ', and one for the AI in it' : ''}. Turning one on never turns another on, and only you can change them. What you change is so for them within a few seconds.</p>
       {/* somebody made up who is given it here still has no such page: it would look as if the switch did nothing */}
       {trying && seen && <p className="small muted">While the app is being tried out, Certiphase is seen as {seen} only.</p>}
       {wrong && <div className="issue warn">{wrong}</div>}
@@ -92,9 +114,17 @@ export function AccessList({ q, onChange }: { q: string; onChange: () => unknown
                   </span>
                   <span className="two-apps" role="group" aria-label={`What ${called(p)} can open`}>
                     {(['eproject', 'certiphase'] as const).map((app) => (
-                      <Toggle key={app} label={APPS[app]} checked={p[app]} onChange={(on) => void change(p, app, on)} />
+                      <span key={app} className="app-can" role="group" aria-label={APPS[app]}>
+                        <Toggle label={APPS[app]} checked={p[app]} onChange={(on) => void change(p, app, on)} />
+                        {rules && p[app] && isIn(app) && p[`ai_${app}`] !== undefined && <Toggle label="The AI" checked={!!p[`ai_${app}`]} onChange={(on) => void changeAi(p, app, on)} />}
+                      </span>
                     ))}
                   </span>
+                  {rules && (p.eproject || p.certiphase) && p.ai_own !== undefined && (
+                    <button type="button" className={`btn sm ${p.ai_own ? 'on' : 'ghost'}`} onClick={() => setAi(p.id)} title={`What the AI does for ${called(p)}, which Claude, and who pays`}>
+                      <SlidersHorizontal size={15} /> What the AI does
+                    </button>
+                  )}
                 </div>
               ))
             }
@@ -119,6 +149,11 @@ export function AccessList({ q, onChange }: { q: string; onChange: () => unknown
             Add an employee <ArrowRight size={15} />
           </button>
         </div>
+      )}
+      {its && rules && (
+        <PopUp onGone={() => setAi(undefined)}>
+          <PersonAi p={its} rules={rules} onChange={load} onClose={() => setAi(undefined)} />
+        </PopUp>
       )}
     </>
   )

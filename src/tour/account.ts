@@ -13,6 +13,7 @@ import type { ID, Party, Project, Settings } from '../model/types'
 import { wantOf, wantTitle } from '../model/wishes'
 import { RACK } from './aRack'
 import { ALEX, ALI, CHRIS, day, DEE, madeFirm, madeHouse, madeSite, PAT, ROBIN } from './firm'
+import { CARDS } from './cards'
 import type { Files, Row, Tables } from './server'
 import type { As } from './step'
 
@@ -26,6 +27,9 @@ export const weekday = (days: number): string => {
 }
 /** A time so many days ago. */
 export const ago = (days: number): string => new Date(Date.now() - days * 86400000).toISOString()
+
+/** Which Claude there is for everybody to begin with, and how hard each can think. */
+const OPEN = Object.fromEntries(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'].map((m) => [m, ['low', 'medium', 'high']]))
 
 export interface Account {
   /** Whoever the demo is seen as. */
@@ -42,7 +46,7 @@ export function linesOf(settings: Settings, files: Files, from = 100) {
 
   const firm = (id: ID, name: string, owner_id: ID, x: Row): Row => ({ id, name, owner_id, free: false, company: { name }, created_at: ago(200), ...x })
   const person = (id: ID, role: Role, p: Pick<Party, 'name' | 'email' | 'phone'>, x: Row = {}): Row => ({ id, role, name: p.name, email: p.email, phone: p.phone, status: 'active', free: false, firm_id: null, agreed_at: ago(180), created_at: ago(190), ...x })
-  const paying = (x: Row): Row => line({ firm_id: null, customer_id: null, status: 'active', seats: 1, period_end: `${day(16)}T09:00:00Z`, ending: false, ...x })
+  const paying = (x: Row): Row => line({ firm_id: null, customer_id: null, status: 'active', seats: 1, period_end: `${day(16)}T09:00:00Z`, ending: false, card: { ...CARDS.pays }, ...x })
   const kept = (firm_id: ID, p: Project, days: number): Row => ({ firm_id, id: p.id, meta: metaOf(p), data: p, updated: p.updated, rev: 1, saved_at: ago(days), deleted_at: null })
   const copy = (p: Project, to: Party, days: number): Row => line({ firm_id: CARTER, job_id: p.id, customer_email: to.email, name: p.name, by_name: company.name, data: clientCopy(p, sharedBy(settings), shareFor(p)), shared_at: ago(days) })
 
@@ -147,8 +151,11 @@ export function madeAccount(as: As): Account {
       library: [],
       film_card: [{ one: true, shown: true }],
       // to begin with only the creator's own company has the AI, so where there is no creator among them it has been switched on
-      ai_settings: [{ one: true, company: true, engineers: as !== 'creator', customers: false, fee: 50, rate: 0.8, models: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], effort: 'high', turn_cents: 300, month_cents: 5000, put_in_cents: null, put_in_at: null }],
+      ai_settings: [{ one: true, company: true, engineers: as !== 'creator', customers: false, staff: false, fee: 20, rate: 0.8, models: Object.keys(OPEN).sort(), effort: 'high', open: { ...OPEN }, cp_open: { ...OPEN }, turn_cents: 300, month_cents: 5000, put_in_cents: null, put_in_at: null }],
+      ai_people: [],
       ai_credit: as === 'creator' ? [] : [{ id: 1, at: ago(20), firm_id: CARTER, customer_id: null, what: 'bought', pence: 2000, by_id: alex.id, said: '', chat_id: null, board_id: null, cents: 0 }],
+      ai_tabs: [],
+      ai_payments: [],
       ai_chats: [],
       ai_said: [],
       lessons: [],

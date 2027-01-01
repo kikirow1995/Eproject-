@@ -1,20 +1,18 @@
-// What the AI costs, and who pays for it. Anthropic charge whoever runs the app for everything that anybody uses, so the creator
-// says who can have it, what goes on top, and where it stops. Whoever pays has what is left, and how to put more in, on their Account page.
+// What the AI costs, for whoever runs the app. Anthropic charge the creator for everything that anybody uses, so the creator says who can have it, which Claude,
+// what goes on top, and where it stops. What each person pays, and what they have used, is on their own Account page (AiMine.tsx).
 
-import { CreditCard, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { type Effort, EFFORT, EFFORTS, MODELS } from '../../supabase/functions/_shared/models'
 import { lookForAi } from '../ai/ask'
 import { useAi } from '../ai/state'
-import { inPence } from '../ai/text'
-import { useStore } from '../model/store'
+import { inPence, pounds2 } from '../ai/text'
 import type { ID } from '../model/types'
-import { useTry } from '../try/state'
-import { Field, Fold, fmtDate, Modal, Num, Seg, Select, Text, Toggle } from '../ui/kit'
+import { Fold, fmtDate, Modal, Num, Seg, Select, Text, Toggle } from '../ui/kit'
 import { tryTo } from './Account'
-import { type Entry, days } from './aiDays'
+import { type AiRules, isIn, rulesNow, TooOld } from './aiPeople'
 import { AiSteps } from './AiSteps'
-import { db, toPay } from './api'
+import { db } from './api'
+import { ModelGrid } from './ModelGrid'
 import { type All, openPeople } from './people'
 import { pounds, useAccount } from './state'
 
@@ -25,31 +23,18 @@ const failed = (error: { message: string } | null) => {
   if (error) throw new Error(error.message)
 }
 
-// ───────────────────────── for whoever runs the app ─────────────────────────
-
-interface Rules {
-  company: boolean
-  engineers: boolean
-  customers: boolean
-  /** On top of what Anthropic charges, in per cent. */
-  fee: number
-  /** What a dollar costs, in pounds. */
-  rate: number
-  models: string[]
-  effort: Effort
-  turn_cents: number
-  month_cents: number
+interface Rules extends AiRules {
   /** How many boards each can have read from photos in a month. */
   boards: number
-  put_in_cents: number | null
-  put_in_at: string | null
 }
-const RULES = 'company,engineers,customers,fee,rate,models,effort,turn_cents,month_cents,put_in_cents,put_in_at'
 interface Spent {
-  month: { name: string; firm: string; role: string; cents: number; pence: number; boards: number }[]
-  purses: { firm: ID | null; customer: ID | null; name: string; pence: number; paid: number }[]
+  month: { id: ID; name: string; firm: string; role: string; cents: number; pence: number; boards: number; certiphase?: number }[]
+  purses: { firm: ID | null; customer: ID | null; name: string; pence: number; paid: number; card?: boolean; week?: number; stuck?: string | null }[]
   /** What has gone since credit was last put in at Anthropic, in US cents. */
   gone: number
+  /** How much of each pound the card company keeps, and what has been taken by card this month, in pence. */
+  share?: number
+  taken?: { pence: number; fee: number; times: number }
 }
 
 /** On the creator's page of prices. */
@@ -57,6 +42,7 @@ export function AiPrices({ all }: { all: All }) {
   const can = useAi((s) => s.can)
   const [was, setWas] = useState<Rules>()
   const [now, setNow] = useState<Rules>()
+  const [old, setOld] = useState(false)
   const [spent, setSpent] = useState<Spent>()
   const [giving, setGiving] = useState<string>()
   const look = useCallback(async () => {
@@ -66,22 +52,27 @@ export function AiPrices({ all }: { all: All }) {
   useEffect(() => {
     void lookForAi()
     void look()
-    void Promise.all([db.from('ai_settings').select(RULES).single(), db.from('board_reader').select('most').single()]).then(([{ data: a }, { data: b }]) => {
-      if (!a || !b) return
-      const set = a as unknown as Omit<Rules, 'boards'>
-      const got = { ...set, rate: Number(set.rate), boards: b.most as number }
-      setWas(got)
-      setNow(got)
-    })
+    void Promise.all([rulesNow(), db.from('board_reader').select('most').single()])
+      .then(([rules, { data }]) => {
+        const got = { ...rules, boards: (data?.most as number | undefined) ?? 0 }
+        setWas(got)
+        setNow(got)
+      })
+      .catch((e: unknown) => setOld(e instanceof TooOld))
   }, [look])
+  if (old) return <div className="issue warn">Your account system needs one update before what the AI costs can be changed here. On GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and press “Run workflow”.</div>
   if (!now || !was) return null
   const put = (x: Partial<Rules>) => setNow({ ...now, ...x })
-  const others = now.engineers || now.customers
-  const cost = now.rate * 100
-  const charged = cost * (1 + now.fee / 100)
+  const others = now.engineers || now.customers || !!spent?.purses.length
+  const share = spent?.share ?? 0.035
+  // what £1 of Anthropic's comes to, so that the creator's part is still there once the card company has had theirs
+  const charged = (100 + now.fee) / (1 - share)
   const month = spent?.month ?? []
   const total = month.reduce((n, x) => ({ cents: n.cents + x.cents, pence: n.pence + Number(x.pence) }), { cents: 0, pence: 0 })
   const left = was.put_in_cents === null || !spent ? undefined : Math.max(0, was.put_in_cents - spent.gone)
+  /** At what Anthropic charge, in pounds. */
+  const inPounds = (cents: number) => Math.round(cents * now.rate) / 100
+  const inCents = (v: number | undefined, least: number, most: number) => Math.min(most, Math.max(least, Math.round(((v ?? 0) * 100) / now.rate)))
   const save = () =>
     tryTo(async () => {
       // what has gone since is counted from when it was put in
@@ -94,9 +85,15 @@ export function AiPrices({ all }: { all: All }) {
       void look()
       void lookForAi()
     }, 'Saved.')
+  const same = JSON.stringify(now) === JSON.stringify(was)
+  const Save = (
+    <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={same} onClick={() => void save()}>
+      Save
+    </button>
+  )
   return (
     <>
-      <div className="card col gap12">
+      <div className="card col gap12" data-tour="ai-prices">
         <div>
           <h3>The AI</h3>
           <p className="small muted">Claude answers questions, builds properties from photos and plans, makes furniture and finishes for the library, writes lessons, and fills in circuit details from a photo of the board. Anthropic charge you for whatever anybody uses, so you say who can have it and what they pay.</p>
@@ -111,67 +108,68 @@ export function AiPrices({ all }: { all: All }) {
             Who can use it, besides you
           </div>
           <Toggle label="Engineers in your own company. You pay for what they use" checked={now.company} onChange={(company) => put({ company })} />
+          {isIn('certiphase') && <Toggle label="Everybody who works in Certiphase. You pay for what they use there" checked={now.staff} onChange={(staff) => put({ staff })} />}
           <Toggle label="Engineers at other companies. They pay for what they use" checked={now.engineers} onChange={(engineers) => put({ engineers })} />
           <Toggle label="Customers. They pay for what they use" checked={now.customers} onChange={(customers) => put({ customers })} />
+          <p className="small muted">
+            Anybody can have it switched on or off by name, and have what it does for them chosen one thing at a time:{' '}
+            <button type="button" className="link" onClick={() => openPeople('access')}>
+              see who has what
+            </button>
+            .
+          </p>
         </div>
         {others && (
           <div className="col gap8">
             <div className="grid c2">
-              <Num label="Your fee, on top of what Anthropic charge" unit="%" min={0} dp={0} value={now.fee} required onChange={(v) => put({ fee: Math.min(1000, Math.round(v ?? 0)) })} />
-              <Num label="What a US dollar costs you" unit="£" min={0.1} dp={4} value={now.rate} required onChange={(v) => put({ rate: Math.min(10, Math.max(0.1, v ?? 0.8)) })} />
+              <Num label="What you make, on top of what it costs" unit="%" min={0} dp={0} value={now.fee} required onChange={(v) => put({ fee: Math.min(1000, Math.round(v ?? 0)) })} />
+              <Num label="What a US dollar costs you" unit="£" min={0.1} dp={4} value={now.rate} required onChange={(v) => put({ rate: Math.min(10, Math.max(0.1, v ?? 0.8)) })} hint="Anthropic charge in dollars" />
             </div>
             <p className="small muted">
-              For every $1 of use, Anthropic take about {money(cost)} from you. They pay {money(charged)}, so {money(charged - cost)} is yours, before card fees and any VAT. They pay first: it comes off credit that they put in, and it stops when that runs out.
+              When somebody uses {pounds2(1000)} of it at what Anthropic charge, they pay {pounds2(charged * 10)}. {pounds2(1000)} goes to Anthropic, {pounds2(now.fee * 10)} is yours, and about {pounds2(charged * 10 * share)} is what the card company keep. It is all in the one price, since the law does not let you add a charge for paying by card.
             </p>
+            <p className="small muted">£10 is taken from their card each time they have used £10 of it, at the price they pay. It stops for the week at £10, unless they choose another limit for themselves.</p>
           </div>
         )}
-        <Fold title="Limits, and which Claude" say="For everybody but you">
-          <div className="grid c2">
-            <Num label="The most one request can cost" unit="$" min={0.1} dp={2} value={now.turn_cents / 100} required onChange={(v) => put({ turn_cents: Math.min(10000, Math.max(10, Math.round((v ?? 0) * 100))) })} hint="A whole house takes one or two" />
-            <Num label="The most each person can use in a month" unit="$" min={0} dp={2} value={now.month_cents / 100} required onChange={(v) => put({ month_cents: Math.min(1000000, Math.round((v ?? 0) * 100)) })} />
-            <Num label="The most boards each can have read in a month" min={0} dp={0} value={now.boards} required onChange={(v) => put({ boards: Math.min(1000, Math.round(v ?? 0)) })} />
-          </div>
-          <Field label="Which they can choose">
-            <div className="col gap8">
-              {MODELS.map((m) => (
-                <Toggle
-                  key={m.id}
-                  label={
-                    <>
-                      {m.name}. <span className="muted">{m.says}</span>
-                    </>
-                  }
-                  checked={now.models.includes(m.id)}
-                  onChange={(on) => {
-                    const models = MODELS.filter((x) => (x.id === m.id ? on : now.models.includes(x.id))).map((x) => x.id)
-                    // there is always one
-                    if (models.length) put({ models })
-                  }}
-                />
-              ))}
-            </div>
-          </Field>
-          <Select label="The hardest they can have it think" value={now.effort} onChange={(effort) => put({ effort })} options={EFFORTS.map((e) => ({ value: e, label: EFFORT[e].name }))} />
+        <Fold title="Which Claude, and how hard it can think" say="For everybody but you, unless you say otherwise for somebody by name">
+          {isIn('certiphase') && <div className="bold">In EProject</div>}
+          <ModelGrid open={now.open} onChange={(open) => put({ open })} />
+          {isIn('certiphase') && (
+            <>
+              <div className="bold">In Certiphase</div>
+              <ModelGrid open={now.cp_open} onChange={(cp_open) => put({ cp_open })} />
+            </>
+          )}
         </Fold>
-        <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={JSON.stringify(now) === JSON.stringify(was)} onClick={() => void save()}>
-          Save
-        </button>
+        <Fold title="Limits" say="So that nothing can run away with itself">
+          <div className="grid c2">
+            <Num label="The most one request can cost" unit="£" min={0.1} dp={2} value={inPounds(now.turn_cents)} required onChange={(v) => put({ turn_cents: inCents(v, 10, 10000) })} hint="At what Anthropic charge. A whole house takes one or two" />
+            <Num label="The most each person you pay for can use in a month" unit="£" min={0} dp={2} value={inPounds(now.month_cents)} required onChange={(v) => put({ month_cents: inCents(v, 0, 1000000) })} />
+            <Num label="The most boards each can have read from photos in a month" min={0} dp={0} value={now.boards} required onChange={(v) => put({ boards: Math.min(1000, Math.round(v ?? 0)) })} />
+          </div>
+        </Fold>
+        {Save}
       </div>
       <div className="card col gap12">
         <div>
           <div className="price-big">
-            {dollars(total.cents)} <small>of AI used this month</small>
+            {pounds2(total.cents * now.rate)} <small>of AI used this month, at what Anthropic charge</small>
           </div>
-          {total.pence > 0 && <p className="small muted">{money(total.pence)} of that has been charged to others.</p>}
+          {total.pence > 0 && (
+            <p className="small muted">
+              {money(total.pence)} of it has been charged to others.
+              {!!spent?.taken?.times && ` ${pounds2(Number(spent.taken.pence))} has been taken by card, of which the card company kept ${pounds2(Number(spent.taken.fee))}.`}
+            </p>
+          )}
         </div>
         {month.length > 0 && (
           <div>
-            {month.map((x, i) => (
-              <div key={i} className="row small" style={{ justifyContent: 'space-between' }}>
+            {month.map((x) => (
+              <div key={x.id ?? x.name} className="row small" style={{ justifyContent: 'space-between', gap: 12 }}>
                 <span className="two-lines">{[x.name, x.role === 'customer' ? 'customer' : x.firm].filter(Boolean).join(', ')}</span>
-                <span className="muted" style={{ whiteSpace: 'nowrap' }}>
+                <span className="muted" style={{ textAlign: 'right' }}>
                   {x.boards > 0 && `${x.boards} ${x.boards === 1 ? 'board' : 'boards'} read, `}
-                  {dollars(x.cents)}
+                  {pounds2(x.cents * now.rate)}
                   {Number(x.pence) > 0 && `, charged ${money(Number(x.pence))}`}
                 </span>
               </div>
@@ -187,33 +185,37 @@ export function AiPrices({ all }: { all: All }) {
           onChange={(v) => put({ put_in_cents: v === undefined ? null : Math.min(100000000, Math.round(v * 100)) })}
           hint={left === undefined ? 'Put in what their site says, and the app will say about how much is left' : now.put_in_cents !== was.put_in_cents ? 'Press Save, and it is counted from now' : `About ${dollars(left)} left, counting from ${fmtDate(was.put_in_at ?? undefined)}`}
         />
-        {now.put_in_cents !== was.put_in_cents && (
-          <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => void save()}>
-            Save
-          </button>
-        )}
+        {now.put_in_cents !== was.put_in_cents && Save}
       </div>
-      {(others || !!spent?.purses.length) && (
+      {others && (
         <div className="card col gap12">
           <div className="row between">
-            <h3>Their credit</h3>
+            <h3>Those who pay for it</h3>
             <button className="btn sm" onClick={() => setGiving('')}>
-              <Plus size={15} /> Put some in
+              <Plus size={15} /> Give some credit
             </button>
           </div>
           {!spent?.purses.length ? (
-            <p className="small muted">Nobody has any yet. They can put it in by card once you take card payments. Until then you can give it, or put in what they have paid you.</p>
+            <p className="small muted">Nobody yet. Each of them says yes to it on their own Account page, and gives a card there. You can give anybody some to start with, or put in what they have paid you some other way.</p>
           ) : (
             <div className="pick-list">
-              {spent.purses.map((x) => (
-                <button key={x.firm ?? x.customer} className="who-row" onClick={() => setGiving((x.firm ?? x.customer)!)}>
-                  <span className="grow" style={{ minWidth: 0 }}>
-                    <b className="ellipsis">{x.name}</b>
-                    <span className="small muted">{Number(x.paid) > 0 ? `${money(Number(x.paid))} paid in so far` : 'Given by you'}</span>
-                  </span>
-                  <b>{money(Number(x.pence))}</b>
-                </button>
-              ))}
+              {spent.purses.map((x) => {
+                const has = Number(x.pence)
+                return (
+                  <button key={x.firm ?? x.customer} className="who-row" onClick={() => setGiving((x.firm ?? x.customer)!)}>
+                    <span className="grow" style={{ minWidth: 0 }}>
+                      <b className="ellipsis">{x.name}</b>
+                      <span className={x.stuck ? 'small bad-text' : 'small muted'}>{[x.stuck ? 'Their card was refused' : x.card ? `Pays by card, up to ${pounds2(x.week ?? 1000)} a week` : 'No card', Number(x.paid) > 0 && `${money(Number(x.paid))} paid so far`].filter(Boolean).join('. ')}</span>
+                    </span>
+                    <span style={{ textAlign: 'right' }}>
+                      <b>{money(Math.abs(has))}</b>
+                      <span className="small muted" style={{ display: 'block' }}>
+                        {has < 0 ? 'used since' : 'left'}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           )}
         </div>
@@ -280,86 +282,5 @@ function PutIn({ all, who: first, onClose, onDone }: { all: All; who: string; on
         <Text label="A note, if you want one" value={note} onChange={(x) => setNote(x.slice(0, 300))} />
       </div>
     </Modal>
-  )
-}
-
-// ───────────────────────── for everybody ─────────────────────────
-
-/** On whoever's own Account page: what they have left, putting more in, and doing without it. */
-export function AiMine() {
-  const me = useAccount((s) => s.me)
-  const can = useAi((s) => s.can)
-  const off = useStore((s) => !!s.settings.noAi)
-  const trying = useTry((s) => !!s.on)
-  const [amount, setAmount] = useState<number | undefined>(20)
-  const [list, setList] = useState<Entry[]>()
-  const pays = !!can?.may && !!can.pays
-  useEffect(() => void lookForAi(), [])
-  useEffect(() => {
-    if (!pays) return
-    void db
-      .from('ai_credit')
-      .select('id,at,what,pence,said')
-      .order('id', { ascending: false })
-      .limit(200)
-      .then(({ data }) => data && setList(data as Entry[]))
-  }, [pays, can?.pence])
-  if (!me || (me.madeUp && !trying) || (me.role !== 'creator' && !(can?.on && can.may))) return null
-  const rows = days(list ?? [])
-  return (
-    <div className="card col gap12">
-      <div className="section-title">The AI</div>
-      {pays && !off && (
-        <>
-          <div>
-            <div className="price-big">
-              {money(Math.max(0, can.pence ?? 0))} <small>of credit left</small>
-            </div>
-            <p className="small muted">Whatever you ask for comes off this. The chat says what each one came to, and it stops when this runs out.</p>
-          </div>
-          {can.owner ? (
-            <div className="col gap8">
-              <div className="row wrap" style={{ gap: 6 }}>
-                {[10, 20, 50].map((n) => (
-                  <button key={n} type="button" className={`btn sm ${amount === n ? 'on' : ''}`} aria-pressed={amount === n} onClick={() => setAmount(n)}>
-                    £{n}
-                  </button>
-                ))}
-                <Num label="" unit="£" min={0} dp={0} value={amount} onChange={setAmount} className="ai-own" />
-              </div>
-              <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!amount || amount < 5 || amount > 200} onClick={() => void tryTo(() => toPay({ do: 'ai-credit', pounds: Math.round(amount!) }))}>
-                <CreditCard size={16} /> Put in {amount ? pounds(Math.round(amount) * 100) : 'credit'}
-              </button>
-              <span className="tiny faint">Between £5 and £200 at a time.</span>
-            </div>
-          ) : (
-            <p className="small">Whoever set up your company’s account puts more in.</p>
-          )}
-          {rows.length > 0 && (
-            <Fold title="What went in, and what was used">
-              <div>
-                {rows.slice(0, 40).map((x) => (
-                  <div key={x.key} className="row small" style={{ justifyContent: 'space-between' }}>
-                    <span className="two-lines">
-                      {fmtDate(x.at)}: {x.words}
-                    </span>
-                    <span className={x.pence > 0 ? '' : 'muted'} style={{ whiteSpace: 'nowrap' }}>
-                      {x.pence > 0 ? `+${money(x.pence)}` : x.pence > -1 ? 'less than 1p' : money(-x.pence)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </Fold>
-          )}
-        </>
-      )}
-      <Toggle label="Have the AI in the app" checked={!off} onChange={(on) => useStore.getState().setSettings((s) => (on ? void delete s.noAi : void (s.noAi = true)))} />
-      <p className="small muted">{off ? 'The app is as it was without it.' : 'It never does anything until you ask it to, and the app works without it.'}</p>
-      {me.role === 'creator' && !off && (
-        <button type="button" className="link" style={{ alignSelf: 'flex-start' }} onClick={() => openPeople('prices')}>
-          Who else can use it, and what they pay
-        </button>
-      )}
-    </div>
   )
 }

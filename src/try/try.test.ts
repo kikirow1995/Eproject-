@@ -11,7 +11,7 @@ import { fakeServer, person } from '../account/fakeServer'
 import { onlyLooks } from '../account/state'
 import { STANDING } from '../platform/been'
 import type { Project } from '../model/types'
-import type { Tables } from '../tour/server'
+import type { Row, Tables } from '../tour/server'
 import { COPIES, FIRMS, JOBS, PEOPLE, somebody, WHO } from './people'
 import type { PersonId } from './state'
 import type { Task } from './tasks'
@@ -273,6 +273,33 @@ describe('the people, and what there is to try', () => {
     for (const t of c.TASKS) if (t.worked && t.who !== 'employee' && t.who !== 'certiphase') expect([t.id, t.worked(tables, was)]).toEqual([t.id, expect.stringMatching(/^[A-Z].*[.]$/)])
   })
 
+  it('has those who pay for the AI just short of £10, whatever day it is, and has had it taken from them before', async () => {
+    const { madeWorld } = await import('./made')
+    const today = Date.now()
+    try {
+      for (let d = 0; d < 7; d++) {
+        vi.useFakeTimers({ toFake: ['Date'], now: today + d * 864e5 })
+        const { tables: t } = await madeWorld()
+        const all = (whose: (x: Row) => unknown) => {
+          const lines = t.ai_credit.filter(whose)
+          const sum = (list: Row[]) => list.reduce((n, x) => n + x.pence, 0)
+          const paid = t.ai_payments.filter(whose)
+          return { owed: Math.round(-sum(lines)), week: -sum(lines.filter((x) => x.what === 'used' && Date.now() - +new Date(x.at) < 7 * 864e5)), paid: paid.length, bought: lines.filter((x) => x.what === 'bought').length, most: Math.max(...lines.map((x) => x.cents)) }
+        }
+        for (const [whose, limit] of [[(x: Row) => x.firm_id === FIRMS.reed, 2000], [(x: Row) => x.customer_id === WHO.site, 1000]] as const) {
+          const x = all(whose)
+          expect([d, x]).toEqual([d, { ...x, owed: 998, bought: x.paid }])
+          expect([d, x.paid > 0, x.week < limit - 300, x.most < 400]).toEqual([d, true, true, true])
+        }
+        // whoever runs the app pays nothing into it, and sees what it came to
+        expect(t.ai_credit.filter((x) => x.firm_id === FIRMS.carter).every((x) => x.what === 'used' && !x.pence && x.cents > 0)).toBe(true)
+        expect(t.ai_credit.map((x) => x.id)).toEqual(t.ai_credit.map((_, i) => i + 1))
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('is told of each in a few plain words, in an order that works, and never of too much at once', () => {
     const { TASKS } = c
     expect(new Set(TASKS.map((t) => t.id)).size).toBe(TASKS.length)
@@ -288,7 +315,7 @@ describe('the people, and what there is to try', () => {
     }
     const order = c.inOrder(TASKS).map((t) => t.id)
     for (const t of TASKS) if (t.after) expect([t.id, order.indexOf(t.after) < order.indexOf(t.id)]).toEqual([t.id, true])
-    for (const p of PEOPLE) if (!p.team) expect([p.id, TASKS.filter((t) => t.who === p.id).length <= 22]).toEqual([p.id, true])
+    for (const p of PEOPLE) if (!p.team) expect([p.id, TASKS.filter((t) => t.who === p.id).length <= 26]).toEqual([p.id, true])
   })
 
   it('has none of it fetched before it is wanted: the door to the app has only who they are', () => {
@@ -296,7 +323,7 @@ describe('the people, and what there is to try', () => {
     const all = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.|^try|^ai.(tries|pretend)/.test(f))
     const taken = all.flatMap((f) => [...readFileSync(join('src', f), 'utf8').matchAll(/^import (type )?.* from '[./]*\/try\/([\w/]+)'/gm)].filter(([, words]) => !words).map(([, , what]) => what))
     expect(new Set(taken)).toEqual(new Set(['state']))
-    expect(readFileSync('src/try/state.ts', 'utf8').match(/^import .*/gm)).toEqual(["import { create } from 'zustand'"])
+    expect(readFileSync('src/try/state.ts', 'utf8').match(/^import (?!type ).*/gm)).toEqual(["import { create } from 'zustand'"])
   })
 })
 

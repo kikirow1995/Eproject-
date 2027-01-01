@@ -12,7 +12,8 @@ import { LOOKS } from '../account/api'
 import { paidUp } from '../account/state'
 import type { ID } from '../model/types'
 import { madeAccount } from './account'
-import { NEVER, openServer, READS, RULES, type Row, shutServer, type Table, type Tables, type Files, type Ways } from './server'
+import { CARDS } from './cards'
+import { NEVER, openServer, READS, RULES, type Row, shutServer, type Table, type Tables, type Files, aiUsed, type Ways } from './server'
 
 const read = (path: string) => readFileSync(path, 'utf8')
 const filesIn = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? filesIn(join(dir, f.name)) : [join(dir, f.name)]))
@@ -30,7 +31,7 @@ const found = (what: RegExp, of = APP): string[] => [...new Set(of.flatMap((s) =
 let t: Tables
 let files: Files
 /** What is there where everything is tried out, and is not in a demo. */
-const ways = (x: Partial<Ways> = {}): Ways => ({ up: async () => {}, pay: async () => true, card: async () => undefined, back: () => {}, ai: { ask: () => ({}), live: async () => {} }, leave: async () => {}, ...x })
+const ways = (x: Partial<Ways> = {}): Ways => ({ up: async () => {}, pay: async () => true, card: async () => undefined, give: async () => undefined, back: () => {}, ai: { ask: () => ({}), live: async () => {} }, leave: async () => {}, ...x })
 const idOf = (name: string): ID => t.profiles.find((p) => p.name === name)!.id
 const firmOf = (name: string): ID => t.firms.find((f) => f.name === name)!.id
 /** Be one of them, where everything is tried out. */
@@ -119,10 +120,11 @@ describe('what it goes by', () => {
   })
 
   it('lets be read what the database does: all of a line, or the parts of it that have been given', async () => {
-    const some = [...SQL.matchAll(/^grant select \(([^)]*)\)[^;]*? on public\.(\w+) to authenticated/gim)]
-      .filter((m) => m[2] in t) // what Certiphase keeps is not in the demos
-      .map((m) => [m[2], m[1].split(',').map((c) => c.trim()).sort()])
-    expect(Object.fromEntries(Object.entries(READS).map(([list, cols]) => [list, cols.split(',').sort()]))).toEqual(Object.fromEntries(some))
+    const some: Record<string, string[]> = {}
+    for (const [, cols, list] of SQL.matchAll(/^grant select \(([^)]*)\)[^;]*? on public\.(\w+) to authenticated/gim))
+      // what Certiphase keeps is not in the demos
+      if (list in t) some[list] = [...(some[list] ?? []), ...cols.split(',').map((c) => c.trim())].sort()
+    expect(Object.fromEntries(Object.entries(READS).map(([list, cols]) => [list, cols.split(',').sort()]))).toEqual(some)
     // what the AI really cost is the creator's to know, and is not to be had by looking for it either
     const { db } = be('Alex Carter')
     const code = async (p: PromiseLike<{ error: { code: string } | null }>) => (await p).error?.code
@@ -481,7 +483,9 @@ describe('paying', () => {
     expect(m().status).toBe('past_due')
     // it is tried again for a while before anything stops
     expect((await be('Sam Reed').db.rpc('standing')).data).toMatchObject({ may: true, membership: { status: 'past_due' } })
-    await there('Sam Reed', 'paid')
+    // another card is what puts that right
+    await be('Sam Reed', { give: async () => ({ ...CARDS.another }) }).ask('billing', { do: 'card' })
+    expect(m()).toMatchObject({ status: 'active', card: CARDS.another })
     await there('Sam Reed', 'stop')
     expect(m()).toMatchObject({ status: 'active', ending: true })
     await there('Sam Reed', 'stopped')
@@ -492,6 +496,212 @@ describe('paying', () => {
     await expect(be('Lee Novak').ask('billing', { do: 'portal' })).rejects.toThrow('Only whoever set up your company’s account can do that.')
     // in a demo it is only said what it would open
     await expect(openServer(t, files, idOf('Sam Reed')).ask('billing', { do: 'portal' })).rejects.toThrow('In your own account this opens the card company’s page')
+  })
+})
+
+describe('the AI', () => {
+  const at = (name: string, side?: string) => be(name).ask('chat', { do: 'state', ...(side && { side }) }) as Promise<Row>
+  const rpc = async (name: string, fn: string, body: Row = {}) => (await be(name).db.rpc(fn, body)) as unknown as { data: Row; error: { message: string } | null }
+  const say = (name: string, x: Row) => be('Alex Carter').db.from('ai_people').upsert({ id: idOf(name), ...x })
+  const rules = (x: Row) => be('Alex Carter').db.from('ai_settings').update(x).eq('one', true)
+  const reed = () => firmOf('Reed Electrical')
+  const tab = () => t.ai_tabs.find((x) => x.firm_id === reed())
+  const left = () => Math.round(t.ai_credit.filter((x) => x.firm_id === reed()).reduce((n, x) => n + x.pence, 0) * 100) / 100
+  /** They have used this much of it, in US cents. */
+  const uses = (name: string, cents: number) => {
+    be(name)
+    return aiUsed({ id: 'chat', pence: 0 }, cents)
+  }
+
+  it('is there as the creator has said it for each kind of person, or for one of them by name', async () => {
+    const who = ['Alex Carter', 'Robin Shaw', 'Sam Reed', 'Dee Walsh', 'Pat Lowe']
+    const may = async () => {
+      const all: Row = {}
+      for (const n of who) all[n] = (await at(n)).may
+      return all
+    }
+    expect(await may()).toEqual({ 'Alex Carter': true, 'Robin Shaw': true, 'Sam Reed': false, 'Dee Walsh': false, 'Pat Lowe': false })
+    await rules({ engineers: true, company: false })
+    await say('Dee Walsh', { eproject: true })
+    expect(await may()).toEqual({ 'Alex Carter': true, 'Robin Shaw': false, 'Sam Reed': true, 'Dee Walsh': true, 'Pat Lowe': false })
+    await say('Sam Reed', { eproject: false })
+    expect([(await at('Sam Reed')).may, (await at('Lee Novak')).may]).toEqual([false, true])
+    // it is known where they stand, and that it has changed
+    const stands = async (n: string) => (await rpc(n, 'standing')).data.ai as Row
+    const was = await stands('Lee Novak')
+    expect(was).toMatchObject({ eproject: true, certiphase: false })
+    await say('Lee Novak', { off: ['quotes'] })
+    expect((await stands('Lee Novak')).mark).not.toBe(was.mark)
+    expect(await at('Lee Novak')).toMatchObject({ off: ['quotes'] })
+    // one who has stopped paying has not got it, whatever has been said of them
+    t.memberships.find((x) => x.firm_id === reed())!.status = 'canceled'
+    expect(await stands('Lee Novak')).toMatchObject({ eproject: false })
+    // nobody but the creator says so
+    expect((await be('Sam Reed').db.from('ai_people').select('*')).data).toEqual([])
+    expect((await be('Sam Reed').db.from('ai_people').upsert({ id: idOf('Sam Reed'), eproject: true })).error?.code).toBe('42501')
+    const list = (await rpc('Alex Carter', 'access_list')).data as unknown as Row[]
+    expect(list.find((x) => x.id === idOf('Lee Novak'))).toMatchObject({ ai_eproject: true, ai_certiphase: false, ai_own: true })
+    expect(list.find((x) => x.id === idOf('Robin Shaw'))).toMatchObject({ ai_eproject: false, ai_own: false })
+  })
+
+  it('is only the ones that have been left open, for everybody or for one of them', async () => {
+    const opus = 'claude-opus-5-6'
+    await rules({ open: { [opus]: ['low', 'medium'], 'claude-haiku-5-5': ['high'] } })
+    expect(await at('Robin Shaw')).toMatchObject({ models: [opus, 'claude-haiku-5-5'], efforts: ['low', 'medium', 'high'], open: { [opus]: ['low', 'medium'], 'claude-haiku-5-5': ['high'] } })
+    // an app from before this is told the nearest to it, and can still say it its own way
+    expect(t.ai_settings[0]).toMatchObject({ models: ['claude-haiku-5-5', opus], effort: 'high' })
+    await rules({ models: [opus], effort: 'medium' })
+    expect(t.ai_settings[0].open).toEqual({ [opus]: ['low', 'medium'] })
+    await say('Robin Shaw', { open: { [opus]: ['low', 'medium', 'high', 'xhigh', 'max'] } })
+    expect((await at('Robin Shaw')).efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    await say('Robin Shaw', { open: {} })
+    expect((await at('Robin Shaw')).may).toBe(false)
+    // the creator has all of them
+    expect((await at('Alex Carter')).open[opus]).toContain('max')
+  })
+
+  it('is paid for by the card, £10 each time that £10 is owed, and up to what they have said for a week', async () => {
+    await rules({ engineers: true })
+    expect(await at('Sam Reed')).toMatchObject({ pays: true, owner: true, card: false, why: 'credit', pence: 0, week: 0, limit: 1000 })
+    expect((await at('Sam Reed')).said).toContain('Add one on the Account page')
+    // the card that pays for the membership pays for it once they have said yes
+    await expect(be('Lee Novak').ask('billing', { do: 'ai-yes' })).rejects.toThrow('pays for the AI')
+    await be('Sam Reed').ask('billing', { do: 'ai-yes' })
+    expect(await at('Sam Reed')).toMatchObject({ card: true, why: null })
+    expect(await at('Lee Novak')).toMatchObject({ owner: false, card: true, why: null })
+    await rpc('Sam Reed', 'set_ai_week', { pence: 2500 })
+    // with a fifth on top, and what the card company keep of that: 0.8 x 1.2 / 0.965
+    expect(uses('Lee Novak', 1000)).toEqual({ pence: 994.82, say: [] })
+    expect([left(), t.ai_payments.length]).toEqual([-994.82, 0])
+    expect(uses('Sam Reed', 10).say).toEqual(['You have used £10 of the AI, so £10 has been taken from your card. The receipt is on its way to your email.'])
+    expect(left()).toBe(-4.77)
+    expect(t.ai_payments).toMatchObject([{ status: 'paid', pence: 1000, fee: 35, card: '4242' }])
+    // more than twice as much at once is paid for at once
+    expect(uses('Lee Novak', 1500).say[0]).toBe('Your company has used another £10 of the AI. It has been paid for with the company’s card.')
+    const now = await at('Sam Reed')
+    expect(now).toMatchObject({ why: 'week', limit: 2500 })
+    expect(now.said).toContain('You have used the £25 of AI that you set as the most for a week')
+    expect((await at('Lee Novak')).said).toContain('whoever set up its account can raise it')
+    await rpc('Sam Reed', 'set_ai_week', { pence: 5000 })
+    expect((await at('Lee Novak')).why).toBe(null)
+    expect((await rpc('Lee Novak', 'set_ai_week', { pence: 90000 })).error?.message).toBe('Only whoever pays for it can say that.')
+    expect((await rpc('Sam Reed', 'set_ai_week', { pence: 99 })).error?.message).toBe('Say between £1 and £1,000 a week.')
+    // the creator's own company pays nothing, and can use as much in a month as the creator says
+    expect(uses('Robin Shaw', 4998)).toEqual({ pence: 3998.4, say: ['You have used the AI as much as you can this month.'] })
+    expect(t.ai_credit.at(-1)).toMatchObject({ pence: 0, cents: 4998, firm_id: firmOf('Carter Electrical') })
+    await say('Robin Shaw', { month_cents: 9000 })
+    expect((await at('Robin Shaw')).why).toBe(null)
+    // and so it is for one whom the creator has said they will pay for
+    await say('Lee Novak', { free: true })
+    expect(await at('Lee Novak')).toMatchObject({ pays: false, why: null })
+    expect((await at('Sam Reed')).pays).toBe(true)
+  })
+
+  it('stops where the card will not pay, and goes on once another has', async () => {
+    await rules({ engineers: true })
+    const give = (card?: Row) => ({ give: async () => card as never })
+    await expect(be('Sam Reed', give()).ask('billing', { do: 'card' })).rejects.toThrow('Your card has not been changed.')
+    await be('Sam Reed', give(CARDS.refused)).ask('billing', { do: 'card' })
+    await be('Sam Reed').ask('billing', { do: 'ai-yes' })
+    const { say: said } = uses('Sam Reed', 1100)
+    expect(said).toEqual(['You have used £10 of the AI, and it could not be taken from your card: your card was declined. You can put that right on the Account page.'])
+    expect(await at('Sam Reed')).toMatchObject({ why: 'card' })
+    expect((await at('Lee Novak')).said).toContain('until your company’s card has been put right')
+    const spent = async (n: string) => (await rpc(n, 'ai_spending')).data
+    expect(await spent('Sam Reed')).toMatchObject({ kind: 'pays', owner: true, why: 'card', stuck: { why: 'Your card was declined.', bank: false }, paid: [] })
+    expect(await spent('Lee Novak')).not.toHaveProperty('stuck')
+    expect((await rpc('Alex Carter', 'ai_money')).data.purses).toMatchObject([{ name: 'Reed Electrical', card: true, stuck: 'Your card was declined.' }])
+    // the same one is not asked again by itself, but is when they ask for it. Another is, as it is given
+    await be('Sam Reed').ask('billing', { do: 'ai-yes' })
+    expect(t.ai_payments).toHaveLength(1)
+    await expect(be('Sam Reed').ask('billing', { do: 'ai-no' })).rejects.toThrow('What has been used up to now has to be paid for first.')
+    expect(t.ai_payments).toHaveLength(2)
+    await be('Sam Reed', give(CARDS.another)).ask('billing', { do: 'card' })
+    expect(t.ai_payments.at(-1)).toMatchObject({ status: 'paid', pence: 1000, card: '4444' })
+    expect(left()).toBeGreaterThan(-1000)
+    expect((await at('Sam Reed')).why).toBe('week')
+  })
+
+  it('has what is left of it paid for as they stop, and no card taken away from what it pays for', async () => {
+    await rules({ engineers: true })
+    await be('Sam Reed').ask('billing', { do: 'ai-yes' })
+    await expect(be('Sam Reed').ask('billing', { do: 'no-card' })).rejects.toThrow('Your membership is paid by this card.')
+    uses('Sam Reed', 300)
+    await be('Sam Reed').ask('billing', { do: 'ai-no' })
+    expect(t.ai_payments).toMatchObject([{ status: 'paid', pence: 299 }])
+    expect([tab()!.agreed_at, (await at('Sam Reed')).card]).toEqual([null, false])
+    // and by itself as the membership stops
+    await be('Sam Reed').ask('billing', { do: 'ai-yes' })
+    uses('Lee Novak', 300)
+    void be('Sam Reed', { card: async () => 'stopped' }).ask('billing', { do: 'portal' })
+    await vi.waitFor(() => expect(t.ai_payments).toHaveLength(2))
+    // what the card company keep of so little is more of it, and that is in the price from then on
+    expect([t.ai_payments[1].pence, tab()!.agreed_at, (await at('Sam Reed')).may]).toEqual([299, null, false])
+    // with nothing paid by it any more, it can go
+    await be('Sam Reed').ask('billing', { do: 'no-card' })
+    expect(t.memberships.find((x) => x.firm_id === reed())!.card).toBeNull()
+    // and whoever then starts again but goes back without giving one has said yes to nothing
+    Object.assign(t.memberships.find((x) => x.firm_id === reed())!, { status: 'active' })
+    await expect(be('Sam Reed').ask('billing', { do: 'ai-yes' })).rejects.toThrow('No card has been added.')
+    expect([tab()!.agreed_at, (await at('Sam Reed')).card]).toEqual([null, false])
+    Object.assign(t.memberships.find((x) => x.firm_id === reed())!, { status: 'canceled' })
+    // from under £1 on, it is not worth what the card company would keep
+    expect(await be('Sam Reed').ask('billing', { do: 'ai-pay' })).toEqual({ done: true })
+  })
+
+  it('is told of by the day and by the week: what it cost to the creator, and what was charged to whoever pays', async () => {
+    await rules({ engineers: true })
+    await be('Sam Reed').ask('billing', { do: 'ai-yes' })
+    uses('Alex Carter', 100)
+    uses('Robin Shaw', 50)
+    uses('Lee Novak', 200)
+    uses('Sam Reed', 20)
+    const spent = async (n: string) => (await rpc(n, 'ai_spending')).data
+    const boss = await spent('Alex Carter')
+    expect([boss.kind, boss.days.length, boss.weeks.length]).toEqual(['creator', 14, 12])
+    // their own, and that of whoever they pay for. That of the others is beside it, with what they were charged
+    expect(boss.weeks.at(-1)).toMatchObject({ d: boss.monday, p: 120, me: 80, others: 176, charged: 218.86 })
+    expect(boss.who).toEqual([{ name: 'Alex Carter', p: 80 }, { name: 'Robin Shaw', p: 40 }])
+    const sam = await spent('Sam Reed')
+    expect(sam).toMatchObject({ kind: 'pays', owner: true, used: 218.86, limit: 1000, card_on: true, agreed: true, stuck: null, card: { last4: '4242' } })
+    expect([sam.weeks.at(-1).p, sam.weeks.at(-1).me]).toEqual([218.86, 19.9])
+    expect(sam.who.map((x: Row) => x.name)).toEqual(['Lee Novak', 'Sam Reed'])
+    const lee = await spent('Lee Novak')
+    expect(lee).toMatchObject({ kind: 'pays', owner: false, used: 218.86 })
+    for (const mine of ['card', 'paid', 'stuck']) expect(lee).not.toHaveProperty(mine)
+    expect(await spent('Robin Shaw')).toEqual({ kind: 'ours', part: 0.01 })
+    expect(await spent('Dee Walsh')).toBeNull()
+  })
+
+  it('goes with somebody who is made the other kind, all but what was agreed', async () => {
+    const pays = { customer_id: idOf('Dee Walsh'), firm_id: null }
+    t.ai_tabs.push({ id: 'tab', ...pays, agreed_at: '2026-12-01T09:00:00Z', agreed_by: idOf('Dee Walsh'), week_pence: 1000 })
+    t.ai_payments.push({ id: 'paid', ...pays, pence: 1000, status: 'paid', fee: 35, asked_at: '2026-12-01T09:00:00Z', ended_at: '2026-12-01T09:00:00Z' })
+    t.memberships = t.memberships.filter((m) => m.customer_id !== idOf('Dee Walsh'))
+    await be('Alex Carter').ask('people', { do: 'change', id: idOf('Dee Walsh'), name: 'Dee Walsh', phone: '', email: t.profiles.find((p) => p.name === 'Dee Walsh')!.email, company: 'Walsh Electrical', role: 'engineer' })
+    expect(t.ai_payments[0]).toMatchObject({ customer_id: null, firm_id: firmOf('Walsh Electrical') })
+    expect(t.ai_tabs).toEqual([])
+  })
+
+  it('reads no board for whoever it is off for, and says why in the words of the database', async () => {
+    const begin = async (name: string) => (await rpc(name, 'begin_board_read', { board: 'DB1', photos: 1, about: {}, parts: 1 })).error?.message
+    expect(await begin('Sam Reed')).toBe('Reading a board from a photo has not been switched on for you.')
+    await rules({ engineers: true })
+    expect(await begin('Sam Reed')).toBe('There is no AI credit left. Add a card on the Account page, then try again.')
+    expect(await begin('Lee Novak')).toBe('There is no AI credit left. Ask whoever set up your company’s account to add a card.')
+    await be('Sam Reed').ask('billing', { do: 'ai-yes' })
+    await rpc('Sam Reed', 'set_ai_week', { pence: 100 })
+    uses('Sam Reed', 80)
+    // there is some left, but not enough for a board
+    expect(await begin('Sam Reed')).toBe('That is as much of the AI as you said could be used in a week. You can raise it on the Account page.')
+    await rpc('Sam Reed', 'set_ai_week', { pence: 1000 })
+    expect(await begin('Sam Reed')).toBeUndefined()
+    await say('Sam Reed', { off: ['board'] })
+    expect(await begin('Sam Reed')).toBe('Reading a board from a photo has not been switched on for you.')
+    // every word of why is the database's own
+    const words = [...SERVER.matchAll(/^ {2}(?:month|week|card|busy|credit): \['([^']+)', '([^']+)'\]/gm)].flatMap((m) => [m[1], m[2]])
+    expect(words).toHaveLength(10)
+    for (const x of words) expect([x, SQL.includes(x)]).toEqual([x, true])
   })
 })
 

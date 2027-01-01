@@ -10,7 +10,7 @@ import { openServer, type Files, type Row, type Tables, type Ways } from './serv
 
 let t: Tables
 let files: Files
-const ways: Ways = { up: async () => {}, pay: async () => true, card: async () => undefined, back: () => {}, ai: { ask: () => ({}), live: async () => {} }, leave: async () => {} }
+const ways: Ways = { up: async () => {}, pay: async () => true, card: async () => undefined, give: async () => undefined, back: () => {}, ai: { ask: () => ({}), live: async () => {} }, leave: async () => {} }
 const who = (name: string): Row => t.profiles.find((p) => p.name === name)!
 const be = (name: string) => openServer(t, files, who(name).id, ways).db
 const lesson = (title: string) => ({ title, about: '', sort: 'testing', level: 1, build: 'home', slides: [{ title: 'One', words: 'Look at the board.' }] })

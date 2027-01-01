@@ -22,8 +22,10 @@ import { wantOf, wantTitle } from '../model/wishes'
 import { ago, linesOf, madeAccount, weekday } from '../tour/account'
 import { ALI, day, DEE, madeFirm, madeHouse, MORGAN, PAT, pricesFor } from '../tour/firm'
 import type { Files, Row, Tables } from '../tour/server'
+import { CARDS } from '../tour/cards'
 import { madeLessons } from './lessons'
 import { COPIES, FIRMS, JOBS, WHO } from './people'
+import { usedBefore } from './used'
 
 export interface Made {
   tables: Tables
@@ -259,9 +261,12 @@ export async function madeWorld(): Promise<Made> {
   t.handed.push(line({ from_firm: CARTER, job_id: jobs.workshop.id, to_email: jo.email, to_name: jo.name, name: jobs.workshop.name, by_name: alex.name, by_email: alex.email, by_firm: 'Carter Electrical', data: workshop, ready: true, status: 'waiting', sent_at: ago(1), answered_at: null }))
 
   // ───────── the AI ─────────
-  // switched on for every company that pays for what it uses, so that it can be seen from both sides
+  // switched on for every company that pays for what it uses, so that it can be seen from both sides, and for one customer by name
   Object.assign(t.ai_settings[0], { engineers: true })
-  t.ai_credit.push({ id: 1, at: ago(20), firm_id: REED, customer_id: null, what: 'bought', pence: 1000, by_id: sam.id, said: '', chat_id: null, board_id: null, cents: 0 })
+  t.ai_people = [{ id: rowan.id, eproject: true, certiphase: null, off: [], open: null, cp_open: null, free: false, month_cents: null }]
+  usedBefore(t, { boss: alex, trade: robin, owner: sam, staff: lee, customer: rowan })
+  // the bank has stopped Rowan's since the last time that it paid, and nobody knows that yet
+  t.memberships.find((m) => m.customer_id === rowan.id)!.card = { ...CARDS.refused }
 
   // ───────── how each of them has the app ─────────
   settings.filing = undefined

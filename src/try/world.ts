@@ -101,6 +101,7 @@ const ways: Ways = {
   // the page draws whichever of these is there, and says what was pressed on it
   pay: (x) => new Promise((done) => useTry.setState({ pay: { ...x, done } })),
   card: (x) => new Promise((done) => useTry.setState({ card: { ...x, done } })),
+  give: (x) => new Promise((done) => useTry.setState({ give: { ...x, done } })),
   back: () => void check(),
   ai: {
     ask: async (body) => (await theAi()).ask(body),
@@ -118,10 +119,11 @@ useAccount.subscribe(({ me }, was) => {
 
 /** Whoever is there puts down what they are doing, and is gone. */
 async function off(v: Visit): Promise<void> {
-  const { pay, card } = useTry.getState()
-  useTry.setState({ pay: undefined, card: undefined, list: false })
+  const { pay, card, give } = useTry.getState()
+  useTry.setState({ pay: undefined, card: undefined, give: undefined, list: false })
   pay?.done(false)
   card?.done()
+  give?.done()
   try {
     if (inTeam(on())) await (await theTeam()).leaveTeam()
     else if (on()) await up(v)

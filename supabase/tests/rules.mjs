@@ -52,10 +52,10 @@ async function as(email, id) {
   }
 }
 const cards = async (path) => (await fetch(CARDS + path)).json()
-/** Pay on the card company's page. */
-const pay = async (r) => {
+/** Pay on the card company's page. `how`: with another card than the usual one, or with no word sent of it. */
+const pay = async (r, how = '') => {
   if (!r.data.url) throw new Error(`no page to pay on: ${JSON.stringify(r.data)}`)
-  return cards(`${new URL(r.data.url).pathname}?quiet`)
+  return cards(`${new URL(r.data.url).pathname}?quiet${how && `&${how}`}`)
 }
 const job = (firm_id, id, more = {}) => ({ firm_id, id, meta: { name: id }, data: { id, name: id, quote: { total: 999 } }, updated: '2026-01-01', ...more })
 
@@ -83,7 +83,7 @@ is('cannot change the prices', (await anna.set('prices?only_row=eq.true', { cust
 is('sees only their own firm', (await anna.get('firms?select=id')).data, [{ id: firmA }])
 is('sees only their own people', (await anna.get('profiles?select=id')).rows, 1)
 is('somebody signed out sees the prices', (await call('/rest/v1/prices?select=customer')).data, [{ customer: 1000 }])
-for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'shown', 'links', 'feedback', 'feedback_key', 'lessons', 'lessons_done']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
+for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'shown', 'links', 'feedback', 'feedback_key', 'lessons', 'lessons_done', 'ai_people', 'ai_tabs', 'ai_payments', 'card_company']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
 is('nor can they ask where they stand', (await call('/rest/v1/rpc/standing', { method: 'POST', body: {} })).ok, false)
 
 // ── an engineer pays ──
@@ -195,6 +195,63 @@ is('a card that has failed is given time', (await bob.stand()).may, true)
 await cards(`/fail/${cus}?as=canceled`)
 is('then they can read their jobs but not change them', [(await bob.get('jobs?select=id')).rows, (await bob.set('jobs?id=eq.b1', { updated: 'x' })).rows, (await bob.add('jobs', job(firmB, 'b2'))).ok, (await bob.stand()).may], [1, 0, false, false])
 is('they can start again', !!(await bob.fn('billing', { do: 'start' })).data.url)
+
+// ── the card that pays for it ── the card company keeps it, and all that is known of it here is what kind it is, its last numbers and when it runs out
+{
+  const held = async () => (await fetch(`${CARDS}/all`)).json()
+  const itsCards = (x, customer) => x.card.filter((c) => c.customer === customer)
+  const VISA = { year: 2030, brand: 'visa', last4: '4242', month: 12 }
+  const goesBy = (firm) => sql(`select stripe_customer from memberships where firm_id='${firm}'`)
+  const cardOf = async (who) => (await who.stand()).membership?.card ?? null
+  const cusA = goesBy(firmA)
+  is('the card that they gave is known by that and no more', await cardOf(anna), VISA)
+  is('the one key is all that it takes: the card company has been asked to send word, once, and its secret is kept where nobody can read it', [(await held()).hook.length, sql('select (test_hook is not null) || \' \' || (hook is null) || \' \' || live from card_company'), (await boss.get('card_company?select=*')).ok], [1, 'true true false', false])
+  is('a secret that was put in by hand is good as well', (await cards('/by-hand')).told, 200)
+  is('how it stands is for the creator', [(await boss.fn('billing', { do: 'cards' })).data, (await anna.fn('billing', { do: 'cards' })).status], [{ state: 'pretend', takes: true, pays: true, told: true }, 403])
+  await cards('/account?charges_enabled=no')
+  is('and says so where the account cannot take anything yet', (await boss.fn('billing', { do: 'cards' })).data.takes, false)
+  await cards('/account?charges_enabled=yes')
+  is('the creator has no card to give', (await boss.fn('billing', { do: 'card' })).ok, false)
+  await pay(await anna.fn('billing', { do: 'card' }), 'card=mastercard')
+  const after = await held()
+  const [one] = itsCards(after, cusA)
+  is('another can be given in its place, and is the one from then on', [await cardOf(anna), itsCards(after, cusA).length], [{ ...VISA, brand: 'mastercard', last4: '4444' }, 1])
+  is('for the membership too', [after.subscription.find((x) => x.customer === cusA).default_payment_method === one.id, after.customer.find((x) => x.id === cusA).invoice_settings.default_payment_method === one.id], [true, true])
+  is('nothing was taken for it', after.payment.filter((x) => x.customer === cusA).length, 0)
+  // no word of it reaches the app, and it is looked up as they come back
+  await pay(await anna.fn('billing', { do: 'card' }), 'silent')
+  const unheard = await cardOf(anna)
+  is('it does not go by being told', [unheard.last4, (await anna.fn('billing', { do: 'look' })).data, (await cardOf(anna)).last4, itsCards(await held(), cusA).length], ['4444', {}, '4242', 1])
+  is('a card that is paying for something stays', [(await anna.fn('billing', { do: 'no-card' })).status, (await cardOf(anna)).last4], [400, '4242'])
+  await cards(`/card/${cusA}?does=refused`)
+  await cards(`/fail/${cusA}?as=past_due`)
+  is('it is refused, and they are given time', [(await anna.stand()).membership.status, (await anna.stand()).may], ['past_due', true])
+  await pay(await anna.fn('billing', { do: 'card' }), 'card=mastercard&does=refused')
+  is('another that is refused as well says so', [(await anna.fn('billing', { do: 'look' })).data, (await anna.stand()).membership.status], [{ why: 'Your card has insufficient funds.' }, 'past_due'])
+  await pay(await anna.fn('billing', { do: 'card' }), 'card=amex')
+  await anna.fn('billing', { do: 'look' })
+  is('one that is good pays what was owed, at once', [(await anna.stand()).membership.status, (await cardOf(anna)).brand, (await held()).invoice.filter((x) => x.customer === cusA).map((x) => x.status)], ['active', 'amex', ['paid']])
+  is('with the membership over, the card can go', [(await cardOf(bob)).last4, (await bob.fn('billing', { do: 'no-card' })).data, await cardOf(bob), itsCards(await held(), goesBy(firmB)).length], ['4242', { done: true }, null, 0])
+  is('nobody sees what is paid with but them', [(await carol.get(`memberships?firm_id=eq.${firmA}&select=card`)).rows, (await carol.get('memberships?select=card')).data], [0, [{ card: VISA }]])
+  is('and the creator', (await boss.get(`memberships?firm_id=eq.${firmA}&select=card`)).data[0].card.brand, 'amex')
+  // from pretend cards to real ones and back: nobody has paid with real money until they have
+  const turned = sql(`begin; select public.card_mode(true); select status || ' ' || (card is null) || ' ' || (stripe_customer is null) from memberships where firm_id='${firmA}'; select public.card_mode(true); select public.card_mode(false); select status || ' ' || (card ->> 'brand') || ' ' || (stripe_customer = '${cusA}') from memberships where firm_id='${firmA}'; rollback`)
+  is('with a key for real cards nobody has paid yet, and everything that was pretend is there again if it is changed back', turned.split('\n'), ['t', 'none true true', 'f', 't', 'active amex true'])
+  is('and nobody can turn it over but the server', [(await anna.rpc('card_mode', { is_real: true })).ok, (await boss.rpc('card_mode', { is_real: true })).ok], [false, false])
+
+  // ── what each of them has, for the app to show ── it asks every so often, so that what the creator gives is there within moments
+  const has = async (who) => ((x) => [x.team, x.ai.eproject, x.ai.certiphase])(await who.stand())
+  const given = async () => Object.fromEntries((await boss.rpc('access_list')).data.map((x) => [x.email, [x.ai_eproject, x.ai_certiphase, x.ai_own]]))
+  is('nobody has the AI until the creator says so', [await has(anna), await has(carol), await has(boss), (await given())[anna.email]], [[false, false, false], [false, false, false], [true, true, true], [false, false, false]])
+  const mark = (await anna.stand()).ai.mark
+  const switched = await boss.add('ai_people?select=id', { id: anna.id, eproject: true })
+  is('it is switched on for one of them alone', [switched.ok, await has(anna), await has(carol), (await given())[anna.email]], [true, [false, true, false], [false, false, false], [true, false, false]])
+  await boss.set(`ai_people?id=eq.${anna.id}`, { off: ['certificates'] })
+  is('and the app can tell that something about it is different now', [(await anna.stand()).ai.mark === mark, (await given())[anna.email]], [false, [true, false, true]])
+  is('nobody can switch it on for themselves, or see who has it', [(await carol.add('ai_people', { id: carol.id, eproject: true })).ok, (await anna.set(`ai_people?id=eq.${anna.id}`, { free: true })).rows, (await anna.get('ai_people?select=id')).rows], [false, 0, 0])
+  await boss.del(`ai_people?id=eq.${anna.id}`)
+  is('and off again', await has(anna), [false, false, false])
+}
 
 // ── the creator ──
 is('nobody else has the creator’s controls', [(await anna.fn('people', { do: 'free', firm: firmA, free: true })).status, (await carol.fn('people', { do: 'invite', email: mail('y'), role: 'engineer', free: true })).status], [403, 403])
@@ -757,7 +814,7 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
   is('nobody else can start one', [(await begin(anna)).data.message, (await begin(carol)).ok], ['Reading a board from a photo has not been switched on for you.', false])
   is('nor say who can, or how many', [(await anna.set('ai_settings?one=eq.true', { engineers: true })).rows, (await anna.set('board_reader?one=eq.true', { most: 9 })).rows, (await anna.get('board_reader?select=most')).rows], [0, 0, 0])
   is('the creator says that every engineer can, twice a month', [(await boss.set('ai_settings?one=eq.true', { engineers: true })).rows, (await boss.set('board_reader?one=eq.true', { most: 2 })).rows], [1, 1])
-  is('one who pays for the AI needs some credit for it first', (await begin(anna)).data.message, 'There is no AI credit left. Put some more in on the Account page, then try again.')
+  is('one who pays for the AI needs some credit for it first', (await begin(anna)).data.message, 'There is no AI credit left. Add a card on the Account page, then try again.')
   const annas = sql(`select firm_id from profiles where id='${anna.id}'`)
   is('the creator puts some in', (await boss.rpc('give_ai_credit', { firm: annas, customer: null, pence: 300, how: 'given' })).ok)
   sql('update ai_settings set fee = 50, rate = 0.8')
@@ -770,7 +827,8 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
   is('started twice, it is read once', [(await anna.fn('board', { do: 'start', id: good.id })).data.status, (await seen()).filter((s) => s.words.includes('DB in the hall')).length], ['reading', 1])
   const theirs = (await seen()).find((s) => s.words.includes('DB in the hall'))
   is('Claude is given both pictures whole, what each is, and what was said', [theirs.pictures, /Photo 1, the whole of it: 2000 pixels across and 1500 down/.test(theirs.words), /A closer look at photo 1, from 0 to 1080 across and from 0 to 810 down/.test(theirs.words), theirs.words.includes('"DB in the hall"')], [[{ size: jpeg.length, whole: true }, { size: jpeg.length, whole: true }], true, true, true])
-  is('there is a limit on what it can come to: what they have, or the most for a board', [theirs, (await seen()).find((s) => s.words.includes('wrong first'))].map((s) => s.budget.max_list_cost.amount), ['250', '400'])
+  // £3, at what they are charged for a dollar: what it costs, the fee on top, and what the card company keeps of it
+  is('there is a limit on what it can come to: what they have, or the most for a board', [theirs, (await seen()).find((s) => s.words.includes('wrong first'))].map((s) => s.budget.max_list_cost.amount), [String(Math.floor(300 / ((0.8 * 1.5) / 0.965))), '400'])
   is('and nothing that says who it is for', [anna.email, 'j1', 'Anna'].filter((x) => JSON.stringify(theirs).includes(x)), [])
   is('the photos are not kept', [sql(`select count(*) from storage.objects where bucket_id='files' and name like 'boards/${good.id}/%'`), await photo(anna, `boards/${good.id}/3`)], ['0', false])
   is('another engineer cannot look, stop it or see that it is there', [(await look(bob, good.id)).status, (await bob.fn('board', { do: 'stop', id: good.id })).status, (await bob.get('board_reads?select=id')).rows], [404, 404, 0])
@@ -788,7 +846,7 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
   const mine = [good, wrong, silent, none, broke, no, long].map((x) => x.id)
   is('nothing of any of them is left at Anthropic', sql(`select count(*) from board_reads where session is not null and id in (${mine.map((x) => `'${x}'`)})`), '0')
   is('what counts is what was read', (await anna.fn('board', { do: 'state' })).data.left, 1)
-  is('they are charged for it with the fee on top, and the creator is not', [sql(`select pence::real || ' ' || cents from ai_credit where board_id='${good.id}'`), sql(`select pence::real || ' ' || cents from ai_credit where board_id='${wrong.id}'`)], ['-44.4 37', '0 74'])
+  is('they are charged for it with the fee on top, and the creator is not', [sql(`select pence::real || ' ' || cents from ai_credit where board_id='${good.id}'`), sql(`select pence::real || ' ' || cents from ai_credit where board_id='${wrong.id}'`)], [`${((-37 * 0.8 * 1.5) / 0.965).toFixed(4)} 37`, '0 74'])
   is('gone through, it is put away, by whoever it is for', [(await bob.rpc('put_away_board_read', { read: good.id })).ok, sql(`select taken_at is null from board_reads where id='${good.id}'`), (await anna.rpc('put_away_board_read', { read: good.id })).ok, sql(`select taken_at is null from board_reads where id='${good.id}'`)], [true, 't', true, 'f'])
   is('pictures that do not go with what is said of them are not sent', [(await boss.fn('board', { do: 'start', id: (await begin(boss, '', 5)).data })).data.error, (await boss.fn('board', { do: 'start', id: (await begin(boss)).data })).data.error], ['Those pictures do not go together. Try again.', 'Not all of the pictures arrived. Try again.'])
   const half = (await begin(anna)).data
@@ -798,8 +856,11 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
   is('the creator sees what it has come to, and nobody else', [(await boss.rpc('boards_this_month')).data.find((x) => x.firm === 'Anna Ltd'), (await anna.rpc('boards_this_month')).data], [{ name: 'Anna', firm: 'Anna Ltd', boards: 2, cents: 37 }, []])
   sql(`update ai_settings set month_cents = 1`)
   is('nor when they have used all they can of the AI', (await begin(anna)).data.message, 'You have had as many boards read as you can this month.')
-  is('that counts towards it as well as the number of them', [(await boss.set('board_reader?one=eq.true', { most: 40 })).rows, (await begin(anna)).data.message], [1, 'You have used the AI as much as you can this month.'])
+  is('the most that the creator lets somebody use in a month is for those the creator pays for', [(await boss.set('board_reader?one=eq.true', { most: 40 })).rows, (await begin(anna)).ok], [1, true])
   sql(`update ai_settings set month_cents = 5000`)
+  sql(`insert into ai_tabs (firm_id) values ('${annas}') on conflict do nothing; update ai_tabs set week_pence = 100 where firm_id = '${annas}'; update ai_credit set pence = -99 where board_id = '${good.id}'`)
+  is('whoever pays has what they said could be used in a week', (await begin(anna)).data.message, 'That is as much of the AI as you said could be used in a week. You can raise it on the Account page.')
+  sql(`delete from ai_tabs where firm_id = '${annas}'`)
   is('switched back, it is nobody else’s again', [(await boss.set('ai_settings?one=eq.true', { engineers: false })).rows, (await anna.fn('board', { do: 'state' })).data.may], [1, false])
 }
 

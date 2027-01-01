@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import { type ClipboardEvent, type DragEvent, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { shut } from '../../supabase/functions/_shared/chatSay'
 import { EFFORT, MODELS } from '../../supabase/functions/_shared/models'
 import { AiSteps } from '../account/AiSteps'
 import { sorry } from '../account/api'
@@ -44,8 +45,9 @@ import { MadeCard } from './MadeCard'
 import { Pics } from './Pics'
 import { PickModel } from './PickModel'
 import { SketchSheet } from './SketchSheet'
-import { type Att, BESIDE, closeAi, openAi, type Pic, putAway, type Said, useAi } from './state'
-import { inPence } from './text'
+import { openMySpend } from './spend'
+import { type Att, BESIDE, closeAi, does, openAi, type Pic, putAway, type Said, useAi } from './state'
+import { inPence, pounds2 } from './text'
 import { Words } from './Words'
 
 const toast = (words: string) => useStore.getState().toast(words)
@@ -441,7 +443,8 @@ function After() {
       {news && !!last && (can?.pays || owner) && (
         <p className="ai-cost">
           {can?.pays ? `That was ${inPence(last)}.` : `That cost you about ${inPence(last)}.`}
-          {can?.pays && can.pence !== undefined && ` You have ${inPence(can.pence)} left.`}
+          {can?.pays && can.card && can.week !== undefined && can.limit !== undefined && ` ${pounds2(can.week)} of ${pounds2(can.limit)} used this week.`}
+          {can?.pays && !can.card && can.pence !== undefined && ` You have ${inPence(Math.max(0, can.pence))} left.`}
         </p>
       )}
     </>
@@ -453,20 +456,25 @@ function Start({ onBuild }: { onBuild: () => void }) {
   const role = useAccount((s) => s.me?.role)
   const job = useStore((s) => s.project)
   const locked = useStore(readOnly)
-  const shut = useAi((s) => !!s.can?.why || s.can?.may === false)
+  const can = useAi((s) => s.can)
+  const shut = !!can?.why || can?.may === false
   const trying = useTry((s) => !!s.on)
   const trade = role !== 'customer'
-  const asks = trade
-    ? job && !locked
-      ? ['Check the circuits on this job against BS 7671', 'Put a double socket each side of the bed in bedroom 1', 'Make a gaming chair for my library', 'What is still to be done on this job?']
-      : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', 'Make a gaming chair for my library', 'How do I send a job to another engineer?']
-    : job
-      ? ['What is each fuse for?', 'I would like another double socket in the kitchen', 'Where is the fuse board?']
-      : ['What do C1, C2 and C3 mean on a report?', 'How do I ask for some work to be done?', 'What is an RCD, and how do I test mine?']
+  /** One that has it do something is only there where it does that for them. */
+  const asks = (
+    trade
+      ? job && !locked
+        ? ['Check the circuits on this job against BS 7671', ['Put a double socket each side of the bed in bedroom 1', 'change'], ['Make a gaming chair for my library', 'library'], 'What is still to be done on this job?']
+        : ['What cable does a 9.5 kW shower need, 18 m from the board?', 'What do I need to put right before I can issue an EICR?', ['Make a gaming chair for my library', 'library'], 'How do I send a job to another engineer?']
+      : job
+        ? ['What is each fuse for?', ['I would like another double socket in the kitchen', 'suggest'], 'Where is the fuse board?']
+        : ['What do C1, C2 and C3 mean on a report?', 'How do I ask for some work to be done?', 'What is an RCD, and how do I test mine?']
+  ).flatMap((x) => (typeof x === 'string' ? [x] : does(can, x[1]) ? [x[0]] : []))
+  const builds = does(can, 'build')
   return (
     <div className="ai-start">
-      <p>{trade ? 'Ask about a job, the regs or this app, or have it do the work for you. Whatever it does can be undone.' : 'Ask about your build, a report, or this app.'}</p>
-      {trade && !shut && (
+      <p>{trade ? (builds || does(can, 'change') ? 'Ask about a job, the regs or this app, or have it do the work for you. Whatever it does can be undone.' : 'Ask about a job, the regs or this app.') : 'Ask about your build, a report, or this app.'}</p>
+      {trade && builds && !shut && (
         <button type="button" className="ai-build" onClick={onBuild}>
           <House size={22} />
           <span>
@@ -572,7 +580,7 @@ function Box({ onSheet }: { onSheet: (s: Sheet) => void }) {
               <span>My drawing</span>
             </button>
           )}
-          {role !== 'customer' && (
+          {role !== 'customer' && does(can, 'build') && (
             <button type="button" className="ai-tile" onClick={() => (added(), onSheet('build'))}>
               <House size={20} />
               <span>Build a property</span>
@@ -624,20 +632,28 @@ function Box({ onSheet }: { onSheet: (s: Sheet) => void }) {
 /** Nothing more can be asked just now, and what there is to do about it. */
 function Shut() {
   const can = useAi((s) => s.can)
-  if (can?.why === 'month') return <p className="ai-shut">That is as much as you can have from the AI this month. It starts again on the 1st.</p>
+  const [busy, setBusy] = useState(false)
+  if (!can?.why) return null
+  const words = can.why === 'month' ? 'That is as much as you can have from the AI this month. It starts again on the 1st.' : (can.said ?? shut(can))
+  const todo = { month: undefined, credit: 'Add a card', card: 'Put it right', week: 'Change the limit', busy: undefined }[can.why]
   return (
     <div className="ai-shut">
-      <span className="grow">The AI runs on credit, and there is none just now.{can?.owner ? '' : ' Ask whoever runs your account to put some in.'}</span>
-      {can?.owner && (
+      <span className="grow">{words}</span>
+      {can.why === 'busy' && (
+        <button type="button" className="btn sm" disabled={busy} onClick={() => (setBusy(true), void lookForAi().finally(() => setBusy(false)))}>
+          Try again
+        </button>
+      )}
+      {can.owner && todo && (
         <button
           type="button"
           className="btn sm primary"
           onClick={() => {
-            useStore.getState().setUi({ screen: 'account' })
+            openMySpend()
             if (!window.matchMedia(BESIDE).matches) putAway()
           }}
         >
-          Add credit
+          {todo}
         </button>
       )}
     </div>

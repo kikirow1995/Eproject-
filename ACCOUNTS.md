@@ -23,7 +23,7 @@ Allow an afternoon. Nothing here needs any programming: it is opening accounts, 
 | Ask for new work, a fault to be looked at, or a test, on a day that suits | – | Answers with a day, several days or a quote | Free | – |
 | Show in 3D what they would like, or explain it shot by shot, and send it | Gets them all, puts them on the drawing | Gets those sent to their company | Free | – |
 | Share notes and explained jobs with an engineer in another company | Yes, and sees everybody's without being sent them | Yes, to look at and not change | – | – |
-| Ask the AI, have it build a property from photos and a plan, or make something for the library (step 10) | Yes | Only if you let them. They pay for what they use, or you do | Only if you let them, and only to ask: it never changes a job for them | – |
+| Ask the AI, have it build a property from photos and a plan, or make something for the library (step 10) | Yes | Only if you let them, and only what you leave switched on. They pay for what they use, or you do | Only if you let them, and only to ask: it never changes a job for them | – |
 | Fill in a certificate from a photo of the board (step 10) | Yes | The same | No | – |
 | Learn from the lessons | Yes, and you say which of them anybody else can | Only those in your own company | No | Yes, under **Training** |
 | Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate | – |
@@ -41,11 +41,11 @@ You choose free or paying for every engineer and customer when you add them, and
 | | What for | Cost |
 |---|---|---|
 | [Supabase](https://supabase.com/pricing) | Sign-ins, jobs, photos | Free to try. The free one stops after a week with nobody using it and has no backups, so move to the paid one (from $25 a month) before real customers |
-| [Stripe](https://stripe.com/gb/pricing) | Card payments | No monthly fee. A percentage and a few pence of each payment, and a little more for monthly ones |
+| [Stripe](https://stripe.com/gb/pricing) | Card payments: memberships, requests, and what others use of the AI | No monthly fee. They keep a percentage and a few pence of each payment, and a little more of monthly ones |
 | [Fly.io](https://docs.fly.io/about/pricing) | The website the app is on | About $2 a month if it never slept, and it sleeps when nobody is opening it. On an older personal account [a whole bill under $5 is let off](https://docs.fly.io/about/free-waiver); at $5 or more all of it is charged |
 | A web address | The one your website has now, or a new one | About £10 a year |
 | An email sender (Resend, Brevo, Postmark or your own email company) | Sign-up and password emails | Often free for small numbers |
-| [Claude, from Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | The AI: the chat, building a property from photos, making things for the library, writing lessons, and reading a board from a photo. You can leave this out | Nothing until it is used, then for what is used. The app says what each request came to, and can charge other people for theirs with a fee of your own on top |
+| [Claude, from Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | The AI: the chat, building a property from photos, making things for the library, writing lessons, and reading a board from a photo. You can leave this out | Nothing until it is used, then for what is used. The app says what each request came to, and has other people pay for theirs by card, with something on top for you |
 | GitHub | The code, kept private | Free |
 
 GitHub itself cannot be the website for this, even on a paid plan: it [does not allow Pages to be used for an online business or for passwords and card details](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
@@ -61,8 +61,7 @@ All of them go in one place, in this repository on GitHub: **Settings → Secret
 | `SUPABASE_PROJECT` | the project ID | 2 |
 | `SUPABASE_ACCESS_TOKEN` | the access token. It starts `sbp_` | 2 |
 | `CONTACT` | who runs the app and how to reach them, such as your trading name, address and email. Everybody can see it, in the terms | 2 |
-| `STRIPE_SECRET_KEY` | `sk_test_…` | 5 |
-| `STRIPE_WEBHOOK_SECRET` | `whsec_…` | 5 |
+| `STRIPE_SECRET_KEY` | Stripe's secret key. It starts `sk_test_` while you try it, and `sk_live_` for real money | 5 |
 | `ANTHROPIC_API_KEY` | the key from Anthropic. It starts `sk-ant-` | 10 |
 | `APP_URL` | the app's own address, with `https://`. Leave it out until step 7: without it the app is at its `.fly.dev` one | 7 |
 
@@ -150,27 +149,25 @@ This is the section for you and your employees: jobs, calendars, timesheets, lea
 
 ## 5. Stripe, for the payments
 
+There is one key to give the app. It sets up everything else that it needs at Stripe by itself: the prices, the receipts, the pages where a card is given, and being told of each payment.
+
 1. Sign up at stripe.com. Stay in its **test mode** (it may say *sandbox*) for now: nothing is really charged.
-2. **Developers → API keys**: note the **secret key**. It starts `sk_test_`.
-3. **Developers → Webhooks → Add**: this is how Stripe tells the app that somebody has paid.
-   - Address: `https://` your project ID `.supabase.co/functions/v1/stripe`
-   - Events: `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`
-   - Note its **signing secret**. It starts `whsec_`.
-4. In the billing settings, find what happens when a card keeps failing, and choose **cancel the subscription**. Somebody whose card fails keeps their access while Stripe tries again, and loses it when Stripe cancels.
-5. Add `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on GitHub, and run **Set up accounts** again.
+2. On its page of **API keys**, copy the **secret key**. It starts `sk_test_`.
+3. Add it on GitHub as `STRIPE_SECRET_KEY`, and run **Set up accounts** again.
+4. In the app, under **People → Prices**, **Card payments** now says *Trying it, with pretend cards*. The same steps are there, and it says so if something is not right with the key.
+5. In Stripe's billing settings, find what happens when a card keeps failing, and choose **cancel the subscription**. Somebody whose card fails keeps their access while Stripe tries again, and loses it when Stripe cancels.
+
+If you put in a `STRIPE_WEBHOOK_SECRET` before, it can stay or go: it is not needed any more.
 
 ## 6. Try it, then take real money
 
-1. Add an engineer and a customer with other email addresses of your own, one free and one paying. Stripe's test card is `4242 4242 4242 4242`, with any future date and any three numbers.
-2. When you are happy, finish Stripe's own checks (your bank and business details) and switch it to live. Do step 5 again there, because the live key, webhook and signing secret are different ones.
-3. Change `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on GitHub to the live ones, and run **Set up accounts** again.
-4. Clear out the pretend memberships, in the SQL Editor:
+1. Add an engineer and a customer with other email addresses of your own, one free and one paying. Stripe's test card is `4242 4242 4242 4242`, with any future date and any three numbers. To see a payment refused, give `4000 0000 0000 0341` instead.
+2. When you are happy, finish Stripe's own checks (your business details, and the bank account that the money is to go to) and switch it to live. Do the last step above there as well.
+3. Copy the live secret key, which starts `sk_live_`. Put it in `STRIPE_SECRET_KEY` on GitHub in place of the other, and run **Set up accounts** again. **Card payments** then says *On*.
 
-   ```sql
-   delete from public.memberships;
-   ```
+What was paid with pretend cards stops counting at that moment, and whoever paid with one is asked for a real one. There is nothing to clear out.
 
-   Only do this once, before anybody real has paid.
+**Everybody pays by one card**, for their membership and for the AI. It is given on Stripe's own page and is only kept there. On their **Account** page they see what kind it is, its last four numbers and when it runs out, and can change it. A new one is used from then on, and for anything that the one before did not pay. The receipts are there too, and the way to stop.
 
 ## 7. Take over your old website's address
 
@@ -212,10 +209,16 @@ It works straight away for you and whoever is in your company, and for nobody el
 **Who can have it, and what they pay.** All of this is under **People → Prices → The AI**, and can be changed at any time:
 
 - A switch each for engineers in your own company (you pay), engineers at other companies (they pay) and customers (they pay).
-- **Your fee** is a percentage on top of what Anthropic charge. With a fee of 50% and a dollar costing you 80p, something that Anthropic charge $1 for takes £1.20 off their credit. It has to cover your card fees, VAT and any change in the exchange rate, as well as what you make on it.
-- They pay from **credit**, put in beforehand, so nobody can run up a bill with you. They add it by card on their **Account** page (step 5 has to be done first), or you put some in under **Their credit**: for nothing, or because they have paid you some other way. A company shares one lot of credit. When it runs out the AI stops, in the middle of something if need be, and the rest of the app carries on.
-- **Limits, and which Claude**: the most that one request can cost, the most each person can use in a month, how many boards each can have read, which models they can choose from and how hard those may think. Your own requests stop at $20 each and are only counted, not charged.
-- What was used this month, person by person, what it cost you and what they were charged for it. Put in what credit you have at Anthropic and it says about how much is left.
+- **Which Claude, and how hard it can think**: switch off any that they are not to choose, or only the hardest thinking of one. You always have all of them.
+- **What you make** is a percentage on top of what Anthropic charge, 20% to begin with. What Stripe keep of each payment goes on top of that, so that all of your share is still there after they have had theirs. When somebody uses £10 of it at what Anthropic charge, they pay about £12.44: £10 to Anthropic, £2 for you, and about 44p to Stripe. It is all in the one price, since [the law does not let you add a charge for paying by card](https://www.gov.uk/government/publications/payment-surcharges). VAT, and any change in what a dollar costs you, come out of your share.
+- **Limits**: the most that one request can cost, the most that each person you pay for can use in a month, and how many boards each can have read. Your own requests stop at $20 each, and are only counted.
+- What was used this month, person by person, what it cost you, what they were charged, and who pays by card. Put in what credit you have at Anthropic and it says about how much is left.
+
+**One person at a time.** Under **People → App access**, and on their own page in **People**, is **What the AI does** beside each name: on or off for them whatever it is for everybody, a switch for each thing that it does (build a property, change a build, fill in certificates and so on), which Claude they can choose and how hard it can think, whether you pay for what they use, and the most that they can use in a month if you do. It is so for them within a few seconds, even in the middle of a chat. What is switched off cannot be had from it by asking some other way.
+
+**How they pay.** On their **Account** page they say yes to it once, and give a card or use the one that pays for their membership. £10 is taken each time that they have used £10, at the price that they pay, and Stripe email the receipt. Nothing is taken beforehand, and nothing if they do not use it. Each of them chooses the most that can be used in a week, which is £10 until they change it: the AI then stops until Monday, or until they put more in the box. They are told when £10 has been taken, and when they have reached what they set. If a card is refused, the AI stops and says so, the rest of the app carries on, and it starts again once they have paid. In a company it is whoever set up its account who pays and says how much, for all of them together. You can also give somebody credit, for nothing or because they have paid you some other way: that goes first.
+
+**What you have spent** is on your front page, under **The AI this week**, and on your **Account** page for the last two weeks or twelve. It is what Anthropic charge you, with nothing on top and no limit. What others used is shown beside it, with what they were charged. Those who pay see their own on the same card, against the most that they have set.
 
 **What it can and cannot do.** It works through the app, as whoever is asking, on their own jobs and nobody else's. What it does goes on in one step, with **Undo it all** beside it. It cannot get at other people's jobs, who has an account, your prices for the app, payments or settings, sign or issue a certificate, say that something the app has pointed out is fine, or send anything to anyone but you. What it sends you, when it is asked to, is a lesson or something for everybody's library, for you to say yes or no to. Nobody can use it to change the app itself, you included: it has nothing to do that with, whatever it is asked. A customer's can look things up and take them to a place in 3D. It never changes the job, tells them a price, or says whether anything on it looks wrong or right: that is for their electrician to say.
 
@@ -238,10 +241,10 @@ The app brings itself up to date. The database behind the accounts does not: on 
 
 The newest things it puts in are for:
 
-- **the library**: what each company has made of its own, what has been offered to you, and what everybody has been given;
-- **Learning**: the lessons that wait for you, the ones you have said yes to, and who has been through which;
-- **your own company's section**: what things cost kept from your employees unless you say otherwise, private notes on a client, and pay by the rate on the day;
-- **a few loose ends**: the AI credit that somebody has goes with them when you make them an engineer or a customer, and an invoice that is moved to another job takes its pictures along.
+- **the AI, one person at a time**: who has it, what it does for each of them, and which Claude they can choose;
+- **paying by card**: the card that each of them pays by, £10 taken each time that they have used £10 of the AI, and the most that they have said for a week;
+- **receipts kept apart from what materials cost**, in your own company's section;
+- **the library and Learning**: what each company has made of its own, what everybody has been given, and the lessons that you have said yes to.
 
 One more thing there never starts by itself, and you need it only if you are curious: **Actions → Try the AI for real**, to see how Claude itself gets on. It works in a copy of the app, touches nothing of yours, and costs a few dollars of your credit for all of it.
 
@@ -299,9 +302,11 @@ node supabase/tests/claude.mjs &     # stands in for Claude
 ANTHROPIC_API=http://127.0.0.1:5198 ANTHROPIC_API_KEY=a-test-key node supabase/board/setup.mjs board.env
 cat board.env >> supabase/functions/.env && rm board.env
 npx supabase@3.8.0 functions serve & # again, now that they have all they need to know
+# these four in this order, on a database with nothing in it (npx supabase@3.8.0 db reset --local --no-seed)
 ANON=… SERVICE=… node supabase/tests/rules.mjs   # who can see and do what: the publishable and secret keys printed above
 ANON=… SERVICE=… node supabase/tests/ai.mjs      # the AI: who can have it, what it costs them, and what it does when it is stopped or runs out
-ANON=… SERVICE=… node supabase/tests/certiphase.mjs   # the same for the Certiphase section
+ANON=… SERVICE=… node supabase/tests/tab.mjs     # the card, £10 taken as it is owed, cards that are refused, and what is switched off for one person
+ANON=… SERVICE=… node supabase/tests/certiphase.mjs   # the same as the first for the Certiphase section
 VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_KEY=… npx vite --port 5190
 ```
 

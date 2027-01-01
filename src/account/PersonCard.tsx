@@ -20,7 +20,8 @@ import './account.css'
 import { ChangePerson, PaysOrFree } from './LetIn'
 import { PackSheet } from './PackSheet'
 import { inForce, isLate, isNewTest, lastTest, nextTest, type Pack, type Test, tested, theySee, wentOut } from './packs'
-import { type All, type Firm, isOff, jobsOf, type Job, type Person } from './people'
+import { type All, type Firm, isOff, jobsOf, type Job, type Member, type Person } from './people'
+import { cardEnds, cardLeft, cardName } from './card'
 import { paidUp, pounds, useAccount } from './state'
 import { linkFor, sayTo } from './words'
 
@@ -60,6 +61,10 @@ function LinkButton({ p, free, primary }: { p: Person; free: boolean; primary?: 
     </button>
   )
 }
+
+/** What they pay by, and whether it will go on working. */
+const PaysWith = ({ m }: { m?: Member }) =>
+  m?.card ? <p className={cardLeft(m.card) < 2 ? 'small warn-text' : 'small muted'}>{`Pays by ${cardName(m.card)}, ${cardLeft(m.card) < 1 ? 'which has run out' : `which expires ${cardEnds(m.card)}`}.`}</p> : paidUp(m?.status) && m?.card === null ? <p className="small muted">The card they pay by is not known yet. It is looked for the next time they open their Account page.</p> : null
 
 const howLong = (m: { monthly_pence: number; ending: boolean; period_end: string | null }) => `${pounds(m.monthly_pence)} a month${m.ending ? `, stopping ${fmtDate(m.period_end ?? undefined)}` : ''}`
 
@@ -178,6 +183,7 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
           <Part title="What they pay">
             <PaysOrFree free={p.free} status={m?.status} role="customer" name={name} onChange={(free) => void doing({ do: 'free', id: p.id, free }, free ? `${name} can look at everything free.` : `${name} is asked to pay.`)} />
             {paidUp(m?.status) && <p className="small muted">{howLong(m!)}.</p>}
+            <PaysWith m={m} />
           </Part>
         )}
         <div className="row wrap" style={{ gap: 8 }}>
@@ -289,6 +295,7 @@ export function CompanyCard({ f, all, doing, again, onJobs, onClose }: Omit<Card
           <Part title="What they pay">
             <PaysOrFree free={f.free} status={m?.status} role="engineer" name={name} onChange={(free) => void doing({ do: 'free', firm: f.id, free }, free ? `${name} now has everything free.` : `${name} is asked to pay.`)} />
             {paidUp(m?.status) && !f.free && <p className="small muted">{howLong(m!)}.</p>}
+            <PaysWith m={m} />
           </Part>
         )}
         {others.length > 0 && (

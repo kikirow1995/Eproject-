@@ -11,6 +11,19 @@ export class Fail extends Error {
   }
 }
 
+/** A card that would not pay. */
+export class CardRefused extends Fail {
+  /** Their bank wants them to say that it is them, which can only be done on the card company's own page. */
+  bank: boolean
+  /** What the payment goes by at the card company, if it got as far as being one. */
+  payment?: string
+  constructor(message: string, bank: boolean, payment?: string) {
+    super(message, 402)
+    this.bank = bank
+    this.payment = payment
+  }
+}
+
 export type Row = Record<string, unknown>
 export type Params = { [key: string]: string | number | boolean | undefined | null | Params | (string | number | Params)[] }
 
@@ -42,6 +55,16 @@ export interface Membership {
   stripe_subscription: string | null
   status: string
   seats: number
+  /** It stops at the end of the month that has been paid for. */
+  ending?: boolean
+  /** What is known of the card that pays. */
+  card?: Card | null
+}
+export interface Card {
+  brand: string
+  last4: string
+  month: number
+  year: number
 }
 
 export const paid = (status: string | undefined | null) => status === 'active' || status === 'trialing' || status === 'past_due'
@@ -58,6 +81,9 @@ export function encode(params: Params, under = ''): string {
   }
   return out.filter(Boolean).join('&')
 }
+
+/** Which version of the card company's own kit everything here is written for. */
+export const CARD_VERSION = '2025-03-31.basil'
 
 export interface Kit {
   env(name: string): string | undefined
@@ -142,7 +168,7 @@ export function makeKit(env: (name: string) => string | undefined, go: typeof fe
       return got as never
     },
     async stripe(method, path, params = {}, once) {
-      const secret = env('STRIPE_SECRET_KEY')
+      const secret = env('STRIPE_SECRET_KEY')?.trim()
       if (!secret) throw new Fail('Card payments have not been set up yet.', 503)
       const body = encode(params)
       const r = await go(`${env('STRIPE_API') ?? 'https://api.stripe.com'}/v1/${path}${method === 'GET' && body ? `?${body}` : ''}`, {
@@ -150,17 +176,18 @@ export function makeKit(env: (name: string) => string | undefined, go: typeof fe
         headers: {
           authorization: `Bearer ${secret}`,
           'content-type': 'application/x-www-form-urlencoded',
-          'stripe-version': '2025-03-31.basil',
+          'stripe-version': CARD_VERSION,
           // the same thing asked for twice, by a double tap or a retry, is done once
           ...(once ? { 'idempotency-key': once } : {}),
         },
         body: method === 'GET' ? undefined : body,
       })
-      const got = (await read(r)) as { error?: { message?: string; type?: string } } | undefined
+      const got = (await read(r)) as { error?: { message?: string; type?: string; code?: string; decline_code?: string; payment_intent?: { id?: string } } } | undefined
       if (!r.ok) {
+        const no = got?.error
         // a card that was refused is for the person to know about; the rest is for the log
-        if (got?.error?.type === 'card_error') throw new Fail(got.error.message ?? 'The card was refused.', 402)
-        throw new Error(`stripe ${method} ${path}: ${r.status} ${got?.error?.message}`)
+        if (no?.type === 'card_error') throw new CardRefused(no.message ?? 'The card was refused.', no.code === 'authentication_required' || no.decline_code === 'authentication_required', no.payment_intent?.id)
+        throw Object.assign(new Error(`stripe ${method} ${path}: ${r.status} ${no?.message}`), { http: r.status, code: no?.code ?? no?.type })
       }
       return got as never
     },

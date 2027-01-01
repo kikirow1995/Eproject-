@@ -60,7 +60,7 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
               </>
             )}
             <h3>Who else handles it</h3>
-            <p>It is stored for us by Supabase. Payments are taken by Stripe: your card number goes straight to them and never comes to us.</p>
+            <p>It is stored for us by Supabase. Payments are taken by Stripe: your card number goes straight to them and never comes to us. We are told what kind of card it is, its last four numbers and when it runs out, so that you can see which one pays. If you have said that you will pay for the AI, £10 is taken from it each time that £10 has been used. You say how much can be used in a week, and can stop it at any time, on your Account page.</p>
             <p>
               If you use the AI, or have a board read from a photo, it is done by Anthropic, in the United States. What you write to it, the pictures you send it, and what it reads of the job you are asking about go to them. A chat is seen only by you: not even the creator can read it. Deleting it deletes it there as well, and what they hold is deleted in any case once you have not used it for two months.
             </p>

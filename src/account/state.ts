@@ -12,6 +12,13 @@ export type Role = 'creator' | 'engineer' | 'customer' | 'employee'
 /** What the number of everything in a made-up account begins with. The real one never gives out a number like it, so none of it can be taken for anybody's or be sent there. */
 export const MADE_UP = '00000000-0000-4000-8000-'
 
+/** The card that somebody pays by. The card company has it: this is all that is known of it here. */
+export interface PayCard {
+  brand: string
+  last4: string
+  month: number
+  year: number
+}
 export interface Standing {
   id: string
   role: Role
@@ -26,11 +33,13 @@ export interface Standing {
   may: boolean
   /** `badge`: a mark that changes when the company's badge does. The badge itself is only fetched then. */
   firm: { id: ID; name: string; owner: boolean; company: Partial<Settings['company']>; badge?: string } | null
-  membership: { status: string; seats: number; monthly: number; until: string | null; ending: boolean } | null
+  membership: { status: string; seats: number; monthly: number; until: string | null; ending: boolean; card?: PayCard | null } | null
   /** On the team at Certiphase. */
   team?: boolean
   /** The company they are in is the creator's own, whose jobs are the ones in Certiphase. */
   ours?: boolean
+  /** Whether the creator lets them have the AI, in each of the two. `mark` is another whenever anything about what it does for them is. */
+  ai?: { eproject: boolean; certiphase: boolean; mark: string }
   /** Somebody in a demo. There is no Certiphase part in one: it holds only real records. */
   madeUp?: boolean
 }

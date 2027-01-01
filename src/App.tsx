@@ -156,12 +156,12 @@ function BackBar({ inProject, theirs }: { inProject: boolean; /** The bar of ano
 
 const openFind = (focus = true) => useStore.getState().setUi({ explorer: true, findFocus: focus })
 
-/** Whoever has the Certiphase part as well as this one has a bar along the top of both, to go from one to the other. */
+/** Whoever has the Certiphase part as well as this one has a bar along the top of both, to go from one to the other. To anybody else there is only the one. */
 export default function App() {
   const both = useAccount((s) => onTeam(s.me) && s.me!.role !== 'employee')
-  if (!__ACCOUNTS__ || !both) return <Inside />
+  if (!__ACCOUNTS__) return <Inside />
   return (
-    <Sides>
+    <Sides both={both}>
       <Inside />
     </Sides>
   )

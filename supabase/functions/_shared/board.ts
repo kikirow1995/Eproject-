@@ -5,6 +5,7 @@ import { aboutOf, askedOf, wrongWith } from './boardRead.ts'
 // made by supabase/board/kit.mjs
 import Claude from './claude.js'
 import { Fail, type Kit, type Person } from './kit.ts'
+import { takeDue } from './tab.ts'
 
 interface Read {
   id: string
@@ -86,7 +87,11 @@ export async function boardState(k: Kit, who: Person) {
 async function end(k: Kit, claude: Its, x: Read, how: Partial<Read>): Promise<ReturnType<typeof said>> {
   const s = x.session ? await claude.beta.sessions.retrieve(x.session).catch(() => undefined) : undefined
   const [now] = await k.db<Read[]>(`board_reads?id=eq.${x.id}&status=eq.reading`, { method: 'PATCH', body: { ...how, cents: Math.round(Number(s?.usage?.list_cost?.amount ?? 0)) || 0, ended_at: new Date().toISOString() } })
-  if (now) await k.db('rpc/ai_charge_board', { method: 'POST', body: { read: x.id } }).catch((e) => console.error(e))
+  if (now) {
+    await k.db('rpc/ai_charge_board', { method: 'POST', body: { read: x.id } }).catch((e) => console.error(e))
+    // it goes on the same tab as everything else, and may be what makes the £10
+    await takeDue(k, x.owner_id).catch((e) => console.error(e))
+  }
   if (x.session) await clear(k, claude, x)
   // another device of theirs may have been told just before
   return said(now ?? (await k.db<Read[]>(`board_reads?id=eq.${x.id}&select=*`))[0])
@@ -138,7 +143,7 @@ export async function startBoard(k: Kit, who: Person, id: string) {
         return base64(new Uint8Array(await r.arrayBuffer()))
       }),
     )
-    // whoever pays for it can have as much as their credit runs to
+    // whoever pays for it can have as much as they have said can be used
     const means = await k.db<number | null>('rpc/ai_means', { method: 'POST', body: { person: who.id } })
     const session = await claude.beta.sessions.create({
       agent,
