@@ -1,5 +1,69 @@
+diff --git a/src/account/sync.ts b/src/account/sync.ts
+index 215cc1e..dcfd849 100644
+--- a/src/account/sync.ts
++++ b/src/account/sync.ts
+@@ -359,7 +359,7 @@ async function pictureFrom(id: string): Promise<string | undefined> {
+   const look = s.project?.shared?.look
+   const from = (await (await storage()).get<Record<ID, ID>>(LENT))?.[id]
+   // one that a customer took is with what they asked for, until the job that it has gone on is sent up with it
+-  const told = s.project?.explains?.find((e) => (e.ask ?? e.sent) && e.steps.some((x) => x.pic === id))
++  const told = s.project?.explains?.find((e) => (e.ask ?? e.sent) && e.steps.some((x) => x.pic === id || x.photos?.some((y) => y.id === id)))
+   const request = asked.get(id) ?? told?.ask ?? told?.sent
+   // the same photo may be on several: a copy of a job, and the one that it was made from
+   for (const path of new Set([...(look ? [`shown/${look}/${id}`] : []), ...(request && (me.role === 'customer' || asked.has(id)) ? [`requests/${request}/${id}.jpg`] : []), ...on.map((m) => (me.role === 'customer' ? `copies/${m.id}/${id}` : `jobs/${homeOf(m, me.firm?.id ?? '').firm}/${id}`)), ...(from ? [`jobs/${from}/${id}`] : []), ...(request ? [`requests/${request}/${id}.jpg`] : [])])) {
+diff --git a/src/account/told.ts b/src/account/told.ts
+index f29e421..509313f 100644
+--- a/src/account/told.ts
++++ b/src/account/told.ts
+@@ -1,7 +1,7 @@
+-// What a customer has explained step by step, as it goes with what they ask for: its pictures are put with the request, for
++// A job that a customer has shown scene by scene, as it goes with what they ask for: its pictures are put with the request, for
+ // whoever it is sent to; and found there again, on any device, by whoever is looking at it.
+ 
+-import { readExplain, toSend } from '../model/explain'
++import { picturesOf, readExplain, toSend } from '../model/explain'
+ import type { Explain, ID } from '../model/types'
+ import { gatherPictures, getPicture } from '../platform/pictures'
+ import { db } from './api'
+@@ -13,18 +13,18 @@ const pathOf = (request: ID, pic: ID) => `requests/${request}/${pic}.jpg`
+ /** What came with a request, where anything did. From then on its pictures can be shown like any other. */
+ export function toldIn(r: Pick<Request, 'id' | 'explain'>): Explain | undefined {
+   const e = readExplain(r.explain)
+-  if (e) withRequest(r.id, e.steps.map((s) => s.pic))
++  if (e) withRequest(r.id, picturesOf(e))
+   return e
+ }
+ 
+ /** The pictures that go with it, put with the request. One that has gone already stays as it is: a picture is never changed. */
+ export async function sendPictures(request: ID, e: Explain, had?: Explain): Promise<void> {
+-  const there = new Set(had?.steps.map((s) => s.pic))
+-  for (const s of e.steps) {
+-    if (there.has(s.pic)) continue
+-    const data = await getPicture(s.pic)
+-    if (!data) throw new Error('One of the pictures is not on this device any more. Take that step out and send it again.')
+-    const { error } = await db.storage.from(FILES).upload(pathOf(request, s.pic), await (await fetch(data)).blob(), { contentType: 'image/jpeg' })
++  const there = new Set(had && picturesOf(had))
++  for (const pic of picturesOf(e)) {
++    if (there.has(pic)) continue
++    const data = await getPicture(pic)
++    if (!data) throw new Error('One of the pictures is not on this device any more. Take that scene out and send it again.')
++    const { error } = await db.storage.from(FILES).upload(pathOf(request, pic), await (await fetch(data)).blob(), { contentType: 'image/jpeg' })
+     if (error && !/exist/i.test(error.message)) throw new Error(`A picture could not be sent: ${error.message}`)
+   }
+ }
+@@ -34,8 +34,8 @@ export const asSent = toSend
+ 
+ /** Everything of it on this device, so that it can go on a job and stay there. */
+ export async function takePictures(e: Explain): Promise<void> {
+-  await gatherPictures(e.steps.map((s) => s.pic))
++  await gatherPictures(picturesOf(e))
+ }
+ 
+ /** The files of a request, for when it is taken back. */
+-export const filesOf = (r: Pick<Request, 'id' | 'files' | 'explain'>): string[] => [...r.files.map((f) => f.path), ...(readExplain(r.explain)?.steps ?? []).map((s) => pathOf(r.id, s.pic))]
++export const filesOf = (r: Pick<Request, 'id' | 'files' | 'explain'>): string[] => [...r.files.map((f) => f.path), ...picturesOf(readExplain(r.explain) ?? { steps: [] }).map((x) => pathOf(r.id, x))]
 diff --git a/src/ai/attach.ts b/src/ai/attach.ts
-index 97668a7e03110cffa00ebaf568dd5f9c9a87b6cf..a9760a9e626797fbf75b31debc3f5ff0f3d1f9b6 100644
+index 97668a7..a9760a9 100644
 --- a/src/ai/attach.ts
 +++ b/src/ai/attach.ts
 @@ -3,7 +3,7 @@
@@ -12,7 +76,7 @@ index 97668a7e03110cffa00ebaf568dd5f9c9a87b6cf..a9760a9e626797fbf75b31debc3f5ff0
  import { useStore } from '../model/store'
  import { ask, whichAccount } from '../account/api'
 diff --git a/src/ai/chat.ts b/src/ai/chat.ts
-index 2d7ee2236dbc5420ad3271ef81c8c74c5eda8f8b..e50d532b0d8a8fb75b21951707ceac56c7bc4afd 100644
+index 2d7ee22..e50d532 100644
 --- a/src/ai/chat.ts
 +++ b/src/ai/chat.ts
 @@ -7,7 +7,8 @@ import { MOST_WORDS } from '../../supabase/functions/_shared/chatSay'
@@ -26,7 +90,7 @@ index 2d7ee2236dbc5420ad3271ef81c8c74c5eda8f8b..e50d532b0d8a8fb75b21951707ceac56
  import { isAside, type Layers, useStore } from '../model/store'
  import type { Looked, Project } from '../model/types'
 diff --git a/src/ai/seeing.ts b/src/ai/seeing.ts
-index 9a64cb75db4af429187c49277f4b7d69926ac436..5dadec409b3566b20f93b6327b31696c5d1c8a04 100644
+index 9a64cb7..5dadec4 100644
 --- a/src/ai/seeing.ts
 +++ b/src/ai/seeing.ts
 @@ -2,7 +2,7 @@
@@ -39,7 +103,7 @@ index 9a64cb75db4af429187c49277f4b7d69926ac436..5dadec409b3566b20f93b6327b31696c
  import { paperId, papersOf } from '../model/papers'
  import { useStore, type Target, type UI } from '../model/store'
 diff --git a/src/ai/tools.test.ts b/src/ai/tools.test.ts
-index d0b2ae1494d202beccff456ff718c0c5de30db7b..1d22d1bfed8f36823050e84f101aba4e6d568001 100644
+index d0b2ae1..1d22d1b 100644
 --- a/src/ai/tools.test.ts
 +++ b/src/ai/tools.test.ts
 @@ -23,7 +23,7 @@ import { SUMS } from './sums'
@@ -53,7 +117,7 @@ index d0b2ae1494d202beccff456ff718c0c5de30db7b..1d22d1bfed8f36823050e84f101aba4e
  type Tool = { name: string; description: string; input_schema: Schema }
 diff --git a/src/elec/readingsAt.ts b/src/elec/readingsAt.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3336580d1700d02f83365829c4a96065448e8a1e
+index 0000000..3336580
 --- /dev/null
 +++ b/src/elec/readingsAt.ts
 @@ -0,0 +1,107 @@
@@ -164,12 +228,987 @@ index 0000000000000000000000000000000000000000..3336580d1700d02f83365829c4a96065
 +  }
 +  return []
 +}
+diff --git a/src/features/Dock.tsx b/src/features/Dock.tsx
+index 1a60471..12a4127 100644
+--- a/src/features/Dock.tsx
++++ b/src/features/Dock.tsx
+@@ -3,7 +3,7 @@
+ // tabs so that none of them is ever off the edge — and can be folded away to a
+ // single button when the whole screen is wanted for the drawing.
+ 
+-import { Armchair, Box, BrickWall, CirclePlay, Clapperboard, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
++import { Armchair, Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, ClipboardPlus, DoorOpen, Ellipsis, Hammer, HandHelping, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+ import { isLuminaire } from '../model/catalog'
+ import { ensureGrounds, outsideCalled } from '../model/site'
+@@ -19,6 +19,7 @@ import { ConservatoryIcon } from './Conservatory'
+ import { GarageIcon } from './Openings'
+ import { PartIcon } from './Parts'
+ import { startExplaining } from './explaining'
++import { useScene } from './scene'
+ import { pickKind } from './ItemTray'
+ import { RoofIcon } from './Roof'
+ import { menuUp, moreLike, openThings } from './things'
+@@ -79,7 +80,7 @@ export const TOOLS: ToolDef[] = [
+   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', group: 'more', key: 'a' },
+   { id: 'obs', label: 'Observation', icon: <TriangleAlert size={19} />, hint: 'For the report: tap the item it is about, or the place', group: 'more', key: 'o' },
+   { id: 'note', label: 'Note', icon: <StickyNote size={19} />, hint: 'Tap what it is about: an item, a cable, a wall, a window, the floor, the ceiling, the roof — or any place', group: 'more', key: 't' },
+-  { id: 'explain', label: 'Explain', icon: <Clapperboard size={19} />, hint: 'Tap what you want to talk about: a picture is taken of it, for you to say what needs doing', group: 'more', key: 'x' },
++  { id: 'explain', label: 'New job', icon: <ClipboardPlus size={19} />, hint: '', group: 'more', key: 'x' },
+   { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure', group: 'more', key: 'm' },
+   { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Tap a building, then drag it to where it stands · its panel has its name and which way it is turned', group: 'more' },
+ ]
+@@ -226,6 +227,7 @@ function ToolBtn({ b, tab }: { b: Btn; tab?: boolean }) {
+ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolean }) {
+   const p = useProject()
+   const ui = useUi()
++  const folded = useScene((x) => !!x.folded)
+   const past = useStore((s) => s.past.length)
+   const { setUi, undo } = useStore.getState()
+   const phone = useIsPhone()
+@@ -286,7 +288,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
+     const pillar = onGrounds && t.id === 'board'
+     // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
+     const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : t.id === 'part' && grouped ? shelfUp : () => takeUp(t.id)
+-    const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'Explain a job step by step: point at each thing and say what needs doing' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
++    const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'New job: show what needs doing, scene by scene, and send it to whoever is to do it' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
+     return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: inUse === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point') && !(menu && (t.id === 'asset' || t.id === 'select')), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
+   }
+   const thingsBtn: Btn = { key: 'things', label: 'Furniture', icon: <Armchair size={19} />, on: menu, title: 'Furniture and appliances: tables, beds, kitchen units, racking, computers  ( F )', tour: 'tool-things', sep: true, act: () => openThings() }
+@@ -317,9 +319,9 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
+ 
+   const fits = Math.max(3, (room - 30) / 46)
+ 
+-  // while a job is being explained the drawing has the page, and what there is to press is all in the one bar (see ExplainBits.tsx). On a phone
+-  // the menu of furniture is where the tools were, with what is needed of them in it
+-  if (ui.tool === 'explain' || (menu && grouped)) return <div ref={ref} hidden className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'}`} />
++  // while a job is being made or gone through the drawing has the page, and what there is to press is all in the one bar (see ScenePanel.tsx). With
++  // its words folded away the tools are there again. On a phone the menu of furniture is where the tools were, with what is needed of them in it
++  if (ui.tool === 'explain' || (ui.through && !folded) || (menu && grouped)) return <div ref={ref} hidden className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'}`} />
+   if (shut)
+     return (
+       <div ref={ref} className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'} dk-shut`}>
+diff --git a/src/features/ExplainBits.tsx b/src/features/ExplainBits.tsx
+index a3828b6..6cb5b3b 100644
+--- a/src/features/ExplainBits.tsx
++++ b/src/features/ExplainBits.tsx
+@@ -1,78 +1,17 @@
+-// The smaller parts of explaining a job step by step: the bar while it is being done, the strip that goes with somebody being
+-// taken from step to step in the building, and the list of what has been explained on a job.
++// The list of the jobs on a build, and the way to begin one.
+ 
+-import { Camera, Check, ChevronLeft, ChevronRight, Clapperboard, Image as ImageIcon, Plus, X } from 'lucide-react'
+-import { useEffect } from 'react'
++import { ChevronRight, Clapperboard, Plus } from 'lucide-react'
+ import { useRole } from '../account/state'
+-import { explainName, isDone, notSent, stepName, stepsOf } from '../model/explain'
++import { explainName, isDone, notSent, stepsOf } from '../model/explain'
+ import { uid } from '../model/ops'
+-import { readOnly, useProject, useStore, useUi } from '../model/store'
++import { readOnly, useProject, useStore } from '../model/store'
+ import { fmtDate } from '../ui/kit'
+-import { finishExplaining, goThrough, inTurn, shoot, shootFile, startExplaining, useShot } from './explaining'
++import { inTurn, shootFile, startExplaining } from './explaining'
+ import { PhotoStep } from './Frames'
+ import { StepPicture } from './Marks'
+ import { SharedWith } from './SharedWith'
+ import './explain.css'
+ 
+-/** Along the bottom of the drawing, with the Explain tool in hand. */
+-export function ExplainBar() {
+-  const p = useProject()
+-  const going = useUi().explaining
+-  const busy = useShot((s) => s.busy)
+-  const { setUi } = useStore.getState()
+-  // taken up from the tools, or by its letter
+-  useEffect(() => {
+-    if (!going) setUi({ explaining: { id: uid() } })
+-  }, [going, setUi])
+-  const there = p.explains?.find((e) => e.id === going?.id)?.steps.length ?? 0
+-  return (
+-    <>
+-      <span className="small bold explain-n">Step {(going?.at ?? there) + 1}</span>
+-      <button className="btn sm" disabled={busy} onClick={() => void shoot()} title="Take a picture of the view as it is, and point things out on it" data-tour="explain-view">
+-        <Camera size={16} /> <span className="desk-only">Take this view</span>
+-        <span className="phone-only">This view</span>
+-      </button>
+-      <PhotoStep icon={<ImageIcon size={16} />} label="Photo" title="Use a photo for this step" onFiles={([f]) => void shootFile(f)} />
+-      <button className={`btn sm ${there ? 'primary' : ''}`} onClick={finishExplaining} data-tour="explain-finish">
+-        {there ? <Check size={16} /> : <X size={16} />} {there ? 'Finish' : 'Cancel'}
+-      </button>
+-    </>
+-  )
+-}
+-
+-/** Over the drawing, while the steps are gone through in the building itself. */
+-export function ThroughBar() {
+-  const p = useProject()
+-  const at = useUi().through
+-  const { setUi } = useStore.getState()
+-  const e = at && p.explains?.find((x) => x.id === at.id)
+-  const s = e?.steps[at!.i]
+-  if (!at || !e || !s) return null
+-  const last = at.i >= e.steps.length - 1
+-  return (
+-    <div className="only-bar through-bar" role="status" data-tour="through-bar">
+-      <button className="icon-btn sm" disabled={!at.i} onClick={() => goThrough(e.id, at.i - 1)} aria-label="The step before" title="The step before">
+-        <ChevronLeft size={18} />
+-      </button>
+-      <button className="grow through-say" onClick={() => setUi({ explainId: e.id, explainAt: at.i, through: undefined })} title="See the picture of this step">
+-        <span className="through-what">
+-          <b>
+-            {at.i + 1} of {e.steps.length}
+-          </b>{' '}
+-          {stepName(s)}
+-        </span>
+-        {s.words && <span className="through-words">{s.words}</span>}
+-      </button>
+-      <button className="icon-btn sm" disabled={last} onClick={() => goThrough(e.id, at.i + 1)} aria-label="The next step" title="The next step" data-tour="through-next">
+-        <ChevronRight size={18} />
+-      </button>
+-      <button className="icon-btn sm" onClick={() => setUi({ through: undefined, highlightCables: [] })} aria-label="Close" title="Close">
+-        <X size={16} />
+-      </button>
+-    </div>
+-  )
+-}
+-
+ /** What has been explained on the job that is open, and the way to begin. */
+ export function ExplainList() {
+   const p = useProject()
+diff --git a/src/features/ModelTab.tsx b/src/features/ModelTab.tsx
+index 450e9f9..3ebac72 100644
+--- a/src/features/ModelTab.tsx
++++ b/src/features/ModelTab.tsx
+@@ -42,7 +42,9 @@ import { SizeInput } from '../ui/size'
+ import { anotherBuilding, CopyCard, type FloorCopy } from './CopyBits'
+ import { DiagramHud } from './Diagram'
+ import { useSeen } from './faultList'
+-import { ExplainBar, ThroughBar } from './ExplainBits'
++import { useScene } from './scene'
++import { SceneBar, ScenePanel } from './ScenePanel'
++import { LegStrip, OnlyStrip, sceneHint } from './SceneStrips'
+ import { leaveRound } from './goRound'
+ import { OperateHud } from './Operate'
+ import { setOperate } from '../model/operate'
+@@ -172,6 +174,8 @@ export function ModelTab() {
+       if (e.key.toLowerCase() === 'r' && (st.ui.tool === 'asset' ? st.ui.placeLib : st.ui.tool === 'select' && st.ui.selection?.t === 'asset')) return putting()?.turnHand(e.shiftKey ? -1 : 1)
+       // on foot the arrows and the letters are for walking about with
+       if (st.ui.mode === 'walk') return
++      // with a job up there are no tools to take up
++      if (st.ui.through && (st.ui.through.edit || !useScene.getState().folded)) return
+       if (e.key.toLowerCase() === 'f') return openThings()
+       const way = ARROWS[e.key]
+       if (way) {
+@@ -260,8 +264,10 @@ export function ModelTab() {
+   const is2d = ui.mode === '2d'
+   const tool = TOOLS.find((t) => t.id === ui.tool)
+   const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
+-  const hasBar =
+-    !ui.operate && (ui.tool === 'explain' || ui.tool === 'room' || ui.tool === 'poly' || (ui.tool === 'asset' && !ui.placeLib) || ui.tool === 'wall' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
++  /** A job is being made: what there is to point out is along the bottom, in place of what goes with a tool. */
++  const making = !!ui.through?.edit && !ui.operate
++  const toolBar =
++    !ui.operate && (ui.tool === 'room' || ui.tool === 'poly' || (ui.tool === 'asset' && !ui.placeLib) || ui.tool === 'wall' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
+   /** The storey has walls to look at, and a ceiling and a floor. */
+   const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
+ 
+@@ -326,12 +332,12 @@ export function ModelTab() {
+   else if (voidFace && ui.tool === 'connect')
+     hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
+   // the same in every view, and for a customer on a copy that is only to look at
+-  if (ui.tool === 'explain') hint = tool!.hint
++  if (ui.through || ui.tool === 'explain') hint = making ? sceneHint(p, ui) : ''
+   // the menu says it, beside what is in hand
+   const menu = !ro && !ui.operate && menuUp(ui)
+   if (menu) hint = ''
+   // with a drawing under it there is something to look at, and the card would be in the way
+-  const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select' && !menu
++  const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select' && !menu && !ui.through
+   // the storey nearest to an empty one, the one below first, that has walls to start it from
+   const like = empty ? [...building.levels].filter((l) => !l.attic && (l.walls.length > 0 || l.rooms.length > 0)).sort((a, b) => Math.abs(a.elevation - level.elevation) - Math.abs(b.elevation - level.elevation) || a.elevation - b.elevation)[0] : undefined
+   /** Start an empty storey off with something of that one. */
+@@ -344,7 +350,7 @@ export function ModelTab() {
+     s.toastUndo(said)
+   }
+   // on foot it would be in the way of the garden itself
+-  const bareGrounds = ui.mode !== 'walk' && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !(p.ground ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
++  const bareGrounds = ui.mode !== 'walk' && onGrounds && ui.tool === 'select' && !ui.through && !(p.roads ?? []).length && !(p.ground ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
+ 
+   return (
+     <>
+@@ -402,10 +408,11 @@ export function ModelTab() {
+         </div>
+       )}
+       {/* not while being shown round the rooms, which has arrows of its own */}
+-      {ui.through && !shownRound && <ThroughBar />}
++      {ui.legFrom && !ui.through && <LegStrip from={ui.legFrom} />}
++      {ui.only && !ui.through && <OnlyStrip lit={ui.only.lit} />}
+       {!ro && !shownRound && !ui.through && <WishBar />}
+       {p.shared && !shownRound && !ui.through && <OfferBar onQuote={proposes ? (o) => void import('../account/papers').then((m) => m.openPaper(o)) : undefined} />}
+-      <div ref={holder} className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
++      <div ref={holder} className={`workspace ${toolBar || making ? 'has-wirebar' : ''} ${ui.through && !shownRound ? 'has-scene' : ''} ${making ? 'making-scene' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
+         {is2d ? (
+           onWall ? (
+             <ElevationView />
+@@ -534,9 +541,10 @@ export function ModelTab() {
+           </div>
+         )}
+ 
+-        {hasBar && (
++        {making && !shownRound && <SceneBar />}
++        {ui.through && !shownRound && <ScenePanel />}
++        {toolBar && (
+           <div className="float wirebar">
+-            {ui.tool === 'explain' && <ExplainBar />}
+             {(ui.tool === 'room' || ui.tool === 'poly') && (
+               <>
+                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
+diff --git a/src/features/ScenePanel.tsx b/src/features/ScenePanel.tsx
+new file mode 100644
+index 0000000..a228e1e
+--- /dev/null
++++ b/src/features/ScenePanel.tsx
+@@ -0,0 +1,460 @@
++// The words of a job's scene, over the drawing that they are about. Whoever makes the job puts them where they are least in the
++// way, as big as they need to be, and goes back and forth between the scenes to put them right; whoever is to do the work reads
++// them there, and goes back and forth in the same way. Under the drawing, while it is being made, is what there is to point out.
++
++import { ArrowLeft, ArrowLeftRight, ArrowRight, Camera, Check, ChevronDown, ChevronUp, Eye, Gauge, GripVertical, MapPin, MousePointerClick, Pencil, Plus, Send, Spline, Trash2, Undo2, X } from 'lucide-react'
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE, type ReactNode, type RefObject } from 'react'
++import { useRole } from '../account/state'
++import { DOINGS, beginning, editExplain, editStep, explainName } from '../model/explain'
++import { today } from '../model/ops'
++import { firstOn, legBetween, litCalled, litOf, panelBox, panelFor, panelFrom, pulled, shapeOf, type PanelBox } from '../model/scenes'
++import { jobCalled } from '../model/shown'
++import { readOnly, useProject, useStore, useUi, type UI } from '../model/store'
++import type { Explain, ExplainStep, Lit, ScenePhoto } from '../model/types'
++import { followDrag } from '../ui/floating'
++import { dialogOpen } from '../ui/kit'
++import { addScenePhotos, backToScene, canChange, change, closeJob, dropScene, finishExplaining, goThrough, keepScene, nextScene, putPanel, putRight, sendExplain, setLit, takeThisView } from './explaining'
++import { PhotoStep } from './Frames'
++import { StepPicture } from './Marks'
++import { beScene, beTyped, keepTyped, useScene } from './scene'
++import { SceneSheets } from './SceneSheets'
++import './explain.css'
++
++/** How tall it is folded down to one line. */
++const ROW = 46
++
++/** Something that is being typed. It goes in when there is a pause, and at once when it is asked for, so that nothing said is lost whatever is pressed next. */
++function useTyped(value: string, put: (x: string) => void): { text: string; type: (x: string) => void; keep: () => void } {
++  const [typed, setTyped] = useState<string>()
++  const held = useRef<{ typed?: string; put: (x: string) => void; timer?: ReturnType<typeof setTimeout> }>({ put })
++  useLayoutEffect(() => {
++    held.current.put = put
++  })
++  const keep = useCallback(() => {
++    const h = held.current
++    clearTimeout(h.timer)
++    if (h.typed === undefined) return
++    const x = h.typed
++    h.typed = undefined
++    h.put(x)
++    setTyped(undefined)
++  }, [])
++  const type = (x: string) => {
++    held.current.typed = x
++    setTyped(x)
++    clearTimeout(held.current.timer)
++    held.current.timer = setTimeout(keep, 600)
++  }
++  useEffect(() => {
++    const off = beTyped(keep)
++    return () => {
++      keep()
++      off()
++    }
++  }, [keep])
++  return { text: typed ?? value, type, keep }
++}
++
++/** The room that there is for it: the drawing, less what the bar along the bottom has of it. */
++function useRoom(ref: RefObject<HTMLElement | null>, making: boolean): { w: number; h: number } {
++  const [room, setRoom] = useState({ w: 0, h: 0 })
++  useLayoutEffect(() => {
++    const over = ref.current?.parentElement
++    if (!over) return
++    const bar = making ? over.querySelector<HTMLElement>(':scope > .scene-bar') : null
++    const look = () => {
++      const h = bar?.offsetParent ? Math.min(over.clientHeight, bar.offsetTop - 2) : over.clientHeight
++      setRoom((was) => (was.w === over.clientWidth && was.h === h ? was : { w: over.clientWidth, h }))
++    }
++    look()
++    const seen = new ResizeObserver(look)
++    seen.observe(over)
++    if (bar) seen.observe(bar)
++    return () => seen.disconnect()
++  }, [ref, making])
++  return room
++}
++
++const styleOf = (b: PanelBox): CSSProperties => ({ left: b.x, top: b.y, width: b.w, height: b.h })
++/** The edges and corners that it is made bigger or smaller by, by the way that each of them faces. */
++const EDGES = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw'] as const
++
++export function ScenePanel() {
++  const p = useProject()
++  const t = useUi().through
++  const e = t && p.explains?.find((x) => x.id === t.id)
++  const s = e?.steps[t!.i]
++  return t && e && s ? <Panel e={e} s={s} i={t.i} making={!!t.edit} /> : null
++}
++
++function Panel({ e, s, i, making }: { e: Explain; s: ExplainStep; i: number; making: boolean }) {
++  const p = useProject()
++  const ro = useStore(readOnly)
++  const role = useRole()
++  const ref = useRef<HTMLDivElement>(null)
++  const { w, h } = useRoom(ref, making)
++  const mine = useScene((x) => x.mine)
++  const folded = useScene((x) => !!x.folded)
++  const moved = useScene((x) => !!x.moved)
++  const n = e.steps.length
++  const like = shapeOf(w)
++  const at = (making ? undefined : mine?.[like]) ?? s.panel?.[like] ?? panelFor(w, h)
++  const full = panelBox(at, w, h)
++  const box: PanelBox = folded ? { ...full, h: ROW, y: Math.round(8 + Math.max(0, Math.min(1, at.y)) * Math.max(0, h - 16 - ROW)) } : full
++  const where = w ? `${like} ${box.x} ${box.y} ${box.w} ${box.h}` : undefined
++  // what is looked at is kept clear of it, and what is along the bottom of a narrow screen comes up above it
++  const under = like === 'narrow' && !!w && box.w > w - 40 && box.y + box.h > h - 24
++  // and what is along the top of a wide one goes beside it
++  const beside = like === 'wide' && box.y < 64 && Math.max(box.x, w - box.x - box.w) > 260 ? (box.x + box.w / 2 < w / 2 ? 'l' : 'r') : undefined
++  useLayoutEffect(() => {
++    useScene.setState({ box: where })
++    const over = ref.current?.parentElement
++    if (!over) return
++    const says = { '--sheet': under && box.h + 6, '--scene-l': beside === 'l' && box.x + box.w + 8, '--scene-r': beside === 'r' && w - box.x + 8 }
++    for (const [name, px] of Object.entries(says)) if (px) over.style.setProperty(name, `${px}px`)
++    return () => Object.keys(says).forEach((name) => over.style.removeProperty(name))
++  }, [where, under, beside, w, box.h])
++  useEffect(() => () => useScene.setState({ box: undefined }), [])
++
++  useEffect(() => beScene(() => closeJob()), [])
++  useEffect(() => {
++    const every = setInterval(() => !document.hidden && keepScene(), 320)
++    // put away in the middle of a word: it is kept before the rest of the job is
++    const now = () => void (document.hidden && keepTyped())
++    document.addEventListener('visibilitychange', now, true)
++    window.addEventListener('pagehide', keepTyped, true)
++    return () => {
++      clearInterval(every)
++      document.removeEventListener('visibilitychange', now, true)
++      window.removeEventListener('pagehide', keepTyped, true)
++    }
++  }, [])
++
++  const to = (x: number) => x >= 0 && x < n && x !== i && goThrough(e.id, x)
++  useEffect(() => {
++    const onKey = (k: KeyboardEvent) => {
++      if ((k.key !== 'PageUp' && k.key !== 'PageDown') || dialogOpen()) return
++      k.preventDefault()
++      to(k.key === 'PageDown' ? i + 1 : i - 1)
++    }
++    window.addEventListener('keydown', onKey)
++    return () => window.removeEventListener('keydown', onKey)
++  })
++
++  const put = (b: PanelBox) => putPanel(like, folded ? { ...panelFrom(b, w, h), h: at.h } : panelFrom(b, w, h))
++  /** Take hold of it: by its heading to move it, or by an edge of it. */
++  const hold = (edges: string) => (x: PE) => {
++    if (x.button > 0 || (!edges && (x.target as Element).closest('button:not(.scene-called), input, textarea'))) return
++    const el = ref.current!
++    let b = box
++    followDrag(
++      el,
++      x,
++      (dx, dy) => {
++        b = pulled(box, edges, dx, dy, w, h)
++        Object.assign(el.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` })
++      },
++      () => put(b),
++    )
++  }
++  const byKeys = (k: KE) => {
++    const by = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[k.key]
++    if (!by) return
++    k.preventDefault()
++    k.stopPropagation()
++    put(pulled(box, k.shiftKey ? 'es' : '', by[0], by[1], w, h))
++  }
++
++  const grip = (
++    <span className="float-grip" role="button" tabIndex={0} aria-label="Move this: drag it, or use the arrow keys. With Shift they make it bigger or smaller" title="Drag to move it. Drag an edge to make it bigger or smaller" onKeyDown={byKeys}>
++      <GripVertical size={16} />
++    </span>
++  )
++  const fold = (
++    <button className="icon-btn sm" onClick={() => useScene.setState({ folded: !folded })} aria-expanded={!folded} aria-label={folded ? 'Open it out' : 'Fold it away'} title={folded ? 'Open it out' : 'Fold it down to one line'}>
++      {folded ? <ChevronDown size={17} /> : <ChevronUp size={17} />}
++    </button>
++  )
++  const close = (
++    <button className="icon-btn sm" onClick={() => closeJob()} aria-label="Close this job" title={making ? 'Close it. What you have done is kept' : 'Close'} data-tour="scene-close">
++      <X size={17} />
++    </button>
++  )
++  const last = i === n - 1
++  const unsent = ro && role === 'customer' && canChange(p, ro, e)
++  const back = (
++    <button className="btn sm scene-step" disabled={!i} onClick={() => to(i - 1)} aria-label="The scene before" title="The scene before" data-tour="scene-back">
++      <ArrowLeft size={16} /> <span>Back</span>
++    </button>
++  )
++  const next =
++    last && !making ? (
++      unsent ? (
++        <button className="btn sm primary scene-step" onClick={() => void sendExplain(e.id)} data-tour="explain-send">
++          <Send size={15} /> Send
++        </button>
++      ) : (
++        <button className="btn sm primary scene-step" onClick={() => closeJob()}>
++          <Check size={16} /> Close
++        </button>
++      )
++    ) : (
++      <button className={`btn sm scene-step ${making ? '' : 'primary'}`} disabled={last} onClick={() => to(i + 1)} aria-label="The next scene" title="The next scene" data-tour="through-next">
++        <span>Next</span> <ArrowRight size={16} />
++      </button>
++    )
++  /** The whole of it, from the scene that is up: to be named, shared, sent, or looked through as pictures. */
++  const all = () => (closeJob(), useStore.getState().project?.explains?.some((x) => x.id === e.id) && useStore.getState().setUi({ explainId: e.id, explainAt: i }))
++
++  if (folded)
++    return (
++      <>
++        <div ref={ref} className="float scene-panel folded" style={styleOf(box)} role="region" aria-label="The job" onPointerDown={hold('')} data-tour="through-bar">
++          {grip}
++          <button className="icon-btn sm" disabled={!i} onClick={() => to(i - 1)} aria-label="The scene before">
++            <ArrowLeft size={17} />
++          </button>
++          <button className="scene-called grow" onClick={() => useScene.setState({ folded: false })} title="Open it out">
++            <b>{i + 1}</b>/{n} {s.words.trim() || explainName(e)}
++          </button>
++          {moved && (
++            <button className="icon-btn sm" onClick={backToScene} aria-label="Back to this scene" title="Back to this scene">
++              <Undo2 size={16} />
++            </button>
++          )}
++          <button className="icon-btn sm" disabled={last} onClick={() => to(i + 1)} aria-label="The next scene">
++            <ArrowRight size={17} />
++          </button>
++          {fold}
++          {close}
++        </div>
++        <SceneSheets e={e} s={s} making={making} />
++      </>
++    )
++
++  return (
++    <>
++      <div ref={ref} className={`float scene-panel ${under ? 'under' : ''} ${box.h < 240 ? 'low' : ''}`} style={{ ...styleOf(box), ...(w ? {} : { visibility: 'hidden' }) }} role="region" aria-label="The job" data-tour="through-bar">
++        <div className="scene-head" onPointerDown={hold('')}>
++          {grip}
++          <Called key={e.id} e={e} making={making} />
++          {!making && canChange(p, ro, e) && (
++            <button className="icon-btn sm" onClick={putRight} aria-label="Change this job" title="Change this job" data-tour="scene-change">
++              <Pencil size={15} />
++            </button>
++          )}
++          {fold}
++          {close}
++        </div>
++        <Body key={s.id} e={e} s={s} making={making} />
++        {moved && (
++          <div className="scene-moved" role="status">
++            {making && (
++              <button className="btn sm" onClick={takeThisView} title="Look at this scene from here from now on" data-tour="scene-view">
++                <Eye size={15} /> Use this view
++              </button>
++            )}
++            <button className="btn sm" onClick={backToScene}>
++              <Undo2 size={15} /> {making ? 'Put it back' : 'Back to this scene'}
++            </button>
++          </div>
++        )}
++        <div className="scene-foot">
++          {back}
++          <button className="scene-at" onClick={all} title="See all of this job: its name, who it is for, sharing it and the pictures" data-tour="scene-all">
++            <span className="scene-word">Scene </span>
++            <b>{i + 1}</b> of {n}
++          </button>
++          {making && (
++            <button className="icon-btn sm" onClick={dropScene} aria-label="Delete this scene" title="Delete this scene">
++              <Trash2 size={15} />
++            </button>
++          )}
++          {!making && !ro && (
++            <button className={`btn sm scene-done ${s.done ? 'on' : ''}`} aria-pressed={!!s.done} onClick={() => change((d) => editStep(d, e.id, s.id, ({ done: _, ...x }) => (s.done ? x : { ...x, done: today() })))} title={s.done ? 'Not done after all' : 'This part of the job is done'} data-tour="scene-done">
++              <Check size={15} /> <span>Done</span>
++            </button>
++          )}
++          {next}
++        </div>
++        {EDGES.map((x) => (
++          <span key={x} className={`scene-edge ${x}`} onPointerDown={hold(x)} aria-hidden />
++        ))}
++      </div>
++      <SceneSheets e={e} s={s} making={making} />
++    </>
++  )
++}
++
++/** The building that it is for, and what the job is called: pressed by whoever is making it, it can be called something else. */
++function Called({ e, making }: { e: Explain; making: boolean }) {
++  const p = useProject()
++  const [naming, setNaming] = useState(false)
++  const { text, type, keep } = useTyped(e.name, (x) => change((d) => editExplain(d, e.id, (y) => void (y.name = x)), `name:${e.id}`))
++  const done = () => (keep(), setNaming(false))
++  return (
++    <div className="grow scene-name">
++      <span className="scene-build">{jobCalled(p)}</span>
++      {making && naming ? (
++        <input className="input" value={text} maxLength={180} placeholder="What is the job called?" autoFocus onChange={(x) => type(x.target.value)} onBlur={done} onKeyDown={(x) => (x.key === 'Enter' || x.key === 'Escape') && (x.stopPropagation(), done())} aria-label="What the job is called" />
++      ) : making ? (
++        <button className={`scene-called ${text.trim() ? '' : 'faint'}`} onClick={() => setNaming(true)} title="Call it something else" data-tour="scene-name">
++          {text.trim() || 'Name this job'}
++        </button>
++      ) : (
++        <b className="scene-called">{explainName(e)}</b>
++      )}
++    </div>
++  )
++}
++
++/** What needs doing, what it is about, and its photos. */
++function Body({ e, s, making }: { e: Explain; s: ExplainStep; making: boolean }) {
++  const p = useProject()
++  const customer = useRole() === 'customer'
++  const words = useRef<HTMLTextAreaElement>(null)
++  const { text, type, keep } = useTyped(s.words, (x) => change((d) => editStep(d, e.id, s.id, (y) => ({ ...y, words: x })), `words:${s.id}`))
++  const lit = litOf(s)
++  const about = firstOn(lit)?.on
++  const ways = making && lit.length ? DOINGS.map((d) => ({ d, says: beginning(p, d, about) })) : []
++  const fresh = !text.trim() || ways.some((x) => x.says === text)
++  // what was drawn on the picture by hand is not on the drawing: that picture is to be seen with it
++  const drawn = s.view !== 'photo' && (s.marks.length > 1 || s.marks.some((m) => m.t !== 'ring'))
++  const shots: ScenePhoto[] = [...(drawn ? [{ id: s.pic, w: s.w, h: s.h, marks: s.marks }] : []), ...(s.photos ?? [])]
++  // with a keyboard there to type on, straight to it. On a phone one would come up over the drawing
++  useEffect(() => {
++    if (making && useScene.getState().fresh === s.id && window.matchMedia('(pointer: fine)').matches) words.current?.focus({ preventScroll: true })
++  }, [making, s.id])
++  return (
++    <div className="scene-body">
++      {s.view === 'photo' && (
++        <button className="scene-shot" onClick={() => useScene.setState({ photo: s.pic })} aria-label="See it bigger">
++          <StepPicture s={s} />
++        </button>
++      )}
++      {making ? (
++        <textarea
++          ref={words}
++          className="input scene-words"
++          value={text}
++          maxLength={8000}
++          placeholder={customer ? 'What would you like done here?' : 'What needs doing here?'}
++          aria-label="What needs doing here"
++          onChange={(x) => type(x.target.value)}
++          onBlur={keep}
++          onKeyDown={(x) => x.key === 'Escape' && (x.stopPropagation(), x.currentTarget.blur())}
++          data-tour="scene-words"
++        />
++      ) : (
++        !!s.words.trim() && <div className="step-words">{s.words.trim()}</div>
++      )}
++      {!making && !s.words.trim() && !lit.length && !shots.length && <div className="step-words faint">Nothing written for this one.</div>}
++      {fresh && ways.length > 0 && (
++        <div className="scene-chips" role="group" aria-label="Words to begin with">
++          {ways.map((x) => (
++            <button
++              key={x.d}
++              type="button"
++              className={`chip ${text === x.says ? 'on' : ''}`}
++              onClick={() => {
++                type(x.says)
++                const el = words.current
++                el?.focus()
++                requestAnimationFrame(() => el?.setSelectionRange(x.says.length, x.says.length))
++              }}
++            >
++              {x.d}
++            </button>
++          ))}
++        </div>
++      )}
++      {lit.length > 0 && <LitChips s={s} lit={lit} making={making} />}
++      {shots.length > 0 && (
++        <div className="scene-shots">
++          {shots.map((x, n) => (
++            <button key={x.id} className="scene-thumb" onClick={() => useScene.setState({ photo: x.id })} aria-label={`Photo ${n + 1}: see it bigger`}>
++              <StepPicture s={{ w: x.w, h: x.h, marks: x.marks ?? [], pic: x.id }} small />
++            </button>
++          ))}
++        </div>
++      )}
++    </div>
++  )
++}
++
++/** What is lit up, one by one: what each is, and to whoever is making it the way to take it off again. */
++function LitChips({ s, lit, making }: { s: ExplainStep; lit: readonly Lit[]; making: boolean }) {
++  const p = useProject()
++  const round = useMemo(() => new Map(making ? lit.flatMap((x) => (x.t === 'leg' ? [[x.id, legBetween(p, x.a, x.b, true)] as const] : [])) : []), [p, lit, making])
++  const ask = (x: Lit) => (x.t === 'place' ? () => useScene.setState({ asking: { t: 'place', id: x.id } }) : x.t === 'reading' ? () => useScene.setState({ asking: { t: 'reading', on: x.on } }) : undefined)
++  return (
++    <div className="scene-chips" role="group" aria-label="What is highlighted">
++      {making && (
++        <button type="button" className={`chip ${s.alone ? 'on' : ''}`} aria-pressed={!!s.alone} onClick={() => setLit((x) => [...x], !s.alone)} title="Leave the rest of the electrics out of this scene, so that only what is highlighted is seen" data-tour="scene-alone">
++          <Eye size={13} /> Only these
++        </button>
++      )}
++      {lit.map((x) => {
++        const press = making ? ask(x) : undefined
++        const other = round.get(x.id)
++        const called = x.t === 'place' && making && !x.kind && !x.say ? `${x.letter}: what goes here?` : litCalled(p, x)
++        return (
++          <span key={x.id} className={`chip lit-chip ${x.t}`}>
++            {press ? (
++              <button type="button" className="lit-what" onClick={press} title={x.t === 'place' ? 'Say what is to go here' : 'Show another reading'}>
++                {called}
++              </button>
++            ) : (
++              <span className="lit-what">{called}</span>
++            )}
++            {other && x.t === 'leg' && (
++              <button type="button" className="lit-do" onClick={() => setLit((all) => all.map((y) => (y.id === x.id && y.t === 'leg' ? { ...y, cables: other } : y)))} aria-label="The other way round the ring" title="The other way round the ring">
++                <ArrowLeftRight size={13} />
++              </button>
++            )}
++            {making && (
++              <button type="button" className="lit-do" onClick={() => setLit((all) => all.filter((y) => y.id !== x.id))} aria-label={`Take ${called} off`} title="Take it off">
++                <X size={13} />
++              </button>
++            )}
++          </span>
++        )
++      })}
++    </div>
++  )
++}
++
++const WAYS: { id: NonNullable<UI['lighting']>; label: string; icon: ReactNode; title: string }[] = [
++  { id: 'thing', label: 'Item', icon: <MousePointerClick size={18} />, title: 'Highlight an accessory, a board, a cable or anything else on the drawing' },
++  { id: 'leg', label: 'Leg', icon: <Spline size={18} />, title: 'Highlight the cable between any two places' },
++  { id: 'reading', label: 'Reading', icon: <Gauge size={18} />, title: 'Show a test reading beside what it was taken at' },
++  { id: 'place', label: 'Place', icon: <MapPin size={18} />, title: 'Put a letter where something is to go' },
++]
++
++/** Along the bottom of the drawing while a job is being made: what there is to point out, and the next scene. */
++export function SceneBar() {
++  const ui = useUi()
++  const ro = useStore(readOnly)
++  const busy = useScene((x) => !!x.busy)
++  const how = ui.lighting ?? 'thing'
++  return (
++    <div className="float wirebar scene-bar" role="toolbar" aria-label="Highlight something, or add a scene">
++      {WAYS.filter((x) => x.id !== 'reading' || !ro).map((x) => (
++        <button key={x.id} className={`tool ${how === x.id ? 'on' : ''}`} aria-pressed={how === x.id} title={x.title} onClick={() => useStore.getState().setUi({ lighting: x.id, legFrom: undefined, tool: 'explain' })} data-tour={`scene-${x.id}`}>
++          {x.icon}
++          <span>{x.label}</span>
++        </button>
++      ))}
++      <PhotoStep icon={<Camera size={18} />} label="Photo" className="tool" many title="Add a photo to this scene: take one, or choose one that is on the device" onFiles={(f) => void addScenePhotos(f)} />
++      <span className="scene-sep" />
++      <button className="tool scene-new" disabled={busy} onClick={nextScene} title="The next part of the job: move to it, highlight it, and say what it is" data-tour="scene-new">
++        <Plus size={18} />
++        <span>New scene</span>
++      </button>
++      <button className="tool" disabled={busy} onClick={finishExplaining} title="Finish: name it, say who it is for, and send or share it" data-tour="explain-finish">
++        <Check size={18} />
++        <span>Finish</span>
++      </button>
++    </div>
++  )
++}
+diff --git a/src/features/SceneSheets.tsx b/src/features/SceneSheets.tsx
+new file mode 100644
+index 0000000..77ccc0c
+--- /dev/null
++++ b/src/features/SceneSheets.tsx
+@@ -0,0 +1,185 @@
++// What is asked about a scene of a job: which readings are shown beside a thing, what is to go in a place, and one of its photos up large.
++
++import { Check, Plus, Trash2 } from 'lucide-react'
++import { useState } from 'react'
++import { useRole } from '../account/state'
++import { readingsAt } from '../elec/readingsAt'
++import { kindName } from '../model/catalog'
++import { subjectOf } from '../model/notes'
++import { uid } from '../model/ops'
++import { litOf, turned } from '../model/scenes'
++import { useProject } from '../model/store'
++import type { About, Explain, ExplainStep, ID, Lit, ScenePhoto } from '../model/types'
++import { WISH_GARDEN, WISH_KINDS } from '../model/wishes'
++import { KindIcon } from '../plan/symbols'
++import { Modal, Text } from '../ui/kit'
++import { editScene, setLit } from './explaining'
++import { MarkPad, StepPicture, useStepPicture } from './Marks'
++import { useScene } from './scene'
++
++const shut = () => useScene.setState({ asking: undefined, photo: undefined })
++
++export function SceneSheets({ s, making }: { e: Explain; s: ExplainStep; making: boolean }) {
++  const asking = useScene((x) => x.asking)
++  const photo = useScene((x) => x.photo)
++  const place = asking?.t === 'place' ? litOf(s).find((x) => x.t === 'place' && x.id === asking.id) : undefined
++  return (
++    <>
++      {making && asking?.t === 'reading' && <Readings s={s} on={asking.on} />}
++      {making && place?.t === 'place' && <PlaceSheet key={place.id} x={place} />}
++      {photo && <PhotoUp key={photo} s={s} id={photo} making={making} />}
++    </>
++  )
++}
++
++/** The readings of one thing: each that is ticked is written beside it. */
++function Readings({ s, on }: { s: ExplainStep; on: About }) {
++  const p = useProject()
++  const [own, setOwn] = useState('')
++  const list = readingsAt(p, on)
++  const same = (x: Lit) => x.t === 'reading' && x.on.t === on.t && x.on.id === on.id
++  const lit = litOf(s).filter(same)
++  // one in their own words, or one that has been put right since it was shown, is there to be taken off as well
++  const rest = lit.flatMap((x) => (x.t === 'reading' && !list.some((y) => y.key === x.key) ? [x] : []))
++  const add = () => {
++    const say = own.trim()
++    if (!say) return
++    setLit((all) => [...all, { id: uid(), t: 'reading', on, say }])
++    setOwn('')
++  }
++  return (
++    <Modal
++      className="scene-ask"
++      title={`Readings at ${subjectOf(p, on)?.name || 'this'}`}
++      onClose={() => (add(), shut())}
++      footer={
++        <button className="btn primary" onClick={() => (add(), shut())}>
++          <Check size={16} /> Done
++        </button>
++      }
++    >
++      <div className="col gap12">
++        {list.length + rest.length > 0 ? (
++          <div className="read-list" role="group" aria-label="Readings to show">
++            {list.map((r) => {
++              const had = lit.find((x) => x.t === 'reading' && x.key === r.key)
++              return (
++                <label key={r.key} className={`read-row ${r.bad ? 'bad' : ''} ${r.should ? 'should' : ''}`}>
++                  <input type="checkbox" checked={!!had} onChange={() => setLit((all) => (had ? all.filter((x) => x !== had && x.id !== had.id) : turned(all, { id: uid(), t: 'reading', on, key: r.key, say: r.say })))} />
++                  <span>{r.say}</span>
++                </label>
++              )
++            })}
++            {rest.map((x) => (
++              <label key={x.id} className="read-row">
++                <input type="checkbox" checked onChange={() => setLit((all) => all.filter((y) => y.id !== x.id))} />
++                <span>{x.say}</span>
++              </label>
++            ))}
++          </div>
++        ) : (
++          <div className="small muted">Nothing has been tested here yet. Write what there is to say.</div>
++        )}
++        <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
++          <div className="grow">
++            <Text label="In your own words" value={own} onChange={setOwn} placeholder="Such as: 0.9 Ω before, should be under 0.6 Ω" />
++          </div>
++          <button className="btn" disabled={!own.trim()} onClick={add}>
++            <Plus size={16} /> Add
++          </button>
++        </div>
++      </div>
++    </Modal>
++  )
++}
++
++/** What is to go where a letter has been put. */
++function PlaceSheet({ x }: { x: Extract<Lit, { t: 'place' }> }) {
++  const p = useProject()
++  const customer = useRole() === 'customer'
++  const outside = !!p.buildings.find((b) => b.id === x.at.buildingId)?.grounds
++  const set = (fn: (y: Extract<Lit, { t: 'place' }>) => Lit) => setLit((all) => all.map((y) => (y.id === x.id && y.t === 'place' ? fn(y) : y)))
++  const usual = outside ? WISH_GARDEN : WISH_KINDS
++  const kinds = x.kind && !usual.includes(x.kind) ? [x.kind, ...usual] : usual
++  return (
++    <Modal
++      className="scene-ask"
++      title={`What is to go at ${x.letter}?`}
++      onClose={shut}
++      footer={
++        <>
++          <button
++            className="btn danger"
++            onClick={() => {
++              setLit((all) => all.filter((y) => y.id !== x.id))
++              shut()
++            }}
++          >
++            <Trash2 size={15} /> Take it off
++          </button>
++          <button className="btn primary" onClick={shut}>
++            <Check size={16} /> Done
++          </button>
++        </>
++      }
++    >
++      <div className="col gap12">
++        <Text
++          label={customer ? 'Anything to say about it' : 'What it is, or anything to say about it'}
++          value={x.say ?? ''}
++          onChange={(say) => set(({ say: _, ...y }) => ({ ...y, ...(say ? { say: say.slice(0, 200) } : {}) }))}
++          placeholder="Such as: 450 mm from the corner"
++        />
++        <div className="kind-grid" role="group" aria-label="What is to go here">
++          {kinds.map((k) => (
++            <button key={k} type="button" className={`tray-item ${x.kind === k ? 'on' : ''}`} aria-pressed={x.kind === k} onClick={() => set(({ kind: had, ...y }) => ({ ...y, ...(had === k ? {} : { kind: k }) }))}>
++              <KindIcon kind={k} color={x.kind === k ? 'var(--accent-text)' : 'var(--text)'} size={30} />
++              {kindName(k)}
++            </button>
++          ))}
++        </div>
++      </div>
++    </Modal>
++  )
++}
++
++/** One of its photos, as big as there is room for. Whoever is making the job can point things out on it. */
++function PhotoUp({ s, id, making }: { s: ExplainStep; id: ID; making: boolean }) {
++  const own = s.photos?.find((x) => x.id === id)
++  const x: ScenePhoto | undefined = own ?? (s.pic === id ? { id, w: s.w, h: s.h, marks: s.marks } : undefined)
++  const src = useStepPicture(x?.id)
++  if (!x) return null
++  const mark = (marks: ExplainStep['marks']) =>
++    editScene((y) => (own ? { ...y, photos: y.photos?.map((z) => (z.id === id ? { ...z, marks } : z)) } : { ...y, marks }), { key: `marks:${id}` })
++  return (
++    <Modal
++      wide
++      className="step-sheet"
++      title="Photo"
++      onClose={shut}
++      footer={
++        <>
++          {making && own && (
++            <button
++              className="btn danger"
++              onClick={() => {
++                editScene(({ photos, ...y }) => {
++                  const left = photos?.filter((z) => z.id !== id) ?? []
++                  return { ...y, ...(left.length ? { photos: left } : {}) }
++                })
++                shut()
++              }}
++            >
++              <Trash2 size={15} /> Take it out
++            </button>
++          )}
++          <button className="btn primary" onClick={shut}>
++            <Check size={16} /> {making ? 'Done' : 'Close'}
++          </button>
++        </>
++      }
++    >
++      {making && src ? <MarkPad src={src} w={x.w} h={x.h} marks={x.marks ?? []} onChange={mark} /> : <StepPicture s={{ w: x.w, h: x.h, marks: x.marks ?? [], pic: x.id }} />}
++    </Modal>
++  )
++}
+diff --git a/src/features/SceneStrips.tsx b/src/features/SceneStrips.tsx
+new file mode 100644
+index 0000000..0f43156
+--- /dev/null
++++ b/src/features/SceneStrips.tsx
+@@ -0,0 +1,54 @@
++// What is said over the drawing about what is lit up on it: what a tap does while a job is being made, where the other end of a
++// cable is being waited for, and that one thing is being shown by itself.
++
++import { Eye, Spline } from 'lucide-react'
++import { litCalled, litOf, nodeCalled } from '../model/scenes'
++import { readOnly, useProject, useStore, type UI } from '../model/store'
++import type { Lit, NodeRef, Project } from '../model/types'
++import { newJob } from './explaining'
++import { sceneNow } from './spotlight'
++
++/** What a tap on the drawing does, until it has been done once in that scene: after that it would only be in the way. */
++export function sceneHint(p: Project, ui: UI): string {
++  const s = sceneNow(p, ui)
++  const had = (t: Lit['t']) => !!s && litOf(s).some((x) => x.t === t)
++  const how = ui.lighting ?? 'thing'
++  if (how === 'leg') return ui.legFrom ? `Tap where the cable from ${nodeCalled(p, ui.legFrom)} goes` : had('leg') ? '' : 'Tap where the cable starts, then where it goes'
++  if (how === 'reading') return had('reading') ? '' : 'Tap what the reading is at'
++  if (how === 'place') return had('place') ? '' : 'Tap where something is to go'
++  return s && litOf(s).length ? '' : 'Tap anything to highlight it'
++}
++
++/** One cable is to be shown by itself: the next thing tapped is where it goes. */
++export function LegStrip({ from }: { from: NodeRef }) {
++  const p = useProject()
++  return (
++    <div className="only-bar" role="status">
++      <Spline size={15} />
++      <span className="grow two-lines">Tap where the cable from {nodeCalled(p, from)} goes</span>
++      <button className="btn sm" onClick={() => useStore.getState().setUi({ legFrom: undefined, lighting: undefined, tool: 'select' })}>
++        Cancel
++      </button>
++    </div>
++  )
++}
++
++/** One thing is being shown by itself, until it is enough: from there it is one press to a job about it. */
++export function OnlyStrip({ lit }: { lit: readonly Lit[] }) {
++  const p = useProject()
++  const ro = useStore(readOnly)
++  return (
++    <div className="only-bar" role="status" data-tour="only-this">
++      <Eye size={15} />
++      <span className="grow two-lines">Showing only {lit.map((x) => litCalled(p, x)).join(', ')}</span>
++      {!ro && (
++        <button className="btn sm" onClick={() => void newJob()} title="Begin a job with only this showing">
++          New job
++        </button>
++      )}
++      <button className="btn sm" onClick={() => useStore.getState().setUi({ only: undefined })}>
++        Show all
++      </button>
++    </div>
++  )
++}
+diff --git a/src/features/ShareNote.tsx b/src/features/ShareNote.tsx
+index dff472b..67ca714 100644
+--- a/src/features/ShareNote.tsx
++++ b/src/features/ShareNote.tsx
+@@ -4,7 +4,7 @@
+ import { Copy, Send } from 'lucide-react'
+ import { lazy, Suspense, useState } from 'react'
+ import { useAccount } from '../account/state'
+-import { explainName, stepsOf } from '../model/explain'
++import { explainName, picturesOf, stepsOf } from '../model/explain'
+ import { jobCalled, placeOfNote } from '../model/shown'
+ import { useProject, useStore } from '../model/store'
+ import { getPicture } from '../platform/pictures'
+@@ -30,7 +30,7 @@ export default function ShareNote() {
+   const steps = what.kind === 'steps' ? p.explains?.find((e) => e.id === what.id) : undefined
+   if (!note && !steps) return null
+   const place = note ? placeOfNote(p, note) : ''
+-  const pics = note ? (p.photos ?? []).filter((x) => x.on.t === 'note' && x.on.id === note.id).map((x) => x.id) : steps!.steps.map((s) => s.pic)
++  const pics = note ? (p.photos ?? []).filter((x) => x.on.t === 'note' && x.on.id === note.id).map((x) => x.id) : picturesOf(steps!)
+   const words = [
+     note ? note.text.trim() || 'A note' : explainName(steps!),
+     ...(steps ? steps.steps.map((s, i) => `${i + 1}. ${[s.name, s.words.trim()].filter(Boolean).join(': ')}`) : []),
 diff --git a/src/features/camera.ts b/src/features/camera.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9b6f1bcbfa91a2205a4e6c00414f3f5d8160a84
+index 0000000..7b97549
 --- /dev/null
 +++ b/src/features/camera.ts
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,79 @@
 +// Whichever view of a build is on the screen can be asked where it is looked at from, and for a picture of itself.
 +
 +import type { Box } from '../plan/clear'
@@ -225,7 +1264,10 @@ index 0000000000000000000000000000000000000000..c9b6f1bcbfa91a2205a4e6c00414f3f5
 +  return blob ? readPicture(blob, side, 0.82) : undefined
 +}
 +
-+/** A picture of the view as it is this instant, and no more of it than there is to be seen beside what is said of a job. */
++/**
++ * A picture of the view as it is this instant, and no more of it than there is to be seen beside what is said of a job. In 3D what
++ * is looked at is in the middle of the picture, wherever on the screen it has been put to be clear of that.
++ */
 +export async function snap(side = 1600): Promise<Picture | undefined> {
 +  const c = camera
 +  if (!c) return undefined
@@ -234,7 +1276,8 @@ index 0000000000000000000000000000000000000000..c9b6f1bcbfa91a2205a4e6c00414f3f5
 +  // it is taken now: whatever becomes of the view while it is made into a picture
 +  const taken = c.take()
 +  const [wide, high] = [w - r.left - r.right, h - r.top - r.bottom]
-+  const part = wide > 40 && high > 40 ? { x: r.left / w, y: r.top / h, w: wide / w, h: high / h } : { x: 0, y: 0, w: 1, h: 1 }
++  const flat = c.view === 'plan' || c.view === 'wall'
++  const part = wide > 40 && high > 40 ? { x: (flat ? r.left : (w - wide) / 2) / w, y: (flat ? r.top : (h - high) / 2) / h, w: wide / w, h: high / h } : { x: 0, y: 0, w: 1, h: 1 }
 +  const blob = await taken
 +  return blob ? readPicture(blob, side, 0.84, part) : undefined
 +}
@@ -245,8 +1288,556 @@ index 0000000000000000000000000000000000000000..c9b6f1bcbfa91a2205a4e6c00414f3f5
 +  const its = document.querySelector(`.plan2d [data-hit="cable:${cable}"]`)?.getBoundingClientRect()
 +  return view && its && { x: (its.x - view.x) / w, y: (its.y - view.y) / h, w: its.width / w, h: its.height / h }
 +}
+diff --git a/src/features/explain.css b/src/features/explain.css
+index 20f137f..ba886dd 100644
+--- a/src/features/explain.css
++++ b/src/features/explain.css
+@@ -238,44 +238,512 @@
+ .marked.small img {
+   object-fit: cover;
+ }
+-/* going from step to step in the building */
+-.through-bar {
++/* ───────── A scene of a job, on the drawing ───────── */
++/* its words: over the drawing wherever they have been put, as big as they have been pulled to */
++.scene-panel {
++  --lit: #ff2d2d;
++  z-index: 24;
++  display: flex;
++  flex-direction: column;
++  gap: 0;
++  container-type: inline-size;
++}
++.scene-panel.folded {
++  flex-direction: row;
+   align-items: center;
+-  padding: 5px 6px;
+-  gap: 4px;
++  gap: 2px;
++  padding: 3px 4px 3px 5px;
++  cursor: grab;
++  touch-action: none;
++}
++.scene-head {
++  flex: 0 0 auto;
++  display: flex;
++  align-items: center;
++  gap: 2px;
++  min-height: 40px;
++  padding: 3px 4px 3px 5px;
++  border-bottom: 1px solid var(--line);
++  cursor: grab;
++  touch-action: none;
++  user-select: none;
++  -webkit-user-select: none;
+ }
+-.through-say {
++.scene-name {
+   display: grid;
+-  gap: 1px;
+   min-width: 0;
+-  padding: 2px 6px;
++  padding-inline: 2px 4px;
++  line-height: 1.25;
++}
++.scene-build {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  font-size: 11px;
++  color: var(--muted);
++}
++.scene-called {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  min-width: 0;
++  padding: 0;
+   border: 0;
+   background: none;
+   color: inherit;
+   font: inherit;
++  font-size: 13.5px;
++  font-weight: 700;
+   text-align: left;
++}
++button.scene-called {
+   cursor: pointer;
++  touch-action: none;
++}
++.folded > .scene-called {
++  padding: 6px 4px;
++  font-size: 13px;
++  font-weight: 550;
++}
++.scene-name .input {
++  height: 28px;
++  padding: 2px 7px;
++}
++.scene-body {
++  flex: 1 1 auto;
++  min-height: 0;
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++  padding: 8px 10px;
++  overflow-y: auto;
++  overscroll-behavior: contain;
++  -webkit-overflow-scrolling: touch;
++}
++.scene-body > * {
++  flex: 0 0 auto;
++}
++.scene-body > .scene-words {
++  flex: 1 1 52px;
++  min-height: 52px;
++  padding: 7px 9px;
++  resize: none;
++  line-height: 1.4;
+ }
+-.through-what {
++.scene-shot {
++  --tall: 220px;
++  padding: 0;
++  border: 0;
++  background: none;
++  cursor: zoom-in;
++}
++.scene-chips {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++}
++.scene-chips > * {
++  flex: 0 0 auto;
++  max-width: 100%;
++}
++.scene-chips .chip {
++  height: 26px;
++}
++/* what is lit up is red on the drawing, and has the same mark here */
++.lit-chip {
++  padding: 0 3px 0 9px;
++  gap: 2px;
++  border-color: color-mix(in srgb, var(--lit) 55%, var(--line-2));
++}
++.lit-what {
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+-  font-size: 12.5px;
++  min-width: 0;
++  padding: 0 4px 0 0;
++  border: 0;
++  background: none;
++  color: inherit;
++  font: inherit;
++  text-align: left;
+ }
+-.through-words {
+-  display: -webkit-box;
+-  -webkit-box-orient: vertical;
+-  -webkit-line-clamp: 3;
+-  line-clamp: 3;
+-  overflow: hidden;
+-  font-size: 13.5px;
+-  font-weight: 500;
+-  line-height: 1.35;
++button.lit-what {
++  cursor: pointer;
++  text-decoration: underline;
++  text-decoration-color: var(--faint);
++  text-underline-offset: 2px;
+ }
+-.explain-n {
++.lit-do {
++  position: relative;
+   flex: 0 0 auto;
+-  padding-inline: 8px 2px;
++  display: grid;
++  place-items: center;
++  width: 22px;
++  height: 22px;
++  padding: 0;
++  border: 0;
++  border-radius: 11px;
++  background: none;
++  color: var(--muted);
++  cursor: pointer;
++}
++.lit-do:hover {
++  background: var(--panel-2);
++  color: var(--text);
++}
++.scene-shots {
++  display: flex;
++  gap: 6px;
++  overflow-x: auto;
++  overscroll-behavior-x: contain;
++}
++.scene-thumb {
++  flex: 0 0 auto;
++  padding: 0;
++  border: 0;
++  background: none;
++  cursor: zoom-in;
++}
++.scene-thumb .marked {
++  width: auto;
++  height: 54px;
++  min-width: 40px;
++  max-width: 96px;
++  border-radius: 8px;
++}
++.scene-moved {
++  flex: 0 0 auto;
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++  padding: 6px 10px;
++  border-top: 1px solid var(--line);
++  background: var(--accent-soft);
++}
++.scene-foot {
++  flex: 0 0 auto;
++  display: flex;
++  align-items: center;
++  gap: 6px;
++  padding: 6px 8px;
++  border-top: 1px solid var(--line);
++}
++.scene-step {
++  flex: 0 0 auto;
++}
++.scene-at {
++  flex: 1 1 auto;
++  min-width: 0;
++  padding: 6px 2px;
++  border: 0;
++  background: none;
++  color: var(--muted);
++  font: inherit;
++  font-size: 12.5px;
++  text-align: center;
+   white-space: nowrap;
++  text-decoration: underline;
++  text-decoration-color: var(--faint);
++  text-underline-offset: 3px;
++  cursor: pointer;
++}
++.scene-at b {
++  color: var(--text);
++}
++/* where there is not the height for more than a line of each, the rest of them are a push along */
++.scene-panel.low .scene-body {
++  gap: 6px;
++  padding-block: 6px;
++}
++.scene-panel.low .scene-words {
++  flex-basis: 40px;
++  min-height: 40px;
++}
++.scene-panel.low .scene-chips {
++  flex-wrap: nowrap;
++  margin-inline: -10px;
++  padding-inline: 10px;
++  overflow-x: auto;
++  overscroll-behavior-x: contain;
++  scrollbar-width: none;
++}
++.scene-panel.low .scene-chips::-webkit-scrollbar {
++  display: none;
++}
++@container (max-width: 330px) {
++  .scene-word,
++  .scene-done > span {
++    display: none;
++  }
++}
++@container (max-width: 268px) {
++  .scene-step > span {
++    display: none;
++  }
++}
++.scene-panel .float-grip {
++  position: relative;
++  z-index: 1;
++}
++/* what it is made bigger or smaller by: most of each is outside it, clear of what there is to press */
++.scene-edge {
++  position: absolute;
++  touch-action: none;
++}
++.scene-edge.n,
++.scene-edge.s {
++  left: 14px;
++  right: 14px;
++  height: 12px;
++  cursor: ns-resize;
++}
++.scene-edge.e,
++.scene-edge.w {
++  top: 14px;
++  bottom: 14px;
++  width: 12px;
++  cursor: ew-resize;
++}
++.scene-edge.n {
++  top: -8px;
++}
++.scene-edge.s {
++  bottom: -8px;
++}
++.scene-edge.e {
++  right: -8px;
++}
++.scene-edge.w {
++  left: -8px;
++}
++.scene-edge:is(.ne, .nw, .se, .sw) {
++  width: 24px;
++  height: 24px;
++}
++.scene-edge:is(.ne, .nw) {
++  top: -14px;
++}
++.scene-edge.sw {
++  bottom: -14px;
++}
++.scene-edge.ne {
++  right: -14px;
++}
++.scene-edge:is(.nw, .sw) {
++  left: -14px;
++}
++.scene-edge.se {
++  right: -9px;
++  bottom: -9px;
++}
++.scene-edge:is(.nw, .se) {
++  cursor: nwse-resize;
++}
++.scene-edge:is(.ne, .sw) {
++  cursor: nesw-resize;
++}
++/* a mark to take hold of: over the top one, where a finger looks for it, and in the corner that a mouse goes to */
++.scene-edge.n::after {
++  content: '';
++  position: absolute;
++  left: 50%;
++  top: 3px;
++  width: 34px;
++  height: 4px;
++  translate: -50% 0;
++  border-radius: 2px;
++  background: var(--line-2);
++  box-shadow: 0 0 0 1px var(--panel);
++}
++.scene-edge.se::after {
++  content: '';
++  position: absolute;
++  right: 12px;
++  bottom: 12px;
++  width: 9px;
++  height: 9px;
++  border: solid var(--faint);
++  border-width: 0 2px 2px 0;
++  border-bottom-right-radius: 6px;
++}
++.scene-panel.under .scene-edge.se::after {
++  display: none;
++}
++@media (pointer: coarse) {
++  .scene-edge.n {
++    top: -14px;
++    height: 20px;
++  }
++  .scene-edge.n::after {
++    top: 9px;
++  }
++  .scene-edge.s {
++    bottom: -14px;
++    height: 20px;
++  }
++  .scene-edge.e {
++    right: -14px;
++    width: 20px;
++  }
++  .scene-edge.w {
++    left: -14px;
++    width: 20px;
++  }
++  .lit-do::after {
++    content: '';
++    position: absolute;
++    inset: -7px -4px;
++  }
++}
++/* along the bottom while it is being made: what a tap on the drawing does, and the next scene */
++.scene-bar {
++  --lit: #ff2d2d;
++  gap: 2px;
++  padding: 4px 5px;
++}
++.scene-bar .tool {
++  position: relative;
++  width: auto;
++  min-width: 48px;
++  padding: 0 6px;
++  font-size: 10px;
++  gap: 2px;
++}
++.scene-bar .tool.on {
++  background: color-mix(in srgb, var(--lit) 16%, transparent);
++  box-shadow: inset 0 0 0 1.5px var(--lit);
++  color: var(--text);
++}
++.scene-bar .tool.scene-new {
++  background: var(--accent);
++  color: var(--accent-ink);
++}
++.scene-sep {
++  flex: 0 0 auto;
++  align-self: stretch;
++  width: 1px;
++  margin: 5px 4px;
++  background: var(--line);
++}
++/* the drawing has the page while a scene is up: what moves it about comes back once the scene is put away */
++.workspace.has-scene > .wirebar.scene-bar {
++  bottom: 8px;
++}
++.workspace.has-scene > .hint {
++  z-index: 23;
++}
++/* what is along the top goes beside the words where they are in a corner of a wide screen: the storeys first, and the rest after them */
++.app .workspace.has-scene {
++  --clear-l: var(--scene-l, 10px);
++  --clear-r: var(--scene-r, 10px);
++}
++.app .workspace.has-scene:has(> .levelpills) {
++  --clear-l: calc(var(--scene-l, 10px) + 52px);
++}
++.app .workspace.has-scene > .levelpills {
++  left: var(--scene-l, 10px);
++}
++@media (max-width: 760px) and (min-height: 521px), (max-width: 519px), (max-height: 520px) {
++  .workspace.has-scene :is(.zoombar, .diagram-fab, .hud-actions, .minimap) {
++    display: none;
++  }
++  /* nor is there anything to be changed on it by whoever is only going through it */
++  .workspace.has-scene:not(.making-scene) > :is(.facebar, .levelpills) {
++    display: none;
++  }
++  /* what has been picked on the drawing comes up where the words are: they wait under it */
++  .workspace.has-scene:has(> .inspector) > .scene-panel {
++    visibility: hidden;
++  }
++}
++/* a phone on its side: all of them within the width that is left beside the stick */
++@media (max-height: 520px) and (min-width: 520px) {
++  .scene-bar .tool {
++    min-width: 42px;
++    padding: 0 4px;
++  }
++  .scene-sep {
++    margin-inline: 2px;
++  }
++}
++/* across a narrow screen, each as wide as what it says */
++@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
++  /* the menu along the bottom is not wanted until the scene is put away: the drawing and its words have the room */
++  .app:has(.workspace.has-scene) {
++    grid-template-rows: minmax(0, 1fr) 0;
++  }
++  .app:has(.workspace.has-scene) > .nav {
++    display: none;
++  }
++  .workspace.has-scene {
++    margin-bottom: var(--safe-b);
++  }
++  .workspace.has-scene > .wirebar.scene-bar {
++    left: 8px;
++    right: 8px;
++    width: auto;
++    max-width: none;
++    justify-content: space-between;
++  }
++  .scene-bar .tool {
++    flex: 1 1 auto;
++    min-width: 0;
++    padding: 0 3px;
++  }
++  .scene-sep {
++    margin-inline: 1px;
++  }
++}
++/* with the keyboard up it is the words that are wanted, right over it from side to side */
++.kb .scene-panel:not(.folded) {
++  left: 0 !important;
++  right: 0;
++  top: auto !important;
++  bottom: 0;
++  width: auto !important;
++  height: min(100%, 196px) !important;
++  border-radius: 14px 14px 0 0;
++}
++.kb .scene-bar,
++.kb .scene-edge {
++  display: none;
++}
++/* which readings are to be shown, and what is to go in a place */
++.read-list {
++  display: grid;
++  gap: 2px;
++}
++.read-row {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  min-height: 38px;
++  padding: 4px 8px;
++  border-radius: 9px;
++  cursor: pointer;
++}
++.read-row:hover {
++  background: var(--panel-2);
++}
++.read-row input {
++  flex: 0 0 auto;
++  width: 19px;
++  height: 19px;
++  accent-color: var(--accent);
++}
++.read-row.should {
++  color: var(--muted);
++}
++.read-row.bad > span {
++  color: var(--bad);
++}
++.kind-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
++  gap: 6px;
++}
++.kind-grid .tray-item {
++  width: auto;
+ }
+ @media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+   .step-say .row > .btn {
+@@ -297,10 +765,6 @@
+   .explain-play .step-work {
+     --tall: calc(var(--app-h) - 128px);
+   }
+-  .through-words {
+-    -webkit-line-clamp: 2;
+-    line-clamp: 2;
+-  }
+ }
+ /* with the keyboard up it is the words that are wanted */
+ .kb .step-sheet .step-work {
 diff --git a/src/features/explaining.ts b/src/features/explaining.ts
-index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178a64146cb 100644
+index bcc9dbd..61ec1fe 100644
 --- a/src/features/explaining.ts
 +++ b/src/features/explaining.ts
 @@ -1,158 +1,27 @@
@@ -259,7 +1850,7 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
  
  import { useAccount } from '../account/state'
 -import { addStep, isDone, notSent, partOf, ringSize } from '../model/explain'
-+import { addStep, editStep, isBare, isDone, light, notSent, removeExplain } from '../model/explain'
++import { addStep, editStep, isBare, isDone, light, notSent, removeExplain, removeStep } from '../model/explain'
  import { subjectOf } from '../model/notes'
  import { uid } from '../model/ops'
 +import { addPhoto } from '../model/photos'
@@ -267,13 +1858,13 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
  import { readOnly, useStore, type Target } from '../model/store'
 -import type { About, Explain, ExplainStep, ID, Looked, Note, Project, Selection } from '../model/types'
 -import { OTHER, isMine, wantOf, wishName, wishesOf, type Want } from '../model/wishes'
-+import type { About, Explain, ExplainStep, ID, Lit, Looked, NodeRef, Note, PanelAt, Project, Selection } from '../model/types'
++import type { About, Explain, ExplainStep, ID, Lit, Looked, NodeRef, Note, PanelAt, PanelPlaces, Project, Selection } from '../model/types'
 +import { OTHER, isMine, wantOf, wishesOf, type Want } from '../model/wishes'
  import { whoIsHere } from '../platform/me'
 -import { readPicture, type Picture } from '../platform/pictures'
 +import { putPicture, readPicture } from '../platform/pictures'
 +import { cameraNow, lookingFrom, snap, viewReady } from './camera'
-+import { clearScene, useScene } from './scene'
++import { clearScene, keepTyped, useScene } from './scene'
  import { useShot } from './shot'
 +import { sceneNow } from './spotlight'
  
@@ -484,7 +2075,7 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
      return true
    }
    if (f?.mode === 'wall' && there) {
-@@ -218,33 +80,407 @@ export function lookFrom(p: Project, f: Looked | undefined, lit: ID[] = []): boo
+@@ -218,33 +80,458 @@ export function lookFrom(p: Project, f: Looked | undefined, lit: ID[] = []): boo
    }
    if ((f?.mode === '3d' || f?.mode === 'walk') && (there || !f.levelId)) {
      if (f.mode === '3d') setLayers({ allLevels: !!f.whole })
@@ -515,12 +2106,23 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
 +/** Nothing else is in the way of a job on the drawing, and nothing is left of what was being done there. */
 +const CLEAR = { explainId: undefined, explaining: undefined, only: undefined, legFrom: undefined, target: undefined, selection: null, operate: false, round: false, diagram: false, panel: 'none' as const, pickWall: false, highlightCables: [] as ID[] }
 +
++const samePlace = (a: PanelPlaces | undefined, b: PanelPlaces | undefined) => (['wide', 'narrow'] as const).every((k) => JSON.stringify(a?.[k]) === JSON.stringify(b?.[k]))
++
 +/** Go to one of the scenes of a job, in the building itself. `edit`: to put it right; where that is not said, as the one before was looked at. */
 +export function goThrough(id: ID, i: number, edit?: boolean): void {
-+  const { ui, jump, setUi } = useStore.getState()
++  const { ui, project: p } = useStore.getState()
 +  const making = edit ?? (ui.through?.id === id && !!ui.through.edit)
-+  leaveScene()
-+  const p = useStore.getState().project
++  const before = p ? sceneNow(p, ui) : undefined
++  const want = p?.explains?.find((x) => x.id === id)?.steps[Math.max(0, i)]
++  leaveScene(want !== before)
++  // by what it is, and not where it was: one before it may just have been taken out
++  const there = useStore.getState().project?.explains?.find((x) => x.id === id)?.steps.findIndex((x) => x.id === want?.id) ?? -1
++  comeTo(id, there < 0 ? i : there, making, before)
++}
++
++/** That scene is the one that is up from now on. `before`: the one that was. */
++function comeTo(id: ID, i: number, making: boolean, before?: ExplainStep): void {
++  const { ui, jump, setUi, project: p } = useStore.getState()
 +  const e = p?.explains?.find((x) => x.id === id)
 +  const at = Math.max(0, Math.min((e?.steps.length ?? 0) - 1, i))
 +  const s = e?.steps[at]
@@ -528,12 +2130,13 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
    // asked for from a page, there is the way back to that
    if (ui.screen !== 'project' || ui.tab !== 'model') jump({ screen: 'project', tab: 'model' })
 -  setUi({ explainId: undefined, explaining: undefined })
-+  clearScene()
++  // moved out of the way by whoever is going through it, the words stay there, until a scene comes that has a place of its own for them
++  clearScene({ mine: samePlace(before?.panel, s.panel) ? useScene.getState().mine : undefined })
 +  // where it is looked at from goes by where its words are: they are there first
 +  setUi({ ...CLEAR, through: { id, i: at, ...(making ? { edit: true } : {}) } })
    goToStep(p, s)
 -  setUi({ through: { id, i } })
-+  setUi({ tool: making ? 'explain' : 'select', ...(making && !ui.lighting ? { lighting: 'thing' as const } : {}) })
++  setUi({ tool: making ? 'explain' : 'select', lighting: making ? 'thing' : undefined })
 +}
 +
 +/** The view has been moved from where the scene is looked at: back to that. */
@@ -543,6 +2146,30 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
 +}
 +
 +// ───────────────────────── making one ─────────────────────────
++
++/** With a keyboard up over half of the screen, what is left of the view is not what somebody chose to look at. */
++const squeezed = () => document.documentElement.classList.contains('kb')
++
++/** The one that is up is put right from here on, and not only looked at. */
++export function putRight(): void {
++  const { ui, setUi } = useStore.getState()
++  if (ui.through) setUi({ ...CLEAR, tool: 'explain', lighting: ui.lighting ?? 'thing', through: { ...ui.through, edit: true } })
++}
++
++/** The scene that is up is taken out, and the one before it comes up. With the last of them the job goes. */
++export function dropScene(): void {
++  const { project: p, ui, toastUndo } = useStore.getState()
++  const t = ui.through
++  const s = p && sceneNow(p, ui)
++  const e = p?.explains?.find((x) => x.id === t?.id)
++  if (!t || !s || !e) return
++  keepTyped()
++  const only = e.steps.length === 1
++  clearScene()
++  change((d) => removeStep(d, e.id, s.id))
++  toastUndo(only ? 'Job deleted' : `Scene ${t.i + 1} deleted`)
++  if (!only) comeTo(e.id, Math.max(0, t.i - 1), true, s)
++}
 +
 +/** Begin a job on the drawing, or go on with one. `at`: where in it the next scene goes, where that is not at the end. `lit`: what is pointed out in it to begin with. */
 +export async function newJob(o: { id?: ID; at?: number; lit?: Lit[]; alone?: boolean; name?: string; folder?: string } = {}): Promise<void> {
@@ -607,12 +2234,12 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
 +  const s = p && sceneNow(p, ui)
 +  const c = cameraNow()
 +  if (!p || !s || !c) return
-+  const from = c.from()
++  const from = squeezed() ? (s.from ?? c.from()) : c.from()
 +  // until its own picture has been taken, a moment from now, it has the one of the scene before
 +  const scene: ExplainStep = { id: uid(), pic: s.pic, w: s.w, h: s.h, view: c.view, marks: [], words: '', lit: [], ...(from ? { from } : {}), ...(s.panel ? { panel: s.panel } : {}), shows: '' }
 +  change((d) => addStep(d, t.id, scene, { at: t.i + 1 }))
 +  clearScene({ fresh: scene.id, at: scene.id, rest: from })
-+  setUi({ ...CLEAR, tool: 'explain', through: { id: t.id, i: t.i + 1, edit: true } })
++  setUi({ ...CLEAR, tool: 'explain', lighting: 'thing', through: { id: t.id, i: t.i + 1, edit: true } })
 +}
 +
 +/** Change the scene that is up. `quiet`: nothing that Undo is to go through. */
@@ -754,35 +2381,51 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
 +  pictures = Promise.all([pictures, done])
 +}
 +
-+/** The scene that is up is to be left: what there is to be seen of it is kept first. One that has only just been made is looked at from wherever the view was left. */
-+export function leaveScene(): void {
-+  const { project: p, ui } = useStore.getState()
-+  const s = p && ui.through?.edit ? sceneNow(p, ui) : undefined
-+  if (!s || s.view === 'photo') return
++/**
++ * The scene that is up is to be left: what there is to be seen of it is kept first. One that has only just been made is looked at
++ * from wherever the view was left. `gone`: for another; one that was put in and had nothing at all done to it, looked at from where
++ * the one before it is, was a slip of the finger, and goes.
++ */
++export function leaveScene(gone = false): void {
++  keepTyped()
++  const { project: p, ui, quietly } = useStore.getState()
++  const t = ui.through
++  const s = p && t?.edit ? sceneNow(p, ui) : undefined
++  if (!p || !t || !s || s.view === 'photo') return
 +  const { fresh, moved } = useScene.getState()
-+  const now = lookingFrom()
-+  // the words in it are kept as they are left: see ScenePanel
-+  const from = fresh === s.id && now && !sameLook(s.from, now) ? now : undefined
++  const now = squeezed() ? undefined : lookingFrom()
++  const before = t.i ? p.explains?.find((x) => x.id === t.id)?.steps[t.i - 1] : undefined
++  if (gone && before && fresh === s.id && !s.words.trim() && !s.lit?.length && !s.photos?.length && sameLook(now ?? s.from, before.from)) return quietly((d) => removeStep(d, t.id, s.id))
++  const from = fresh === s.id && now && !sameLook(s.from, now, true) ? now : undefined
 +  if (from || (isStale(s) && !moved)) takePicture(from)
 +}
 +
-+/** Whether the scene that is up is as it was made, looked at every so often for as long as it is. */
-+export function keepScene(still: boolean): void {
++let last: Looked | undefined
++/** Whether the scene that is up is as it was made, looked at every so often for as long as it is: about three times a second. */
++export function keepScene(): void {
 +  const { project: p, ui } = useStore.getState()
 +  const s = p && sceneNow(p, ui)
-+  const now = lookingFrom()
 +  const st = useScene.getState()
-+  if (!s || !now || st.busy) return
++  if (!s || st.busy || squeezed()) return
++  const now = lookingFrom()
++  if (!now) return
++  const still = sameLook(last, now)
++  last = now
 +  if (st.at !== s.id) {
 +    // it has only just been come to: where the view comes to rest is where it is looked at from
-+    if (still) useScene.setState({ at: s.id, rest: now, moved: false })
++    if (still) useScene.setState({ at: s.id, rest: now, restBox: st.box, moved: false })
++    return
++  }
++  // its words have been put somewhere else, or the screen has been turned: the view has moved over for that by itself
++  if (!st.moved && st.restBox !== st.box) {
++    if (still) useScene.setState({ rest: now, restBox: st.box })
 +    return
 +  }
 +  const same = sameLook(st.rest, now)
 +  const mine = !!ui.through?.edit && s.view !== 'photo'
 +  if (mine && st.fresh === s.id) {
 +    if (!still) return
-+    const from = sameLook(s.from, now) ? undefined : now
++    const from = sameLook(s.from, now, true) ? undefined : now
 +    if (from || isStale(s)) takePicture(from)
 +    if (!same) useScene.setState({ rest: now })
 +    return
@@ -797,18 +2440,17 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
 +  const from = c?.from()
 +  if (!c || !from) return
 +  editScene((s) => ({ ...s, from, view: c.view }))
-+  useScene.setState({ rest: from, moved: false })
++  useScene.setState({ rest: from, restBox: useScene.getState().box, moved: false })
 +  takePicture()
 +}
 +
-+/** Where the words of it are: for everybody where they have been put by whoever made it, and for themselves only by anybody else. */
-+export function putPanel(panel: PanelAt | undefined): void {
++/** Where the words of it are on a screen like this one: for everybody where they have been put by whoever made it, and for themselves only by anybody else. */
++export function putPanel(like: keyof PanelPlaces, at: PanelAt): void {
 +  const { project: p, ui } = useStore.getState()
-+  const e = ui.through && p?.explains?.find((x) => x.id === ui.through!.id)
-+  if (!p || !e) return
-+  if (ui.through!.edit)
-+    editScene(({ panel: _was, ...s }) => ({ ...s, ...(panel ? { panel } : {}) }), { quiet: true })
-+  else useScene.setState({ mine: panel })
++  const s = p && sceneNow(p, ui)
++  if (!s) return
++  if (ui.through!.edit) editScene((x) => ({ ...x, panel: { ...x.panel, [like]: at } }), { quiet: true })
++  else useScene.setState((x) => ({ mine: { ...(x.mine ?? s.panel), [like]: at } }))
 +}
 +
 +// ───────────────────────── photos ─────────────────────────
@@ -854,7 +2496,7 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
 +  const { ui, setUi } = useStore.getState()
 +  const t = ui.through
 +  if (!t) return setUi({ tool: 'select', legFrom: undefined, lighting: undefined })
-+  leaveScene()
++  leaveScene(true)
 +  const e = useStore.getState().project?.explains?.find((x) => x.id === t.id)
 +  const bare = !!t.edit && !!e && isBare(e)
 +  if (bare) useStore.getState().quietly((d) => removeExplain(d, t.id))
@@ -906,28 +2548,30 @@ index bcc9dbd0cd20fdf1fea38e4ba1726131e0e63de9..acfc76f796df17450926ccf5ab1a8178
 +export const inTurn = (p: Pick<Project, 'explains'>): Explain[] => [...(p.explains ?? [])].sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || Number(!!b.urgent) - Number(!!a.urgent) || (b.updated ?? b.created).localeCompare(a.updated ?? a.created))
 diff --git a/src/features/scene.ts b/src/features/scene.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..94d04d0cd83f43ce863ee3cbadbfee271fb092df
+index 0000000..b6990ee
 --- /dev/null
 +++ b/src/features/scene.ts
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,53 @@
 +// What is going on in the scene of a job that is up on the drawing, over and above what is kept of it: where its words have been
 +// put, where the view came to rest, and what is being asked. By itself, because the plan, a wall and 3D go by it (see scenes.ts).
 +
 +import { create } from 'zustand'
-+import type { About, ID, Looked, PanelAt } from '../model/types'
++import type { About, ID, Looked, PanelPlaces } from '../model/types'
 +
 +export interface SceneNow {
 +  /** Where the words are, once they have been put down somewhere: what is looked at is kept clear of them. */
 +  box?: string
 +  /** Folded away to their heading. */
 +  folded?: boolean
-+  /** Where somebody who is only going through it has put them, for as long as they are on that scene. */
-+  mine?: PanelAt
++  /** Where somebody who is only going through it has put them, until they come to a scene with a place of its own for them. */
++  mine?: PanelPlaces
 +  /** The scene that has just been made, until it is left: what it is looked at from goes by what is done in it. */
 +  fresh?: ID
 +  /** The scene that `rest` is of, and where the view came to rest when it was gone to. */
 +  at?: ID
 +  rest?: Looked
++  /** And where its words were then. */
++  restBox?: string
 +  /** The view has been moved from there. */
 +  moved?: boolean
 +  /** Something is being asked: which readings of a thing, or what is to go in a place. */
@@ -938,11 +2582,32 @@ index 0000000000000000000000000000000000000000..94d04d0cd83f43ce863ee3cbadbfee27
 +  busy?: boolean
 +}
 +export const useScene = create<SceneNow>(() => ({}))
++
++let away: (() => void) | undefined
++/** What puts the scene that is up away, for Escape and for going back: both of those are here before any job is. */
++export const putSceneAway = (): (() => void) | undefined => away
++export function beScene(close: () => void): () => void {
++  away = close
++  return () => {
++    if (away === close) away = undefined
++  }
++}
++
++/** What is being typed in it just now, and would otherwise wait for a pause: each of them goes in when it is asked to. */
++const typing = new Set<() => void>()
++export function beTyped(keep: () => void): () => void {
++  typing.add(keep)
++  return () => void typing.delete(keep)
++}
++export const keepTyped = (): void => {
++  for (const keep of [...typing]) keep()
++}
++
 +/** Nothing of the one before is left for the next. */
 +export const clearScene = (x: Partial<SceneNow> = {}): void => useScene.setState({ fresh: undefined, at: undefined, rest: undefined, moved: undefined, asking: undefined, photo: undefined, mine: undefined, ...x })
 diff --git a/src/features/spotlight.ts b/src/features/spotlight.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c195848a55c4cadd696c4adc819fb4515a5cc585
+index 0000000..c195848
 --- /dev/null
 +++ b/src/features/spotlight.ts
 @@ -0,0 +1,28 @@
@@ -975,7 +2640,7 @@ index 0000000000000000000000000000000000000000..c195848a55c4cadd696c4adc819fb451
 +
 +export const useLights = (): Lights | undefined => lightsNow(useProject(), useUi())
 diff --git a/src/model/explain.ts b/src/model/explain.ts
-index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39fc68360f6 100644
+index 855d41e..a7e19dc 100644
 --- a/src/model/explain.ts
 +++ b/src/model/explain.ts
 @@ -1,10 +1,12 @@
@@ -990,7 +2655,7 @@ index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39f
  import { nowIso, uid } from './ops'
 -import type { About, Explain, ExplainStep, ID, Looked, Mark, Note, Project } from './types'
 +import { firstOn, litCalled } from './scenes'
-+import type { About, Explain, ExplainStep, ID, Lit, Looked, Mark, NodeRef, Note, PanelAt, Project, ScenePhoto } from './types'
++import type { About, Explain, ExplainStep, ID, Lit, Looked, Mark, NodeRef, Note, PanelAt, PanelPlaces, Project, ScenePhoto } from './types'
  
  /** What most often needs doing to a thing, to begin the words with. */
  export const DOINGS = ['Replace', 'Move', 'Add', 'Remove', 'Repair', 'Check'] as const
@@ -1011,7 +2676,7 @@ index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39f
  const find = (p: Pick<Project, 'explains'>, id: ID) => p.explains?.find((e) => e.id === id)
  
 +/** Every picture of it: what each scene looks like, and the photos that go with them. */
-+export const picturesOf = (e: Pick<Explain, 'steps'>): ID[] => e.steps.flatMap((s) => [s.pic, ...(s.photos ?? []).map((x) => x.id)])
++export const picturesOf = (e: Pick<Explain, 'steps'>): ID[] => [...new Set(e.steps.flatMap((s) => [s.pic, ...(s.photos ?? []).map((x) => x.id)]).filter(Boolean))]
 +
 +/** What is pointed out in a scene, changed: with what it is called, and is about, for whoever has only its words and its picture. */
 +export function light(p: Project, s: ExplainStep, lit: Lit[], alone = s.alone): ExplainStep {
@@ -1049,7 +2714,7 @@ index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39f
  
  // ───────────────────────── one that has come from somebody else ─────────────────────────
  
-@@ -158,15 +187,53 @@ function readAt(x: unknown): Note['at'] | undefined {
+@@ -158,15 +187,58 @@ function readAt(x: unknown): Note['at'] | undefined {
    return a && name(a.buildingId) && name(a.levelId) && num(a.x) && num(a.y) ? { buildingId: a.buildingId, levelId: a.levelId, x: a.x, y: a.y, ...(num(a.h) ? { h: a.h } : {}) } : undefined
  }
  
@@ -1082,6 +2747,11 @@ index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39f
 +  const a = x as Record<string, unknown> | null
 +  return a && share(a.x) && share(a.y) && share(a.w) && share(a.h) && a.w > 0 && a.h > 0 ? { x: a.x, y: a.y, w: a.w, h: a.h } : undefined
 +}
++function readPanels(x: unknown): PanelPlaces | undefined {
++  const a = x as Record<string, unknown> | null
++  const [wide, narrow] = [readPanel(a?.wide), readPanel(a?.narrow)]
++  return wide || narrow ? { ...(wide ? { wide } : {}), ...(narrow ? { narrow } : {}) } : undefined
++}
 +const readPhoto = (x: unknown): ScenePhoto | undefined => {
 +  const a = x as Record<string, unknown> | null
 +  if (!a || !name(a.id) || !num(a.w) || !num(a.h) || a.w <= 0 || a.h <= 0) return undefined
@@ -1105,7 +2775,7 @@ index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39f
    return undefined
  }
  
-@@ -174,10 +241,11 @@ function readLooked(x: unknown): Looked | undefined {
+@@ -174,10 +246,11 @@ function readLooked(x: unknown): Looked | undefined {
  export function readExplain(x: unknown): Explain | undefined {
    const e = x as { id?: unknown; name?: unknown; by?: unknown; created?: unknown; steps?: unknown } | null
    if (!e || !name(e.id) || !Array.isArray(e.steps)) return undefined
@@ -1114,12 +2784,12 @@ index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39f
      const s = y as Record<string, unknown> | null
      if (!s || !name(s.id) || !name(s.pic) || !num(s.w) || !num(s.h) || s.w <= 0 || s.h <= 0 || typeof s.view !== 'string' || !VIEWS.has(s.view)) return []
 -    const [on, at, from] = [readAbout(s.on), readAt(s.at), readLooked(s.from)]
-+    const [on, at, from, panel] = [readAbout(s.on), readAt(s.at), readLooked(s.from), readPanel(s.panel)]
++    const [on, at, from, panel] = [readAbout(s.on), readAt(s.at), readLooked(s.from), readPanels(s.panel)]
 +    const photos = (Array.isArray(s.photos) ? s.photos : []).slice(0, MOST.photos).flatMap((x) => readPhoto(x) ?? [])
      return [
        {
          id: s.id,
-@@ -188,9 +256,14 @@ export function readExplain(x: unknown): Explain | undefined {
+@@ -188,9 +261,14 @@ export function readExplain(x: unknown): Explain | undefined {
          ...(on ? { on } : {}),
          ...(typeof s.name === 'string' && s.name ? { name: str(s.name, 200) } : {}),
          ...(at ? { at } : {}),
@@ -1136,12 +2806,35 @@ index 855d41e37ffc3c6ac484652f638f7d443ad38a62..b40b47e7038144624600e808d643d39f
        },
      ]
    })
+diff --git a/src/model/photos.ts b/src/model/photos.ts
+index d154a64..1a93c7e 100644
+--- a/src/model/photos.ts
++++ b/src/model/photos.ts
+@@ -1,6 +1,7 @@
+ // Photos of the job, each pinned to what it is of — an item, a room, a board, an observation, a
+ // note, a day in the log — in the same way as a note is.
+ 
++import { picturesOf } from './explain'
+ import { finishPictures } from './library'
+ import { obsWhere, subjectOf, type Subject } from './notes'
+ import { nowIso } from './ops'
+@@ -69,8 +70,8 @@ export function pictureIds(p: Project): ID[] {
+     if (c.from) out.push(c.from.pdf.id)
+   }
+   for (const b of p.buildings) for (const l of b.levels) if (l.underlay) out.push(l.underlay.photoId)
+-  // and those of what has been explained on it, step by step
+-  for (const e of p.explains ?? []) for (const s of e.steps) out.push(s.pic)
++  // and those of the jobs on it, scene by scene
++  for (const e of p.explains ?? []) out.push(...picturesOf(e))
+   out.push(...finishPictures(p.lib))
+   return [...new Set(out)]
+ }
 diff --git a/src/model/scenes.ts b/src/model/scenes.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..937feb8d0955862ed1c534f33b6fa2210fa12636
+index 0000000..157b9cd
 --- /dev/null
 +++ b/src/model/scenes.ts
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,330 @@
 +// What is pointed out in a scene of a job: an accessory, a board, a piece of equipment; the cable between any two places; a
 +// reading; or a place with a letter to go by. What of the drawing that comes to is worked out here, for the plan, a wall and 3D alike.
 +
@@ -1151,7 +2844,7 @@ index 0000000000000000000000000000000000000000..937feb8d0955862ed1c534f33b6fa221
 +import { kindName, pointKind } from './catalog'
 +import { MARK_H, subjectOf } from './notes'
 +import type { Target } from './store'
-+import type { About, Cable, ExplainStep, ID, Lit, Looked, NodeRef, Note, NoteOn, PanelAt, Placed, Project } from './types'
++import type { About, Cable, ExplainStep, ID, Lit, Looked, NodeRef, Note, NoteOn, PanelAt, PanelPlaces, Placed, Project } from './types'
 +
 +type Leg = Extract<Lit, { t: 'leg' }>
 +type Place = Extract<Lit, { t: 'place' }>
@@ -1401,9 +3094,10 @@ index 0000000000000000000000000000000000000000..937feb8d0955862ed1c534f33b6fa221
 +// ───────────────────────── where it is looked at from ─────────────────────────
 +
 +const near = (a: readonly number[], b: readonly number[], by: number) => a.every((x, i) => Math.abs(x - b[i]) <= by)
-+/** Whether two places to look from are as good as the same. */
-+export function sameLook(a: Looked | undefined, b: Looked | undefined): boolean {
++/** Whether two places to look from are as good as the same. `all`: with as much to be seen from them as well, which goes by the shape of the screen and by where the words are. */
++export function sameLook(a: Looked | undefined, b: Looked | undefined, all = false): boolean {
 +  if (!a || !b) return a === b
++  if (all && a.mode !== 'wall' && b.mode !== 'wall' && (Math.abs((a.h ?? 0) - (b.h ?? 0)) > (a.h ?? 0) * 0.05 || Math.abs((a.w ?? 0) - (b.w ?? 0)) > (a.w ?? 0) * 0.05)) return false
 +  if (a.mode === '2d' && b.mode === '2d') return a.buildingId === b.buildingId && a.levelId === b.levelId && (a.face ?? 'plan') === (b.face ?? 'plan') && near([a.x, a.y], [b.x, b.y], a.w * 0.02) && Math.abs(a.w - b.w) <= a.w * 0.02
 +  if (a.mode === 'wall' && b.mode === 'wall') return a.buildingId === b.buildingId && a.levelId === b.levelId && near([a.wall.a.x, a.wall.a.y, a.wall.b.x, a.wall.b.y], [b.wall.a.x, b.wall.a.y, b.wall.b.x, b.wall.b.y], 0.01)
 +  if ((a.mode === '3d' || a.mode === 'walk') && b.mode === a.mode) return a.levelId === b.levelId && !!a.whole === !!b.whole && near(a.eye, b.eye, 0.06) && near(a.to, b.to, 0.12)
@@ -1431,23 +3125,48 @@ index 0000000000000000000000000000000000000000..937feb8d0955862ed1c534f33b6fa221
 +const EDGE = 8
 +const held = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), n))
 +
-+/** Where the words start out: at the bottom across a narrow screen, and in the top corner away from the tools on a wide one. */
-+export const panelFor = (w: number, h: number): PanelAt => (w < 560 ? { x: 0.5, y: 1, w: 1, h: 0.36 } : { x: 1, y: 0, w: Math.min(0.46, 340 / w), h: Math.min(0.86, 300 / h) })
++/** Narrower than this and there is no room for them beside what they are about. */
++export const shapeOf = (w: number): keyof PanelPlaces => (w < 500 ? 'narrow' : 'wide')
++/** Where the words start out: at the bottom across a narrow screen, and in the corner where the tools were on a wide one. */
++export const panelFor = (w: number, h: number): PanelAt => (shapeOf(w) === 'narrow' ? { x: 0.5, y: 1, w: 1, h: 0.44 } : { x: h < 420 ? 1 : 0, y: 0, w: Math.min(0.46, 340 / w), h: Math.min(1, 300 / h) })
 +
 +/** Their box in a drawing that size, in dots. */
-+export function panelBox(at: PanelAt, w: number, h: number): { x: number; y: number; w: number; h: number } {
++export function panelBox(at: PanelAt, w: number, h: number): PanelBox {
 +  const wide = Math.round(held(at.w * w, Math.min(LEAST.w, w - EDGE * 2), w - EDGE * 2))
 +  const high = Math.round(held(at.h * h, Math.min(LEAST.h, h - EDGE * 2), h - EDGE * 2))
 +  return { w: wide, h: high, x: Math.round(EDGE + held(at.x, 0, 1) * (w - EDGE * 2 - wide)), y: Math.round(EDGE + held(at.y, 0, 1) * (h - EDGE * 2 - high)) }
 +}
++export interface PanelBox {
++  x: number
++  y: number
++  w: number
++  h: number
++}
++/** Their box once it has been dragged so far, or pulled by some of its edges: 'n' for the top one, 'e', 's' and 'w'. It stays inside the drawing, and no smaller than can be read. */
++export function pulled(b: PanelBox, edges: string, dx: number, dy: number, w: number, h: number): PanelBox {
++  if (!edges) return { ...b, x: held(b.x + dx, EDGE, w - EDGE - b.w), y: held(b.y + dy, EDGE, h - EDGE - b.h) }
++  const out = { ...b }
++  const [least, low] = [Math.min(LEAST.w, w - EDGE * 2), Math.min(LEAST.h, h - EDGE * 2)]
++  if (edges.includes('e')) out.w = held(b.w + dx, least, w - EDGE - b.x)
++  if (edges.includes('s')) out.h = held(b.h + dy, low, h - EDGE - b.y)
++  if (edges.includes('w')) {
++    out.x = Math.min(held(b.x + dx, EDGE, b.x + b.w - least), b.x + b.w - least)
++    out.w = b.x + b.w - out.x
++  }
++  if (edges.includes('n')) {
++    out.y = Math.min(held(b.y + dy, EDGE, b.y + b.h - low), b.y + b.h - low)
++    out.h = b.y + b.h - out.y
++  }
++  return out
++}
 +/** And the other way about, for a box that has been put somewhere. */
-+export function panelFrom(b: { x: number; y: number; w: number; h: number }, w: number, h: number): PanelAt {
++export function panelFrom(b: PanelBox, w: number, h: number): PanelAt {
 +  const [wide, high] = [w - EDGE * 2 - b.w, h - EDGE * 2 - b.h]
 +  const part = (n: number) => Math.round(held(n, 0, 1) * 1000) / 1000
 +  return { x: wide > 1 ? part((b.x - EDGE) / wide) : 0.5, y: high > 1 ? part((b.y - EDGE) / high) : 0.5, w: part(b.w / w), h: part(b.h / h) }
 +}
 diff --git a/src/model/store.ts b/src/model/store.ts
-index bbd03d25d347513cbb06dcc7155dd311e9ce3113..5d9f30f6d6f522d4648a66034b1816d2f6439e5e 100644
+index bbd03d2..5d9f30f 100644
 --- a/src/model/store.ts
 +++ b/src/model/store.ts
 @@ -24,7 +24,7 @@ import {
@@ -1552,10 +3271,10 @@ index bbd03d25d347513cbb06dcc7155dd311e9ce3113..5d9f30f6d6f522d4648a66034b1816d2
      const { past, project, coalesceKey, undone } = get()
      if (!project || !past.length || coalesceKey !== key) return
 diff --git a/src/model/types.ts b/src/model/types.ts
-index a80285d8a0b9d73f77645ce5258cd91b75be5ee8..3ceaf01697a9cc4b9eb1252c2f3be7b2899332f1 100644
+index a80285d..1080922 100644
 --- a/src/model/types.ts
 +++ b/src/model/types.ts
-@@ -1438,11 +1438,40 @@ export type Mark =
+@@ -1438,11 +1438,42 @@ export type Mark =
  
  /** Where the drawing was looked at from, to look at it from there again. */
  export type Looked =
@@ -1594,12 +3313,14 @@ index a80285d8a0b9d73f77645ce5258cd91b75be5ee8..3ceaf01697a9cc4b9eb1252c2f3be7b2
 +  w: number
 +  h: number
 +}
++/** On a wide screen and on a narrow one they are laid out each in its own way: a phone that folds goes from the one to the other, and back. */
++export type PanelPlaces = Partial<Record<'wide' | 'narrow', PanelAt>>
 +
 +/** One scene of a job: the drawing as it is looked at, with something on it pointed out, and what needs doing there. */
  export interface ExplainStep {
    id: ID
    /** The picture, kept as photos are, and its size. */
-@@ -1458,11 +1487,19 @@ export interface ExplainStep {
+@@ -1458,11 +1489,19 @@ export interface ExplainStep {
    marks: Mark[]
    words: string
    from?: Looked
@@ -1607,7 +3328,7 @@ index a80285d8a0b9d73f77645ce5258cd91b75be5ee8..3ceaf01697a9cc4b9eb1252c2f3be7b2
 +  lit?: Lit[]
 +  /** Of what is fitted and wired, only that is shown. */
 +  alone?: boolean
-+  panel?: PanelAt
++  panel?: PanelPlaces
 +  photos?: ScenePhoto[]
 +  /** What the picture shows, in short (see showsOf in scenes.ts): with something else pointed out, or looked at from elsewhere, another is taken. */
 +  shows?: string
@@ -1620,7 +3341,7 @@ index a80285d8a0b9d73f77645ce5258cd91b75be5ee8..3ceaf01697a9cc4b9eb1252c2f3be7b2
  export interface Explain {
    id: ID
    name: string
-@@ -1470,6 +1507,14 @@ export interface Explain {
+@@ -1470,6 +1509,14 @@ export interface Explain {
    created: string
    updated?: string
    steps: ExplainStep[]
@@ -1636,7 +3357,7 @@ index a80285d8a0b9d73f77645ce5258cd91b75be5ee8..3ceaf01697a9cc4b9eb1252c2f3be7b2
    client?: boolean
    /** The customer's request that it came with. */
 diff --git a/src/plan/ElevationView.tsx b/src/plan/ElevationView.tsx
-index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c3299dae0c2b 100644
+index 5893145..1e900e4 100644
 --- a/src/plan/ElevationView.tsx
 +++ b/src/plan/ElevationView.tsx
 @@ -34,7 +34,10 @@ import { wallOn } from '../three/parts'
@@ -1655,7 +3376,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
  import { useStepBack } from './stepBack'
  import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
  import { WallPlace, type Along } from './WallPlace'
-+import { LitLine, LitMarks, onWall } from './LitMarks'
++import { LitLine, LitMarks, onWall, seenOf } from './LitMarks'
  import { PLATE, plateOf } from './marks'
  import { NoteMark, WishItem } from './Items'
  import { snapPlan } from './snap'
@@ -1737,7 +3458,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
      const out: { id: ID; color: string; circuitId: ID; role: string; runs: FaceRun[]; to: string }[] = []
      for (const c of p.cables) {
        const circuit = p.circuits.find((q) => q.id === c.circuitId)
-@@ -257,7 +273,11 @@ export function ElevationView() {
+@@ -257,7 +273,12 @@ export function ElevationView() {
        if (runs.length) out.push({ id: c.id, color: circuit.color, circuitId: circuit.id, role: c.role, runs, to: circuit.name })
      }
      return out
@@ -1747,10 +3468,11 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
 +    () => lights && onWall(p, lights, k, Y, { points: points.filter((q) => q.side === 'front'), boards: boards.filter((q) => q.side === 'front'), assets, openings }, (q, levelId) => (levelId === level.id ? by(q) : undefined), Math.max(0.075, 10 / k)),
 +    [p, lights, k, points, boards, assets, openings, level.id, f], // eslint-disable-line react-hooks/exhaustive-deps
 +  )
++  const over = useMemo(() => (lit?.said.length ? spare() : undefined), [lit, size.w, size.h, words]) // eslint-disable-line react-hooks/exhaustive-deps
    const tails = useMemo(
      () =>
        (p.tails ?? []).flatMap((t) => {
-@@ -727,7 +747,6 @@ export function ElevationView() {
+@@ -727,7 +748,6 @@ export function ElevationView() {
        </div>
      )
  
@@ -1758,7 +3480,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
    const tagX = narrow ? px(5) : -0.1 - px(6)
    // over the ceiling line it is in the strip there, except where the wall itself goes on up to a roof
    const line = (r: FaceRun) => 'M' + r.pts.map((q) => `${q.s.toFixed(3)} ${Y(Math.max(-VOID * 0.55, open ? q.z : Math.min(H + VOID * 0.55, q.z))).toFixed(3)}`).join(' L')
-@@ -824,6 +843,16 @@ export function ElevationView() {
+@@ -824,6 +844,16 @@ export function ElevationView() {
  
            <GlassFace glass={glass} top={headOn} y={Y} />
  
@@ -1775,7 +3497,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
            {/* where a buried cable is expected: along the top, down the corners, and level with or above and below each accessory */}
            {!slope && (ui.tool === 'connect' || sel?.t === 'cable') && (
              <g className="elev-zone" pointerEvents="none">
-@@ -905,7 +934,7 @@ export function ElevationView() {
+@@ -905,7 +935,7 @@ export function ElevationView() {
            {/* cables in and on the wall */}
            <g fill="none" strokeLinejoin="round" strokeLinecap="round">
              {cables.map((c) => {
@@ -1784,7 +3506,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
                const isSel = sel?.t === 'cable' && sel.id === c.id
                const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
                return (
-@@ -915,6 +944,7 @@ export function ElevationView() {
+@@ -915,6 +945,7 @@ export function ElevationView() {
                        {isSel && <path d={line(r)} stroke="#fff" strokeWidth={8} opacity={0.5} vectorEffect="non-scaling-stroke" />}
                        <path d={line(r)} stroke={c.color} strokeWidth={isSel ? 3.2 : 2.4} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
                        <path d={line(r)} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
@@ -1792,7 +3514,16 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
                        {endMark(r.pts[0], r.from, c.color, `a${i}`)}
                        {endMark(r.pts[r.pts.length - 1], r.to, c.color, `b${i}`)}
                      </g>
-@@ -968,7 +998,7 @@ export function ElevationView() {
+@@ -923,7 +954,7 @@ export function ElevationView() {
+               )
+             })}
+             {/* runs left part-way */}
+-            {tails.map(({ t, runs, end }) => {
++            {(alone ? [] : tails).map(({ t, runs, end }) => {
+               const isSel = sel?.t === 'tail' && sel.id === t.id
+               return (
+                 <g key={t.id}>
+@@ -968,7 +999,7 @@ export function ElevationView() {
  
            {/* equipment standing against the wall */}
            {assets
@@ -1801,7 +3532,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
              .map(({ it: a, s, wide }) => {
                const isSel = sel?.t === 'asset' && sel.id === a.id
                const cat = catOf(a)
-@@ -988,9 +1018,9 @@ export function ElevationView() {
+@@ -988,9 +1019,9 @@ export function ElevationView() {
              })}
  
            {/* accessories and boards on this wall */}
@@ -1813,7 +3544,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
                .map(({ it: pt, s }) => {
                  const isSel = sel?.t === 'point' && sel.id === pt.id
                  const isFrom = cd?.from.t === 'p' && cd.from.id === pt.id
-@@ -1005,7 +1035,7 @@ export function ElevationView() {
+@@ -1005,7 +1036,7 @@ export function ElevationView() {
                      {/* its cables stop at the plate, seen or not */}
                      {plate && <rect x={-plate / 2} y={-PLATE / 2} width={plate} height={PLATE} rx={0.008} className="elev-plate" style={shown ? undefined : { stroke: 'none' }} vectorEffect="non-scaling-stroke" />}
                      <g transform={`scale(${mark})`}>
@@ -1822,7 +3553,7 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
                      </g>
                      <circle r={px(16)} fill="transparent" />
                      {ui.layers.labels && k > 60 && pt.label && (
-@@ -1023,7 +1053,7 @@ export function ElevationView() {
+@@ -1023,7 +1054,7 @@ export function ElevationView() {
                const isFrom = cd?.from.t === 'b' && cd.from.id === b.id
                const bw = Math.min(0.9, 0.2 + b.ways * 0.018)
                return (
@@ -1831,17 +3562,17 @@ index 5893145165d72b278cf08852a6cc29b271aa82b8..00259f7c02e09fdfed51d57839a8c329
                    {(isSel || isFrom) && <rect x={-bw / 2 - px(6)} y={-0.14 - px(6)} width={bw + px(12)} height={0.28 + px(12)} rx={px(5)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
                    <rect x={-bw / 2} y={-0.14} width={bw} height={0.28} rx={0.015} className="elev-board" vectorEffect="non-scaling-stroke" />
                    <g transform={`scale(${Math.min(sym, 0.11)})`}>
-@@ -1073,6 +1103,8 @@ export function ElevationView() {
+@@ -1073,6 +1104,8 @@ export function ElevationView() {
              </g>
            )}
  
-+          {lit && <LitMarks on={lit} k={k} />}
++          {lit && <LitMarks on={lit} k={k} see={over && seenOf(view, k, size, over)} cables={lights ? cables.filter((c) => lights.cables.has(c.id)).flatMap((c) => c.runs.map((r) => r.pts.map((q) => v(q.s, Y(q.z))))) : undefined} />}
 +
            {/* where the next item would go */}
            {ghost && ui.tool === 'asset' && ui.placeLib && lib && hover && (() => {
              const to = lib.wouldLand(libSpot(hover.s, hover.z))
 diff --git a/src/plan/Items.tsx b/src/plan/Items.tsx
-index 6d45b6d4d127cdb0a4077e826e53d8c199267161..654868755ea85ca0c4f2c09a8c9aed3c128eb7e5 100644
+index 6d45b6d..6548687 100644
 --- a/src/plan/Items.tsx
 +++ b/src/plan/Items.tsx
 @@ -181,12 +181,12 @@ export const PointItem = memo(function PointItem(props: {
@@ -1861,10 +3592,10 @@ index 6d45b6d4d127cdb0a4077e826e53d8c199267161..654868755ea85ca0c4f2c09a8c9aed3c
          <BoardSymbol selected={selected} pillar={pillar} />
 diff --git a/src/plan/LitMarks.tsx b/src/plan/LitMarks.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8cc9feede7f6cc044f2cb17bf3e70713a2f63b6b
+index 0000000..ae8d902
 --- /dev/null
 +++ b/src/plan/LitMarks.tsx
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,329 @@
 +// What is pointed out in the scene of a job, over the drawing: a ring round each thing, a letter at a place, and what is said of any
 +// of them in a box beside it. It is the same on the plan and on a wall, and the same red as is drawn with on a photo. It is part of
 +// the drawing, so it is in a picture of it as well.
@@ -1929,13 +3660,15 @@ index 0000000000000000000000000000000000000000..8cc9feede7f6cc044f2cb17bf3e70713
 +const over = (a: Box, b: Box) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
 +/**
 + * Where what is said of each goes, in dots: beside it, over it or under it, the nearest place that is clear of the rest of what is
-+ * pointed out and said. Where there is no such place it lies over as little of that as can be.
++ * pointed out and said. Where there is no such place it lies over as little of that as can be. `see`: what of the drawing is in sight,
++ * which it keeps within where the thing itself is in it.
 + */
-+export function standBeside(list: readonly { x: number; y: number; clear: number; w: number; h: number }[], rings: readonly { x: number; y: number; r: number }[]): Box[] {
++export function standBeside(list: readonly { x: number; y: number; clear: number; w: number; h: number }[], rings: readonly { x: number; y: number; r: number }[], see?: Box): Box[] {
 +  const taken: Box[] = []
 +  return list.map((a) => {
 +    let best: Box | undefined
 +    let least = Infinity
++    const within = see && a.x > see.left && a.x < see.right && a.y > see.top && a.y < see.bottom ? see : undefined
 +    for (const d of [8, 24, 48, 80]) {
 +      const c = a.clear + d
 +      for (const [x, y] of [
@@ -1950,7 +3683,8 @@ index 0000000000000000000000000000000000000000..8cc9feede7f6cc044f2cb17bf3e70713
 +      ]) {
 +        const box = { left: x, top: y, right: x + a.w, bottom: y + a.h }
 +        const out = { left: x - 4, top: y - 4, right: box.right + 4, bottom: box.bottom + 4 }
-+        const lies = taken.reduce((n, b) => n + over(out, b), 0) + rings.reduce((n, r) => n + over(out, { left: r.x - r.r, top: r.y - r.r, right: r.x + r.r, bottom: r.y + r.r }), 0)
++        const beyond = within ? a.w * a.h - over(box, within) : 0
++        const lies = beyond * 4 + taken.reduce((n, b) => n + over(out, b), 0) + rings.reduce((n, r) => n + over(out, { left: r.x - r.r, top: r.y - r.r, right: r.x + r.r, bottom: r.y + r.r }), 0)
 +        if (lies >= least) continue
 +        least = lies
 +        best = box
@@ -1962,13 +3696,28 @@ index 0000000000000000000000000000000000000000..8cc9feede7f6cc044f2cb17bf3e70713
 +  })
 +}
 +
-+/** `k`: how many dots a metre is. All of it is as big as this whatever that is. */
-+export function LitMarks({ on, k }: { on: Marked; k: number }) {
-+  const rings = [...on.rounds.map((r) => ({ x: r.x * k, y: r.y * k, r: r.frame ? (Math.max(r.frame.w, r.frame.h) * k) / 2 + 5 : r.r })), ...on.letters.map((l) => ({ x: l.x * k, y: l.y * k, r: 13 }))]
++/** The way a cable goes, as places close enough together for nothing to be said over it. */
++function alongIt(pts: readonly Vec2[], k: number): { x: number; y: number; r: number }[] {
++  return pts.slice(1).flatMap((b, i) => {
++    const a = pts[i]
++    const n = Math.min(60, Math.max(1, Math.ceil((Math.hypot(b.x - a.x, b.y - a.y) * k) / 18)))
++    return Array.from({ length: n + 1 }, (_, j) => ({ x: (a.x + ((b.x - a.x) * j) / n) * k, y: (a.y + ((b.y - a.y) * j) / n) * k, r: 7 }))
++  })
++}
++
++/** `k`: how many dots a metre is. All of it is as big as this whatever that is. `see`: what is in sight, in those dots. `cables`: the way that each cable that is lit goes, which is not to be written over. */
++export function LitMarks({ on, k, see, cables = [] }: { on: Marked; k: number; see?: Box; cables?: readonly (readonly Vec2[])[] }) {
++  const rings = [
++    ...on.rounds.map((r) => ({ x: r.x * k, y: r.y * k, r: r.frame ? (Math.max(r.frame.w, r.frame.h) * k) / 2 + 5 : r.r })),
++    ...on.letters.map((l) => ({ x: l.x * k, y: l.y * k, r: 13 })),
++    ...on.dots.map((d) => ({ x: d.x * k, y: d.y * k, r: 7 })),
++    ...(on.said.length ? cables.flatMap((c) => alongIt(c, k)) : []),
++  ]
 +  const words = on.said.map((s) => ({ ...s, say: s.say.map((x) => short(x)) }))
 +  const boxes = standBeside(
 +    words.map((s) => ({ x: s.x * k, y: s.y * k, clear: s.clear, w: Math.ceil(Math.max(...s.say.map(wide))) + 20, h: s.say.length * LINE + 9 })),
 +    rings,
++    see,
 +  )
 +  return (
 +    <g pointerEvents="none" transform={`scale(${1 / k})`} fontFamily={FONT}>
@@ -2026,6 +3775,14 @@ index 0000000000000000000000000000000000000000..8cc9feede7f6cc044f2cb17bf3e70713
 +    </g>
 +  )
 +}
++
++/** What of a drawing is in sight, in the dots of `LitMarks`. `gone`: how much of it at each side has something over it. */
++export const seenOf = (view: { cx: number; cy: number }, k: number, size: { w: number; h: number }, gone: { left: number; right: number; top: number; bottom: number }): Box => ({
++  left: view.cx * k - size.w / 2 + gone.left + 4,
++  right: view.cx * k + size.w / 2 - gone.right - 4,
++  top: view.cy * k - size.h / 2 + gone.top + 4,
++  bottom: view.cy * k + size.h / 2 - gone.bottom - 4,
++})
 +
 +/** A cable that is lit, where `d` is the way it goes: under everything that it goes to. */
 +export const LitLine = ({ d }: { d: string }) => (
@@ -2169,14 +3926,14 @@ index 0000000000000000000000000000000000000000..8cc9feede7f6cc044f2cb17bf3e70713
 +  return out
 +}
 diff --git a/src/plan/PlanView.tsx b/src/plan/PlanView.tsx
-index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0bdd266cc 100644
+index e55457a..e450106 100644
 --- a/src/plan/PlanView.tsx
 +++ b/src/plan/PlanView.tsx
 @@ -39,6 +39,7 @@ import { Overhead } from './Glass'
  import { Follow } from './Follow'
  import { GardenDefs, GardenLayer } from './GardenLayer'
  import { Handles, OutdoorHandles } from './Handles'
-+import { LitFabric, LitLine, LitMarks, onPlan } from './LitMarks'
++import { LitFabric, LitLine, LitMarks, onPlan, seenOf } from './LitMarks'
  import { LookRing } from './LookRing'
  import { guardTap, hitUnder, itemNear } from './hit'
  import { flatInk } from './ink'
@@ -2205,7 +3962,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
  
    /** How far the drawing has been moved over, in dots, for the menu of furniture: that has a whole side of it for as long as it is up. */
    const leant = useRef(v(0, 0))
-+  const spare = () => roomLeft(size.w, size.h, whatIsOver(svgRef.current!, BESIDE))
++  const spare = () => roomLeft(size.w, size.h, whatIsOver(svgRef.current!, ui.through ? `${BESIDE}, .facebar` : BESIDE))
    const leanNow = () => {
 -    const r = roomLeft(size.w, size.h, whatIsOver(svgRef.current!, '.things:not([data-moved])'))
 +    const r = spare()
@@ -2213,7 +3970,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
    }
  
 +  /** What the scene of a job asked to be shown, and where that put the plan: it is there for as long as the plan has not been moved since. */
-+  const framed = useRef<{ f: NonNullable<typeof ui.focus>; to: View }>(undefined)
++  const framed = useRef<{ f: NonNullable<typeof ui.focus>; to: View; by: number }>(undefined)
 +  /** Put a place in the middle of what is left of the screen, with so many metres of it to be seen. */
 +  const showThat = (f: NonNullable<typeof ui.focus>, slowly = false) => {
 +    const s = toSite(building, f.p)
@@ -2221,7 +3978,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
 +    leant.current = v((r.left - r.right) / 2, (r.top - r.bottom) / 2)
 +    const k = f.w ? clampK(Math.min((size.w - r.left - r.right) / f.w, f.h ? (size.h - r.top - r.bottom) / f.h : Infinity)) : Math.max(viewRef.current.k, 70)
 +    const to = shifted({ cx: s.x, cy: s.y, k }, v(0, 0), leant.current)
-+    framed.current = f.w ? { f, to } : undefined
++    framed.current = f.w ? { f, to, by: performance.now() + 260 } : undefined
 +    cancelAnimationFrame(glideRef.current)
 +    if (slowly) glide(glideRef, viewRef.current, to, slide, () => landView?.())
 +    else setView(to)
@@ -2230,7 +3987,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
    const fit = useCallback(() => {
      if (!size.w || !size.h) return
      const pts: Vec2[] = []
-@@ -349,19 +371,23 @@ export function PlanView() {
+@@ -349,19 +371,33 @@ export function PlanView() {
      },
      [],
    )
@@ -2241,11 +3998,21 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
    const folded = useMenu((s) => s.folded)
 +  const words = useScene((s) => s.box)
 +  const making = !!ui.through?.edit
++  const begun = useRef(false)
    useEffect(
      () =>
        whenSettled(() => {
          if (!svgRef.current || !placed) return
-+        if (framed.current?.to === viewRef.current) return showThat(framed.current.f, true)
++        const first = making && !!words && !begun.current
++        begun.current = making && !!words
++        // where it was put, or still on its way there
++        if (framed.current && (framed.current.to === viewRef.current || performance.now() < framed.current.by)) return showThat(framed.current.f, true)
++        // a job has just been begun with the whole storey to be seen: it still is, as big as it can be in what the words of it leave
++        const all = first ? levelPoints(level, building).map((q) => toSite(building, q)) : []
++        if (all.length && inSight(all)) {
++          const [b, r, k] = [bbox(all), spare(), viewRef.current.k]
++          return showThat({ p: fromSite(building, v((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2)), w: Math.max((b.maxX - b.minX) * 1.06, (size.w - r.left - r.right) / k), h: (b.maxY - b.minY) * 1.06, nonce: 0 }, true)
++        }
          const was = leant.current
          leant.current = leanNow()
          if (was.x !== leant.current.x || was.y !== leant.current.y) glide(glideRef, viewRef.current, shifted(viewRef.current, was, leant.current), slide, landView)
@@ -2256,7 +4023,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
    )
  
    useEffect(() => {
-@@ -385,26 +411,37 @@ export function PlanView() {
+@@ -385,26 +421,37 @@ export function PlanView() {
      // each jump is made once: coming back to the plan later does not make it again
      if (!ui.focus || !size.w || ui.focus === jumped) return
      jumped = ui.focus
@@ -2301,7 +4068,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
          },
        }),
      [],
-@@ -649,6 +686,12 @@ export function PlanView() {
+@@ -649,6 +696,12 @@ export function PlanView() {
    const near = (b: Building, it: Vec2, words = 0, more = FAN_SWEEP) => reaches(reach, [toSite(b, it)], px(40 + 7 * words) + more)
    const ink = flatInk(k)
    const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
@@ -2314,16 +4081,18 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
    const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
    const doors = useDoors()
    // the job's own switches being worked: what is on, and what is dead
-@@ -680,6 +723,8 @@ export function PlanView() {
+@@ -680,6 +733,10 @@ export function PlanView() {
      }
      return out
    }, [p.buildings, p.points, p.boards, building.grounds, grounds])
 +  const beyond = useMemo(() => new Set(extra.flatMap((x) => [...x.points, ...x.boards].map((it) => it.id))), [extra])
 +  const lit = useMemo(() => (lights ? onPlan(p, lights, building, level, k, beyond) : undefined), [p, lights, building, level, k, beyond])
++  // what is said beside them keeps to what can be seen
++  const over = useMemo(() => (lit?.said.length && svgRef.current ? roomLeft(size.w, size.h, whatIsOver(svgRef.current, `${BESIDE}, .facebar`)) : undefined), [lit, size.w, size.h, words]) // eslint-disable-line react-hooks/exhaustive-deps
  
    // The runs at an accessory are set side by side — wide enough apart to tell them from one another at this zoom.
    const spread = k > 160 ? 0.06 : k > 110 ? 0.09 : k > 75 ? 0.13 : k > 50 ? 0.19 : 0.27
-@@ -688,7 +733,7 @@ export function PlanView() {
+@@ -688,7 +745,7 @@ export function PlanView() {
    /** What is wired to what, and what each thing is: with no change in that, a cable has the cores it had. */
    const wired = useMemo(() => p.points.map((x) => `${x.id}${x.kind}${x.circuitId}`).join() + p.cables.map((c) => `${c.id}${c.a.id}${c.b.id}${c.role}${c.circuitId}`).join(), [p.points, p.cables])
    const cables = useMemo(() => {
@@ -2332,7 +4101,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
      const out: DrawnCable[] = []
      const band = voidView ? voidBand(building, level, voidView) : undefined
      const circuits = new Map(p.circuits.map((q) => [q.id, q]))
-@@ -774,7 +819,7 @@ export function PlanView() {
+@@ -774,7 +831,7 @@ export function PlanView() {
      }
      return out
      // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2341,13 +4110,14 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
  
    // Runs left part-way: each drawn to where it was left, with its loose end marked.
    const tails = useMemo(() => {
-@@ -1097,11 +1142,12 @@ export function PlanView() {
+@@ -1097,11 +1154,13 @@ export function PlanView() {
  
            {/* Cables (site coordinates) */}
            <g fill="none" strokeLinejoin="round" strokeLinecap="round">
 -            {cables.map((c) => (hiddenCircuit(c.circuitId) || !(reaches(reach, c.pts, px(80)) || (sel?.t === 'cable' && sel.id === c.id) || hl.has(c.id)) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
 +            {lights && <g transform={standsAt(building)}><LitFabric lights={lights} level={level} k={k} /></g>}
 +            {cables.map((c) => (!shownCable(c) || !(reaches(reach, c.pts, px(80)) || (sel?.t === 'cable' && sel.id === c.id) || hl.has(c.id)) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
++            {lights && cables.map((c) => lights.cables.has(c.id) && <LitLine key={c.id} d={voidView ? c.dIn : c.d} />)}
              {/* where each run comes into the space being looked at: up a wall from the room, or down from the storey above */}
              {voidView &&
                cables.map((c) =>
@@ -2356,7 +4126,16 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
                    ? null
                    : c.risers.map((r, i) => (
                        <g key={`${c.id}:${i}`} transform={`translate(${r.at.x} ${r.at.y})`} pointerEvents="none">
-@@ -1136,9 +1182,10 @@ export function PlanView() {
+@@ -1114,7 +1173,7 @@ export function PlanView() {
+             {tails.map(({ t, d, end, inView, where }) => {
+               const isSel = sel?.t === 'tail' && sel.id === t.id
+               // taken up again: it is drawn as the cable in hand
+-              if (ui.cableDraft?.tailId === t.id) return null
++              if (alone || ui.cableDraft?.tailId === t.id) return null
+               return (
+                 <g key={t.id}>
+                   <path d={d} className="plan-tail" vectorEffect="non-scaling-stroke" opacity={inView ? 1 : 0.55} pointerEvents="none" />
+@@ -1136,9 +1195,10 @@ export function PlanView() {
            {/* What belongs to another building but matters here: the columns and pillars outside, or — from outside — each building's boards */}
            {extra.map((x) => (
              <g key={x.b.id} transform={standsAt(x.b)} {...wordsUp(x.b)} opacity={0.92}>
@@ -2369,7 +4148,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
                    // the light of a lamp out there reaches three metres
                    if (!near(x.b, pt, pt.label?.length, 3)) return null
                    return (
-@@ -1191,15 +1238,15 @@ export function PlanView() {
+@@ -1191,15 +1251,15 @@ export function PlanView() {
  
            {/* Items of the active level */}
            <g transform={standsAt(building)} {...wordsUp(building)}>
@@ -2390,7 +4169,7 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
                    return (
                      <PointItem
                        key={pt.id}
-@@ -1224,7 +1271,7 @@ export function PlanView() {
+@@ -1224,7 +1284,7 @@ export function PlanView() {
                  })}
              {p.boards
                .filter((b) => levelIds.has(b.levelId) && ((sel?.t === 'board' && sel.id === b.id) || near(building, b, b.name.length)))
@@ -2399,16 +4178,50 @@ index e55457aafd5fc9150b7b73c9ae5e4e90ab067dae..61c368acd34d4f4ad9a38be99ab033b0
              {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={equipment} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
              {things.filter(({ a }) => sel?.t === 'asset' && sel.id === a.id).map(({ a }) => <PickedThing key={a.id} a={a} k={k} />)}
              {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && (
-@@ -1291,6 +1338,7 @@ export function PlanView() {
+@@ -1291,6 +1351,7 @@ export function PlanView() {
            {/* What is in hand, and the handles on what is selected */}
            <Handles t={tools} ink={ink} cable={cables.some((c) => c.id === selCable?.id)} />
            {ui.looking?.at && <LookRing building={building} levelId={level.id} k={k} />}
-+          {lit && <LitMarks on={lit} k={k} />}
++          {lit && <LitMarks on={lit} k={k} see={over && seenOf(view, k, size, over)} cables={voidView || !lights ? undefined : cables.filter((c) => lights.cables.has(c.id)).map((c) => c.pts)} />}
          </g>
          {/* Scale bar */}
          <g transform={`translate(${size.w - 150} ${size.h - 22})`} pointerEvents="none" className="desk-only">
+diff --git a/src/platform/back.ts b/src/platform/back.ts
+index 14b9fab..09440b2 100644
+--- a/src/platform/back.ts
++++ b/src/platform/back.ts
+@@ -2,6 +2,7 @@
+ // edge — goes back through the pages of the app, and closes whatever is open over
+ // them first, rather than leaving the app altogether.
+ 
++import { putSceneAway } from '../features/scene'
+ import { closeThings, menuUp } from '../features/things'
+ import { putting } from '../model/atHand'
+ import { useStore, type UI } from '../model/store'
+@@ -71,6 +72,11 @@ export function nextOnDrawing(came?: Came): (() => void) | undefined {
+   if (ui.operate && !came?.operate) return () => setUi({ operate: false })
+   if (ui.pickWall) return () => setUi({ pickWall: false })
+   if (ui.pickGroup) return () => setUi({ pickGroup: undefined })
++  // a cable that has been pointed out half way; what has been picked by whoever is going through a job; and then the job itself
++  if (ui.legFrom) return () => setUi({ legFrom: undefined, ...(ui.through ? {} : { tool: 'select' as const, lighting: undefined }) })
++  if (ui.through && ui.selection) return () => select(null)
++  if (ui.through) return putSceneAway() ?? (() => setUi({ through: undefined, tool: 'select' }))
++  if (ui.only) return () => setUi({ only: undefined })
+   if (ui.tool !== 'select' && ui.tool !== came?.tool) return () => setUi({ tool: 'select', chainFrom: undefined })
+   // on the way round what has been pointed out, each of them is picked in its turn: Back is out of that
+   if (ui.selection && !(came && (ui.looking || ui.selection === came.selection))) return () => select(null)
+@@ -127,6 +133,9 @@ export function startBack(): void {
+     if (samePlace(here, places[at]) && places[at].as === as) return
+     // the demo turns the pages itself
+     if (document.documentElement.classList.contains('touring')) return void (places[at] = here)
++    // from scene to scene of a job, the view that each is looked at in is no page of its own
++    const drawing = (x: Place) => x.ui.screen === 'project' && x.ui.tab === 'model'
++    if (s.ui.through && drawing(here) && drawing(places[at]) && here.project === places[at].project && places[at].as === as) return void (places[at] = { ...here, came: places[at].came })
+     places.length = at + 1
+     places.push({ ...here, came: { tool: s.ui.tool, selection: s.ui.selection, diagram: s.ui.diagram, operate: s.ui.operate } })
+     at++
 diff --git a/src/three/View3D.tsx b/src/three/View3D.tsx
-index 0dd0f8159b47cc3fcf632367026d1766894c0ba7..1a5bb32d68c4331accb22d96c46fd79297fd2b14 100644
+index 0dd0f81..1a5bb32 100644
 --- a/src/three/View3D.tsx
 +++ b/src/three/View3D.tsx
 @@ -7,7 +7,10 @@ import type { ID, Project, Selection } from '../model/types'
@@ -2490,7 +4303,7 @@ index 0dd0f8159b47cc3fcf632367026d1766894c0ba7..1a5bb32d68c4331accb22d96c46fd792
    const chosen = ui.panel === 'finishes' && ui.finishing ? keyOf(ui.finishing) : ui.selection ? `${ui.selection.t}:${ui.selection.id}` : ''
    useEffect(() => {
 diff --git a/src/three/names.ts b/src/three/names.ts
-index d33633e50c2ebfb82460a59253cc1dbde78161b5..31b9db21cae240e73d3bb98cb094e1588473c137 100644
+index d33633e..31b9db2 100644
 --- a/src/three/names.ts
 +++ b/src/three/names.ts
 @@ -16,8 +16,13 @@ export interface Name {
@@ -2699,7 +4512,7 @@ index d33633e50c2ebfb82460a59253cc1dbde78161b5..31b9db21cae240e73d3bb98cb094e158
  
    dispose() {
 diff --git a/src/three/paint.ts b/src/three/paint.ts
-index 8a7543845490aaf86684e822665a0edfc7526ec9..9df3e8de3ae632605470d44b903aee0e3e108c08 100644
+index 8a75438..9df3e8d 100644
 --- a/src/three/paint.ts
 +++ b/src/three/paint.ts
 @@ -78,6 +78,8 @@ export class Paint {
@@ -2712,7 +4525,7 @@ index 8a7543845490aaf86684e822665a0edfc7526ec9..9df3e8de3ae632605470d44b903aee0e
    shade = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
    private facings = Object.fromEntries(WALL_FINISHES.map((f) => [f.id, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })])) as Record<WallFinish, Mat>
 diff --git a/src/three/scenery.ts b/src/three/scenery.ts
-index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723e0709c56 100644
+index b85e8be..6225949 100644
 --- a/src/three/scenery.ts
 +++ b/src/three/scenery.ts
 @@ -10,7 +10,8 @@ import { pointKind } from '../model/catalog'
@@ -2848,7 +4661,7 @@ index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723
        const path = this.tailRun(t.id)
        if (path) add(this.end(t.from)!.buildingId, { hit: `tail:${t.id}`, path, r: 0.016, colour: 0xf5a524, through: 0.45, bead: true })
      }
-@@ -684,6 +697,87 @@ export class Scenery {
+@@ -684,6 +697,93 @@ export class Scenery {
  
    // ───────────────────────── Names ─────────────────────────
  
@@ -2875,6 +4688,12 @@ index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723
 +        const at = this.ringOf(`${t}:${id}`)
 +        if (at) ring(id, at.at, at.r)
 +      }
++    // where a cable that is lit starts and ends, where there is no ring there already
++    for (const n of lights.ends) {
++      if ((n.t === 'b' ? lights.boards : lights.points).has(n.id)) continue
++      const at = this.ringOf(`${n.t === 'b' ? 'board' : 'point'}:${n.id}`)
++      if (at) put('dot', `end ${n.t}${n.id}`, at.at, 0.05)
++    }
 +    for (const t of lights.marks) {
 +      const at = hasSpot(t) ? placeOf(p, t) : null
 +      if (at && (!at.levelId || this.storeyShown(at.levelId))) ring(`${t.t}:${t.id}`, at.pos, 0.5)
@@ -2936,7 +4755,7 @@ index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723
    private nameOf(it: Placed & { id: ID }, text: string, up: number, rank: number, size: number): Name {
      const w = worldPos(this.p, it)
      return { key: it.id, text, at: { ...w, y: w.y + up }, rank, size, look: 'tag', of: it.buildingId }
-@@ -695,7 +789,7 @@ export class Scenery {
+@@ -695,7 +795,7 @@ export class Scenery {
      const over = o.mode === '3d'
      // a note about a cable is marked on it, wherever that goes
      const runs = !!p.notebook?.some((n) => n.on.t === 'cable')
@@ -2945,7 +4764,7 @@ index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723
      // looking down into one storey, what is on the storeys under it is not named: it would seem to be on this one
      const named = (it: Placed) => this.storeyShown(it.levelId) && (!over || allLevels || it.buildingId !== o.buildingId || it.levelId === o.levelId)
      const list: Name[] = []
-@@ -704,11 +798,11 @@ export class Scenery {
+@@ -704,11 +804,11 @@ export class Scenery {
        if (points && over)
          for (const x of p.points) {
            const tall = pointKind(x.kind).tall
@@ -2960,7 +4779,7 @@ index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723
        // on foot the walls say which room it is; only an area with none has its name on show
        for (const b of p.buildings)
          for (const l of b.levels) {
-@@ -753,7 +847,7 @@ export class Scenery {
+@@ -753,7 +853,7 @@ export class Scenery {
      this.spell()
    }
    private spell() {
@@ -2970,7 +4789,7 @@ index b85e8be894578c6ef5c52a462754ce0227400a57..bec727883fadc57b5ce53d2ecf47d723
    /** What the tape measure says, written where it is held. Nothing takes it away again. */
    tape(n?: Name) {
 diff --git a/src/three/solid.ts b/src/three/solid.ts
-index 4a2ca6dc5ba5a9136fa78c0131741bc767f60f89..83a4beca16cbce96c408d5c5d28206997b231435 100644
+index 4a2ca6d..83a4bec 100644
 --- a/src/three/solid.ts
 +++ b/src/three/solid.ts
 @@ -97,6 +97,13 @@ export function sheet(regions: Region[]): THREE.BufferGeometry | null {
@@ -2988,7 +4807,7 @@ index 4a2ca6dc5ba5a9136fa78c0131741bc767f60f89..83a4beca16cbce96c408d5c5d2820699
  export function deck(region: Region, thick: number): THREE.BufferGeometry {
    const g = new THREE.ExtrudeGeometry(toShape(region), { depth: thick, bevelEnabled: false })
 diff --git a/src/three/viewer.ts b/src/three/viewer.ts
-index d622b0bab686d0ab18d88ecfa06e87ffef548bcf..e34902bd9ecff07f35e34f17024564302d7c1227 100644
+index d622b0b..e34902b 100644
 --- a/src/three/viewer.ts
 +++ b/src/three/viewer.ts
 @@ -19,6 +19,7 @@ import type { Building, ID, Level, Project, Road, Room, Selection, Vec2, Vec3 }
@@ -3071,3 +4890,113 @@ index d622b0bab686d0ab18d88ecfa06e87ffef548bcf..e34902bd9ecff07f35e34f1702456430
    /** Where the view is looked at from, and what is being looked at, for `shot` to come back to. On foot it is the floor stood on. */
    looking(): { from: [number, number, number]; to: [number, number, number] } {
      if (this.opts?.mode !== 'walk') return { from: this.camera.position.toArray(), to: this.orbit.target.toArray() }
+diff --git a/src/tour/world.ts b/src/tour/world.ts
+index 6d994a4..b2f46c6 100644
+--- a/src/tour/world.ts
++++ b/src/tour/world.ts
+@@ -8,6 +8,7 @@ import { useTested } from '../account/tested'
+ import { useImporting } from '../certs/importing'
+ import { useAsking } from '../certs/looked'
+ import { useSendingCert } from '../certs/sending'
++import { useScene } from '../features/scene'
+ import { useShot } from '../features/shot'
+ import { useFine } from '../features/faultList'
+ import { useTelling } from '../features/feedback'
+@@ -45,7 +46,7 @@ export const hereAs = (me: Standing | undefined): As | undefined => (me?.role ==
+ 
+ type AnyStore = StoreApi<any>
+ /** What comes up over a page, or is on its way to one. */
+-const OVER: AnyStore[] = [useSending, useSendingCert, useShareNote, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee, useShot, useAsking, useMenu, useJustPut, useFine, useWhichJob]
++const OVER: AnyStore[] = [useSending, useSendingCert, useShareNote, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee, useShot, useAsking, useMenu, useJustPut, useFine, useWhichJob, useScene]
+ const afresh = (of: AnyStore[]) => of.forEach((s) => s.setState(s.getInitialState(), true))
+ /** Whatever has come up over the pages, put away. */
+ export const nothingOver = () => afresh(OVER)
+diff --git a/src/ui/floating.tsx b/src/ui/floating.tsx
+index 85a7a08..70a7a8f 100644
+--- a/src/ui/floating.tsx
++++ b/src/ui/floating.tsx
+@@ -43,6 +43,41 @@ export function share(px: { left: number; top: number }, size: { w: number; h: n
+ /** What is pressed for itself, not to drag the panel by. */
+ const BUSY = 'button:not(.float-grip), select, input, textarea, a, [role=button]:not(.float-grip)'
+ 
++/** Follow a finger from where it went down on a panel until it comes up. `done` only once it has gone far enough to be a drag. */
++export function followDrag(el: HTMLElement, e: Press, step: (dx: number, dy: number, from: { left: number; top: number; w: number; h: number }) => void, done: () => void): void {
++  const from = { left: el.offsetLeft, top: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }
++  const [x, y] = [e.clientX, e.clientY]
++  const id = e.pointerId
++  let going = false
++  const move = (m: PointerEvent) => {
++    if (m.pointerId !== id) return
++    if (!going && Math.hypot(m.clientX - x, m.clientY - y) < 5) return
++    if (!going) el.classList.add('held')
++    going = true
++    m.preventDefault()
++    step(m.clientX - x, m.clientY - y, from)
++  }
++  const up = (m: PointerEvent) => {
++    if (m.pointerId !== id) return
++    window.removeEventListener('pointermove', move)
++    window.removeEventListener('pointerup', up)
++    window.removeEventListener('pointercancel', up)
++    el.classList.remove('held')
++    if (!going) return
++    done()
++    // letting go is not also a press on what it was let go over
++    const eat = (c: MouseEvent) => {
++      c.stopPropagation()
++      c.preventDefault()
++    }
++    window.addEventListener('click', eat, { capture: true, once: true })
++    setTimeout(() => window.removeEventListener('click', eat, true), 60)
++  }
++  window.addEventListener('pointermove', move, { passive: false })
++  window.addEventListener('pointerup', up)
++  window.addEventListener('pointercancel', up)
++}
++
+ /** `small`: there is no room to spare, so it starts as no more than its heading each time, and is opened out for as long as it is there. */
+ export function useFloating(key: string, o: { off?: boolean; whole?: boolean; small?: boolean } = {}) {
+   const [place, setPlace] = useState<Place | undefined>(() => all()[key])
+@@ -101,41 +136,7 @@ export function useFloating(key: string, o: { off?: boolean; whole?: boolean; sm
+   }, [fit])
+   useLayoutEffect(fit, [fit, place, shut])
+ 
+-  /** Follow a finger from where it went down until it comes up. True once it has gone far enough to be a drag. */
+-  const follow = (e: Press, step: (dx: number, dy: number, from: { left: number; top: number; w: number; h: number }) => void, done: () => void) => {
+-    const el = ref.current!
+-    const from = { left: el.offsetLeft, top: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }
+-    const [x, y] = [e.clientX, e.clientY]
+-    const id = e.pointerId
+-    let going = false
+-    const move = (m: PointerEvent) => {
+-      if (m.pointerId !== id) return
+-      if (!going && Math.hypot(m.clientX - x, m.clientY - y) < 5) return
+-      if (!going) el.classList.add('held')
+-      going = true
+-      m.preventDefault()
+-      step(m.clientX - x, m.clientY - y, from)
+-    }
+-    const up = (m: PointerEvent) => {
+-      if (m.pointerId !== id) return
+-      window.removeEventListener('pointermove', move)
+-      window.removeEventListener('pointerup', up)
+-      window.removeEventListener('pointercancel', up)
+-      el.classList.remove('held')
+-      if (!going) return
+-      done()
+-      // letting go is not also a press on what it was let go over
+-      const eat = (c: MouseEvent) => {
+-        c.stopPropagation()
+-        c.preventDefault()
+-      }
+-      window.addEventListener('click', eat, { capture: true, once: true })
+-      setTimeout(() => window.removeEventListener('click', eat, true), 60)
+-    }
+-    window.addEventListener('pointermove', move, { passive: false })
+-    window.addEventListener('pointerup', up)
+-    window.addEventListener('pointercancel', up)
+-  }
++  const follow = (e: Press, step: Parameters<typeof followDrag>[2], done: () => void) => followDrag(ref.current!, e, step, done)
+   const room = () => ({ w: ref.current!.offsetParent!.clientWidth, h: ref.current!.offsetParent!.clientHeight })
+   const size = () => ({ w: ref.current!.offsetWidth, h: ref.current!.offsetHeight })
+   const settle = (more: Partial<Place> = {}) => {
