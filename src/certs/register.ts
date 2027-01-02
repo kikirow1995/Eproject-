@@ -159,7 +159,7 @@ export function registerCsv(list: readonly RegisterRow[]): string {
     const t = String(v ?? '').replace(/\r?\n/g, ', ')
     return `"${(/^[=+\-@\t]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`
   }
-  const head = ['Number', 'Type', 'Standard', 'Status', 'Issued', 'First issued', 'Outcome', 'Covers', 'Next due', 'Due', 'Build', 'Job reference', 'Client', 'Site address', 'Issued by', 'Last edited', 'Notifiable', 'Notified', 'Notification reference']
+  const head = ['Number', 'Type', 'Standard', 'Status', 'Issued', 'First issued', 'Outcome', 'Covers', 'Next due', 'Due', 'Build', 'Job number', 'Client', 'Site address', 'Issued by', 'Last edited', 'Notifiable', 'Notified', 'Notification reference']
   const rows = list.map(({ p, c, no, form, covers, outcome, due, state }) => [
     no,
     form.title,

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Drawn, Paper } from '../host'
-import { couldBe, cutTo, drawnFor, inOrder, jobOf, nameOf, onItSaid, papersFor, saysMore, toldOf } from './there'
+import { couldBe, cutTo, drawnFor, inOrder, jobOf, nameOf, onItSaid, onlyJob, papersFor, papersWith, passes, saysMore, toldOf } from './there'
 import type { Charge, Client, Job, Money, Payment } from './types'
 
 const NOW = '2027-02-10'
-const money = (x: Partial<Money> = {}): Money => ({ id: 'job', created_at: '', updated_at: '', basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '', due_on: null, invoice_words: '', reverse_rate: null, reminded_on: null, papers: [], ...x })
+const money = (x: Partial<Money> = {}): Money => ({ id: 'job', created_at: '', updated_at: '', basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '', due_on: null, invoice_words: '', reverse_rate: null, reminded_on: null, papers: [], billed_by: null, ...x })
 const quote = (x: Partial<Paper> = {}): Paper => ({ id: 'q1', kind: 'quote', number: 'Q0031', title: 'Kitchen rewire', step: 'accepted', on: '2027-02-01', net: 124000, vat: 24800, ...x })
 const invoice = (x: Partial<Paper> = {}): Paper => ({ ...quote(), id: 'q1:invoice', kind: 'invoice', number: 'INV0044', step: 'sent', on: '2027-02-05', ...x })
 const charge = (x: Partial<Charge>): Charge => ({ id: 'c1', created_at: '', updated_at: '', job_id: 'job', on_day: '2027-02-05', number: '', labour_pence: 0, material_pence: 0, other_pence: 0, other_for: '', vat_pence: 0, due_on: null, words: '', reverse_rate: null, reminded_on: null, by_id: null, ...x })
@@ -240,5 +240,49 @@ describe('one project that is several jobs here', () => {
   })
   it('goes on saying what has only been sent, which is nobody’s yet', () => {
     expect(said(on([quote({ step: 'sent' })], b, { a: { quote_pence: 124000 } }))).toEqual([['Q0031', 124000, '', '']])
+  })
+})
+
+describe('what is written down by itself', () => {
+  const agreed = (x?: Partial<Paper>, m?: Money) => told([quote(x)], m).find((t) => t.key === 'agreed')!
+  const billed = (x?: Partial<Paper>, m?: Money) => told([quote(), invoice(x)], m).find((t) => t.key === 'invoiced')!
+
+  it('is the price that was accepted, where the job has none', () => {
+    expect(passes(agreed(), undefined)).toBe(true)
+    expect(passes(agreed(), money())).toBe(true)
+    // a price that somebody has put there is theirs
+    expect(passes(agreed(undefined, money({ quote_pence: 99000 })), money({ quote_pence: 99000 }))).toBe(false)
+  })
+  it('is put right again for as long as nobody has changed it here', () => {
+    const m = money({ quote_pence: 124000, papers: papersWith(undefined, agreed()) })
+    const more = agreed({ net: 130000 }, m)
+    expect(passes(more, m)).toBe(true)
+    expect(passes(more, { ...m, quote_pence: 120000 })).toBe(false)
+  })
+  it('is not put back once somebody has taken it off', () => {
+    const m = money({ papers: papersWith(undefined, agreed()) })
+    expect(passes(agreed(undefined, m), m)).toBe(false)
+  })
+  it('is the invoice as well, once the price is there, with its number', () => {
+    const m = money({ quote_pence: 124000, papers: papersWith(undefined, agreed()) })
+    const t = billed(undefined, m)
+    expect(passes(t, m)).toBe(true)
+    const after = money({ quote_pence: 124000, invoiced_on: '2027-02-05', invoice_pence: 124000, vat_pence: 24800, invoice_number: 'INV0044', papers: papersWith(m, t, 'INV0044') })
+    expect(after.papers).toEqual(expect.arrayContaining(['=price 124000', '=invoice 124000 24800 INV0044']))
+    expect(passes({ ...t, net: 130000 }, after)).toBe(true)
+    expect(passes(t, after)).toBe(false)
+    // changed here by hand, or paid, it is left as it is
+    expect(passes({ ...t, net: 130000 }, { ...after, invoice_pence: 1 })).toBe(false)
+    expect(passes({ ...t, net: 130000 }, { ...after, paid_on: '2027-02-09' })).toBe(false)
+  })
+  it('is nothing on a job that is charged by the hour, nor with something to be said about it first', () => {
+    expect(passes(agreed(), money({ basis: 'hourly' }))).toBe(false)
+    expect(passes({ ...agreed(), hint: 'It is on another job' }, undefined)).toBe(false)
+  })
+  it('is for the one job that a build is, and for none where there are several', () => {
+    const job = (id: string, x: Partial<Job> = {}) => ({ id, eproject: 'b1', status: 'booked', ...x }) as Job
+    expect(onlyJob('b1', [job('a'), job('x', { status: 'cancelled' }), job('y', { eproject: null })])?.id).toBe('a')
+    expect(onlyJob('b1', [job('a'), job('b')])).toBeUndefined()
+    expect(onlyJob('b1', [job('a', { explain: 'part' })])).toBeUndefined()
   })
 })

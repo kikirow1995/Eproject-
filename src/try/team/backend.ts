@@ -137,6 +137,8 @@ export function backendFor(world: World, me: { id: ID; boss: boolean }, left: ()
   const here = () => {
     if (left()) throw new NotOnTeam()
   }
+  /** Whoever has both apps can make quotes and invoices, unless the creator has said not. */
+  const as = () => ({ ...me, papers: me.boss || (!!world.there.get(me.id)?.open && !!world.there.get(me.id)?.ours && world.all.staff[me.id]?.papers !== false) })
   const bossOnly = () => {
     here()
     if (!me.boss) throw new Refused('Only the creator can do that.')
@@ -145,9 +147,9 @@ export function backendFor(world: World, me: { id: ID; boss: boolean }, left: ()
     demo: true,
     async pull(since, only): Promise<Pulled> {
       here()
-      const all = visibleTo(world.all, me)
+      const all = visibleTo(world.all, as())
       // a little before now, so that what is done as this is being read is in the next one
-      const out: Pulled = { at: new Date(Date.now() - 1000).toISOString(), rows: {}, counts: {}, has: [...SINCE] }
+      const out: Pulled = { at: new Date(Date.now() - 1000).toISOString(), rows: {}, counts: {}, has: [...SINCE], papers: as().papers }
       for (const t of TABLES) {
         if (only && !only.includes(t)) continue
         const rows = Object.values(all[t]) as Row[]
@@ -159,9 +161,9 @@ export function backendFor(world: World, me: { id: ID; boss: boolean }, left: ()
     },
     async send(op) {
       if (left()) throw new Refused('You have stopped being them, so that was not done.')
-      const no = refusal(world.all, op, me) ?? (me.boss || mayDo(world.all, op, me.id) ? undefined : NOT_YOURS)
+      const no = refusal(world.all, op, as()) ?? (me.boss || mayDo(world.all, op, as()) ? undefined : NOT_YOURS)
       if (no) throw new Refused(no)
-      world.all = carry(world.all, op, me, true)
+      world.all = carry(world.all, op, as(), true)
     },
     async measures(from, to) {
       here()

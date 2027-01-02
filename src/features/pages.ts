@@ -1,7 +1,7 @@
 // The app's own pages, the parts of its settings and its calculators, for Find: what each is called, what it is for, and the
 // other words somebody may look for it by. Only what whoever is asking can open.
 
-import { Armchair, BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardCheck, ClipboardList, ClipboardPlus, CloudUpload, DraftingCompass, Ellipsis, Film, FlaskConical, FolderInput, FolderOpen, Folders, Footprints, Gauge, GraduationCap, House, Images, Inbox, LayoutTemplate, Library, ListChecks, type LucideIcon, MessageSquareWarning, NotebookText, Package, Plug, PlugZap, PoundSterling, Printer, ReceiptText, Send, Settings, Share2, Sparkles, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, Wrench } from 'lucide-react'
+import { Armchair, BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardCheck, ClipboardList, ClipboardPlus, CloudUpload, DraftingCompass, Ellipsis, Files, Film, FlaskConical, FolderInput, FolderOpen, Folders, Footprints, Gauge, GraduationCap, House, Images, Inbox, LayoutTemplate, Library, ListChecks, type LucideIcon, MessageSquareWarning, NotebookText, Package, Plug, PlugZap, PoundSterling, Printer, ReceiptText, Send, Settings, Share2, Sparkles, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, Wrench } from 'lucide-react'
 import { accountsOn } from '../account/config'
 import { canAsk, openAi } from '../ai/state'
 import { learns, type Role, useAccount } from '../account/state'
@@ -29,7 +29,7 @@ const toFurnish = () => {
 const everywhere = (role?: Role): Line[] => [
   ...(role && canAsk() ? ([['ai', 'Ask AI', role === 'customer' ? 'Ask anything about your build or this app' : 'Ask anything, or have a property built from photos and plans', 'claude chat bot assistant artificial intelligence help question build for me photo floor plan', Sparkles, openAi]] satisfies Line[]) : []),
   ['jobs', 'Builds', 'Every build, in the folders you keep them in', 'list folder archive deleted bin finished booked', Folders, { screen: 'jobs' }],
-  ['papers', 'Quotes and invoices', 'Every one there is, and what you are owed', 'money owing paid unpaid late accounts estimate bill payment', ReceiptText, { screen: 'papers' }],
+  ['papers', 'Documents', 'Quotes, invoices, certificates, reports and drawings by job number, and what you are owed', 'money owing paid unpaid late accounts estimate bill payment files app save folder pdf job number paperwork', Files, { screen: 'papers' }],
   ['library', 'Certificates', 'Every one from every build, and what is due again', 'library reports eicr eic minor works fire alarm emergency lighting solar pv ev charger pat danger search bring in import', Library, { screen: 'library', libView: 'certs' }],
   ['things', 'Library', 'Furniture, appliances, finishes and building parts, and what you have made of your own', 'items assets textures materials brick tile floor paint door window garage conservatory make own another like offer everybody catalogue', Armchair, { screen: 'things', thingId: undefined }],
   ['templates', 'Certificate templates', 'What you always put, ready filled in', 'standard blank set up', LayoutTemplate, { screen: 'library', libView: 'templates' }],
@@ -146,6 +146,7 @@ const onMenu = (role?: Role, p?: Project): Line[] => [
 const SHORT: Record<string, string | ((p?: Project, role?: Role) => string)> = {
   prices: (_p, role) => (role === 'creator' ? 'fees' : 'prices'),
   quotes: 'papers',
+  'quotes and invoices': 'papers',
   invoices: 'papers',
   quote: (p) => (p ? 'materials' : 'papers'),
   certs: (p) => (p ? 'certs' : 'library'),

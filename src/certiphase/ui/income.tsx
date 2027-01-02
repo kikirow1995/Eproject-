@@ -1,7 +1,8 @@
 // What is still to come in from customers, on the dashboard: how much, and how far along it is.
 
 import { useMemo } from 'react'
-import { theHost, useCp } from '../data/store'
+import { useCp } from '../data/store'
+import { ratesThere } from '../data/usual'
 import { comingIn, type Step, STEPS } from '../model/charge'
 import { pounds } from '../model/money'
 import type { ID } from '../model/types'
@@ -17,7 +18,7 @@ const round = (pence: number) => `£${Math.round(pence / 100).toLocaleString('en
 export const jobsSaid = (n: number): string => `${n} ${n === 1 ? 'job' : 'jobs'}`
 /** The VAT that an agreed price is expected to have on it once it is invoiced: what the creator has set for that in EProject, if they have. */
 export function usualVat(): number | null {
-  const rates = theHost().eproject?.rates?.()
+  const rates = ratesThere()
   return rates?.own && rates.vat_rate ? rates.vat_rate : null
 }
 export function useComing() {

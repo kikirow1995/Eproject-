@@ -4,7 +4,7 @@ import { CheckCheck, PackageOpen, Pencil, Plus, Send, Undo2 } from 'lucide-react
 import { type ReactNode, useMemo, useState } from 'react'
 import { add, change, del, useChoices, useCp, useMe } from '../data/store'
 import { isPutAway } from '../model/archive'
-import { byItem, byJob, comesTo, type ItemLot, type JobLot, orderWords, WANTED, type Wanted } from '../model/buying'
+import { byItem, byJob, comesTo, type ItemLot, type JobLot, numbersOn, orderWords, type Parts, WANTED, type Wanted } from '../model/buying'
 import { costOf } from '../model/charge'
 import { MATERIAL_STATE } from '../model/choices'
 import { called, clientOf, howMany } from '../model/jobs'
@@ -162,12 +162,15 @@ function Line({ name, under, many: n, cost, on, set, edit }: { name: string; und
 }
 
 /** The list as it is sent to a supplier. They are marked as on order with it where that is wanted: a list can be sent for a price as well. */
-function SendList({ parts, list, done }: { parts: { number?: string; items: ItemLot[] }[]; list: Material[]; done: () => void }) {
+function SendList({ parts, list, done }: { parts: Parts; list: Material[]; done: () => void }) {
   const me = useMe()
   const { company } = useChoices()
   const [typed, setTyped] = useState<string>()
   const [too, setToo] = useState(false)
-  const words = typed ?? orderWords(parts, { me: me.name, company: company.name, phone: company.phone })
+  const jobs = useCp((s) => s.all.jobs)
+  const numberOf = (id: ID) => jobs[id]?.number
+  const words = typed ?? orderWords(parts, { me: me.name, company: company.name, phone: company.phone }, numberOf)
+  const numbers = numbersOn(parts, numberOf)
   const sent = () => {
     if (!too) return
     mark(list, 'ordered', 'marked as on order')
@@ -175,7 +178,7 @@ function SendList({ parts, list, done }: { parts: { number?: string; items: Item
     close()
   }
   return (
-    <Sheet title="Send list" more={<Tag>{many(list.length)}</Tag>} loses={false} foot={<div className="cp-send"><SendBy any to={undefined} subject={`Order from ${company.name || me.name}`} words={words} sent={sent} /></div>}>
+    <Sheet title="Send list" more={<Tag>{many(list.length)}</Tag>} loses={false} foot={<div className="cp-send"><SendBy any to={undefined} subject={`Order from ${company.name || me.name}${numbers.length ? `, job ${numbers.slice(0, 4).join(', ')}${numbers.length > 4 ? ' and others' : ''}` : ''}`} words={words} sent={sent} /></div>}>
       <Area label="Message to your supplier" rows={Math.min(14, words.split('\n').length + 1)} value={words} set={setTyped} />
       <Toggle on={too} set={setToo} hint="Leave this off if you are only asking for a price.">Mark these as on order once the list is sent</Toggle>
     </Sheet>

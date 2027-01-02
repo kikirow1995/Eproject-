@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react'
 import { dueState, runsFrom } from '../certs/due'
 import { nextWord } from '../certs/names'
 import { inOneLine } from '../model/address'
-import { clientNamed } from '../model/party'
+import { clientNamed, nameKey } from '../model/party'
 import { owing, paperRows, STATE_WORD, type PaperKind } from '../model/papers'
 import { fmtDate, JOB_STATUS, localToday } from '../model/progress'
 import { money } from '../model/quote'
@@ -19,6 +19,9 @@ import { openCert, run, shutClient, useClientPage } from './jobs'
 import { CertIcon, JobIcon, PaperIcon } from '../ui/Kind'
 import { NewJob } from './NewJob'
 import { NewPaper } from './Papers'
+import { nameOf } from '../certiphase/model/doc'
+import { useDocuments } from './docList'
+import { DocIcon, openListed } from './Documents'
 import { openPaper } from './papers'
 import { openCustomer } from '../account/Sides'
 import { Reach, useAllClients } from './Who'
@@ -33,6 +36,7 @@ function ClientPage({ name }: { name: string }) {
   const all = useAllClients()
   const c = useMemo(() => clientNamed(all, name), [all, name])
   const [making, setMaking] = useState<'job' | PaperKind>()
+  const docs = useDocuments()
   const today = localToday()
   if (!c) return null
   if (making === 'job') return <NewJob client={c.name} onClose={shutClient} />
@@ -44,6 +48,8 @@ function ClientPage({ name }: { name: string }) {
   const certs = c.jobs
     .flatMap((m) => (m.certs ?? []).filter((x) => !x.old).map((x) => ({ m, x: done.has(x.id) ? { ...x, due: undefined } : x })))
     .sort((a, b) => (a.x.due ?? '9').localeCompare(b.x.due ?? '9') || (b.x.issued ?? b.x.updated).localeCompare(a.x.issued ?? a.x.updated))
+  // what was made for them in Certiphase, for whoever has both
+  const there = docs.filter((d) => d.from === 'certiphase' && nameKey(d.who) === nameKey(c.name))
   const go = (work: Promise<unknown>) => {
     shutClient()
     run(work)
@@ -97,6 +103,13 @@ function ClientPage({ name }: { name: string }) {
           <Part title="Quotes and invoices" n={papers.length}>
             <Some rows={papers} first={6}>
               {(rows) => rows.map((r) => <Row key={r.key} icon={<PaperIcon kind={r.kind} />} name={`${r.kind === 'invoice' ? 'Invoice' : 'Quote'} ${r.no}`.trim()} say={[r.title, fmtDate(r.date)].join(' · ')} side={<span className="tiny muted nowrap">{money(r.left || r.total)} · {STATE_WORD[r.state].toLowerCase()}</span>} onClick={() => go(openPaper({ job: r.job.id, paper: r.line.id, kind: r.kind }))} />)}
+            </Some>
+          </Part>
+        )}
+        {there.length > 0 && (
+          <Part title="Made in Certiphase" n={there.length}>
+            <Some rows={there} first={6}>
+              {(rows) => rows.map((d) => <Row key={d.key} icon={<DocIcon d={d} />} name={nameOf(d)} say={[d.title, d.on && fmtDate(d.on)].filter(Boolean).join(' · ')} side={<span className="tiny muted nowrap">{[d.pence !== undefined && money((d.left || d.pence) / 100), d.is?.name.toLowerCase()].filter(Boolean).join(' · ')}</span>} onClick={() => run(openListed(d))} />)}
             </Some>
           </Part>
         )}

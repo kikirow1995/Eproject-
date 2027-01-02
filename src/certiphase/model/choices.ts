@@ -36,7 +36,7 @@ export const KIT_KIND: Record<KitKind, string> = { van: 'Vehicle', tester: 'Test
 export const ITEM_STATE: Record<ItemState, string> = { new: 'New', good: 'Good', fair: 'Fair', worn: 'Worn or marked' }
 export const FILE_KIND: Record<FileKind, string> = {
   photo: 'Photo', before: 'Before', during: 'During', after: 'After', signature: 'Signature', certificate: 'Certificate', drawing: 'Drawing', invoice: 'Invoice', receipt: 'Receipt',
-  payslip: 'Payslip', contract: 'Contract', policy: 'Policy', safety: 'Health and safety', training: 'Training', sick: 'Fit note', other: 'Other',
+  payslip: 'Payslip', contract: 'Contract', policy: 'Policy', safety: 'Health and safety', training: 'Training', sick: 'Fit note', other: 'Other', report: 'Job report',
 }
 /** What an electrician here is usually asked to hold, to pick from. */
 export const CARDS = ['ECS gold card', 'ECS JIB approved electrician', '18th Edition (BS 7671)', '2391 Inspection and testing', '2919 EV charging', 'AM2', 'NVQ Level 3', 'Solar PV and battery', 'First aid at work', 'SSSTS', 'SMSTS', 'IPAF', 'PASMA', 'Asbestos awareness', 'Working at height', 'Manual handling', 'Driving licence', 'DBS check']

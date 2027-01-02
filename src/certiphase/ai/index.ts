@@ -75,7 +75,7 @@ export interface Told {
 const wrong = (text_: string): Told => ({ text: text_, wrong: true })
 
 /** Why something cannot be done by whoever is asking, in words for them. What the account would refuse is not begun. */
-const may = (all: All, o: Parameters<typeof refusal>[1], me: Who): string | undefined => refusal(all, o, me) ?? (me.boss || mayDo(all, o, me.id) ? undefined : 'Only their manager can do that.')
+const may = (all: All, o: Parameters<typeof refusal>[1], me: Who): string | undefined => refusal(all, o, me) ?? (me.boss || mayDo(all, o, me) ? undefined : 'Only their manager can do that.')
 /** How long the account is waited for. It mostly takes a moment: this is for a big photo, or a poor signal. */
 const WAIT = 12_000
 const onItsWay = (): string =>

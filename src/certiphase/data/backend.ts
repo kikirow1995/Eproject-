@@ -26,6 +26,8 @@ export interface Pulled {
   counts: Partial<Record<Table, number>>
   /** What it has a place for besides. One from before it could say so says nothing. */
   has?: Since[]
+  /** Whether they can make quotes and invoices here. */
+  papers?: boolean
 }
 
 export interface Account extends Somebody {

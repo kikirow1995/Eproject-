@@ -3,16 +3,20 @@
 
 import { ArrowUp, Check, CheckCheck, Copy, Download, Eye, Pencil, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { acceptQuote, type ClientDraft, freshQuote, saveQuote } from '../data/doing'
+import { acceptQuote, BLANK, type ClientDraft, freshQuote, saveQuote } from '../data/doing'
 import { canShare, handOver } from '../data/files'
-import { add, change, del, theHost, useChoices, useCp, useRow } from '../data/store'
-import { inOneLine } from '../model/jobs'
+import { add, change, del, theHost, useChoices, useCp, useMe, useRow } from '../data/store'
+import { ratesThere } from '../data/usual'
+import type { Drawn } from '../host'
+import { inOneLine, whoIs } from '../model/jobs'
 import { goesTo, peopleOf, wordsFor } from '../model/message'
 import { penceSaid, pounds } from '../model/money'
 import { lineSum, quotePlace, quoteSaid, quoteSum, quoteTitle } from '../model/quote'
+import { cutTo } from '../model/there'
 import type { Day, ID, Job, Quote, QuoteLine } from '../model/types'
 import { addDays, daysBetween, full, today } from '../model/when'
 import { Area, Btn, Choose, Field, Note, numberIn, Pill, Pounds, Sheet, sure, Text, Toggle, useDay } from '../ui/kit'
+import { JobNo } from '../ui/jobbits'
 import { LiveDay } from '../ui/liveday'
 import { close, go, oops, open, say } from '../ui/nav'
 import { usePaying } from '../ui/owing'
@@ -21,6 +25,7 @@ import { readPdf } from '../ui/photos'
 import { SendBy } from '../ui/send'
 import { percent } from './Charges'
 import { Entry } from './DoneJob'
+import { type For, ForJob } from './ForJob'
 import { PickClient, showWrong } from './JobForm'
 import { ClientForm } from './later'
 
@@ -34,7 +39,10 @@ const VATS: [string, string][] = [['none', 'No VAT'], ['20', 'Add VAT at 20%'], 
 export function QuoteForm({ was, client, job, like }: { was?: Quote; client?: ID; job?: Job; like?: Quote }) {
   const from = was ?? like
   const [fresh] = useState(freshQuote)
-  const rates = theHost().eproject?.rates?.()
+  const host = theHost()
+  // one that has been changed stays with its job. A second like it is for another, until it is said to be for the same
+  const [on, setOn] = useState<For>(() => (job ? { job: job.id, no: job.number } : was ? { ...(was.job_id ? { job: was.job_id } : {}), no: was.job_no } : { no: '' }))
+  const rates = ratesThere()
   const [who, setWho] = useState<ID | null>(from?.client_id ?? job?.client_id ?? client ?? null)
   const [draft, setDraft] = useState<ClientDraft>()
   const typed = useState('')
@@ -52,18 +60,42 @@ export function QuoteForm({ was, client, job, like }: { was?: Quote; client?: ID
   const vat = x.reverse_rate && !x.vat_rate ? 'reverse' : x.vat_rate ? String(Number(x.vat_rate)) : 'none'
   const said = lines.some((l) => l.words.trim() || l.pence)
   const ready = (!!x.title.trim() || said) && (draft ? !!draft.name.trim() : !!who || !typed[0].trim())
+  /** What is known of the job goes in where nothing has been put yet. */
+  const pick = (to: For, of?: { job?: Job; build?: Drawn }) => {
+    setOn(to)
+    const j = of?.job
+    const b = of?.build
+    if (j) {
+      if (!who && !draft) setWho(j.client_id)
+      put({ title: x.title || j.title, about: x.about || j.about, ...(x.address || x.postcode ? {} : { address: j.address, postcode: j.postcode }) })
+      if (j.address || j.postcode) setElsewhere(true)
+    }
+    if (!b) return
+    put({ title: x.title || b.name })
+    if (who || draft) return
+    // whoever it is for there is a client here already, or is somebody new with what is known of them
+    void host.eproject?.client(b.id).catch(() => undefined).then((c) => {
+      const name = (c?.name || b.client).trim()
+      const at = c?.address ? c : b
+      const { all } = useCp.getState()
+      const known = name ? whoIs(name, at.postcode, Object.values(all.clients), Object.values(all.jobs)) : undefined
+      if (known) setWho((w) => w ?? known.id)
+      else if (name) setDraft((d) => d ?? { ...BLANK, ...cutTo({ name, phone: c?.phone ?? '', email: c?.email ?? '', address: at.address, postcode: at.postcode }) })
+    })
+  }
   const save = () => {
     if (!ready) {
       setTried(true)
       return showWrong()
     }
-    const done = saveQuote({ ...x, title: x.title.trim(), about: x.about.trim(), terms: x.terms.trim(), ...(elsewhere ? {} : { address: '', postcode: '' }), lines: real, ...(was || !job ? {} : { job_id: job.id }) }, draft ?? who, was)
+    const done = saveQuote({ ...x, title: x.title.trim(), about: x.about.trim(), terms: x.terms.trim(), ...(elsewhere ? {} : { address: '', postcode: '' }), lines: real, ...(was?.state === 'accepted' ? {} : { job_id: on.job ?? null, job_no: on.no }) }, draft ?? who, was)
     close()
     if (!was && done) open(<QuotePaper id={done.id} />)
     if (done) say(was ? 'Quote updated' : `${useCp.getState().all.quotes[done.id]?.number || 'Quote'} created`, { name: 'Undo', act: done.back })
   }
   return (
     <Sheet wide title={was ? `Edit quote ${was.number}` : 'New quote'} foot={<><span className="cp-grow cp-num"><span className="cp-2 cp-sm">Total </span><b className="cp-b">{pounds(sum.total)}</b></span><Btn as="lead" big onClick={save}>{was ? 'Save' : 'Create quote'}</Btn></>}>
+      {was?.state !== 'accepted' && <ForJob value={on} set={pick} client={who} fresh={was ? 'It goes on everything made for this job.' : undefined} />}
       <PickClient value={who} set={setWho} draft={draft} setDraft={setDraft} tried={tried} typed={typed} />
       <Text label="What it is for" value={x.title} set={(title) => put({ title: title.slice(0, 200) })} placeholder="For example, garden lighting" bad={tried && !x.title.trim() && !said && 'Say what it is for.'} />
       <Area label="Description" optional value={x.about} set={(about) => put({ about })} placeholder="What is included, and anything that is not" />
@@ -116,6 +148,9 @@ function Paper({ q }: { q: Quote }) {
   const { company } = useChoices()
   const c = useRow('clients', q.client_id)
   const job = useRow('jobs', q.job_id)
+  const me = useMe()
+  // somebody else's is theirs to change
+  const mine = me.boss || q.by_id === me.id
   const sum = quoteSum(q)
   const [made, setMade] = useState<{ blob: Blob; name: string; of: string }>()
   const of = JSON.stringify([q, pay, company, c])
@@ -129,12 +164,12 @@ function Paper({ q }: { q: Quote }) {
   }, [of])
   const ready = made?.of === of ? made : undefined
   const to = goesTo('quote', peopleOf(undefined, c))
-  const { subject, words } = wordsFor('quote', { company, me: '', to, client: c, quote: { number: q.number, title: quoteTitle(q), until_on: q.until_on, total: sum.total, vat: sum.vat } })
+  const { subject, words } = wordsFor('quote', { company, me: '', to, client: c, quote: { number: q.number, job_no: q.job_no, title: quoteTitle(q), until_on: q.until_on, total: sum.total, vat: sum.vat } })
   const share = canShare()
   const put = (row: Partial<Quote>, name: string) => say(name, { name: 'Undo', act: change('quotes', q.id, row) })
   /** Once it has gone it is waiting for an answer, which nobody has to say for themselves. */
   const sent = () => {
-    if (q.state === 'draft') put({ state: 'sent', sent_on: today() }, 'Quote marked as sent')
+    if (q.state === 'draft' && mine) put({ state: 'sent', sent_on: today() }, 'Quote marked as sent')
   }
   const accept = () => {
     try {
@@ -179,11 +214,12 @@ function Paper({ q }: { q: Quote }) {
       <div>
         <div className="cp-h">{quoteTitle(q)}</div>
         <div className="cp-2 cp-sm">{[c?.name ?? 'No client', inOneLine(site)].filter(Boolean).join(' · ')}</div>
+        {q.job_no && <div className="cp-row tight wrap" style={{ marginTop: 7 }}><span className="cp-2 cp-sm">Job number</span><JobNo no={q.job_no} /></div>}
       </div>
       {q.state === 'accepted' && (
         <Note as="good" more={job && <Btn small onClick={() => go('job', { id: job.id })}>Open job</Btn>}>Accepted{q.decided_on && ` on ${full(q.decided_on)}`}{job ? `. It is job ${job.number}.` : ', and its job has been deleted.'}</Note>
       )}
-      {waits && (
+      {waits && mine && (
         <div className="cp-btns">
           <Btn as="soft" onClick={accept}><CheckCheck size={16} />{job ? 'Accepted' : 'Accepted: create job'}</Btn>
           <Btn onClick={() => put({ state: 'declined', decided_on: today() }, 'Quote marked as declined')}><X size={16} />Declined</Btn>
@@ -195,13 +231,13 @@ function Paper({ q }: { q: Quote }) {
         {sum.vat > 0 && <><dt>VAT at {percent(q.vat_rate)}</dt><dd>{penceSaid(sum.vat)}</dd></>}
         <dt className="cp-h">Total</dt><dd className="cp-h">{penceSaid(sum.total)}</dd>
       </dl>
-      <div className="cp-two half">
+      {!mine ? <p className="cp-2 cp-sm">Dated {full(q.made_on)}{q.until_on && `, valid until ${full(q.until_on)}`}</p> : <div className="cp-two half">
         <Field label="Quote date">{(id) => <LiveDay id={id} must value={q.made_on} save={(d: Day | null) => d && put({ made_on: d }, 'Quote updated')} />}</Field>
         <Field label="Valid until" hint={q.state === 'sent' && q.until_on ? (q.until_on < on ? <span className="cp-late">This has passed</span> : `${daysBetween(on, q.until_on)} days left`) : undefined}>{(id) => <LiveDay id={id} value={q.until_on} save={(d: Day | null) => put({ until_on: d }, 'Quote updated')} />}</Field>
-      </div>
+      </div>}
       {!sum.total && <Note>Nothing has been priced on this quote yet.</Note>}
-      {(!company.name.trim() || !company.address.trim()) && <Note more={<Btn small onClick={() => go('settings', { tab: 'company' })}>Add</Btn>}>A quote should show your company’s name and address.</Note>}
-      {!c ? <Note more={<Btn small onClick={() => (close(), open(<QuoteForm was={q} />))}>Add</Btn>}>No client has been chosen, so the quote does not say who it is for.</Note> : !c.address.trim() && !site.own && <Note more={<Btn small onClick={() => open(<ClientForm was={c} />)}>Add</Btn>}>No address has been recorded for {c.name}.</Note>}
+      {me.boss && (!company.name.trim() || !company.address.trim()) && <Note more={<Btn small onClick={() => go('settings', { tab: 'company' })}>Add</Btn>}>A quote should show your company’s name and address.</Note>}
+      {!mine ? null : !c ? <Note more={<Btn small onClick={() => (close(), open(<QuoteForm was={q} />))}>Add</Btn>}>No client has been chosen, so the quote does not say who it is for.</Note> : me.boss && !c.address.trim() && !site.own && <Note more={<Btn small onClick={() => open(<ClientForm was={c} />)}>Add</Btn>}>No address has been recorded for {c.name}.</Note>}
       {!share && (
         <div className="cp-field">
           <span className="cp-label">Send it to {to?.name || 'the customer'}</span>
@@ -210,10 +246,10 @@ function Paper({ q }: { q: Quote }) {
         </div>
       )}
       <div className="cp-btns">
-        <Btn onClick={() => (close(), open(<QuoteForm was={q} />))}><Pencil size={16} />Edit</Btn>
+        {mine && <Btn onClick={() => (close(), open(<QuoteForm was={q} />))}><Pencil size={16} />Edit</Btn>}
         <Btn onClick={() => (close(), open(<QuoteForm like={q} />))}><Copy size={16} />Duplicate</Btn>
-        {!waits && <Btn onClick={() => put({ state: 'sent', decided_on: null }, 'Quote is waiting for an answer again')}><RotateCcw size={16} />{q.state === 'accepted' ? 'Not accepted' : 'Not declined'}</Btn>}
-        <Btn as="bad" onClick={drop}><Trash2 size={16} />Delete quote</Btn>
+        {mine && !waits && <Btn onClick={() => put({ state: 'sent', decided_on: null }, 'Quote is waiting for an answer again')}><RotateCcw size={16} />{q.state === 'accepted' ? 'Not accepted' : 'Not declined'}</Btn>}
+        {mine && <Btn as="bad" onClick={drop}><Trash2 size={16} />Delete quote</Btn>}
       </div>
     </Sheet>
   )

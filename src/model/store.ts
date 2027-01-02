@@ -511,6 +511,7 @@ export function metaOf(p: Project): ProjectMeta {
     ...(workOf(p) === p.updated ? {} : { work: workOf(p) }),
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
+    ...(!p.only && p.buildings.some((b) => !b.grounds && b.levels.some((l) => !l.attic && (l.rooms.length > 0 || !!l.walls?.length))) ? { drawn: true as const } : {}),
     ...(p.premises && p.premises !== 'domestic' ? { premises: p.premises } : {}),
     ...(p.only ? { only: p.only } : {}),
     papers: p.shared ? [] : linesOf(p, tradeOf(useStore.getState().settings)),
@@ -1057,7 +1058,7 @@ const SCREEN: Record<Exclude<UI['screen'], 'project'>, string> = {
   home: 'Home',
   certiphase: 'Certiphase',
   jobs: 'your builds',
-  papers: 'Quotes and invoices',
+  papers: 'Documents',
   library: 'Certificates',
   things: 'the library',
   tools: 'the calculators',
@@ -1629,7 +1630,8 @@ export const useStore = create<State>((set, get) => ({
     // the certificates issued for the first job belong to it alone; drafts go along, with numbers of their own
     const { certs, seq } = draftsForCopy(raw.certificates ?? [], Math.max(get().settings.certSeq, highestAny(raw.certificates ?? []) + 1), first && raw)
     const copy: Project = { ...raw, id: uid(), name: first ? raw.name : `${raw.name} (copy)`, created: nowIso(), updated: nowIso(), certificates: certs }
-    // a new job: not booked, agreed or paid for because the first one was, and one's own whoever's that was
+    // a new job: with a number of its own to come, and not booked, agreed or paid for because the first one was, and one's own whoever's that was
+    if (!(sample && copy.example)) copy.ref = ''
     delete copy.status
     delete copy.booked
     delete copy.from

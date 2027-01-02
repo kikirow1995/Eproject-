@@ -2,17 +2,28 @@
 
 import { Eye, FileDown, Send } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { handOver } from '../data/files'
+import { addFile, handOver } from '../data/files'
 import { remember, remembered } from '../data/kv'
-import { listOf, useCp } from '../data/store'
+import { del, listOf, useCp, useHas } from '../data/store'
 import type { Part } from '../data/report'
+import { isPutAway } from '../model/archive'
 import type { All, Job } from '../model/types'
+import { dayOf, today } from '../model/when'
 import { Btn, Sheet, Tick } from '../ui/kit'
 import { Tag } from '../ui/brand'
 import { oops } from '../ui/nav'
 import { readPdf } from '../ui/photos'
 
 const NAMES: Record<Part, string> = { about: 'Description of work', scenes: 'Scenes, with their pictures', done: 'Completed checklist', photos: 'Photos', certs: 'Certificates', signed: 'Customer signature', notes: 'Job notes', materials: 'Materials used (without prices)', time: 'Hours worked by employee' }
+/** One that has been sent or saved is kept with the documents of the job. Another by the same person on the same day takes its place, so that it is the latest that is there. */
+async function keep(job: Job, made: { blob: Blob; name: string }): Promise<void> {
+  const { all, me, has } = useCp.getState()
+  // there was no place for it in an account from before
+  if (!has.includes('numbers') || (!me.boss && isPutAway(job))) return
+  const old = listOf(all, 'files').filter((f) => f.job_id === job.id && f.kind === 'report' && f.by_id === me.id && dayOf(f.created_at) === today())
+  await addFile(made.blob, { job_id: job.id }, 'report', { name: made.name })
+  for (const f of old) del('files', f.id)
+}
 /** What a customer is usually given. The rest is there for when they ask. */
 const USUAL: Part[] = ['about', 'done', 'photos', 'certs', 'signed']
 const KEPT = 'cp-report'
@@ -45,6 +56,8 @@ export function ReportSheet({ job }: { job: Job }) {
   })
   const [busy, setBusy] = useState(false)
   const [made, setMade] = useState<{ blob: Blob; name: string }>()
+  const [kept, setKept] = useState<Blob>()
+  const filed = useHas('numbers')
   const there = (Object.keys(NAMES) as Part[]).filter((p) => count[p])
   const change = (p: Part, yes: boolean) => {
     const next = yes ? [...on, p] : on.filter((x) => x !== p)
@@ -62,6 +75,13 @@ export function ReportSheet({ job }: { job: Job }) {
     }
     setBusy(false)
   }
+  const send = async () => {
+    if (!made) return
+    // it goes first: a phone only opens its Share sheet straight from a press
+    if (!(await handOver(made.blob, made.name)) || kept === made.blob) return
+    setKept(made.blob)
+    await keep(job, made)
+  }
   return (
     <Sheet
       loses={false}
@@ -71,14 +91,14 @@ export function ReportSheet({ job }: { job: Job }) {
         made ? (
           <>
             <Btn big onClick={() => readPdf(made.blob, made.name)}><Eye size={16} />View</Btn>
-            <Btn as="lead" big onClick={() => void handOver(made.blob, made.name)}><Send size={16} />Send or save</Btn>
+            <Btn as="lead" big onClick={() => void send().catch(oops)}><Send size={16} />Send or save</Btn>
           </>
         ) : (
           <Btn as="lead" big busy={busy} onClick={() => void make()}><FileDown size={17} />Create report</Btn>
         )
       }
     >
-      <p className="cp-2">Creates a PDF with your logo for the customer. The job number, address, date and assigned employees are always included.</p>
+      <p className="cp-2">Creates a PDF with your logo for the customer. The job number, address, date and assigned employees are always included.{filed && ' Once it has been sent or saved, a copy is kept under Documents.'}</p>
       <div>
         {there.map((p) => (
           <Tick key={p} on={on.includes(p)} set={(yes) => change(p, yes)}>

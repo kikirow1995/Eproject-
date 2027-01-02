@@ -412,7 +412,7 @@ function QuotePage({ q, sum, now, t }: { q: Quote; sum: Sums; now?: Sums; t: Tra
         <div className="row wrap gap12">
           <div className="grow">
             <div className="tiny muted">
-              {q.number} · {q.accepted ? `accepted ${fmtDate(q.accepted)}` : q.declined ? `they said no on ${fmtDate(q.declined)}` : q.sent ? `sent ${fmtDate(q.sent.at)}${q.asked ? `, asked again ${fmtDate(q.asked)}` : ''}` : 'not sent yet'}
+              {q.number} · {p.ref && `Job ${p.ref} · `}{q.accepted ? `accepted ${fmtDate(q.accepted)}` : q.declined ? `they said no on ${fmtDate(q.declined)}` : q.sent ? `sent ${fmtDate(q.sent.at)}${q.asked ? `, asked again ${fmtDate(q.asked)}` : ''}` : 'not sent yet'}
             </div>
             <div className="price-big">{money(sum.total)}</div>
             <div className="tiny muted">{q.vat === undefined ? 'No VAT' : q.reverse ? `plus ${money(sum.vat)} VAT for them to account for` : `${money(sum.net)} + ${money(sum.vat)} VAT`}</div>
@@ -625,7 +625,7 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
         <div className="row wrap gap12">
           <div className="grow">
             <div className="tiny muted">
-              {inv.number} · {paid ? 'paid' : step === 'draft' ? 'not sent yet' : late ? `overdue since ${fmtDate(due)}` : `to be paid by ${fmtDate(due)}`}
+              {inv.number} · {p.ref && p.ref !== inv.number && `Job ${p.ref} · `}{paid ? 'paid' : step === 'draft' ? 'not sent yet' : late ? `overdue since ${fmtDate(due)}` : `to be paid by ${fmtDate(due)}`}
               {inv.asked && !paid ? `, reminded ${fmtDate(inv.asked)}` : ''}
             </div>
             <div className="price-big" style={{ color: paid ? 'var(--ok)' : late ? 'var(--bad)' : undefined }}>

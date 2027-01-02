@@ -482,7 +482,48 @@
   }
 }
 
-/* ───────── Quotes and invoices, all together ───────── */
+/* ───────── The documents, all together ───────── */
+.doc-parts .find-chip {
+  height: 34px;
+  border-radius: 17px;
+  font-size: 13px;
+}
+.doc-job {
+  border-color: var(--accent);
+}
+/* what to do on the phone, one thing after another */
+.how-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.how-steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 36px;
+  counter-increment: step;
+}
+.how-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+}
 .paper-sums {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

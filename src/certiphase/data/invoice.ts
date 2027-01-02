@@ -44,7 +44,7 @@ export async function invoicePdf(x: Invoice, pay: Paying, whole = false): Promis
       [
         ['Invoice date', full(x.on)],
         ['Payment due', x.settled ? '' : full(x.due)],
-        ['Job number', number === j.number ? '' : j.number],
+        ['Job number', j.number],
         ['Your order number', all.money[j.id]?.po_number ?? ''],
         [days ? 'Work carried out' : 'Work completed', did],
       ] as [string, string][]

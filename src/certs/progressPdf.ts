@@ -7,6 +7,7 @@ import { safeName } from '../model/actions'
 import { inOneLine, isOnlyWhere } from '../model/address'
 import { showPdfSoon } from '../ui/pdf'
 import { fmtDate, forecast, groups, history, localToday } from '../model/progress'
+import { jobNo } from '../model/jobno'
 import { buildingCode } from '../model/site'
 import type { Project, Settings } from '../model/types'
 import { ACCENT, BAR, folded, GREEN, INK, LINE, MUTED, RED, appFont, letterhead, penFor, type RGB } from '../print/kit'
@@ -62,7 +63,7 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
   }
   y += 1
   font(8.6, false, MUTED)
-  for (const ln of [same ? '' : where, [p.ref && `Job ${p.ref}`, p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   ')].filter(Boolean))
+  for (const ln of [same ? '' : where, [jobNo(p.ref), p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   ')].filter(Boolean))
     for (const part of folded(doc, T(ln), W - 2 * M)) {
       doc.text(part, M, y + 3.4)
       y += 4.4

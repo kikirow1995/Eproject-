@@ -31,7 +31,7 @@ export function toEProject(): void {
   if (ui.screen !== 'certiphase') return
   setUi({ screen: left === 'project' && !project ? 'home' : left })
 }
-const openThere = (page: 'client' | 'job') => async (id: string): Promise<void> => {
+const openThere = (page: 'client' | 'job' | 'documents') => async (id: string): Promise<void> => {
   const { arriveAt } = await import('../certiphase')
   arriveAt({ page, id })
   toCertiphase()
@@ -39,6 +39,8 @@ const openThere = (page: 'client' | 'job') => async (id: string): Promise<void> 
 /** To a customer's page there, or to a job's. */
 export const openCustomer = openThere('client')
 export const openJobThere = openThere('job')
+/** To one of the documents there, by its key. */
+export const openDocThere = openThere('documents')
 
 /** On the page of a build: the job there that it is, how that stands, and the way to it. Nothing, for whoever has not got the company's jobs on both sides. One that is for a single job on the build is on the sheet of that one (InCertiphase.tsx). */
 export function JobThere({ id }: { id: ID }) {

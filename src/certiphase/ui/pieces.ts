@@ -10,13 +10,13 @@ export interface Piece<M> {
   /** It, once it is here. */
   has: () => M | undefined
   get: () => Promise<M>
-  /** With nothing in it that anybody but the creator can open. */
-  boss: boolean
+  /** With nothing in it that anybody but the creator can open. 'makes': whoever can make quotes and invoices can open it as well. */
+  boss: boolean | 'makes'
 }
 const all: Piece<unknown>[] = []
 
 /** Fetched once however often it is wanted, and tried a second time before it is given up. */
-export function piece<M>(load: () => Promise<M>, boss = false, pause = 900): Piece<M> {
+export function piece<M>(load: () => Promise<M>, boss: Piece<M>['boss'] = false, pause = 900): Piece<M> {
   let here: M | undefined
   let coming: Promise<M> | undefined
   const made: Piece<M> = {
@@ -67,12 +67,12 @@ const idle = () => new Promise<void>((done) => (typeof requestIdleCallback === '
 
 let fetching = false
 /** The rest of them, one at a time, in the order they were named. */
-export async function fetchPieces(boss: boolean, some = all): Promise<void> {
+export async function fetchPieces(boss: Piece<unknown>['boss'], some = all): Promise<void> {
   if (fetching) return
   fetching = true
   try {
     for (const x of some) {
-      if ((x.boss && !boss) || x.has()) continue
+      if ((x.boss && boss !== true && x.boss !== boss) || x.has()) continue
       await idle()
       try {
         await x.get()

@@ -11,7 +11,8 @@ import { dayOf } from '../model/when'
 import { blobOf } from './files'
 import { invoicePdf } from './invoice'
 import { jobRecord } from './report'
-import { choicesNow, theHost, useCp } from './store'
+import { choicesNow, useCp } from './store'
+import { payingThere } from './usual'
 import { apart, fileName, type Packed, zip } from './zip'
 
 const FOLDER: Partial<Record<FileKind, [folder: string, name: string]>> = {
@@ -69,7 +70,7 @@ export async function jobFile(id: ID, step: (done: number, of: number) => void =
   const j = all.jobs[id]
   const top = fileName([j.number, clientOf(j, all.clients)?.name, called(j)].filter(Boolean).join(' - '), 110)
   const files = filesOf(id)
-  const pay = payOf(choicesNow(), theHost().eproject?.paying?.())
+  const pay = payOf(choicesNow(), payingThere())
   const bills = invoicesAt(all, id, pay.days)
   const of = files.length + bills.length + 1
   const got: Packed[] = []

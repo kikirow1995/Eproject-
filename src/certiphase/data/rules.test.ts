@@ -7,7 +7,7 @@ import { arrived, carry, type Op, refusal, visibleTo, type Who } from './rules'
 const boss: Who = { id: 'boss', boss: true }
 const sam: Who = { id: 'sam', boss: false }
 const at = '2027-01-04T09:00:00.000Z'
-const company = (): All => ({ ...nothing(), staff: Object.fromEntries([['boss', 'Alex Morgan'], ['sam', 'Sam Carter']].map(([id, name]) => [id, { id, name, boss: id === 'boss', active: true, title: '', above: null, phone: '', colour: 0, photo: null, created_at: at, updated_at: at }])) })
+const company = (): All => ({ ...nothing(), staff: Object.fromEntries([['boss', 'Alex Morgan'], ['sam', 'Sam Carter']].map(([id, name]) => [id, { id, name, boss: id === 'boss', active: true, title: '', above: null, papers: true, phone: '', colour: 0, photo: null, created_at: at, updated_at: at }])) })
 /** One after another, and what each of the two has been told by the end of it, latest words only. */
 function after(...ops: [Who, Op['do'], Table, string, Record<string, unknown>?][]) {
   let all = company()
@@ -502,5 +502,43 @@ describe('what somebody who is not the creator is sent', () => {
     const o = c()
     o.done(boss, 2, 'del', 'clients', 'p')
     expect(o.all.client_notes).toEqual({})
+  })
+})
+
+describe('somebody who makes quotes and invoices as well', () => {
+  const nia: Who = { id: 'sam', boss: false, papers: true }
+  const all = (): All => ({
+    ...company(),
+    jobs: { mine: { id: 'mine', number: 'CP-27-0001', staff: ['sam'], title: '', status: 'booked' }, theirs: { id: 'theirs', number: 'CP-27-0002', staff: ['boss'], title: '', status: 'booked' } } as never,
+    clients: { c: { id: 'c', name: 'Mrs Patel' } } as never,
+    quotes: { a: { id: 'a', by_id: 'sam', job_id: null }, b: { id: 'b', by_id: 'boss', job_id: null }, c: { id: 'c', by_id: 'boss', job_id: 'mine' } } as never,
+    money: { mine: { id: 'mine', basis: 'price', quote_pence: 5000, notes: 'Slow payer', invoiced_on: null, billed_by: null }, theirs: { id: 'theirs', basis: 'price' } } as never,
+    payments: { p: { id: 'p', job_id: 'mine', pence: 5 }, q: { id: 'q', job_id: 'theirs', pence: 5 } } as never,
+  })
+  const may = (t: Table, how: Op['do'], key: string, row: object = {}, who = nia, a = all()) => refusal(a, { id: '', do: how, t, key, row } as Op, who) === undefined
+
+  it('is sent the quotes they made or that are for their jobs, and what has been charged for those', () => {
+    const x = visibleTo(all(), nia)
+    expect([Object.keys(x.quotes), Object.keys(x.money), Object.keys(x.payments), Object.keys(x.clients)]).toEqual([['a', 'c'], ['mine'], ['p'], ['c']])
+    // what the creator has noted of the money is not for them
+    expect(x.money.mine).not.toHaveProperty('notes')
+  })
+  it('is sent none of it once the creator has switched that off', () => {
+    const x = visibleTo(all(), sam)
+    expect([x.quotes, x.money, x.payments]).toEqual([{}, {}, {}])
+  })
+  it('can change a quote of their own, and nobody else’s', () => {
+    expect([may('quotes', 'add', 'new', { title: 'x', by_id: 'sam' }), may('quotes', 'set', 'a', { title: 'x' }), may('quotes', 'set', 'b', { title: 'x' }), may('quotes', 'del', 'c'), may('quotes', 'set', 'a', { title: 'x' }, sam)]).toEqual([true, true, false, false, false])
+  })
+  it('can invoice a job of theirs at a price, and not change the creator’s invoice', () => {
+    const bill = { invoiced_on: '2027-01-04', invoice_pence: 5000 }
+    expect([may('money', 'set', 'mine', bill), may('money', 'set', 'theirs', bill)]).toEqual([true, false])
+    const a = all()
+    Object.assign(a.money.mine, { invoiced_on: '2027-01-04', billed_by: 'boss' })
+    expect(may('money', 'set', 'mine', { invoice_pence: 1 }, nia, a)).toBe(false)
+    Object.assign(a.money.mine, { billed_by: 'sam' })
+    expect(may('money', 'set', 'mine', { invoice_pence: 1 }, nia, a)).toBe(true)
+    // with something paid of it, it is not theirs to take back
+    expect(may('money', 'set', 'mine', { invoiced_on: null }, nia, a)).toBe(false)
   })
 })

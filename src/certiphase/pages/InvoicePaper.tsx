@@ -5,7 +5,8 @@ import { Download, Eye, Pencil, Send, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { moved } from '../data/doing'
 import { canShare, handOver } from '../data/files'
-import { add, change, del, putChoices, set, theHost, useChoices, useCp, useFull, useHas, useRow } from '../data/store'
+import { add, change, del, putChoices, set, useChoices, useCp, useFull, useHas, useMe, useRow } from '../data/store'
+import { ratesThere } from '../data/usual'
 import { bankLines, type Invoice, lateSaid, saysHow, toldOn, usualWords } from '../model/invoice'
 import { placeOf } from '../model/jobs'
 import { goesTo, peopleOf, wordsFor } from '../model/message'
@@ -70,6 +71,9 @@ function Paper({ x }: { x: Invoice }) {
   const pay = usePaying()
   const has = useHas('invoices')
   const on = useDay()
+  const me = useMe()
+  /** Whoever made it can change it, and so can the creator. To anybody else on the job it is only there to be seen and sent. */
+  const mine = me.boss || (!x.charge && all.money[x.job].billed_by === me.id)
   const { company } = useChoices()
   const j = useRow('jobs', x.job)!
   const c = useClientOf(j)
@@ -131,14 +135,14 @@ function Paper({ x }: { x: Invoice }) {
         {x.paid > 0 && <><dt>Paid</dt><dd>−{penceSaid(x.paid)}</dd></>}
         <dt className="cp-h">{x.settled ? 'Paid in full' : 'Amount due'}</dt><dd className="cp-h">{penceSaid(x.left)}</dd>
       </dl>
-      {x.charge ? (
+      {!mine ? <p className="cp-2 cp-sm">Dated {full(x.on)}, {x.settled ? 'and paid in full' : `to be paid by ${full(x.due)}`}</p> : x.charge ? (
         <div className="cp-btns"><Btn small onClick={() => open(<InvoiceSheet job={x.job} was={all.charges[x.charge!]} />)}><Pencil size={15} />Change the amounts</Btn></div>
       ) : <Amount job={x.job} />}
-      <div className="cp-two half">
+      {mine && <div className="cp-two half">
         <Field label="Invoice date">{(id) => <LiveDay id={id} must value={x.on} save={(d) => d && put({ on: d })} />}</Field>
         {has && <Field label="Payment due" hint={x.settled ? undefined : <span className={late > 0 ? 'cp-late' : undefined}>{lateSaid(late)}</span>}>{(id) => <LiveDay id={id} must value={x.due} save={(d) => d && put({ due_on: d })} />}</Field>}
-      </div>
-      {has && (
+      </div>}
+      {has && mine && (
         <div className="cp-field">
           <label className="cp-field">
             <span className="cp-label">What it is for</span>
@@ -148,12 +152,12 @@ function Paper({ x }: { x: Invoice }) {
         </div>
       )}
       {days && <Toggle on={whole} set={setWhole} hint="The hours on each date, and the materials with what is charged for each. No names, and not what you paid.">Show the dates, hours and materials</Toggle>}
-      {has && !x.vat && (!!pay.vat_no || !!x.reverse) && (
-        <Toggle on={!!x.reverse} set={(yes) => put({ reverse_rate: yes ? (theHost().eproject?.rates?.()?.reverse ?? 20) : null })} hint="For building work for another VAT-registered business that will sell it on. The invoice then says that the customer accounts for the VAT to HMRC.">Domestic reverse charge</Toggle>
+      {has && mine && !x.vat && (!!pay.vat_no || !!x.reverse) && (
+        <Toggle on={!!x.reverse} set={(yes) => put({ reverse_rate: yes ? (ratesThere()?.reverse ?? 20) : null })} hint="For building work for another VAT-registered business that will sell it on. The invoice then says that the customer accounts for the VAT to HMRC.">Domestic reverse charge</Toggle>
       )}
-      {late > 0 && !x.settled && <Note more={<Btn small onClick={() => open(<MessageSheet job={x.job} as="remind" charge={x.charge} />)}>Remind</Btn>}>{x.reminded ? `Overdue. The last reminder was sent on ${full(x.reminded)}.` : 'This invoice is overdue, and no reminder has been noted.'}</Note>}
+      {mine && late > 0 && !x.settled && <Note more={<Btn small onClick={() => open(<MessageSheet job={x.job} as="remind" charge={x.charge} />)}>Remind</Btn>}>{x.reminded ? `Overdue. The last reminder was sent on ${full(x.reminded)}.` : 'This invoice is overdue, and no reminder has been noted.'}</Note>}
       {!x.settled && (
-        <Card title="How to pay" more={<Btn small as="plain" onClick={settings}>{saysHow(pay) ? 'Change' : 'Add'}</Btn>}>
+        <Card title="How to pay" more={me.boss && <Btn small as="plain" onClick={settings}>{saysHow(pay) ? 'Change' : 'Add'}</Btn>}>
           {saysHow(pay) ? (
             <>
               {pay.account.trim() && <dl className="cp-dl">{[...bankLines(pay), ['Reference', x.number]].map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd className="cp-num">{v}</dd></div>)}</dl>}
@@ -164,9 +168,9 @@ function Paper({ x }: { x: Invoice }) {
           )}
         </Card>
       )}
-      {x.vat > 0 && !pay.vat_no && <Note more={<Btn small onClick={settings}>Add</Btn>}>There is VAT on this invoice, and no VAT number has been added. An invoice with VAT has to show it.</Note>}
-      {!company.name.trim() || !company.address.trim() ? <Note more={<Btn small onClick={settings}>Add</Btn>}>An invoice has to show your company’s name and address.</Note> : null}
-      {!c ? <Note>No client has been assigned to this job, so the invoice does not say who it is for.</Note> : !c.address.trim() && <Note more={<Btn small onClick={() => open(<ClientForm was={c} />)}>Add</Btn>}>An invoice has to show the customer’s address, and none has been recorded for {c.name}.</Note>}
+      {me.boss && x.vat > 0 && !pay.vat_no && <Note more={<Btn small onClick={settings}>Add</Btn>}>There is VAT on this invoice, and no VAT number has been added. An invoice with VAT has to show it.</Note>}
+      {me.boss && (!company.name.trim() || !company.address.trim()) ? <Note more={<Btn small onClick={settings}>Add</Btn>}>An invoice has to show your company’s name and address.</Note> : null}
+      {!c ? <Note>No client has been assigned to this job, so the invoice does not say who it is for.</Note> : me.boss && !c.address.trim() && <Note more={<Btn small onClick={() => open(<ClientForm was={c} />)}>Add</Btn>}>An invoice has to show the customer’s address, and none has been recorded for {c.name}.</Note>}
       {!share && (
         <div className="cp-field">
           <span className="cp-label">Send it to {to?.name || 'the customer'}</span>
@@ -177,7 +181,7 @@ function Paper({ x }: { x: Invoice }) {
       {x.settled && <div><Pill look="good">Paid in full</Pill></div>}
       <div className="cp-btns">
         <Btn onClick={() => go('job', { id: x.job, tab: 'money' })}>Open job {j.number}</Btn>
-        <Btn as="bad" onClick={drop}><Trash2 size={16} />Delete invoice</Btn>
+        {mine && (me.boss || !x.paid) && <Btn as="bad" onClick={drop}><Trash2 size={16} />Delete invoice</Btn>}
       </div>
     </Sheet>
   )

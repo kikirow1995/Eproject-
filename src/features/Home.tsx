@@ -169,7 +169,7 @@ export function Home() {
                     {archived ? (
                       <Nothing icon={<Archive size={18} />} text="Every build is in the archive." onClick={() => showJobs('away')} />
                     ) : (
-                      <Nothing icon={<ReceiptText size={18} />} text="No builds yet, only what is under Quotes." onClick={() => setUi({ screen: 'papers' })} />
+                      <Nothing icon={<ReceiptText size={18} />} text="No builds yet, only what is under Documents." onClick={() => setUi({ screen: 'papers' })} />
                     )}
                   </section>
                 )}

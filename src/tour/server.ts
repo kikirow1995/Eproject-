@@ -726,6 +726,13 @@ const CALLS: Record<string, (b: Row) => unknown> = {
   drop_shown: ({ item }) => void (t.shown = t.shown.filter((x) => x.id !== item || !sentToMe(x))),
   every_note: ({ most }) => everyNote(most),
   new_notes: ({ mine }) => everyNote(2000).filter((n) => n.made > (me.notes_seen ?? daysAgo(14)) && !n.item.ask && (!n.of_mine || !['', (mine ?? '').trim()].includes((n.item.by ?? '').trim()))).length,
+  /** The number that a build has, or the next one for a build that has none. */
+  job_numbers: ({ builds }) => {
+    const used = t.jobs.map((j) => String(j.meta?.ref ?? ''))
+    const year = new Date().getFullYear() % 100
+    let next = Math.max(0, ...used.map((n) => Number(new RegExp(`^CP-${year}-(\\d+)$`).exec(n)?.[1] ?? 0)))
+    return Object.fromEntries(((builds ?? []) as string[]).map((id) => [id, String(t.jobs.find((j) => j.id === id)?.meta?.ref ?? '').trim() || `CP-${year}-${String(++next).padStart(4, '0')}`]))
+  },
   seen_notes: () => void (boss() && (me.notes_seen = now())),
 
   say_feedback: ({ item, said }) => {

@@ -3,13 +3,15 @@
 
 import { Check, ChevronRight, Clock, PackagePlus, Pencil, Plus, ReceiptText, Send, Trash2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { addCharge, dueAfter, invoiceIt, moved, type Priced, type Rates, reprice as doReprice, startWith, UNPRICED, usualReverse } from '../data/doing'
+import { addCharge, dueAfter, type Priced, type Rates, reprice as doReprice, startWith, UNPRICED } from '../data/doing'
+import { recordInvoice } from '../data/passing'
 import { add, change, del, listOf, set, theHost, useCp, useFull, useHas, useHourly, useMe, useRow, useRows } from '../data/store'
+import { ratesThere } from '../data/usual'
 import { forTime, minsOf, nextFor, nextNumber, type Piece, putAgainst, type Standing, standingOf, sumOf, type Terms, termsOf, vatOn } from '../model/charge'
 import { called, isLive, nextVisit } from '../model/jobs'
 import { balance, owed, pounds, received } from '../model/money'
 import { profits } from '../model/profit'
-import { papersFor, type Told } from '../model/there'
+import { onlyJob, papersFor, papersWith, type Told } from '../model/there'
 import type { Charge, Day, ID, Job, Money } from '../model/types'
 import { addDays, brief, dated, dayOf, daysBetween, full, long, near, saying, short, span, timeOf, today } from '../model/when'
 import { Tag } from '../ui/brand'
@@ -68,8 +70,9 @@ export function Percent({ label, value, set: to, hint }: { label: string; value:
 /** The agreed price, or the rate and the mark-up. Shared by a new job and one that is there. */
 export function Pricing({ value: v, set: to, beside, headed }: { value: Priced; set: (x: Partial<Priced>) => void; /** What goes next to the agreed price. */ beside?: ReactNode; /** It is under a heading that says what it is. */ headed?: boolean }) {
   const all = useCp((s) => s.all)
-  const can = useHourly()
-  const there = theHost().eproject?.rates?.()
+  const me = useMe()
+  const can = useHourly() && me.boss
+  const there = ratesThere()
   const same = !!there && there.rate_pence === v.rate_pence && there.markup === Number(v.markup ?? 0) && there.vat_rate === (v.vat_rate === null ? null : Number(v.vat_rate))
   const vats = [['none', 'Not VAT registered'], ['20', 'Add VAT at 20%'], ['5', 'Add VAT at 5%'], ['0', 'No VAT (reverse charge)']] as [string, string][]
   const vat = v.vat_rate === null ? 'none' : String(Number(v.vat_rate))
@@ -98,7 +101,7 @@ export function Pricing({ value: v, set: to, beside, headed }: { value: Priced; 
           {beside}
         </div>
       ) : (
-        <Pounds label="Agreed price" optional value={v.quote_pence} set={(quote_pence) => to({ quote_pence })} hint="Excluding VAT. Visible to you only." />
+        <Pounds label="Agreed price" optional value={v.quote_pence} set={(quote_pence) => to({ quote_pence })} hint="Excluding VAT" />
       )}
     </>
   )
@@ -136,7 +139,7 @@ export function SetPrice({ job, basis }: { job: ID; basis: Priced['basis'] }) {
 // ── what has been quoted and invoiced in EProject ──
 
 const DOES: Record<NonNullable<Told['does']>, string> = { price: 'Use as agreed price', invoice: 'Record invoice', correct: 'Use these figures', payment: 'Record payment', add: 'Add to this job', move: 'Move to this job' }
-/** The quotes and the invoices made there for this job. What is not here yet can be written down with a press: nothing is by itself. */
+/** The quotes and the invoices made there for this job. What was accepted or sent is written down here by itself where that is plain (data/passing.ts), and the rest of it with a press. */
 export function FromEProject({ job }: { job: Job }) {
   const all = useCp((s) => s.all)
   const there = theHost().eproject
@@ -155,7 +158,9 @@ export function FromEProject({ job }: { job: Job }) {
     const undo = (act: () => void) => ({ name: 'Undo', act })
     const number = t.number.slice(0, 60)
     // which of them are this job's is kept with its figures, so that they are not used for another as well
-    const [theirs, before] = t.papers ? [{ papers: t.papers }, { papers: m?.papers ?? [] }] : [{}, {}]
+    const papers = papersWith(m, t)
+    // taken back on a job that it would be written down on by itself, it is known to have been here, so that it is not put back
+    const [theirs, before] = t.papers ? [{ papers }, { papers: onlyJob(d.id, Object.values(all.jobs)) ? papers : (m?.papers ?? []) }] : [{}, {}]
     if (t.does === 'payment') return open(<TakePayment job={job.id} sum={t.net} />)
     if (t.does === 'price') {
       const was = { ...(m?.basis === 'hourly' ? { basis: m.basis } : {}), quote_pence: m?.quote_pence ?? null, ...before }
@@ -179,8 +184,8 @@ export function FromEProject({ job }: { job: Job }) {
       return sure({ title: `Move this from ${from.job.number}?`, yes: 'Move to this job', act: bring, children: `${name}, ${pounds(t.net)} before VAT, is recorded on ${[from.job.number, from.job.title].filter(Boolean).join(', ')}.${t.agreed && from.price !== (all.money[from.job.id]?.quote_pence ?? null) ? (from.price ? ` Its agreed price becomes ${pounds(from.price)}.` : ' It is then left without an agreed price.') : ''}` })
     }
     if (m?.basis !== 'hourly') {
-      const undoIt = invoiceIt(job.id, { invoice_number: number || job.number, invoiced_on: t.on, invoice_pence: t.net, ...(full_ ? { vat_pence: t.vat } : {}), due_on: t.due ?? moved(m?.invoiced_on, m?.due_on, t.on).due_on ?? dueAfter(job.id, t.on), ...usualReverse(t.vat), ...theirs })
-      return say(t.does === 'correct' ? 'Invoice updated' : 'Invoice recorded', undo(undoIt))
+      const undoIt = recordInvoice(job, t)
+      return say(t.does === 'correct' ? 'Invoice updated' : 'Invoice recorded', undo(() => (undoIt(), t.papers && set('money', job.id, { papers: onlyJob(d.id, Object.values(all.jobs)) ? papersWith(m, t, number || job.number) : (m?.papers ?? []) }))))
     }
     const c = all.charges[t.charge ?? '']
     const due = standingOf(all, job.id)!.due

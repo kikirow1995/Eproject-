@@ -21,6 +21,9 @@ import { Empty, fmtDate } from '../ui/kit'
 import { run } from './jobs'
 import { lookAtPaper, openPaper } from './papers'
 import { PhotoViewer, Thumb } from './Photos'
+import { nameOf } from '../certiphase/model/doc'
+import { useDocsThere } from './docList'
+import { DocIcon, openListed } from './Documents'
 import './work.css'
 
 function Row({ mark, icon, title, sub, chips, onClick, look }: { /** The whole square at the front, where it has a colour of its own. */ mark?: ReactNode; icon?: ReactNode; title: string; sub: string; chips?: ReactNode; onClick: () => void; look?: () => void }) {
@@ -71,6 +74,9 @@ export function FilesView() {
   const boards = p.only ? [] : p.boards.filter((b) => b.kind !== 'meter')
   const under = p.buildings.flatMap((b) => b.levels.filter((l) => l.underlay).map((l) => ({ b, l })))
 
+  // what was made for it in Certiphase, for whoever has both
+  const there = useDocsThere(p.id)
+
   const has = (...all: (string | undefined)[]) => hasWords(typed, all.filter(Boolean).join(' '))
   const looking = !!typed.trim()
   const c = certs.filter((r) => has('certificate', r.no, r.form.title, r.form.short, certWords(r), statusLabel(r.c), r.outcome?.label, r.c.file?.by, r.c.file?.name))
@@ -92,8 +98,9 @@ export function FilesView() {
     ...(furniture ? [{ key: 'furniture', icon: <Armchair size={18} />, title: 'The furniture, room by room', sub: `${count(furniture, 'piece')}, each with its number`, go: () => jump({ tab: 'assets' }) }] : []),
     ...(ro ? [] : [{ key: 'backup', icon: <DatabaseBackup size={18} />, title: 'The whole build in one file', sub: 'To keep, or to send to a colleague', go: () => run(exportProject(p.id)) }]),
   ].filter((d) => has('list', d.title, d.sub))
-  const all = certs.length + papers.length + photos.length + floors.length + under.length
-  const none = !c.length && !q.length && !x.length && !toDraw.length && !lists.length
+  const t = ro ? [] : there.filter((d) => has(nameOf(d), d.title, d.who, d.number, d.job_no, d.is?.name, 'certiphase'))
+  const all = certs.length + papers.length + there.length + photos.length + floors.length + under.length
+  const none = !c.length && !q.length && !t.length && !x.length && !toDraw.length && !lists.length
 
   return (
     <>
@@ -132,6 +139,15 @@ export function FilesView() {
               const at = { job: p.id, paper: r.line.id, kind: r.kind }
               return <Row key={r.key} mark={<PaperIcon kind={r.kind} />} title={r.title} sub={paperWords(r)} chips={<span className="chip">{STATE_WORD[r.state]}</span>} onClick={() => run(sample ? lookAtPaper(at) : openPaper(at))} look={() => run(lookAtPaper(at))} />
             })}
+          </div>
+        </Under>
+      )}
+      {t.length > 0 && (
+        <Under label="Made in Certiphase" n={t.length} icon={<FileText size={16} />}>
+          <div className="col gap8">
+            {t.map((d) => (
+              <Row key={d.key} mark={<DocIcon d={d} />} title={d.title} sub={[nameOf(d), d.on && fmtDate(d.on), d.pence !== undefined && money(d.pence / 100)].filter(Boolean).join(' · ')} chips={d.is && <span className="chip">{d.is.name}</span>} onClick={() => run(openListed(d))} />
+            ))}
           </div>
         </Under>
       )}

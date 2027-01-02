@@ -89,7 +89,12 @@ describe('what is sent to whoever it is bought from', () => {
     const [a, b] = [byItem([material({ qty: 2 })]), byItem([material({ name: 'Clips', qty: 1, unit: 'box' })])]
     expect(orderWords([{ items: [...a, ...b] }], from)).toBe('Hello, please could you supply the following:\n\n2 x RCBO 32 A\n1 box of Clips\n\nAlex, Carter Electrical, 01632 960 100')
     expect(orderWords([{ number: '27-0042', items: a }, { number: '27-0043', items: [] }, { number: '27-0044', items: b }], { ...from, company: ' ', phone: '' })).toBe(
-      'Hello, please could you supply the following:\n\nFor job 27-0042:\n2 x RCBO 32 A\n\nFor job 27-0044:\n1 box of Clips\n\nAlex',
+      'Hello, please could you supply the following:\n\nFor job 27-0042:\n2 x RCBO 32 A\n\nFor job 27-0044:\n1 box of Clips\n\nOur job numbers are 27-0042 and 27-0044. Please put them on the delivery note and the invoice.\n\nAlex',
     )
+    // put together by what it is, each line says which of the jobs it is for
+    const rows = byItem([material({ qty: 2 }), material({ qty: 3, job_id: 'b' }), material({ name: 'Clips', unit: 'box', job_id: 'b' })])
+    const no = (id: string) => `27-${id}`
+    expect(orderWords([{ items: rows }], from, no)).toBe('Hello, please could you supply the following:\n\n1 box of Clips, for 27-b\n5 x RCBO 32 A, 2 for 27-a and 3 for 27-b\n\nOur job numbers are 27-a and 27-b. Please put them on the delivery note and the invoice.\n\nAlex, Carter Electrical, 01632 960 100')
+    expect(orderWords([{ items: a }], from, no)).toContain('2 x RCBO 32 A\n\nOur job number is 27-a. Please put it on')
   })
 })

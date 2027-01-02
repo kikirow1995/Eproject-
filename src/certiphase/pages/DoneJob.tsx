@@ -6,7 +6,8 @@ import { Camera, ImagePlus, Plus, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { billNow, type ClientDraft, makeDone, type Priced, UNPRICED } from '../data/doing'
 import { type Ready, ready } from '../data/files'
-import { theHost, useChoices, useCp, useHas, useMe, useRows, useTeam } from '../data/store'
+import { useChoices, useCp, useHas, useMe, useRows, useTeam } from '../data/store'
+import { ratesThere } from '../data/usual'
 import { costOf, forTime, termsOf, vatOn, withMarkup } from '../model/charge'
 import { LONGEST } from '../model/figures'
 import { total } from '../model/hours'
@@ -48,7 +49,9 @@ let last = 0
 /** `then`: what comes up once it is saved. */
 export function DoneJob({ client, then = 'invoice' }: { client?: ID; then?: 'invoice' | 'report' }) {
   const me = useMe()
-  const people = useTeam()
+  const team = useTeam()
+  // anybody else's hours are theirs to put in, or the creator's
+  const people = me.boss ? team : team.filter((p) => p.id === me.id)
   const choices = useChoices()
   const every = useRows('times')
   const full = useCp((s) => s.full)
@@ -93,7 +96,7 @@ export function DoneJob({ client, then = 'invoice' }: { client?: ID; then?: 'inv
   const terms = termsOf(price)
   const labour = did.reduce((n, h) => n + forTime(h.mins!, terms.rate), 0)
   const materials = things.reduce((n, u) => n + withMarkup(costOf({ pence: u.pence, qty: numberIn(u.qty) ?? 0 }), terms.markup), 0)
-  const usual = theHost().eproject?.rates?.()
+  const usual = ratesThere()
   const rate = hourly ? terms.vat : full && usual?.own && usual.vat_rate ? usual.vat_rate : null
   const net = hourly ? labour + materials : Number(price.quote_pence ?? 0)
   const vat = hourly ? vatOn(net, terms) : rate ? vatAt(net, rate) : 0

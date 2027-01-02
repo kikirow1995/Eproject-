@@ -3,11 +3,17 @@
 // given what it needs from it: who is signed in, the way to the account system, and the jobs and certificates.
 
 import { useEffect, useMemo } from 'react'
-import { Certiphase, getReady, type Host, leaveFor, type Rates, useCp, used, wake } from '../certiphase'
+import { Certiphase, freshen, getReady, type Host, leaveFor, type Rates, useCp, used, wake } from '../certiphase'
+import { payNow } from '../certiphase/data/doing'
 import { live } from '../certiphase/data/live'
+import { passOver } from '../certiphase/data/passing'
+import { keepUsual } from '../certiphase/data/usual'
 import type { Drawn } from '../certiphase/host'
+import { type Doc, docsOf } from '../certiphase/model/documents'
 import { testersOf } from '../certiphase/model/testers'
 import type { Paying } from '../certiphase/model/types'
+import { today } from '../certiphase/model/when'
+import { buildsHere, docsHere } from '../model/docs'
 import { linesOf } from '../model/papers'
 import { addQuietly, putIn, useStore } from '../model/store'
 import { tradeOf } from '../model/quote'
@@ -30,8 +36,8 @@ import { lookNow, setLook, useSkin } from './skin'
 import { inEProject, onTeam, type Standing, useAccount } from './state'
 import { useFeedback } from './feedback'
 import { markThem } from './goesOver'
-import { countNews, syncNow } from './sync'
-import { both, setTheirJobs, setTheirs, setTheirScenes, setTheirTeam, setTheirTesters } from './theirs'
+import { countNews, freshenHere, syncNow } from './sync'
+import { both, setTheirDocs, setTheirJobs, setTheirs, setTheirScenes, setTheirTeam, setTheirTesters } from './theirs'
 import { keepLearning, trainingFor } from './training'
 
 const now = useStore.getState
@@ -101,6 +107,16 @@ const eproject: NonNullable<Host['eproject']> = {
     if (!made) throw new Error('The PDF could not be created on this device. Open the build in EProject and send it from there.')
     return made
   },
+  // the documents there are not copied over: what has been made here is listed there as it stands
+  docs: () => docsHere(now().index),
+  look: freshenHere,
+  docPdf: async (d: Doc) => (await import('../features/docs')).docPdf(d),
+  async docOpen(d: Doc) {
+    if (!(await (await import('../features/docs')).openDoc(d))) return
+    now().setUi({ from: { label: 'Certiphase', ui: { screen: 'certiphase' } } })
+  },
+  builds: () => buildsHere(now().index),
+  buildFile: async (id) => (await import('../features/docs')).buildFile(id),
 }
 
 /** What only the creator does with them: what is quoted and what is charged is theirs, and so is what a job is called. */
@@ -242,9 +258,62 @@ function ready(): void {
   const me = useAccount.getState().me
   if (me && !me.madeUp && me.role !== 'employee' && onTeam(me) && now().ui.screen !== 'certiphase') void getReady(hostFor(me), !!both())
 }
+/**
+ * The documents there, for the list of them here, and what is made here, for the jobs there. Each is gone through a moment after something has changed, and
+ * neither while it would only be in the way: the list is not wanted with the other side on the screen, and is made when this one comes back.
+ */
+let sharing = false
+function shareDocs(): void {
+  if (sharing) return
+  sharing = true
+  const OF = ['quotes', 'jobs', 'clients', 'money', 'charges', 'payments', 'certs', 'files'] as const
+  let [list, over]: (ReturnType<typeof setTimeout> | undefined)[] = []
+  let stale = true
+  /** It is to be gone through again once the account has been heard from. */
+  let waiting = false
+  const tell = () => {
+    const s = useCp.getState()
+    if (now().ui.screen === 'certiphase') return
+    stale = false
+    const theirs = s.phase === 'ready' && s.me.id === useAccount.getState().me?.id && (s.me.boss || !!s.me.papers)
+    setTheirDocs(theirs ? docsOf(s.all, payNow().days, today()) : [])
+  }
+  const soon = () => {
+    stale = true
+    clearTimeout(list)
+    list = setTimeout(tell, 400)
+  }
+  const go = (after: number) => {
+    clearTimeout(over)
+    over = setTimeout(() => {
+      // with nothing read from the device yet, there would seem to be no prices set here
+      if (!now().ready) return go(2000)
+      keepUsual()
+      passOver().then(
+        (n) => void (waiting = n === undefined),
+        (e: unknown) => console.warn('What was invoiced here could not be put on its job in Certiphase:', e),
+      )
+    }, after)
+  }
+  useCp.subscribe((s, was) => {
+    if (s.phase !== was.phase || s.me !== was.me || OF.some((t) => s.all[t] !== was.all[t])) soon()
+    // once it has been heard from, and each time that a job there is put on a build
+    if (s.me.boss && s.phase === 'ready' && ((s.heard && !was.heard) || s.phase !== was.phase || s.all.jobs !== was.all.jobs || (waiting && s.heard !== was.heard))) go(1500)
+  })
+  useStore.subscribe((s, was) => {
+    if (s.ui.screen !== was.ui.screen && stale) soon()
+    // the list of documents is to have what somebody else has only just made there
+    if (s.ui.screen !== was.ui.screen && s.ui.screen === 'papers') freshen()
+    if (s.index !== was.index || s.settings.trade !== was.settings.trade) go(2500)
+  })
+  useAccount.subscribe((s, was) => void (s.me?.id !== was.me?.id && soon()))
+  soon()
+  go(3000)
+}
 let warmed = false
 export function warm(): void {
   tellOfJobs()
+  shareDocs()
   ready()
   if (warmed) return
   warmed = true

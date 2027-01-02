@@ -146,10 +146,12 @@ describe('what is on the device', () => {
   it('copies what has only just been typed', async () => {
     const a = await openApp()
     await a.getState().createProject('Job')
-    a.getState().mutate((p) => void (p.ref = 'just typed'))
+    a.getState().mutate((p) => void (p.occupier = p.ref = 'just typed'))
     await a.getState().duplicateProject(a.getState().project!.id)
     const copy = [...d.kept.values()].find((v) => (v as Project).name === 'Job (copy)') as Project
-    expect(copy.ref).toBe('just typed')
+    expect(copy.occupier).toBe('just typed')
+    // a new job has a number of its own to come
+    expect(copy.ref).toBe('')
   })
 
   it('does not count typing in one job as part of what was typed in the last', async () => {

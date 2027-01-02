@@ -6,7 +6,7 @@
 import { below } from '../model/ranks'
 import { isFor } from '../model/todos'
 import type { All, ID, Table, Todo } from '../model/types'
-import type { Op } from './rules'
+import type { Op, Who } from './rules'
 
 /** What the rules look at in a row, whichever list it is in. */
 interface One {
@@ -20,11 +20,14 @@ interface One {
   hidden?: boolean
   private?: boolean
   todo_id?: ID | null
+  created_at?: string
 }
 interface Asked {
   all: All
   op: Op
   me: ID
+  /** Whether they can make quotes and invoices. */
+  papers: boolean
   /** What is to be different. */
   row: object
   /** The row as it is, where there is one, and as it is to be. */
@@ -53,8 +56,12 @@ const sendable: Rule = ({ all, was, now, me }) => now.by_id === me && (!!now.pri
 
 export const CREW: Partial<Record<Table, Partial<Record<Op['do'], Rule>>>> = {
   staff: { set: self },
+  // what it says of these is for whoever can make quotes and invoices, and nobody else is asked about them
+  quotes: { add: ({ papers, now, me }) => papers && now.by_id === me, set: ({ papers, was, me }) => papers && was.by_id === me, del: ({ papers, was, me }) => papers && was.by_id === me },
+  clients: { add: ({ papers }) => papers },
+  money: { add: ({ papers, all, op, me }) => papers && !!all.jobs[op.key]?.staff.includes(me), set: ({ papers, all, op, me }) => papers && !!all.jobs[op.key]?.staff.includes(me) },
   people: { set: self },
-  jobs: { set: ({ row, was, me }) => !!was.staff?.includes(me) && Object.keys(row).every((k) => k === 'status') },
+  jobs: { add: ({ papers, now, me }) => papers && alone(now, me), del: ({ papers, was, me }) => papers && was.by_id === me && alone(was, me) && Date.now() - Date.parse(was.created_at ?? '') < 3600000, set: ({ row, was, me }) => !!was.staff?.includes(me) && Object.keys(row).every((k) => k === 'status') },
   tasks: { add: ({ now, on }) => on(now), set: ({ was, on }) => on(was), del: byThem },
   scenes: { set: ({ was, on }) => on(was) },
   visits: { add: (x) => alone(x.now, x.me) && loose(x), set: ({ was, now, me }) => was.by_id === me && alone(was, me) && alone(now, me), del: ({ was, me }) => was.by_id === me && alone(was, me) },
@@ -82,12 +89,12 @@ export const CREW: Partial<Record<Table, Partial<Record<Op['do'], Rule>>>> = {
 const open = (r: One) => r.state === 'asked' || r.state === 'declined'
 
 /** Whether somebody who works there may do this. What has gone in the meantime can be asked for again: nothing comes of it. */
-export function mayDo(all: All, op: Op, me: ID): boolean {
+export function mayDo(all: All, op: Op, { id: me, papers = false }: Pick<Who, 'id' | 'papers'>): boolean {
   const had = all[op.t][op.key] as One | undefined
   if (!had && op.do !== 'add') return true
   const was: One = had ?? {}
   const row: One = op.do === 'del' ? {} : op.row
-  const x: Asked = { all, op, me, row, was, now: { by_id: me, ...was, ...row }, on: (r) => !!r.job_id && !!all.jobs[r.job_id]?.staff.includes(me) }
+  const x: Asked = { all, op, me, papers, row, was, now: { by_id: me, ...was, ...row }, on: (r) => !!r.job_id && !!all.jobs[r.job_id]?.staff.includes(me) }
   // the same mark, put in on another device already
   const how = had && op.do === 'add' && CREW[op.t]?.set ? 'set' : op.do
   return !!CREW[op.t]?.[how]?.(x)

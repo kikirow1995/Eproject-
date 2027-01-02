@@ -4,6 +4,7 @@
 import type { ComponentType } from 'react'
 import type { Account, Backend } from './data/backend'
 import type { App } from './model/access'
+import type { Doc } from './model/documents'
 import type { Training } from './model/training'
 import type { Client, Day, ID, Job, Paying, Scene, ScenePic } from './model/types'
 
@@ -268,6 +269,17 @@ export interface Host {
     change?(id: string, was: JobSaid, is: JobSaid): Promise<(() => Promise<void>) | undefined>
     /** The quotes and the invoices on one, the first made first. Only for the creator. */
     papers?(id: string): Promise<Paper[]>
+    /** Every document there is: quotes, invoices, certificates, reports and drawings. The same list until something in it changes, which `watch` tells of. */
+    docs?(): readonly Doc[]
+    /** They are being looked at: see whether anything has been made there since. */
+    look?(): void
+    /** One of them as a PDF, as it would be sent now. */
+    docPdf?(d: Doc): Promise<{ blob: Blob; name: string }>
+    /** Open one there, with a way back here kept in sight. */
+    docOpen?(d: Doc): unknown
+    /** The builds themselves, each as a file that it can be opened from again, for whoever keeps them all. */
+    builds?(): { id: string; name: string; ref: string; mark: string }[]
+    buildFile?(id: string): Promise<{ blob: Blob; name: string }>
     certs(id: string): Promise<Issued[]>
     pdf(id: string, cert: string): Promise<{ blob: Blob; name: string }>
   }

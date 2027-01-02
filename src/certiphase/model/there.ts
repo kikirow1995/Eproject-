@@ -1,5 +1,6 @@
 // What EProject has for a job here: in a few words what there is on it, and what of its quotes and invoices is not written
-// down here yet. None of it is written down by itself. Each is offered, for the creator to press.
+// down here yet. The price that was accepted and the invoice that was sent are written down by themselves, once, where the
+// job has neither (data/passing.ts). Anything else is offered, for the creator to press.
 
 import type { Drawn, OnIt, Paper } from '../host'
 import { sumOf } from './charge'
@@ -250,4 +251,41 @@ export function papersFor(papers: Paper[], job: Job, all: Held, now = today()): 
     }
   }
   return lines.map((t) => (t.papers ? { ...t, papers: [...new Set([...mine, ...t.papers])] } : t))
+}
+
+// ── what goes over by itself ──
+
+/** Kept with the pieces of work that are down as a job's (Money.papers): what was last written down here from there. A figure that is still the same has not been touched by anybody since, and goes on being put right by itself. */
+const PRICE = '=price '
+const BILL = '=invoice '
+const billed = (net: number | null | undefined, vat: number | null | undefined, number: string) => `${BILL}${Number(net ?? 0)} ${Number(vat ?? 0)} ${number}`
+const isMark = (p: string) => p.startsWith(PRICE) || p.startsWith(BILL)
+/** What is down as a job's once one of these has been used. `number`: what its invoice has gone down under. */
+export const papersWith = (m: Pick<Money, 'papers'> | undefined, t: Told, number?: string): string[] => {
+  const mark = number !== undefined ? billed(t.net, t.vat, number) : t.agreed || t.key.endsWith('agreed') ? `${PRICE}${t.net}` : undefined
+  const marks = (m?.papers ?? []).filter((p) => isMark(p) && !(mark && p.startsWith(mark.startsWith(BILL) ? BILL : PRICE)))
+  return [...new Set([...(t.papers ?? []).filter((p) => !isMark(p)), ...marks, ...(mark ? [mark] : [])])]
+}
+/**
+ * Whether one of them can be written down with nobody asked: the price, where the job has none and has not had this one before, and the invoice,
+ * where the job has not been invoiced; and either of them again, where it has been changed there and not here. Not where there is anything to be
+ * said about it first, nor on a job that is charged by the hour, nor once it has been paid.
+ */
+export const passes = (t: Told, m: Money | undefined): boolean => {
+  if (t.hint || !t.papers?.length || m?.basis === 'hourly' || m?.paid_on) return false
+  const was = (start: string) => m?.papers.find((p) => p.startsWith(start))
+  if (t.key === 'agreed') {
+    if (t.does !== 'price' || m?.invoiced_on) return false
+    const last = was(PRICE)
+    return last ? last === `${PRICE}${Number(m?.quote_pence ?? NaN)}` : (m?.quote_pence ?? null) === null && !t.papers.every((p) => m?.papers.includes(p))
+  }
+  if (t.key !== 'invoiced') return false
+  const last = was(BILL)
+  if (!m?.invoiced_on) return t.does === 'invoice' && !last && (m?.invoice_pence ?? null) === null
+  return !!last && last === billed(m.invoice_pence, m.vat_pence, m.invoice_number) && last !== billed(t.net, t.vat, t.number.slice(0, 60) || m.invoice_number)
+}
+/** The one job here that a build is, where that is plain: with several, or with one that is only for a part of it, which of them a price is for is for the creator to say. */
+export const onlyJob = (build: string, jobs: readonly Job[]): Job | undefined => {
+  const its = jobs.filter((j) => j.eproject === build && j.status !== 'cancelled')
+  return its.length === 1 && !its[0].explain ? its[0] : undefined
 }

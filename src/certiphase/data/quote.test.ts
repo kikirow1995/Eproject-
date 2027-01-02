@@ -11,6 +11,7 @@ const at = '2027-01-04T09:00:00.000Z'
 const company = { name: 'Carter Electrical', phone: '01632 960 100', email: 'office@carter.example', address: 'Unit 3, Station Yard\nSampleton', web: '' }
 const client = { id: 'c1', created_at: at, updated_at: at, name: 'Mrs A. Patel', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '12 Hill Road\nSampleton', postcode: 'ZZ1 2AB', notes: 'Large dog' } as unknown as Client
 const quote: Quote = {
+  job_no: 'CP-27-0009',
   id: 'q1', created_at: at, updated_at: at, number: 'CQ-27-0001', client_id: 'c1', title: 'Garden lighting', about: 'Along the path and round the pond.', address: '', postcode: '', vat_rate: 20, reverse_rate: null,
   lines: [{ id: 'a', words: 'Supply and fit spike lights\nWith cable and glands', qty: 6, pence: 8500 }, { id: 'b', words: 'Discount', qty: 1, pence: -3000 }],
   made_on: '2027-01-05', until_on: '2027-02-04', terms: 'Half of it before we start.', state: 'draft', sent_on: null, decided_on: null, job_id: null, by_id: null,
@@ -27,7 +28,10 @@ describe('a quote as a PDF', () => {
     const all = await printed()
     for (const x of ['Carter Electrical', 'Quote CQ-27-0001', 'Mrs A. Patel', '12 Hill Road', 'Unit 3, Station Yard', '5 Jan 2027', '4 Feb 2027', 'Garden lighting', 'Along the path and round the pond.', 'With cable and glands', 'Terms', 'Half of it before we start.']) expect(all).toContain(x)
     expect(all.slice(all.indexOf('Total before VAT'), all.indexOf('Terms'))).toEqual(['Total before VAT', '£480.00', 'VAT at 20%', '£96.00', 'Total', '£576.00'])
-    expect(all.join(' ')).toContain('Please call 01632 960 100 or email office@carter.example, and give the quote number CQ-27-0001. This price is valid until 4 Feb 2027.')
+    expect(all).toEqual(expect.arrayContaining(['Job number', 'CP-27-0009']))
+    expect(all.join(' ')).toContain('Please call 01632 960 100 or email office@carter.example, and give the job number CP-27-0009. This price is valid until 4 Feb 2027.')
+    // one from before there was a number for it
+    expect((await printed({ job_no: '' })).join(' ')).toContain('give the quote number CQ-27-0001.')
     expect(all.join(' ')).not.toMatch(/dog|How to pay|Draft/i)
   })
   it('has how many and what each is only where there is more than one of something', async () => {

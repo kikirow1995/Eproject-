@@ -54,6 +54,9 @@ let going = false
 let again = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let tries = 0
+/** Whether whoever is shown can make quotes and invoices, as the account last said. The creator always can. */
+let makes = false
+const asSaid = (me: Host['me']): State['me'] => ({ ...me, papers: me.boss || makes })
 /** Goes up each time somebody else is shown, so that an answer meant for the last one is not taken for theirs. */
 let turn = 0
 
@@ -83,7 +86,7 @@ export async function start(h: Host): Promise<void> {
   touched = Date.now()
   if (whose !== h.me.id || h.backend.demo) return load(h)
   host = h
-  useCp.setState({ me: h.me })
+  useCp.setState({ me: asSaid(h.me) })
   // still being read: it goes on to the rest by itself once it has been
   if (ahead) return void (ahead = false)
   const { phase } = useCp.getState()
@@ -113,16 +116,18 @@ async function load(h: Host, early = false, on = false): Promise<void> {
   opened = {}
   unkept = new Set()
   clearTimeout(noting)
-  going = again = loose = asked = false
+  going = again = loose = asked = makes = false
   tries = 0
-  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], notAdded: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false, latest: false, has: [] })
+  useCp.setState({ phase: 'loading', me: asSaid(h.me), all: base, queue: [], notAdded: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false, latest: false, has: [] })
   try {
-    const [queue, notAdded, at, full, newest, hourly, latest, has, days, ...rows] = (await kv.many(['queue', 'notAdded', 'since', 'full', 'newest', 'hourly', 'latest', 'has', 'opened', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, NotAdded[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, boolean | undefined, Since[] | undefined, Opened | undefined, ...(All[Table] | undefined)[]]
+    const [queue, notAdded, at, full, newest, hourly, latest, has, papers, days, ...rows] = (await kv.many(['queue', 'notAdded', 'since', 'full', 'newest', 'hourly', 'latest', 'has', 'papers', 'opened', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, NotAdded[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, boolean | undefined, Since[] | undefined, boolean | undefined, Opened | undefined, ...(All[Table] | undefined)[]]
     if (mine !== turn) return
     opened = { ...days }
     since = at
+    makes = !!papers
     // what is waiting to be sent is there whether or not there was room for all of the rest, which is no good in part
     if (since) TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
+    useCp.setState({ me: asSaid(h.me) })
     useCp.setState({ ...(since ? { phase: 'ready' } : {}), full: !!full, newest: !!newest, hourly: !!hourly, latest: !!latest, has: has ?? [], queue: queue ?? [], notAdded: notAdded ?? [], all: seen(queue ?? []) })
   } catch {
     // nothing can be kept on this device: everything is fetched each time instead
@@ -559,6 +564,11 @@ async function fetchIn(mine: number): Promise<void> {
     useCp.setState({ full, newest, hourly, latest, has })
     void Promise.all([kv.set('full', full), kv.set('newest', newest), kv.set('hourly', hourly), kv.set('latest', latest), kv.set('has', has)]).catch(() => {})
   }
+  if (!!got.papers !== makes) {
+    makes = !!got.papers
+    useCp.setState((s) => ({ me: asSaid(s.me) }))
+    void kv.set('papers', makes).catch(() => {})
+  }
   const queue = useCp.getState().queue.filter((o) => !gone.has(o.id))
   if (changed.size || queue.length !== useCp.getState().queue.length) {
     base = next as unknown as All
@@ -596,6 +606,12 @@ export function listOf<T extends Table>(all: All, t: T): Tables[T][] {
 export const useRows = <T extends Table>(t: T): Tables[T][] => useCp((s) => listOf(s.all, t))
 export const useRow = <T extends Table>(t: T, id: ID | null | undefined): Tables[T] | undefined => useCp((s) => (id ? (s.all[t][id] as Tables[T] | undefined) : undefined))
 export const useMe = () => useCp((s) => s.me)
+/** Whether they can make quotes and invoices here: the creator, and an engineer who has EProject as well unless the creator has said not. */
+export const useMakes = (): boolean => useCp((s) => s.me.boss || !!s.me.papers)
+export const makesNow = (): boolean => {
+  const { me } = useCp.getState()
+  return me.boss || !!me.papers
+}
 /** Whether the account has been brought up to date with this version of the app. */
 export const useFull = () => useCp((s) => s.full)
 /** Whether it has tasks and equipment lists. */

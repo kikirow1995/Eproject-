@@ -68,6 +68,8 @@ export interface Choices {
   review: string
   /** As much of it as has been put in here. The rest is as it is in EProject, for whoever has that as well (payOf in ./invoice). */
   pay?: Partial<Paying>
+  /** What the creator has under Settings in EProject for what is charged and how it is paid, for the engineers who make quotes and invoices here: how to be paid, and the VAT. What an hour costs is not in it. It is put here by the creator's own device. */
+  usual?: { pay: Partial<Paying>; vat_rate: number | null; reverse?: number; own: boolean }
 }
 
 export interface Settings extends Row {
@@ -90,6 +92,8 @@ export interface Staff extends Row {
   active: boolean
   /** Who they report to. Nobody: to the creator, who is above everybody. */
   above: ID | null
+  /** Whether they can make quotes and invoices. It only says anything of an engineer who has EProject as well, and is the creator's to say. */
+  papers: boolean
 }
 
 export interface Person extends Row {
@@ -205,6 +209,8 @@ export interface Money extends Row {
   reminded_on: Day | null
   /** What was quoted and invoiced for it in EProject, by the ids of the quotes. A build there can be several jobs here, and each of these is only for one of them. */
   papers: string[]
+  /** Who made the invoice. Nobody: there is none, or it is from before that was kept. */
+  billed_by: ID | null
 }
 
 /** One invoice for a job that is charged by the hour: what was charged for the time, for the materials, and for anything else. All of it but the last before VAT. */
@@ -323,7 +329,7 @@ export interface Note extends Row {
   by_id: ID | null
 }
 
-export type FileKind = 'photo' | 'before' | 'during' | 'after' | 'signature' | 'certificate' | 'drawing' | 'invoice' | 'receipt' | 'payslip' | 'contract' | 'policy' | 'safety' | 'training' | 'sick' | 'other'
+export type FileKind = 'photo' | 'before' | 'during' | 'after' | 'signature' | 'certificate' | 'drawing' | 'invoice' | 'receipt' | 'payslip' | 'contract' | 'policy' | 'safety' | 'training' | 'sick' | 'other' | 'report'
 export interface Filed extends Row {
   job_id: ID | null
   staff_id: ID | null
@@ -713,6 +719,8 @@ export type QuoteState = 'draft' | 'sent' | 'accepted' | 'declined'
 /** A price for a customer that is written here. Accepted, it becomes a job. Only the creator ever sees one. */
 export interface Quote extends Row {
   number: string
+  /** The number of the job that it is for, or that it would be: everything about a job goes by that, here and in EProject. */
+  job_no: string
   client_id: ID | null
   title: string
   about: string
@@ -798,18 +806,19 @@ export const HOURLY_IN: Partial<Record<Table, string[]>> = { money: ['basis', 'r
 export const LATEST: Table[] = ['rates', 'client_notes', 'withheld']
 export const LATEST_IN: Partial<Record<Table, string[]>> = { costs: ['vat_pence', 'paid_on'], bonuses: ['off_on'] }
 /** What has been added since: to a table, or as a table of its own. An account says by name which of these it has a place for (Pulled.has). */
-export type Since = 'record_only' | 'scenes' | 'invoices' | 'own_tasks' | 'ranks' | 'quotes'
-export const SINCE: readonly Since[] = ['record_only', 'scenes', 'invoices', 'own_tasks', 'ranks', 'quotes']
+export type Since = 'record_only' | 'scenes' | 'invoices' | 'own_tasks' | 'ranks' | 'quotes' | 'numbers'
+export const SINCE: readonly Since[] = ['record_only', 'scenes', 'invoices', 'own_tasks', 'ranks', 'quotes', 'numbers']
 /** The tables that came with one of them. */
 export const SINCE_ALL: Partial<Record<Table, Since>> = { quotes: 'quotes' }
 /** And the columns that came with each of them. */
 export const SINCE_IN: Partial<Record<Table, Partial<Record<Since, readonly string[]>>>> = {
   bills: { record_only: ['record_only'] },
   costs: { record_only: ['record_only'] },
-  money: { invoices: ['due_on', 'invoice_words', 'reverse_rate', 'reminded_on', 'papers'] },
+  money: { invoices: ['due_on', 'invoice_words', 'reverse_rate', 'reminded_on', 'papers'], numbers: ['billed_by'] },
   charges: { invoices: ['due_on', 'words', 'reverse_rate', 'reminded_on'] },
   certs: { invoices: ['asked_on'] },
-  staff: { ranks: ['above'] },
+  staff: { ranks: ['above'], numbers: ['papers'] },
+  quotes: { numbers: ['job_no'] },
   todos: { own_tasks: ['private', 'told'] },
   files: { own_tasks: ['todo_id'] },
 }

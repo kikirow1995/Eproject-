@@ -22,7 +22,7 @@ import { DANGER, EV, HANDOVER, ISOLATION, MEIWC, MEIWC_MANY, REMEDIAL, RISK, VIS
 import { PAT } from './formsPat'
 import { SHEET_BOARD, SHEET_COMMENTS, SHEET_DEVIATIONS, SHEET_OBSERVATIONS } from './formsSheets'
 import { PV, PV_ARRAY, PV_CHECK, PV_HANDOVER, PV_INSPECT, SSEG } from './formsSolar'
-import { certShort, certTitle, LAID, OTHER } from './names'
+import { certShort, certTitle, LAID, OTHER, saysReference } from './names'
 import { blank, chkKey, holds, isItemKey, ITEM_KEYS, manyOf, mayBeUnsigned, notHere, str, type FormDef, type SectionDef } from './schema'
 import { SECOND } from './second'
 
@@ -63,7 +63,7 @@ export const pickOn = (c: { formId: string; data?: Record<string, unknown> }): s
 
 /** The lists that a form had on its second layout and has no longer. What is ticked on one of those has nowhere to be shown on the form of today. */
 const DROPPED = Object.fromEntries(Object.entries(SECOND).map(([id, old]) => [id, old!.sections.filter((s) => s.kind === 'checklist' && !FORM[id]?.sections.some((x) => x.id === s.id)).map((s) => `chk:${s.id}:`)]))
-type Of = Pick<Certificate, 'formId'> & Partial<Pick<Certificate, 'file' | 'from' | 'laid' | 'status' | 'data'>>
+type Of = Pick<Certificate, 'formId'> & Partial<Pick<Certificate, 'file' | 'from' | 'laid' | 'status' | 'data' | 'snapshot'>>
 const ticked = (c: Of) => !!DROPPED[c.formId]?.length && Object.entries(c.data ?? {}).some(([k, v]) => str(v) !== '' && DROPPED[c.formId].some((at) => k.startsWith(at)))
 
 /**
@@ -191,9 +191,17 @@ function copied(form: FormDef, from: Pick<NonNullable<Certificate['from']>, 'sta
   return made
 }
 
+const referenced = new WeakMap<FormDef, FormDef>()
+function asReference(form: FormDef | undefined): FormDef | undefined {
+  if (!form) return form
+  let was = referenced.get(form)
+  if (!was) referenced.set(form, (was = { ...form, sections: form.sections.map((s) => (s.kind === 'fields' ? { ...s, fields: s.fields.map((f) => (f.id === 'jobRef' ? { ...f, label: 'Job reference' } : f)) } : s)) }))
+  return was
+}
+
 /** The form a certificate is on, as it was laid out when it went out. One from outside may be on none of these: it goes by what was said of it. */
 export function formOf(c: Of): FormDef | undefined {
-  const form = laidOut(c)
+  const form = c.status === 'issued' && saysReference(c) ? asReference(laidOut(c)) : laidOut(c)
   if (form && c.from) return copied(form, c.from)
   // an amendment of one that was copied goes on having what that had no box for
   if (form && c.data?.also && (c.laid || c.status !== 'issued')) return copied(form, { standard: STANDARD })

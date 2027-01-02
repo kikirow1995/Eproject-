@@ -1470,7 +1470,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'A quote and an invoice',
-        say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it, with your bank details on. Quotes, on the main menu, has them all, and starts one for a client with no build.',
+        say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it, with your bank details on. Documents, on the main menu, has them all, and starts one for a client with no build.',
         ui: { pricePage: 'quote' },
         settings: (s, p) => void (s.trade = { ...tradeOf(s), prices: { ...pricesFor(p), ...tradeOf(s).prices } }),
         run: (p, c) => {

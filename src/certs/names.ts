@@ -91,3 +91,6 @@ export const nameAndNo = (c: Pick<Certificate, 'formId' | 'file' | 'number' | 'r
   return no.toLowerCase().includes(what.toLowerCase()) ? no : [what, no].filter(Boolean).join(' ')
 }
 export const certTitle = (c: Pick<Certificate, 'formId' | 'file'>): string => (c.formId === OTHER && c.file?.kind) || formTitle(c.formId)
+
+/** A handover that went out before every job had a number: what it says there is a job reference, and goes on being one. */
+export const saysReference = (c: Pick<Certificate, 'formId'> & Partial<Pick<Certificate, 'status' | 'snapshot'>>): boolean => c.formId === 'handover' && c.status === 'issued' && !c.snapshot?.job

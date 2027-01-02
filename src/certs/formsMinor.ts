@@ -677,7 +677,7 @@ export const HANDOVER: FormDef = {
         d('jobDate', 'Date', 3),
         t('jobArrive', 'Arrived', 2),
         t('jobLeave', 'Left', 2),
-        t('jobRef', 'Job reference', 2, { quiet: true }),
+        t('jobRef', 'Job number', 2, { quiet: true }),
         yn('jobDone', 'The work is', 3, ['Finished', 'To be continued'], { need: 'should' }),
         a('extent', 'Work carried out', { ask: true }),
         a('jobRest', 'What is still to be done', { ask: true, need: 'should', when: 'jobDone=To be continued' }),

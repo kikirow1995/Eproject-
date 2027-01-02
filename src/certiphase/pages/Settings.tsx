@@ -105,6 +105,7 @@ function Numbers() {
   if (!s) return null
   const put = (x: Partial<Settings>) => set('settings', s.id, x as never)
   // as it is once somebody has given it a number: that one is carried on from, whatever year it is
+  const both = !!theHost().eproject
   const from = (job_next: number): Settings => ({ ...s, job_next, job_counted: new Date().getFullYear() })
   const n = nextAt(s, jobs)
   const next = [n]
@@ -129,7 +130,7 @@ function Numbers() {
           <dt>Next job number</dt><dd><Tag big>{numberAt(s, n)}</Tag></dd>
           <dt>Followed by</dt><dd className="cp-num"><Dotted by="," of={next.slice(1).map((x) => numberAt(s, x))} /></dd>
         </dl>
-        <p className="cp-2 cp-sm" style={{ marginTop: 14 }}>Numbers are assigned automatically when a job is created and are never reused.</p>
+        <p className="cp-2 cp-sm" style={{ marginTop: 14 }}>{both ? 'A number is given to each job, to each build in EProject and to each new quote, and is never used twice. Everything that is made for a job goes by its number, in both apps.' : 'A number is given to each job and to each new quote, and is never used twice. Everything that is made for a job goes by its number.'}</p>
       </Card>
     </div>
   )

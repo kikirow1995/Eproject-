@@ -26,7 +26,7 @@ export async function quotePdf(q: Quote, c: Client | undefined, pay: Paying): Pr
   if (site.own && tidy(site.address + site.postcode) !== tidy(`${c?.address ?? ''}${c?.postcode ?? ''}`)) who.splice(1, 0, ['Work to be carried out at', lines(site.address, site.postcode)])
   on.facts(who.filter(([, s]) => s))
   on.y += 3
-  on.facts(([['Quote date', full(q.made_on)], ['Valid until', q.until_on ? full(q.until_on) : ''], ['Quote number', q.number]] as [string, string][]).filter(([, s]) => s))
+  on.facts(([['Quote date', full(q.made_on)], ['Valid until', q.until_on ? full(q.until_on) : ''], ['Quote number', q.number], ['Job number', q.job_no]] as [string, string][]).filter(([, s]) => s))
   on.y += 1
 
   // ── what it is for ──
@@ -61,7 +61,7 @@ export async function quotePdf(q: Quote, c: Client | undefined, pay: Paying): Pr
   on.room(28)
   heading('To go ahead')
   const ways = [co.phone.trim() && `call ${co.phone.trim()}`, co.email.trim() && `email ${co.email.trim()}`].filter(Boolean).join(' or ')
-  text(`${ways ? `Please ${ways}` : 'Please reply to the message that this came with'}, and give the quote number ${q.number}.${q.until_on ? ` This price is valid until ${full(q.until_on)}.` : ''}`)
+  text(`${ways ? `Please ${ways}` : 'Please reply to the message that this came with'}, and give the ${q.job_no ? `job number ${q.job_no}` : `quote number ${q.number}`}.${q.until_on ? ` This price is valid until ${full(q.until_on)}.` : ''}`)
   const named = [`Quote ${q.number}`, co.name].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, '-')
   return { blob: on.finish(), name: `${named}.pdf` }
 }

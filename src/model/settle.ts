@@ -83,9 +83,14 @@ const together = (a: string[] | undefined, b: string[] | undefined): string[] =>
 const higher = (a: unknown, b: unknown): number => Math.max(Number(a) || 1, Number(b) || 1)
 const alike = (a: string | undefined, b: string | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase()
 
+/** The next job number, where they are numbered on the device: the one of the later year, or the higher of the two. */
+const laterJob = (a: Settings['jobSeq'], b: Settings['jobSeq']): Settings['jobSeq'] => (!a || !b ? (a ?? b) : a.year !== b.year ? (a.year > b.year ? a : b) : { year: a.year, next: higher(a.next, b.next) })
+
 /** Settings that were changed on two devices since they were last the same. The next number of each kind is the higher of the two. */
 export function bothChanged(from: Settings, mine: Settings, theirs: Settings): Settings {
   const out = { ...threeWays(from, mine, theirs), certSeq: higher(mine.certSeq, theirs.certSeq) }
+  const job = laterJob(mine.jobSeq, theirs.jobSeq)
+  if (job) out.jobSeq = job
   if (out.trade) out.trade = { ...out.trade, quoteSeq: higher(mine.trade?.quoteSeq, theirs.trade?.quoteSeq), invoiceSeq: higher(mine.trade?.invoiceSeq, theirs.trade?.invoiceSeq) }
   if (theirs.filing && mine.filing) out.filing = joinFiling(mine.filing, theirs.filing)
   return out
@@ -101,6 +106,8 @@ export function tookIn(mine: Settings, theirs: Partial<Settings>): Settings {
   // nothing set up yet: a new phone, which takes on the look of the old one
   if (!mine.company.name && !mine.engineers.length && theirs.theme) out.theme = theirs.theme
   if (Array.isArray(theirs.engineers)) out.engineers = [...mine.engineers, ...theirs.engineers.filter((x) => !mine.engineers.some((y) => y.id === x.id || alike(y.name, x.name)))]
+  const job = laterJob(mine.jobSeq, theirs.jobSeq)
+  if (job) out.jobSeq = job
   out.hints ??= theirs.hints
   out.noAi ??= theirs.noAi
   out.lastBackup ??= theirs.lastBackup

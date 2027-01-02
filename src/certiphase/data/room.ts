@@ -38,7 +38,7 @@ export const ROOM: { [T in Table]?: Record<string, number> } = {
   kit: { name: 200, ident: 100, note: 2000, fault: 1000 },
   handovers: { words: 4000, query: 1000, signed_name: 200 },
   costs: { note: 1000, reply: 1000 },
-  quotes: { number: 40, title: 200, about: 10000, address: 500, postcode: 20, terms: 4000 },
+  quotes: { number: 40, title: 200, about: 10000, address: 500, postcode: 20, terms: 4000, job_no: 40 },
 }
 /** The pages of an invoice or a receipt after the first one. */
 export const MORE_PAGES = 20

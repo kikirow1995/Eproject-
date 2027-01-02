@@ -7,7 +7,7 @@
 
 import { choicesOf } from '../model/choices'
 import { paidBy } from '../model/bonus'
-import { goesOn, isDone, nextAt, numberAt } from '../model/jobs'
+import { goesOn, isDone, nextAt, numberAt, numbersIn } from '../model/jobs'
 import { invoiced } from '../model/charge'
 import { owed, paidInFull, pounds } from '../model/money'
 import { quoteNumber } from '../model/quote'
@@ -20,6 +20,8 @@ import { between, dayOf, short, timeOf, today } from '../model/when'
 export interface Who {
   id: ID
   boss: boolean
+  /** Can make quotes and invoices, and is not the creator: an engineer who has EProject as well. */
+  papers?: boolean
 }
 /** One change. `at`: when it was made, so that what follows from it comes out the same however often it is worked out. */
 export type Op = { id: string; t: Table; key: ID; at?: string } & ({ do: 'add' | 'set'; row: Record<string, unknown> } | { do: 'del' })
@@ -29,14 +31,14 @@ const c = choicesOf(undefined)
 /** A new one of each, before anything has been put in it: the same as the database starts them with. */
 const BLANK: { [T in Table]: () => Bare<T> } = {
   settings: () => ({ job_prefix: 'CP-', job_year: true, job_digits: 4, job_next: 1, job_restart: true, job_counted: new Date().getFullYear(), data: {} }),
-  staff: () => ({ name: '', title: '', phone: '', colour: 0, photo: null, boss: false, active: true, above: null }),
+  staff: () => ({ name: '', title: '', phone: '', colour: 0, photo: null, boss: false, active: true, above: null, papers: true }),
   people: () => ({ email: '', started_on: null, left_on: null, days: c.day.days, day_start: c.day.start, day_end: c.day.end, break_mins: c.day.break_mins, leave_days: c.leave.days, leave_extra: {}, address: '', postcode: '', kin_name: '', kin_phone: '', kin_is: '', sizes: {} }),
   pay: () => ({ hour_pence: 0, cost_pence: 0, shown: false }),
   rates: () => ({ staff_id: '', from_on: today(), hour_pence: 0, cost_pence: 0 }),
   clients: () => ({ name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '', archived: false }),
   client_notes: () => ({ notes: '' }),
   jobs: () => ({ number: '', title: '', kind: '', status: 'new', urgent: false, client_id: null, site: '', address: '', postcode: '', contact: '', contact_phone: '', access: '', about: '', due_on: null, hours: null, staff: [], returns: 0, eproject: null, explain: null, finished_at: null, finished_by: null, closed_at: null, filed: null, by_id: null }),
-  money: () => ({ basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '', due_on: null, invoice_words: '', reverse_rate: null, reminded_on: null, papers: [] }),
+  money: () => ({ basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '', due_on: null, invoice_words: '', reverse_rate: null, reminded_on: null, papers: [], billed_by: null }),
   payments: () => ({ job_id: '', on_day: today(), pence: 0, how: 'bank', note: '', by_id: null }),
   charges: () => ({ job_id: '', on_day: today(), number: '', labour_pence: 0, material_pence: 0, other_pence: 0, other_for: '', vat_pence: 0, due_on: null, words: '', reverse_rate: null, reminded_on: null, by_id: null }),
   tasks: () => ({ job_id: '', text: '', sort: 0, done_at: null, done_by: null, by_id: null }),
@@ -69,7 +71,7 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   costs: () => ({ staff_id: '', kind: 'other', on_day: today(), pence: 0, vat_pence: null, miles: null, job_id: null, record_only: false, note: '', file_id: null, pages: [], state: 'asked', reply: '', decided_at: null, paid_on: null }),
   alerts: () => ({ to_id: '', kind: '', title: '', text: '', page: '', ref: null, at: new Date().toISOString(), read_at: null }),
   log: () => ({ job_id: '', by_id: null, what: 'made', detail: '', was: null, returns: null }),
-  quotes: () => ({ number: '', client_id: null, title: '', about: '', address: '', postcode: '', lines: [], vat_rate: null, reverse_rate: null, made_on: today(), until_on: null, terms: '', state: 'draft', sent_on: null, decided_on: null, job_id: null, by_id: null }),
+  quotes: () => ({ number: '', job_no: '', client_id: null, title: '', about: '', address: '', postcode: '', lines: [], vat_rate: null, reverse_rate: null, made_on: today(), until_on: null, terms: '', state: 'draft', sent_on: null, decided_on: null, job_id: null, by_id: null }),
 }
 /** These say who made them. */
 const SIGNED = new Set<Table>(['jobs', 'payments', 'charges', 'tasks', 'visits', 'notes', 'files', 'bills', 'materials', 'certs', 'ticks', 'awards', 'todos', 'passes', 'handovers', 'posts', 'quotes'])
@@ -84,7 +86,7 @@ export const GOES_BY = {
 export const goingBy = (all: All, t: keyof typeof GOES_BY, id: ID): { t: Table; id: ID; box: string }[] =>
   GOES_BY[t].flatMap(([x, box]) => (Object.values(all[x]) as Row[]).filter((r) => (r as unknown as Record<string, unknown>)[box] === id).map((r) => ({ t: x, id: r.id, box })))
 /** The messages that are about something, by its own id: they go when it does. */
-const TOLD_OF: { [T in Table]?: readonly string[] } = { jobs: ['job', 'finished', 'unfinished', 'note'], times: ['times'], files: ['paper'], bills: ['bill'], leave: ['leave'], bonuses: ['measure'], answers: ['measure'], ticks: ['measure'], awards: ['award'], reviews: ['review'], todos: ['task'], dones: ['task'], passes: ['task'], posts: ['post'], kit: ['kit'], costs: ['cost'] }
+const TOLD_OF: { [T in Table]?: readonly string[] } = { jobs: ['job', 'finished', 'unfinished', 'note', 'invoice'], quotes: ['quote'], times: ['times'], files: ['paper'], bills: ['bill'], leave: ['leave'], bonuses: ['measure'], answers: ['measure'], ticks: ['measure'], awards: ['award'], reviews: ['review'], todos: ['task'], dones: ['task'], passes: ['task'], posts: ['post'], kit: ['kit'], costs: ['cost'] }
 /** A row with nothing missing. One that came from an account that has not been brought up to date is without what came later. */
 export const whole = <T extends Table>(t: T, row: Tables[T]): Tables[T] => ({ ...BLANK[t](), ...row }) as Tables[T]
 /** What says how much something cost. That is the creator's to know, and whoever's put it in, and everybody's on the job where the creator has said so. */
@@ -192,6 +194,23 @@ function taskRefusal(all: All, op: Op & { t: 'todos' | 'dones' | 'passes' }, me:
   return t.told && !shown && !x.note?.trim() && !isAlone(t) ? 'Say what was done, or add a photo, before this is sent as completed.' : undefined
 }
 
+/** The same for what somebody who is not the creator makes: a quote, or the invoice for a job of theirs. The database says the same: private.cp_money_mine. */
+function paperRefusal(all: All, op: Op, me: Who): string | undefined {
+  if (!me.papers) return NOT_YOURS
+  const mine = (job: unknown) => !!all.jobs[job as ID]?.staff.includes(me.id)
+  if (op.t === 'quotes') {
+    const q = all.quotes[op.key] as Tables['quotes'] | undefined
+    if (q ? q.by_id !== me.id : op.do !== 'add') return q ? NOT_YOURS : undefined
+    return op.do !== 'del' && op.row.job_id && !mine(op.row.job_id) ? NOT_YOURS : undefined
+  }
+  if (op.do === 'del' || !mine(op.key)) return NOT_YOURS
+  const m = all.money[op.key] as Tables['money'] | undefined
+  if (m?.basis === 'hourly') return 'This job is charged by the hour, so its invoices are made by the creator.'
+  if (m?.invoiced_on && m.billed_by !== me.id) return 'Only whoever made this invoice, or the creator, can change it.'
+  if (m?.invoiced_on && op.row.invoiced_on === null && Object.values(all.payments).some((p) => p.job_id === op.key)) return 'There is a payment for this invoice, so only the creator can delete it.'
+  return undefined
+}
+
 /** Why something cannot be done, in the words that the database would use. The demo and the tests go by it: for real the database says so itself. */
 export function refusal(all: All, op: Op, me: Who): string | undefined {
   const old = all[op.t][op.key] as never as Record<string, never> | undefined
@@ -214,7 +233,8 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
   // they are made, changed and taken away on the build: here they are ticked
   if (op.t === 'scenes' && (op.do !== 'set' || Object.keys(op.row).some((k) => k !== 'done_at' && k !== 'done_by'))) return NOT_YOURS
   if (me.boss) return undefined
-  if (op.t === 'rates' || op.t === 'client_notes' || op.t === 'withheld' || op.t === 'quotes') return NOT_YOURS
+  if (op.t === 'rates' || op.t === 'client_notes' || op.t === 'withheld') return NOT_YOURS
+  if (op.t === 'quotes' || op.t === 'money') return paperRefusal(all, op, me)
   const now = op.at ?? new Date().toISOString()
   const job = op.t === 'jobs' ? all.jobs[op.key] : undefined
   if (job && op.do === 'set' && op.row.status && op.row.status !== job.status) {
@@ -380,6 +400,15 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     return n === 1 ? '1 item' : `${n} items`
   }
 
+  /** A job's number, out of the one series that there is for the jobs and for what may become one. */
+  const nextJob = (): string => {
+    const s = d.list('settings')[0]
+    if (!s) return ''
+    const n = nextAt(s, numbersIn(d.all))
+    d.put('settings', { ...s, job_next: n + 1, job_counted: new Date().getFullYear() })
+    return numberAt(s, n)
+  }
+
   const t = op.t
   const old = from[t][op.key] as Tables[Table] | undefined
   if (op.do === 'del') {
@@ -402,12 +431,10 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
   } else if (op.do === 'add') {
     const row = { ...BLANK[t](), id: op.key, created_at: now, ...op.row, updated_at: now } as Record<string, unknown>
     if (SIGNED.has(t) && (!row.by_id || !me.boss)) row.by_id = me.id
-    if (t === 'jobs' && !row.number) {
-      const s = d.list('settings')[0]
-      const n = s && nextAt(s, d.list('jobs'))
-      row.number = s && n ? numberAt(s, n) : ''
-      if (s && n) d.put('settings', { ...s, job_next: n + 1, job_counted: new Date().getFullYear() })
-    }
+    if (t === 'jobs' && !row.number) row.number = nextJob()
+    // with no job yet it has the number that the job will have
+    if (t === 'quotes') row.job_no = (d.all.jobs[row.job_id as ID]?.number ?? String(row.job_no ?? '').trim()) || nextJob()
+    if (t === 'money') Object.assign(row, me.boss ? {} : { basis: 'price', rate_pence: null, markup: null, vat_rate: null, paid_on: null, notes: '' }, { billed_by: row.invoiced_on ? me.id : null })
     // they were taken off the job before this got through: what they did and what they paid is kept, without it. The database does the same: private.cp_job_of_mine
     if (!me.boss && row.job_id && (t === 'times' || t === 'bills' || t === 'costs') && !d.all.jobs[row.job_id as ID]?.staff.includes(me.id)) row.job_id = null
     if (t === 'leave' && !me.boss) row.state = row.kind === 'sick' ? 'agreed' : 'asked'
@@ -432,6 +459,12 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     // a price that they were never told of comes back with the rest of the line as none, and that does not take it away
     if (t === 'materials' && !me.boss && patch.pence === null && (old as Tables['materials']).by_id !== me.id) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'pence'))
     if ((t === 'bills' || t === 'costs') && !me.boss && 'record_only' in patch) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'record_only'))
+    if (t === 'quotes' && ('job_id' in patch || 'job_no' in patch)) patch = { ...patch, job_no: (d.all.jobs[(patch.job_id ?? (old as Tables['quotes']).job_id) as ID]?.number ?? String(patch.job_no ?? '').trim()) || (old as Tables['quotes']).job_no }
+    if (t === 'money') {
+      const m = old as Tables['money']
+      if (!me.boss) patch = Object.fromEntries(Object.entries(patch).filter(([k]) => !['basis', 'rate_pence', 'markup', 'vat_rate', 'paid_on', 'notes'].includes(k)))
+      if ('invoiced_on' in patch) patch = { ...patch, billed_by: !patch.invoiced_on ? null : m.invoiced_on ? m.billed_by : me.id }
+    }
     if (t === 'tasks' && 'done_at' in patch) patch = { ...patch, done_by: patch.done_at ? me.id : null }
     // ticked already, it stays as it was ticked. The database does the same: private.cp_scene_before
     if (t === 'scenes') patch = 'done_at' in patch && !!patch.done_at !== !!(old as Scene).done_at ? { done_at: patch.done_at, done_by: patch.done_at ? me.id : null, ticked_at: now, to_hear: true } : {}
@@ -515,6 +548,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     const filed = !putAway(is) ? null : was?.filed && putAway(was) && was.client_id === is.client_id ? was.filed : asFiled(d.all.clients[is.client_id ?? ''])
     if (JSON.stringify(filed) !== JSON.stringify(is.filed ?? null)) d.change('jobs', op.key, { filed })
   }
+  // whatever goes by a job's number goes by its new one
+  if (t === 'jobs' && old && d.all.jobs[op.key]?.number && d.all.jobs[op.key].number !== (old as Job).number) for (const q of d.list('quotes')) if (q.job_id === op.key) d.change('quotes', q.id, { job_no: d.all.jobs[op.key].number })
   // what a job says it has been invoiced for is what its invoices come to
   const jobsOf = [...new Set(t === 'money' ? [op.key] : t === 'payments' || t === 'charges' ? [(old as Tables['payments'] | undefined)?.job_id, (d.all[t][op.key] as Tables['payments'] | undefined)?.job_id] : [])].filter((job): job is ID => !!job && !!d.all.jobs[job])
   if (t === 'charges')
@@ -686,6 +721,15 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'kit' && r.staff_id && r.staff_id !== o.staff_id) given(d.all.kit[op.key])
     if (t === 'kit' && r.fault && r.fault !== o.fault) tellBoss('kit', `Fault reported: ${r.name}`, r.fault, 'kit', op.key)
   }
+  // the creator is told of what somebody else has made, and not of a quote that has gone again
+  if (!me.boss && t === 'quotes' && op.do === 'add') {
+    const q = d.all.quotes[op.key]
+    tellBoss('quote', `Quote ${q.number} made by ${firstName(d, me.id)}`, [q.job_no, q.title].filter(Boolean).join(' · '), 'documents', q.id)
+  }
+  if (!me.boss && t === 'money' && d.all.money[op.key]?.invoiced_on && !(old as Tables['money'] | undefined)?.invoiced_on) {
+    const j = d.all.jobs[op.key]
+    tellBoss('invoice', `Invoice ${d.all.money[op.key].invoice_number || j?.number} made by ${firstName(d, me.id)}`, jobCalled(j), 'job', op.key)
+  }
   return d.all
 }
 
@@ -718,12 +762,17 @@ export function visibleTo(all: All, me: Who): All {
   // one from a day that is still to come is the creator’s to tell them of
   keep('rates', (r) => r.staff_id === me.id && !!all.pay[me.id]?.shown && r.from_on <= today())
   for (const t of ['pay', 'rates'] as const) without(t, () => ['cost_pence'])
-  for (const t of ['money', 'payments', 'charges', 'links', 'client_notes', 'withheld', 'quotes'] as const) keep(t, () => false)
+  for (const t of ['links', 'client_notes', 'withheld'] as const) keep(t, () => false)
+  // what is charged for a job is for whoever makes the quotes and the invoices, and not what the creator has noted of it
+  for (const t of ['payments', 'charges'] as const) keep(t, ((r: { job_id: ID }) => !!me.papers && mine.has(r.job_id)) as never)
+  keep('money', (r) => !!me.papers && mine.has(r.id))
+  without('money', () => ['notes'])
+  keep('quotes', (r) => !!me.papers && (r.by_id === me.id || (!!r.job_id && mine.has(r.job_id))))
   out.settings = Object.fromEntries(Object.entries(all.settings).map(([id, s]) => [id, { ...s, data: Object.fromEntries(Object.entries(s.data).filter(([k]) => k !== 'left')) }]))
   const shared = new Set(Object.values(all.bonuses).filter((b) => b.active && b.who === 'team' && forMe(b)).map((b) => b.id))
   for (const t of ['answers', 'ticks'] as const) keep(t, ((r: { staff_id: ID; bonus_id: ID }) => own(r) || shared.has(r.bonus_id)) as never)
   keep('jobs', (r) => mine.has(r.id))
-  keep('clients', (r) => clients.has(r.id))
+  keep('clients', (r) => !!me.papers || clients.has(r.id))
   for (const t of ['tasks', 'scenes', 'materials', 'certs', 'log'] as const) keep(t, onJob as never)
   keep('visits', (r) => r.staff.includes(me.id))
   for (const t of ['times', 'leave', 'targets', 'counts', 'awards', 'seen', 'quals', 'costs', 'handovers'] as const) keep(t, own as never)

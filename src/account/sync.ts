@@ -579,6 +579,8 @@ let nudge = (_ms: number, _sent?: boolean): void => {}
 /** When everything was last looked at, and nothing was wrong. */
 let allRound = 0
 
+/** A page has been opened that is to have what somebody else has only just made. Gone in and out of, it asks once. */
+export const freshenHere = (): void => void (Date.now() - allRound > 5000 && syncNow())
 /**
  * Bring this device and the account together now. Never two at once: asked again meanwhile, it goes round once more.
  * `sent`: somebody has only stopped for a moment, so what they changed is sent, and the rest is left for the round that is made every minute.

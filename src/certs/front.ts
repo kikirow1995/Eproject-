@@ -5,7 +5,7 @@ import { inOneLine } from '../model/address'
 import { dayWriter } from '../model/basics'
 import type { Certificate, Project } from '../model/types'
 import { addMonths, laidOn, nextDue } from './due'
-import { nextKind } from './names'
+import { nextKind, saysReference } from './names'
 import { certNo } from './numbering'
 import { boards, counted, hasReadings, manyOf, placeOn, rows, str } from './schema'
 import { codesOn, isCoded, verdictOf, type Codes, type Judged, type Verdict } from './verdict'
@@ -92,7 +92,7 @@ const FACTS: Record<string, (d: Data) => [string, string][]> = {
   danger: (d) => [['Found', list(day(d, 'dangerDate'), d.dangerTime).join(', ')], ['Where', str(d.dangerWhere)]],
   isolation: (d) => [['Isolated', list(day(d, 'isoDate'), d.isoTime).join(', ')], ['Circuit', str(d.circuitRef)]],
   risk: (d) => [['Assessed', day(d, 'raDate')]],
-  handover: (d) => [['Date', day(d, 'jobDate')], ['On site', time(d.jobArrive, d.jobLeave)], ['Job reference', str(d.jobRef)]],
+  handover: (d) => [['Date', day(d, 'jobDate')], ['On site', time(d.jobArrive, d.jobLeave)], ['Job number', str(d.jobRef)]],
   pat: (d) => [['Tested', day(d, 'visitDate')], ['Items tested', (counted('patTested', d) ?? str(d.patTested)).replace(/^0$/, '')]],
   'sheet-board': (d) => [['Belongs with', str(d.belongsTo)]],
   'sheet-deviations': (d) => [['Belongs with', str(d.belongsTo)]],
@@ -102,11 +102,13 @@ const FACTS: Record<string, (d: Data) => [string, string][]> = {
 /** The periodic one for emergency lighting is the same, but that those on the layouts before this one went out with "test" on them. */
 const nextIs = (c: Judged) => (c.formId === 'el-periodic' && laidOn(c) < 3 ? 'test' : nextKind(c.formId))
 
-export function frontOf(c: Certificate, p?: Pick<Project, 'siteAddress' | 'sitePostcode' | 'client'>): Front {
+export function frontOf(c: Certificate, p?: Pick<Project, 'siteAddress' | 'sitePostcode' | 'client'> & { ref?: string }): Front {
   const d = c.data
+  // one that has gone out says what it did on the day, and one from before it was on them says nothing
+  const job = (c.status === 'issued' ? c.snapshot?.job : c.from ? '' : p?.ref)?.trim()
   const on = (v: unknown) => str(v).split('\n').map((x) => x.trim().replace(/,+$/, '')).filter(Boolean).join(', ')
   const next = nextDue(c)
-  const own = (FACTS[c.formId]?.(d) ?? []).filter(([, v]) => v.trim())
+  const own = (FACTS[c.formId]?.(d) ?? []).filter(([, v]) => v.trim()).map(([k, v]): [string, string] => [k === 'Job number' && saysReference(c) ? 'Job reference' : k, v])
   const issued = c.issued ? dayInFull(c.issued) : ''
   return {
     address: inOneLine(placeOn(d)) || inOneLine(p?.siteAddress, p?.sitePostcode),
@@ -118,6 +120,7 @@ export function frontOf(c: Certificate, p?: Pick<Project, 'siteAddress' | 'siteP
       // the same day is not said twice
       ...(issued && !own.some(([, v]) => v.startsWith(issued) || v.endsWith(issued)) ? [['Issued', issued] as [string, string]] : []),
       ...(next ? [[nextIs(c) ? `Next ${nextIs(c)} by` : 'Next due', dayInFull(next)] as [string, string]] : []),
+      ...(job && !own.some(([k]) => k === 'Job number') ? [['Job number', job] as [string, string]] : []),
     ],
   }
 }

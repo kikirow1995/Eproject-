@@ -16,13 +16,14 @@ import { CostForm, KitSheet, LeaveSheet } from './later'
 import { MeasureSheet } from './Measures'
 import { TodoSheet, TurnSheet } from './Tasks'
 
-const ICON: Record<string, typeof Bell> = { feedback: MessageSquareText, finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks, task: ListTodo, handover: ClipboardCheck, request: Inbox }
+const ICON: Record<string, typeof Bell> = { feedback: MessageSquareText, finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks, task: ListTodo, handover: ClipboardCheck, request: Inbox, quote: FileText, invoice: ReceiptText }
 
 /** To whatever it is about. */
 function follow(a: Alert, boss: boolean): void {
   const { all, me: { id: me } } = useCp.getState()
   const ref = a.ref ?? undefined
-  if (a.page === 'job') return ref && all.jobs[ref] ? go('job', { id: ref }) : go('jobs')
+  if (a.page === 'job') return ref && all.jobs[ref] ? go('job', { id: ref, ...(a.kind === 'invoice' ? { tab: 'money' } : {}) }) : go('jobs')
+  if (a.page === 'documents') return go('documents', ref && all.quotes[ref] ? { id: ref } : {})
   if (a.page === 'calendar') {
     const v = ref ? all.visits[ref] : undefined
     return go('calendar', v ? { day: dayOf(v.starts) } : {})

@@ -1,7 +1,7 @@
 // Jobs: how each one stands, where it is, and finding one.
 
 import { shortKind } from './choices'
-import type { Bill, Cert, Client, ID, Job, Material, Settings, Status, Visit } from './types'
+import type { All, Bill, Cert, Client, ID, Job, Material, Settings, Status, Visit } from './types'
 import { addDays, dayOf, daysBetween, lastOn } from './when'
 
 export const STATUS: Record<Status, { name: string; about: string }> = {
@@ -36,6 +36,10 @@ export function nextAt(s: Settings, jobs: readonly Pick<Job, 'number'>[] = [], y
   while (had.has(numberAt(s, n, year).toUpperCase())) n++
   return n
 }
+/** Whether two job numbers are the same one, however they were typed. */
+export const sameNumber = (a: string | undefined, b: string | undefined): boolean => !!a?.trim() && a.trim().toUpperCase() === b?.trim().toUpperCase()
+/** Every job number that is taken: by a job, or by a quote for what may become one. */
+export const numbersIn = (all: Pick<All, 'jobs' | 'quotes'>): Pick<Job, 'number'>[] => [...Object.values(all.jobs), ...Object.values(all.quotes).map((q) => ({ number: q.job_no ?? '' }))]
 /** The number the next job will be given, to show before it is. The database gives out the real one. */
 export const nextNumber = (s: Settings | undefined, year = new Date().getFullYear(), jobs: readonly Pick<Job, 'number'>[] = []): string => (s ? numberAt(s, nextAt(s, jobs, year), year) : '')
 

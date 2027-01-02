@@ -128,7 +128,7 @@ const read_build: Run = async (x, p) => {
       return { text: describeProgress(p) }
     case 'details': {
       const c = p.client
-      return { text: [`Build: ${p.name}${p.ref ? `, reference ${p.ref}` : ''}`, `For: ${[c.name, c.address, c.postcode, c.phone, c.email].filter(Boolean).join(', ') || 'nobody yet'}`, `Where: ${[p.siteAddress, p.sitePostcode].filter(Boolean).join(', ') || 'not given'}`, ...(p.notes ? [`Notes: ${p.notes}`] : [])].join('\n') }
+      return { text: [`Build: ${p.name}${p.ref ? `, job number ${p.ref}` : ''}`, `For: ${[c.name, c.address, c.postcode, c.phone, c.email].filter(Boolean).join(', ') || 'nobody yet'}`, `Where: ${[p.siteAddress, p.sitePostcode].filter(Boolean).join(', ') || 'not given'}`, ...(p.notes ? [`Notes: ${p.notes}`] : [])].join('\n') }
     }
     default:
       return no('part is one of overview, floor, panel, electrics, circuit, garden, register, jobs, notes, materials, progress, details.')

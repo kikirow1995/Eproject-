@@ -140,9 +140,9 @@ export function buyLength(label: string, metres: number): string {
   return out.map((x) => `${x.n} × ${x.reel} m`).join(' and ')
 }
 
-/** The take-off in words, to send to the wholesaler: what is wanted and how many, with no prices. */
+/** The take-off in words, to send to the wholesaler: what is wanted and how many, with no prices. It goes by the job number, for the wholesaler to put on the order and on the invoice for it. */
 export function orderText(p: Project, rows: MatRow[]): string {
-  const out = [`Materials for ${p.name}${p.ref ? ` (${p.ref})` : ''}`]
+  const out = [...(p.ref.trim() ? [`Order reference: ${p.ref.trim()}`] : []), `Materials for ${p.name}`]
   for (const g of MAT_GROUPS) {
     const of = rows.filter((r) => r.group === g.id && r.qty > 0)
     if (!of.length) continue

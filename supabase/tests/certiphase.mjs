@@ -26,10 +26,10 @@ const call = async (path, { token = ANON, key = ANON, method = 'GET', body, head
 }
 const sql = (q) => execFileSync('psql', [DB, '-qtAc', q], { encoding: 'utf8' }).trim()
 // what these hold of prices, and of what is only the creator's, comes with cp_pull to whoever may know it, and never as the answer to a change. So what is wanted back is asked for by name
-const OPEN = { cp_settings: 'id,job_next', cp_bills: 'id,state,file_id,pages', cp_materials: 'id,name', cp_pay: 'id,hour_pence,shown', cp_rates: 'id,staff_id,from_on,hour_pence' }
+const OPEN = { cp_settings: 'id,job_next', cp_bills: 'id,state,file_id,pages', cp_materials: 'id,name', cp_pay: 'id,hour_pence,shown', cp_rates: 'id,staff_id,from_on,hour_pence', cp_money: 'id,basis,quote_pence,rate_pence,markup,vat_rate,invoice_number,invoice_pence,vat_pence,invoiced_on,paid_on,po_number,due_on,invoice_words,reverse_rate,reminded_on,papers,billed_by' }
 const named = (path) => (!OPEN[path.split('?')[0]] || /[?&]select=/.test(path) ? path : `${path}${path.includes('?') ? '&' : '?'}select=${OPEN[path.split('?')[0]]}`)
 /** What the app is told that there is a place for. */
-const PLACES = ['record_only', 'scenes', 'invoices', 'own_tasks', 'ranks', 'quotes']
+const PLACES = ['record_only', 'scenes', 'invoices', 'own_tasks', 'ranks', 'quotes', 'numbers']
 const PASS = 'a long password 1'
 
 async function join(name, meta = {}) {
@@ -2046,6 +2046,122 @@ is('a client with jobs cannot go before them', [(await boss.add('cp_jobs', { tit
   await boss.add('cp_times', { staff_id: amy.id, job_id: j.id, starts: when, ends: new Date(Date.parse(when) + 7200000).toISOString(), state: 'agreed' })
   is('whoever did it is not told that they have been assigned to it', sql(`select count(*) from cp_alerts where ref = '${j.id}'`), '0')
   is('hours put on it leave it so', (await boss.get(`cp_jobs?id=eq.${j.id}&select=status`)).data, [{ status: 'finished' }])
+}
+
+// ── one number for a job, on both sides ──
+/** Somebody who draws for the company, on the team as well or not. */
+const draw = async (name, team) => {
+  const called = `${name[0].toUpperCase()}${name.slice(1)} Field`
+  await boss.fn('billing', { do: 'add-engineer', email: mail(name), name: called, link: true })
+  const key = sql(`select id from profiles where email = '${mail(name)}'`)
+  await call(`/auth/v1/admin/users/${key}`, { token: SERVICE, key: SERVICE, method: 'PUT', body: { password: PASS, email_confirm: true, user_metadata: { name: called, agreed: 'true' } } })
+  sql(`update profiles set agreed_at = now() where id = '${key}'`)
+  if (team) await boss.fn('people', { do: 'invite', role: 'employee', email: mail(name), name: called, link: true })
+  return as(mail(name), key)
+}
+const [nia, oz] = [await draw('nia', true), await draw('oz', false)]
+{
+  const firm = sql('select private.creators_firm()')
+  const b = (n) => `b${n}-${run}`
+  const ask = async (who, ...builds) => (await who.rpc('job_numbers', { builds })).data
+  const save = async (who, build, ref, more = {}) => {
+    const row = { meta: { id: build }, data: { id: build, name: build, ref, ...more }, updated: new Date().toISOString(), deleted_at: null }
+    const r = sql(`select count(*) from jobs where firm_id = '${firm}' and id = '${build}'`) === '0' ? await who.add('jobs?select=id', { firm_id: firm, id: build, ...row }) : await who.set(`jobs?firm_id=eq.${firm}&id=eq.${build}&select=id`, row)
+    return r.ok && r.rows === 1
+  }
+  const jobOf = async (key) => (await boss.get(`cp_jobs?id=eq.${key}&select=number`)).data[0]?.number
+  const n = (x) => Number(/(\d+)$/.exec(x)?.[1])
+
+  const first = await ask(nia, b(1), b(2))
+  is('builds are given numbers out of the one series, in the order asked', [n(first[b(2)]) - n(first[b(1)])], [1])
+  is('and the same again, whoever asks', [await ask(nia, b(1)), await ask(oz, b(1)), await ask(boss, b(2), b(1))], [{ [b(1)]: first[b(1)] }, { [b(1)]: first[b(1)] }, first])
+  const at_once = await Promise.all([nia, oz, boss, nia, oz].map((who) => ask(who, b(3))))
+  is('five at the same moment have the same', new Set(at_once.map((x) => x[b(3)])).size, 1)
+  const j = (await boss.add('cp_jobs', { title: 'Next' })).data[0]
+  is('a job in Certiphase is not given one that a build has', n(j.number) > n(at_once[0][b(3)]))
+  is('a customer cannot ask, nor anybody signed out', [(await customer.rpc('job_numbers', { builds: [b(1)] })).ok, (await call('/rest/v1/rpc/job_numbers', { method: 'POST', body: { builds: [b(1)] } })).ok, (await sam.rpc('job_numbers', { builds: [b(1)] })).ok], [false, false, false])
+  const [x1, x2] = [await ask(outsider, b(1)), await ask(outsider, b(9))]
+  is('another company has a series of its own', [/^J-\d\d-0001$/.test(x1[b(1)]), /^J-\d\d-0002$/.test(x2[b(9)])], [true, true])
+
+  is('a job that is for a build has its number', (await boss.add('cp_jobs', { title: 'From the build', eproject: b(1) })).data[0].number, first[b(1)])
+  const second = (await boss.add('cp_jobs', { title: 'More at the same place', eproject: b(1) })).data[0]
+  is('a second one there has one of its own', second.number !== first[b(1)] && second.number !== '')
+  const was = (await boss.add('cp_jobs', { title: 'Drawn up later', eproject: b(4) })).data[0]
+  is('and a build that is for a job has that of the job', await ask(nia, b(4)), { [b(4)]: was.number })
+  is('one that says what it is keeps it', [await save(nia, b(5), '  OWN   7 '), await ask(oz, b(5))], [true, { [b(5)]: 'OWN 7' }])
+
+  is('one typed on the build is the number of its job too', [await save(nia, b(4), was.number), await save(nia, b(4), `NEW-${run}`), await jobOf(was.id), await ask(boss, b(4))], [true, true, `NEW-${run}`, { [b(4)]: `NEW-${run}` }])
+  is('but not where another job has it', [await save(nia, b(4), j.number), await jobOf(was.id)], [true, `NEW-${run}`])
+  is('a build with none typed on it is left as it was', [await save(nia, b(2), ''), await ask(nia, b(2))], [true, { [b(2)]: first[b(2)] }])
+
+  const q = (await boss.add('cp_quotes', { title: 'For a new job' })).data[0]
+  is('a quote has the number of the job that it may be', [q.job_no !== '', q.job_no !== q.number, n(q.job_no) > n(second.number)], [true, true, true])
+  is('which no job is given', n((await boss.add('cp_jobs', { title: 'After it' })).data[0].number) > n(q.job_no))
+  const became = (await boss.add('cp_jobs', { title: 'For a new job', number: q.job_no })).data[0]
+  await boss.set(`cp_quotes?id=eq.${q.id}`, { state: 'accepted', job_id: became.id })
+  await boss.set(`cp_jobs?id=eq.${became.id}`, { number: `MOVED-${run}` })
+  const no = async (x) => (await boss.get(`cp_quotes?id=eq.${x.id}&select=job_no`)).data[0].job_no
+  is('another number for the job goes for the quote', await no(q), `MOVED-${run}`)
+  await boss.del(`cp_jobs?id=eq.${became.id}`)
+  is('and stays on it with the job gone', await no(q), `MOVED-${run}`)
+  is('one that is for a job has the number of that', (await boss.add('cp_quotes', { title: 'More work', job_id: j.id })).data[0].job_no, j.number)
+  is('and one that is said to be for a build has that of the build', (await boss.add('cp_quotes', { title: 'For a build', job_no: first[b(2)] })).data[0].job_no, first[b(2)])
+}
+
+// ── quotes, invoices and reports by the engineers who have both ──
+{
+  sql('delete from cp_alerts')
+  const c = (await boss.add('cp_clients', { name: 'Mr Paper' })).data[0]
+  const bosses = (await boss.add('cp_quotes', { title: 'The creator’s own', client_id: c.id })).data[0]
+  is('only those who have both apps can', [(await nia.rpc('cp_pull')).data.papers, (await boss.rpc('cp_pull')).data.papers, (await sam.rpc('cp_pull')).data.papers, (await oz.get('cp_quotes')).rows, (await oz.get('cp_clients')).rows], [true, true, false, 0, 0])
+  const mine = await nia.add('cp_quotes', { title: 'By Nia', client_id: c.id, lines: [{ id: 'a', words: 'Lights', qty: 1, pence: 10000 }] })
+  const q = mine.data[0]
+  is('a quote, with both of its numbers', [mine.ok, q?.by_id, /^CQ-/.test(q?.number), !!q?.job_no], [true, nia.id, true, true])
+  is('the creator sees it, and is told', [(await boss.get(`cp_quotes?id=eq.${q.id}`)).rows, await news(boss, q.id)], [1, [`Quote ${q.number} made by Nia`]])
+  is('they see their own, and not what others have made for other jobs', [(await nia.get(`cp_quotes?id=eq.${q.id}`)).rows, (await nia.get(`cp_quotes?id=eq.${bosses.id}`)).rows, (await nia.set(`cp_quotes?id=eq.${bosses.id}`, { title: 'x' })).rows, (await nia.del(`cp_quotes?id=eq.${bosses.id}`)).rows], [1, 0, 0, 0])
+  is('they can choose from who there is, or add somebody, and change nobody', [(await nia.get(`cp_clients?id=eq.${c.id}`)).rows, (await nia.add('cp_clients', { name: 'Ms New' })).ok, (await nia.set(`cp_clients?id=eq.${c.id}`, { name: 'x' })).rows, (await nia.del(`cp_clients?id=eq.${c.id}`)).rows, (await nia.get('cp_client_notes')).rows], [1, true, 0, 0, 0])
+
+  // it is accepted: a job of theirs, at that price, with an invoice
+  const j = (await nia.add('cp_jobs', { title: 'By Nia', client_id: c.id, number: q.job_no, staff: [nia.id] })).data?.[0]
+  is('it becomes a job of theirs, with its number', [j?.number, j?.by_id, (await nia.set(`cp_quotes?id=eq.${q.id}`, { state: 'accepted', job_id: j?.id })).rows], [q.job_no, nia.id, 1])
+  is('not one for somebody else', [(await nia.add('cp_jobs', { title: 'x', staff: [sam.id, nia.id] })).ok, (await nia.add('cp_jobs', { title: 'x', staff: [] })).ok, (await sam.add('cp_jobs', { title: 'x', staff: [sam.id] })).ok], [false, false, false])
+  const m = (await nia.add('cp_money', { id: j.id, quote_pence: 10000, basis: 'hourly', rate_pence: 9999, paid_on: today(), notes: 'x' })).data?.[0]
+  is('at an agreed price, and nothing else said', [m?.quote_pence, m?.basis, m?.rate_pence, m?.paid_on, sql(`select notes from cp_money where id = '${j.id}'`)], [10000, 'price', null, null, ''])
+  sql('delete from cp_alerts')
+  const bill = (await nia.set(`cp_money?id=eq.${j.id}`, { invoiced_on: today(), invoice_pence: 10000, vat_pence: 2000, invoice_number: j.number, paid_on: today() })).data?.[0]
+  is('an invoice, which is not paid because they say so', [bill?.invoiced_on, bill?.billed_by, bill?.paid_on], [today(), nia.id, null])
+  is('the creator is told of it once', [await news(boss, j.id), (await nia.set(`cp_money?id=eq.${j.id}`, { invoice_words: 'Lights' })).rows, (await news(boss, j.id)).length], [[`Invoice ${j.number} made by Nia`], 1, 1])
+  await boss.add('cp_payments', { job_id: j.id, on_day: today(), pence: 5000 })
+  is('with some of it paid, they see that, and cannot delete it or put in another', [(await nia.get(`cp_payments?job_id=eq.${j.id}`)).rows, (await nia.set(`cp_money?id=eq.${j.id}`, { invoiced_on: null })).ok, (await nia.add('cp_payments', { job_id: j.id, on_day: today(), pence: 5000 })).ok], [1, false, false])
+
+  // somebody else's
+  const other = (await boss.add('cp_jobs', { title: 'With Nia on it', staff: [nia.id] })).data[0]
+  await boss.add('cp_money', { id: other.id, quote_pence: 5000, notes: 'Add ten per cent the next time' })
+  is('what a job of theirs is charged at, and not what the creator has noted of it', [(await nia.get(`cp_money?id=eq.${other.id}`)).data[0]?.quote_pence, (await call(`/rest/v1/cp_money?id=eq.${other.id}&select=notes`, { token: nia.token })).ok, 'notes' in (await line(nia, 'money', other.id)), (await line(boss, 'money', other.id)).notes], [5000, false, false, 'Add ten per cent the next time'])
+  is('an employee with Certiphase alone sees none of it', [(await sam.get('cp_money')).rows, (await sam.rpc('cp_pull')).data.counts.money], [0, 0])
+  await boss.set(`cp_money?id=eq.${other.id}`, { invoiced_on: today(), invoice_pence: 5000, invoice_number: other.number })
+  is('an invoice that the creator made is not theirs to change', (await nia.set(`cp_money?id=eq.${other.id}`, { invoice_pence: 1 })).data.message, 'Only whoever made this invoice, or the creator, can change it.')
+  const hourly = (await boss.add('cp_jobs', { title: 'By the hour', staff: [nia.id] })).data[0]
+  await boss.add('cp_money', { id: hourly.id, basis: 'hourly', rate_pence: 4500 })
+  is('and one by the hour is the creator’s to invoice', [(await nia.set(`cp_money?id=eq.${hourly.id}`, { invoiced_on: today() })).ok, (await nia.add('cp_charges', { job_id: hourly.id, on_day: today(), labour_pence: 1 })).ok], [false, false])
+
+  // put on a job later, all that is charged for it comes with it
+  const then = new Date(Date.now() + 1000).toISOString()
+  const late = (await boss.add('cp_jobs', { title: 'Later' })).data[0]
+  await boss.add('cp_money', { id: late.id, quote_pence: 700 })
+  const lates = (await boss.add('cp_quotes', { title: 'Later', job_id: late.id })).data[0]
+  await new Promise((r) => setTimeout(r, 1500))
+  await boss.set(`cp_jobs?id=eq.${late.id}`, { staff: [nia.id] })
+  const got = (await nia.rpc('cp_pull', { since: then })).data.rows
+  is('put on a job, they have its price and its quotes at once', [got.money?.some((x) => x.id === late.id), got.quotes?.some((x) => x.id === lates.id)], [true, true])
+
+  is('a report is one of the documents of a job', (await nia.add('cp_files', { job_id: j.id, kind: 'report', path: `jobs/${j.id}/${id()}.pdf`, name: 'Job report.pdf', type: 'application/pdf', size: 9 })).ok)
+  is('what they have just put in by mistake can go', [(await nia.add('cp_jobs', { title: 'Oops', staff: [nia.id] }).then((r) => nia.del(`cp_jobs?id=eq.${r.data[0].id}`))).rows, (await nia.del(`cp_jobs?id=eq.${other.id}`)).rows], [1, 0])
+
+  // the creator says not
+  is('nobody can say for themselves that they may', [(await nia.set(`cp_staff?id=eq.${nia.id}`, { papers: false })).data[0].papers], [true])
+  await boss.set(`cp_staff?id=eq.${nia.id}`, { papers: false })
+  is('the creator can switch it off, and it is as it was before', [(await nia.rpc('cp_pull')).data.papers, (await nia.get('cp_quotes')).rows, (await nia.get('cp_money')).rows, (await nia.add('cp_quotes', { title: 'x' })).ok, (await nia.add('cp_clients', { name: 'x' })).ok, (await nia.get(`cp_jobs?id=eq.${j.id}`)).rows], [false, 0, 0, false, false, 1])
 }
 
 console.log(`${ok} right, ${bad.length} wrong`)

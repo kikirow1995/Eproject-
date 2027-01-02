@@ -154,7 +154,10 @@ export function JobNumber({ own, set: to, next, used }: { /** Nothing: the next 
 export function useJobNumber(own: string | undefined): { next: string; used: boolean } {
   const settings = useSettings()
   const taken = useRows('jobs')
-  const next = useMemo(() => nextNumber(settings, undefined, taken), [settings, taken])
+  const quotes = useCp((s) => s.all.quotes)
+  const drawn = useDrawn()
+  // one that a quote went out with, or that a build in EProject has, is not for the next job
+  const next = useMemo(() => nextNumber(settings, undefined, [...taken, ...Object.values(quotes).map((q) => ({ number: q.job_no })), ...drawn.map((d) => ({ number: d.ref }))]), [settings, taken, quotes, drawn])
   return { next, used: own !== undefined && taken.some((j) => j.number.toUpperCase() === own.trim().toUpperCase()) }
 }
 

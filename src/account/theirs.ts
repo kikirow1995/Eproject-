@@ -3,6 +3,7 @@
 // for it. Only for the creator, but for the jobs: the engineers who work for them have those on both sides as well.
 
 import { create } from 'zustand'
+import type { Doc } from '../certiphase/model/doc'
 import type { Client as Row, ID as RowId, Scene } from '../certiphase/model/types'
 import type { Linked } from '../certiphase/host'
 import { BOXES, clientsOf, nameKey, type Client } from '../model/party'
@@ -29,8 +30,9 @@ export interface TheirJob {
 }
 export const resting = (): Linked => ({ busy: false, clients: 0, certs: 0, left: 0, stuck: [], gone: 0 })
 
-/** `who` and `whose`: whose list of customers and of jobs it is. Nobody else who signs in here is shown it. `scenes`: which of those each of the jobs on the builds here is there, and `takes`: whether the account has a place for them yet. `team`: the names of everybody who works there. */
-export const useTheirs = create<{ who?: ID; list: Theirs[]; whose?: ID; jobs: TheirJob[]; scenes: Readonly<Record<string, RowId>>; takes: boolean; team: readonly string[]; at: Linked }>(() => ({ list: [], jobs: [], scenes: {}, takes: false, team: [], at: resting() }))
+const NO_DOCS: readonly Doc[] = []
+/** `who` and `whose`: whose list of customers and of jobs it is. Nobody else who signs in here is shown it. `scenes`: which of those each of the jobs on the builds here is there, and `takes`: whether the account has a place for them yet. `team`: the names of everybody who works there. `docs`: every document there, for whoever can make them there. */
+export const useTheirs = create<{ who?: ID; list: Theirs[]; whose?: ID; jobs: TheirJob[]; scenes: Readonly<Record<string, RowId>>; takes: boolean; team: readonly string[]; docs: readonly Doc[]; at: Linked }>(() => ({ list: [], jobs: [], scenes: {}, takes: false, team: [], docs: NO_DOCS, at: resting() }))
 
 const boss = () => {
   const me = useAccount.getState().me
@@ -62,6 +64,11 @@ export function setTheirScenes(rows: readonly Pick<Scene, 'eproject' | 'explain'
 export function setTheirTeam(names: readonly string[]): void {
   const team = both() ? [...new Set(names.map((x) => x.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : []
   if (useTheirs.getState().team.join('\n') !== team.join('\n')) useTheirs.setState({ team })
+}
+/** The documents there: the quotes, the invoices, the certificates and all that is uploaded to a job. Nobody is given any who cannot see them there. */
+export const setTheirDocs = (list: readonly Doc[]): void => {
+  const docs = both() && list.length ? list : NO_DOCS
+  if (useTheirs.getState().docs !== docs) useTheirs.setState({ docs })
 }
 /** The job there that one on a build here is, or is a part of. */
 export function jobFor(build: ID, job: ID): TheirJob | undefined {

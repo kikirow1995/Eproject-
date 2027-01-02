@@ -58,7 +58,7 @@ export interface About {
   paid?: number
   pay?: Paying
   cert?: Pick<Cert, 'kind' | 'number' | 'next_on'>
-  quote?: Pick<Quote, 'number' | 'title' | 'until_on'> & { total: number; vat: number }
+  quote?: Pick<Quote, 'number' | 'title' | 'until_on'> & { job_no?: string; total: number; vat: number }
 }
 /** The time in so many minutes, to the nearest five. */
 export const timeIn = (mins: number, now = Date.now()): string => timeOf(new Date(Math.round((now + mins * 60000) / 300000) * 300000))
@@ -102,7 +102,7 @@ export function wordsFor(m: Message, x: About): { subject: string; words: string
       return { subject: about(MESSAGE.done), words: `${hello}the work${place(x) ? ` at ${place(x)}` : ''} is complete.${co ? ` Thank you for choosing ${co}.` : ' Thank you.'}${x.company.phone ? ` If anything is not as you expected, please call ${x.company.phone}.` : ''}` }
     case 'quote': {
       const q = x.quote
-      return { subject: `Quote ${q?.number ?? ''}${from}`, words: `${hello}here is quote ${q?.number ?? ''}${from}${q?.title.trim() ? ` for ${midway(q.title.trim())}` : ''}. It comes to ${penceSaid(q?.total ?? 0)}${q?.vat ? ', including VAT' : ''}${q?.until_on ? `, and is valid until ${full(q.until_on)}` : ''}. To go ahead, please reply to this message.${ask} Thank you.` }
+      return { subject: `Quote ${q?.number ?? ''}${from}`, words: `${hello}here is quote ${q?.number ?? ''}${from}${q?.title.trim() ? ` for ${midway(q.title.trim())}` : ''}. It comes to ${penceSaid(q?.total ?? 0)}${q?.vat ? ', including VAT' : ''}${q?.until_on ? `, and is valid until ${full(q.until_on)}` : ''}.${q?.job_no ? ` The job number is ${q.job_no}.` : ''} To go ahead, please reply to this message.${ask} Thank you.` }
     }
     case 'invoice':
       return { subject: `Invoice ${i?.number ?? number}${from}`, words: `${hello}invoice ${i?.number ?? number}${from} is for ${penceSaid(i?.left ?? 0)}${due && ` and ${due}`}.${bankSaid(x)} Thank you.` }

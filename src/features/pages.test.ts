@@ -24,7 +24,7 @@ describe('finding the app’s own pages', () => {
       'light or dark': 'How it looks, and what it tells you',
       backup: 'This device',
       demo: 'Demos',
-      quotes: 'Quotes and invoices',
+      quotes: 'Documents',
       calibration: 'Test instruments',
       'board door': 'Drawings to print',
       pme: 'Supply and earthing',
@@ -73,14 +73,15 @@ describe('finding the app’s own pages', () => {
     const titles = pagesFound('customer', p).map((f) => f.title)
     expect(titles).toContain('Account')
     expect(titles).toContain('Requests')
-    for (const no of ['Quotes and invoices', 'Prices and payment', 'Your price list', 'People', 'Certificate templates', 'Highest Zs', 'Jobs']) expect(titles).not.toContain(no)
+    for (const no of ['Documents', 'Prices and payment', 'Your price list', 'People', 'Certificate templates', 'Highest Zs', 'Jobs']) expect(titles).not.toContain(no)
   })
 
   it('knows a page by what the menu calls it, or by its own name', () => {
     const at = (words: string, role?: Parameters<typeof pageCalled>[1], job = false) => pageCalled(words, role, job ? p : undefined)?.title
     expect(at('Home', 'engineer')).toBe('Home')
     expect(at('Settings', 'engineer')).toBe('Settings')
-    expect(at('Quotes', 'engineer')).toBe('Quotes and invoices')
+    expect(at('Quotes', 'engineer')).toBe('Documents')
+    expect(at('Documents', 'engineer')).toBe('Documents')
     expect(at('Certs', 'engineer')).toBe('Certificates')
     expect(at('Certs', 'engineer', true)).toBe('Certificates on this build')
     expect(at('fuse board', 'customer', true)).toBe('Fuse board')

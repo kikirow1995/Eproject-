@@ -39,8 +39,8 @@ describe('an invoice as a PDF', () => {
     expect(all).toContain('Please pay £576.00 by 19 Jan 2027.')
     const how = all.slice(all.indexOf('How to pay'))
     for (const x of ['12-34-56', '12345678', 'Reference']) expect(how).toContain(x)
-    // its number is the job’s own, and is not said twice
-    expect(all).not.toContain('Job number')
+    // its number is the job’s own here, and the number of the job is said all the same: it is what everything for the job goes by
+    expect(all).toEqual(expect.arrayContaining(['Job number', '27-0042']))
   })
   it('says nothing that is only for those who work there', async () => {
     const all = (await printed(true)).join(' ')

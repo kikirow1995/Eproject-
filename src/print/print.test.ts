@@ -274,7 +274,7 @@ describe('the quote and the invoice', () => {
     const q = newQuote(tradeOf(s))
     const [home, there] = ['14 Orchard Road, Westbury, BA13 4XX', '22 High Street, Trowbridge, BA14 8AA']
     expect(headOf(pats(), q)).toEqual({ who: { bold: 'Pat Lowe', at: home, more: 'pat@example.com' }, work: { bold: '', at: '', more: '' } })
-    expect(headOf(pats({ name: 'New consumer unit', ref: '114' }), q).work).toEqual({ bold: 'New consumer unit', at: '', more: 'Job 114' })
+    expect(headOf(pats({ name: 'New consumer unit', ref: '114' }), q).work).toEqual({ bold: 'New consumer unit', at: '', more: 'Job number 114' })
     // what was typed for it goes before what the job is called
     expect(headOf(pats(), { ...q, title: 'Cooker circuit' }).work.bold).toBe('Cooker circuit')
     expect(headOf(pats({ name: 'Pat Lowe' }), q).work.bold).toBe('')

@@ -40,6 +40,8 @@ export function fakeServer() {
     stale: new Set<string>(),
     links: new Map<string, { id: string; type: 'invite' | 'recovery' }>(),
     may: new Map<string, boolean>(),
+    /** The job number of each build that has asked for one. */
+    numbers: new Map<string, string>(),
   }
   const real = globalThis.fetch
   const stamp = () => new Date(Date.UTC(2026, 11, 24, 12, 0, s.now++)).toISOString().replace('Z', '+00:00')
@@ -256,6 +258,10 @@ export function fakeServer() {
     if (path === '/rest/v1/profiles') return answer(seen(roleOf(who) === 'creator' ? [...s.users.values()] : [], q), q, accept)
     if (path === '/rest/v1/copies') return answer(seen(s.copies.filter((c) => (roleOf(who) === 'customer' ? c.customer_email === s.users.get(who!)!.email : c.firm_id === firmOf(who) || roleOf(who) === 'creator')), q), q, accept)
     if (path === '/rest/v1/rpc/new_notes') return json(0)
+    if (path === '/rest/v1/rpc/job_numbers') {
+      for (const id of body.builds) if (!s.numbers.has(id)) s.numbers.set(id, `CP-26-${String(s.numbers.size + 1).padStart(4, '0')}`)
+      return json(Object.fromEntries(body.builds.map((id: string) => [id, s.numbers.get(id)])))
+    }
     if (['rpc/contacts', 'feedback', 'board_reads', 'lessons', 'lessons_done'].some((x) => path === `/rest/v1/${x}`)) return json([])
     if (path.startsWith('/storage/v1/object/list/')) {
       const files = [...s.files.keys()].filter((f) => f.startsWith(`${body.prefix}/`)).map((f) => ({ name: f.slice(body.prefix.length + 1), id: 'x', metadata: {} }))

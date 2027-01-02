@@ -5,7 +5,7 @@
 
 import type { FieldDef, FormDef, SectionDef } from './schema'
 
-/** A box of a group: what it is kept under, what it goes by there ('' where the name of the group says it all), and how wide it is, in twelfths of the line. */
+/** A box of a group: what it is kept under, what it goes by there ('' where the name of the group says it all, '=' where it is as in the form), and how wide it is, in twelfths of the line. */
 type Box = [id: string, says: string, w?: FieldDef['w'] | 5]
 /** With no name to it they stand by themselves, and only how wide they are is said. */
 type Named = [name: string, ...boxes: Box[]]
@@ -177,7 +177,7 @@ const GROUPS: Record<string, Named[]> = {
     ['Lock and key', ['isoLock', 'Lock or tag number', 6], ['isoKey', 'Key held by', 6]],
     ['Locks and notices', ['isoLocksAt', 'Safety locks have been fitted at', 6], ['isoNoticesAt', 'Caution notices posted at', 6]],
   ],
-  'handover/work': [['The visit', ['jobDate', 'Date', 4], ['jobArrive', 'Arrived', 4], ['jobLeave', 'Left', 4], ['jobDone', 'The work is', 6], ['jobRef', 'Job reference', 6]]],
+  'handover/work': [['The visit', ['jobDate', 'Date', 4], ['jobArrive', 'Arrived', 4], ['jobLeave', 'Left', 4], ['jobDone', 'The work is', 6], ['jobRef', '=', 6]]],
   'pat/instruments': [
     ['Test instrument', ['instMake', 'Make and model', 12], ['instMft', 'Serial number', 6], ['instCal', 'Last calibrated or checked', 6]],
     ['How it was set', ['instEarth', 'Earth continuity tested at', 12], ['instIr', 'Insulation tested at, unless the list says otherwise', 12]],
@@ -209,7 +209,7 @@ export function groupsOf(form: Pick<FormDef, 'id' | 'variant'>, sec: Pick<Extrac
   for (const f of fields) {
     if (done.has(f.id)) continue
     const [name, ...boxes] = named.find(([, ...those]) => those.some(([id]) => id === f.id)) ?? ['']
-    const those = boxes.flatMap(([id, says, w]) => (has.has(id) ? [{ f: has.get(id)!, says: name ? says : has.get(id)!.label, w: w ?? has.get(id)!.w ?? 6 }] : []))
+    const those = boxes.flatMap(([id, says, w]) => (has.has(id) ? [{ f: has.get(id)!, says: name && says !== '=' ? says : has.get(id)!.label, w: w ?? has.get(id)!.w ?? 6 }] : []))
     if (!those.length) those.push({ f, says: f.label, w: f.w ?? 6 })
     for (const b of those) done.add(b.f.id)
     const last = out.at(-1)

@@ -10,7 +10,7 @@ import { VISIT_KIND } from '../model/choices'
 import { MessageSheet } from '../pages/later'
 import { Tag } from './brand'
 import { Btn, cls, Faces, Item, LinkBtn, StatusPill } from './kit'
-import { go, open } from './nav'
+import { go, open, say } from './nav'
 
 export const useClientOf = (j: Job | undefined): Client | undefined => clientOf(j, useCp((s) => s.all.clients))
 
@@ -49,6 +49,12 @@ export function JobRow({ job, press, more, under, when = true, theirs }: { job: 
   )
 }
 
+/** The number of a job. Pressed, it is copied, for an order or a message. */
+export const JobNo = ({ no, big }: { no: string; big?: boolean }) => (
+  <button type="button" title="Copy job number" aria-label={`Copy job number ${no}`} onClick={() => void navigator.clipboard?.writeText(no).then(() => say(`${no} copied`), () => {})}>
+    <Tag big={big}>{no}</Tag>
+  </button>
+)
 /** A job on two lines, for picking out of a list. */
 export function JobLine({ job, press }: { job: Job; press: () => void }) {
   const c = useClientOf(job)

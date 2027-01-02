@@ -43,7 +43,7 @@ export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'notes', label: 'Notes' },
   { id: 'issues', label: 'Observations' },
   { id: 'certs', label: 'Certificates' },
-  { id: 'papers', label: 'Quotes' },
+  { id: 'papers', label: 'Documents' },
   { id: 'days', label: 'Daily log' },
   { id: 'photos', label: 'Photos' },
   { id: 'app', label: 'In the app' },
@@ -126,7 +126,7 @@ export function papersFound(m: ProjectMeta): Found[] {
       sub: [r.kind === 'invoice' ? 'Invoice' : 'Quote', money(r.total), STATE_WORD[r.state].toLowerCase()].join(' · '),
       where: [r.who, fmtDate(r.date)].filter(Boolean).join(' · '),
       code: r.no || undefined,
-      words: lower(r.kind === 'invoice' ? 'invoice bill payment' : 'quote quotation estimate price', m.siteAddress, m.postcode, r.total, r.line.invoice?.no, r.line.no),
+      words: lower(r.kind === 'invoice' ? 'invoice bill payment' : 'quote quotation estimate price', m.siteAddress, m.postcode, m.ref, r.total, r.line.invoice?.no, r.line.no),
     })
   return out
 }
@@ -147,7 +147,7 @@ export function lineFound(m: ProjectMeta): Found[] {
       sub: [kind ?? formTitle(c.formId), c.old ? 'superseded' : c.file ? 'imported' : c.status].join(' · '),
       where: (c.issued ?? c.updated).slice(0, 10),
       code: c.no || undefined,
-      words: lower('certificate cert report form', c.client, c.address, c.file && 'imported pdf'),
+      words: lower('certificate cert report form', c.client, c.address, m.ref, c.file && 'imported pdf'),
     })
   }
   return [...out, ...papersFound(m)]
@@ -392,7 +392,7 @@ export function buildIndex(p: Project): Found[] {
       sub: [certTitle(c), c.replacedBy ? 'superseded' : c.file ? 'imported' : c.status === 'issued' ? 'issued' : c.status === 'complete' ? 'complete' : 'draft'].join(' · '),
       where: (c.issued ?? c.updated ?? c.created ?? '').slice(0, 10),
       code: c.number,
-      words: lower('certificate cert report form', c.file && 'imported pdf', c.file?.by, c.file && String(c.data.clientName ?? ''), c.file && String(c.data.siteAddress ?? '')),
+      words: lower('certificate cert report form', p.ref, c.file && 'imported pdf', c.file?.by, c.file && String(c.data.clientName ?? ''), c.file && String(c.data.siteAddress ?? '')),
     })
 
   for (const d of p.progress?.days ?? []) {

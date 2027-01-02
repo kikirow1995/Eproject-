@@ -58,7 +58,9 @@ describe('the materials list', () => {
     const p = buildDemo()
     const rows = takeOff(p).map((r, i) => (i === 0 ? { ...r, qty: 0 } : r))
     const text = orderText(p, rows)
-    expect(text.split('\n')[0]).toContain(p.name)
+    // it goes by the job number, for the wholesaler to put on the order
+    expect(text.split('\n').slice(0, 2)).toEqual([`Order reference: ${p.ref}`, `Materials for ${p.name}`])
+    expect(orderText({ ...p, ref: '' }, rows).split('\n')[0]).toBe(`Materials for ${p.name}`)
     expect(text).toContain('CABLE')
     expect(text).toMatch(/\d+ × Double socket|\d+ × /)
     expect(text).not.toContain('£')

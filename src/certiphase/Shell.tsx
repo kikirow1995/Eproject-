@@ -191,7 +191,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
         <header className="cp-bar">
           <button type="button" className="cp-bar-find" onClick={() => open(<Find />)}>
             <Search size={16} />
-            <span className="cp-cut">{me.boss ? 'Search jobs, clients and certificates' : 'Search jobs'}</span>
+            <span className="cp-cut">{me.boss ? 'Search jobs, clients and documents' : 'Search jobs'}</span>
             <kbd>/</kbd>
           </button>
           <span className="cp-grow" />

@@ -3,7 +3,7 @@
 import { Building2, HardHat, SlidersHorizontal, Sparkles, UserPlus, UserRound } from 'lucide-react'
 import { type ReactNode, Suspense, useState } from 'react'
 import type { Account } from '../data/backend'
-import { accounts, sync, theHost, useCp } from '../data/store'
+import { accounts, set, sync, theHost, useCp, useHas, useRow } from '../data/store'
 import { type App, APPS, askAbout, called, saidOf, whoIs } from '../model/access'
 import { ago } from '../model/when'
 import { Btn, Card, Empty, Face, Head, Note, Pill, Search, Sheet, sure, Toggle, useAsked, useSome } from '../ui/kit'
@@ -40,6 +40,8 @@ export function Switches({ a, done }: { a: Account; done: () => void }) {
   /** What has just been switched, until the list has it as well. */
   const [now, setNow] = useState<Partial<Record<App, boolean>>>({})
   const ai = theHost().ai?.people
+  const s = useRow('staff', a.id)
+  const numbers = useHas('numbers')
   const change = async (app: App, on: boolean) => {
     setBusy(true)
     try {
@@ -85,6 +87,11 @@ export function Switches({ a, done }: { a: Account; done: () => void }) {
           )}
         </div>
       ))}
+      {numbers && s && !s.boss && a.certiphase && a.eproject && a.ours && (
+        <div className="cp-switch one" role="group" aria-label="Quotes and invoices">
+          <Toggle on={s.papers !== false} set={(papers) => (set('staff', s.id, { papers }), say(`${called(a)} ${papers ? 'can' : 'can no longer'} make quotes and invoices in Certiphase`))}>Quotes and invoices</Toggle>
+        </div>
+      )}
       {ai && (a.certiphase || a.eproject) && a.ai_own !== undefined && (
         <Btn small onClick={() => open(<WhatItDoes a={a} done={done} />)}>
           <SlidersHorizontal size={15} />

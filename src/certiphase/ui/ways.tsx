@@ -2,7 +2,7 @@
 
 import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FileText, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, Settings, Sparkles, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import { useWaiting } from '../data/feedback'
-import { stop, theHost, useCp } from '../data/store'
+import { makesNow, stop, theHost, useCp } from '../data/store'
 import { naming, toGo } from '../data/waiting'
 import type { AtScene } from '../host'
 import type { Counts } from './counts'
@@ -25,6 +25,7 @@ export interface Group {
   name: string
   ways: Way[]
 }
+const DOCS = 'quotes quotations invoices estimates certificates reports drawings job number new document save to files'
 const BOSS: Group[] = [
   {
     name: 'Work',
@@ -54,7 +55,7 @@ const BOSS: Group[] = [
   {
     name: 'Finance',
     ways: [
-      { page: 'documents', name: 'Quotes & invoices', icon: FileText, also: 'documents quote invoice estimate job report new document' },
+      { page: 'documents', name: 'Documents', icon: FileText, also: DOCS },
       { page: 'bills', name: 'Supplier invoices', icon: ReceiptText, count: 'bills' },
       { page: 'costs', name: 'Expenses', icon: Wallet, count: 'costs' },
       { page: 'reports', name: 'Reports', icon: ChartColumn },
@@ -64,7 +65,7 @@ const BOSS: Group[] = [
     name: 'Company',
     ways: [
       { page: 'board', name: 'Announcements', icon: Megaphone },
-      { page: 'papers', name: 'Documents', icon: FolderOpen },
+      { page: 'papers', name: 'Company documents', icon: FolderOpen, also: 'policies risk assessments insurance handbook' },
       { page: 'kit', name: 'Vehicles & equipment', icon: Truck, count: 'kit' },
       { page: 'feedback', name: 'App feedback', icon: MessageSquareText, count: 'feedback' },
       { page: 'settings', name: 'Settings', icon: Settings },
@@ -79,6 +80,7 @@ const REST: Group[] = [
       { page: 'calendar', name: 'Calendar', icon: CalendarDays },
       { page: 'jobs', name: 'Jobs', icon: BriefcaseBusiness, has: ['job'] },
       { page: 'tasks', name: 'Tasks', icon: ListTodo, count: 'tasks' },
+      { page: 'documents', name: 'Documents', icon: FileText, also: DOCS },
       { page: 'materials', name: 'Materials', icon: Package, also: 'parts stock buy order required shopping list wholesaler' },
       { page: 'times', name: 'Timesheet', icon: Clock, count: 'times' },
       { page: 'certs', name: 'Certificates', icon: FileBadge },
@@ -104,11 +106,11 @@ const REST: Group[] = [
     ],
   },
 ]
-/** Where the app around the section has no lessons, or no AI, there is no page for it, and it is named nowhere. The same list each time. */
+/** Where the app around the section has no lessons, or no AI, there is no page for it, and it is named nowhere. Nor is the one for quotes and invoices to whoever does not make them. The same list each time. */
 const made = new Map<string, Group[]>()
 export function waysFor(boss: boolean): Group[] {
   const host = theHost() as ReturnType<typeof theHost> | undefined
-  const not = [!host?.training && 'training', !host?.ai?.people && 'ai']
+  const not = [!host?.training && 'training', !host?.ai?.people && 'ai', !boss && !makesNow() && 'documents']
   const key = `${boss} ${not.join()}`
   const had = made.get(key)
   if (had) return had

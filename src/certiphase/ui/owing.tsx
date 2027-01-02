@@ -1,14 +1,18 @@
 // What is still to be paid, as it is shown: how an invoice is to be paid, which there are, and how late each one is.
 
 import { useMemo } from 'react'
-import { theHost, useChoices, useCp } from '../data/store'
+import { useChoices, useCp } from '../data/store'
+import { payingThere } from '../data/usual'
 import { type Invoice, invoicesAt, lateSaid, type Owing, owing, payOf } from '../model/invoice'
 import type { ID, Paying } from '../model/types'
 import { daysBetween } from '../model/when'
 import { Pill, useDay } from './kit'
 
 /** How an invoice is to be paid, as it stands now. */
-export const usePaying = (): Paying => payOf(useChoices(), theHost().eproject?.paying?.())
+export const usePaying = (): Paying => {
+  const choices = useChoices()
+  return payOf(choices, payingThere(choices))
+}
 /** Every invoice that has not been paid, the one that has been due for the longest first. */
 export function useOwing(): Owing[] {
   const { days } = usePaying()

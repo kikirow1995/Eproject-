@@ -20,6 +20,8 @@ import type { Asset, Board, ID, Level, Observation, Point, Project, ProjectMeta,
 import { ItemIcon, KindIcon, OBS_COLOR } from '../plan/symbols'
 import { AssetIcon } from './AssetIcon'
 import { storage } from '../platform/storage'
+import { useDocuments } from './docList'
+import { docsFound } from './docsFound'
 import { run, useSought } from './jobs'
 import { pagesFound } from './pages'
 import { ThingRows, type RowOf } from './ThingRows'
@@ -303,7 +305,10 @@ function FindPanel() {
   // the app's own pages and calculators come up when they are asked for, and are not in the way of browsing the job
   const pages = useMemo(() => (role === 'customer' || (inProject && ro) ? [] : pagesFound(role, inProject ? p : undefined)), [role, ro, inProject, p])
   const asked = !!q.trim()
-  const pool = useMemo(() => [...mine, ...(everywhere ? rest.list : []), ...(asked ? pages : [])], [everywhere, mine, rest, asked, pages])
+  // and what was made in Certiphase, for whoever has both
+  const docs = useDocuments()
+  const there = useMemo(() => (trade && everywhere ? docsFound(docs) : []), [trade, everywhere, docs])
+  const pool = useMemo(() => [...mine, ...(everywhere ? rest.list : []), ...there, ...(asked ? pages : [])], [everywhere, mine, rest, there, asked, pages])
   /** Not everything has been looked at yet: what is not found may be about to be. */
   const reading = everywhere && rest.read < rest.of ? `Looking through ${rest.read} of ${rest.of} builds…` : ''
   const words = useMemo(() => terms(q), [q])

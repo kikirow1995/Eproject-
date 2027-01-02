@@ -1,6 +1,7 @@
 // How the company is paid, as it is put on every invoice. What has been typed in EProject is there already, until it is changed here.
 
-import { putChoices, theHost, useChoices } from '../data/store'
+import { putChoices, useChoices } from '../data/store'
+import { payingThere } from '../data/usual'
 import { neatSort, PAYING, payOf } from '../model/invoice'
 import type { Paying } from '../model/types'
 import { Field, Live, Stepper } from './kit'
@@ -9,7 +10,7 @@ const figures = (s: string) => s.replace(/\D/g, '').length
 
 export function PayBoxes() {
   const c = useChoices()
-  const theirs = theHost().eproject?.paying?.()
+  const theirs = payingThere()
   const pay = payOf(c, theirs)
   // what is the same as it is in EProject goes with it when it is changed there
   const put = (k: keyof Paying, v: string | number) =>

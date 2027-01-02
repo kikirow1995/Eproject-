@@ -103,14 +103,16 @@ describe('the made-up company', () => {
       [{ id: '1', do: 'set', t: 'pay', key: SAM, row: { hour_pence: 9900 } }, /You do not have permission/],
       [{ id: '2', do: 'set', t: 'times', key: agreed.id, row: { note: 'Longer' } }, /You do not have permission/],
       [{ id: '3', do: 'add', t: 'notes', key: no_(1), row: { job_id: others.id, text: 'Not on it' } }, /You do not have permission/],
-      [{ id: '4', do: 'add', t: 'jobs', key: no_(2), row: { title: 'One of my own', staff: [SAM] } }, /You do not have permission/],
+      [{ id: '4', do: 'add', t: 'jobs', key: no_(2), row: { title: 'One for somebody else', staff: [TOM] } }, /You do not have permission/],
       [{ id: '5', do: 'set', t: 'jobs', key: Object.values(jobs).find((j) => j.staff.includes(SAM))!.id, row: { title: 'Another name' } }, /You do not have permission/],
       [{ id: '6', do: 'del', t: 'handovers', key: Object.values(handovers).find((h) => h.signed_at)!.id }, /kept as a record/],
     ]
+    // somebody who has only this half of the app makes no jobs, quotes or invoices
+    for (const op of [{ id: '7', do: 'add', t: 'jobs', key: no_(3), row: { title: 'One of my own', staff: [TOM] } }, { id: '8', do: 'add', t: 'quotes', key: no_(4), row: { title: 'A price of my own' } }] as Op[]) await expect(backendFor(world, { id: TOM, boss: false }, () => false).send(op)).rejects.toThrow(/You do not have permission/)
     for (const [op, words] of no) await expect(sams.send(op), `${op.do} ${op.t}`).rejects.toThrow(words)
     await expect(sams.accounts()).rejects.toThrow('Only the creator can do that.')
     expect(world.all).toBe(was)
-    expect(Object.keys((await sams.pull()).rows)).not.toEqual(expect.arrayContaining(['money']))
+    expect(Object.keys((await sams.pull()).rows)).not.toEqual(expect.arrayContaining(['client_notes']))
     expect(Object.keys((await alexs.pull()).rows)).toEqual(expect.arrayContaining(['money', 'payments', 'pay']))
     await alexs.give(JESS, { eproject: true, certiphase: false })
     expect(everybody(world).find((a) => a.id === JESS)).toMatchObject({ certiphase: false, eproject: true })
@@ -135,7 +137,14 @@ describe('the made-up company', () => {
     let kept = 0
     for (const who of [SAM, PRIYA, TOM, JESS]) {
       const got = await has(who)
-      for (const t of ['money', 'payments', 'charges', 'client_notes', 'withheld'] as Table[]) expect([t, Object.keys(got[t])]).toEqual([t, []])
+      for (const t of ['client_notes', 'withheld'] as Table[]) expect([t, Object.keys(got[t])]).toEqual([t, []])
+      // what is charged for a job is for those of them who have both halves of the app, and only on the jobs that they are on
+      for (const t of ['money', 'payments', 'charges'] as Table[]) {
+        const on = Object.values(all[t] as Record<string, { id: string; job_id?: string }>).filter((r) => who === SAM && all.jobs[r.job_id ?? r.id].staff.includes(SAM))
+        expect([t, Object.keys(got[t]).sort()]).toEqual([t, on.map((r) => r.id).sort()])
+      }
+      expect(Object.values(got.money).filter((m) => m.notes)).toEqual([])
+      expect(Object.values(got.quotes).filter((q) => who !== SAM || !(q.by_id === SAM || got.jobs[q.job_id ?? '']))).toEqual([])
       // their own rates, if they are shown what they are paid at all, and never what they cost
       expect(new Set(Object.values(got.rates).map((r) => r.staff_id))).toEqual(new Set(all.pay[who].shown ? [who] : []))
       expect([...Object.values(got.rates), ...Object.values(got.pay)].filter((r) => r.cost_pence)).toEqual([])
@@ -163,7 +172,8 @@ describe('the made-up company', () => {
     const after = await theirs()
     expect(after).toContain(6450)
     expect([after.length, after.every((p) => typeof p === 'number')]).toEqual([before.length, true])
-    expect((await sams.pull()).rows.money).toBeUndefined()
+    // which is not to say what the creator has noted about the money
+    expect((await sams.pull()).rows.money!.filter((m) => m.notes)).toEqual([])
   })
 
   it('has something said about the app where the creator looks for it', () => {

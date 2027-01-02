@@ -4,6 +4,7 @@
 import { jsPDF } from 'jspdf'
 import { safeName } from '../model/actions'
 import { addressLines, inOneLine, isOnlyWhere, isSamePlace } from '../model/address'
+import { jobNo } from '../model/jobno'
 import { MAT_GROUPS } from '../model/materials'
 import { sumsFor, type Bill } from '../model/papers'
 import { nameKey } from '../model/party'
@@ -38,7 +39,7 @@ export function headOf(p: Project, q: Quote): { who: Said; work: Said } {
   const known = isOnlyWhere(what, at) || isOnlyWhere(what, theirs) || nameKey(what) === nameKey(name)
   return {
     who: { bold: name || 'The client', at: theirs, more: p.client.email.trim() },
-    work: { bold: known ? '' : what, at: there ? '' : at, more: p.ref.trim() && `Job ${p.ref.trim()}` },
+    work: { bold: known ? '' : what, at: there ? '' : at, more: jobNo(p.ref) },
   }
 }
 

@@ -4,7 +4,7 @@ import { Archive, ArchiveRestore, Ban, BriefcaseBusiness, CalendarPlus, Camera, 
 import { Fragment, type ReactNode, useMemo, useState } from 'react'
 import { clockOn, deleteJob, useOn } from '../data/acts'
 import { firstInvoice, invoiceIt, invoiceOn, type Priced, UNPRICED } from '../data/doing'
-import { add, change, del, set, useChoices, useCp, useFull, useHas, useMe, useRow, useRows } from '../data/store'
+import { add, change, del, set, useChoices, useCp, useFull, useHas, useMakes, useMe, useRow, useRows } from '../data/store'
 import { MATERIAL_STATE, TIME_KIND } from '../model/choices'
 import { isPaper, isPutAway, isSnap } from '../model/archive'
 import { boughtFor, costOf, isBought, isHourly, type Piece, termsOf, withMarkup } from '../model/charge'
@@ -16,10 +16,9 @@ import { NONE, profits } from '../model/profit'
 import type { Filed, ID, Job, Status } from '../model/types'
 import { isFree } from '../model/unpaid'
 import { ago, dated, dayOf, daysBetween, full, long, near, short, span, timeOf, timesSaid, today } from '../model/when'
-import { Tag } from '../ui/brand'
 import { Btn, Card, Choose, cls, Empty, Face, Faces, Field, Item, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Tick, useDay, useNow, useSome } from '../ui/kit'
 import { useDropped } from '../ui/dropped'
-import { Dotted, Place, useClientOf, Ways } from '../ui/jobbits'
+import { Dotted, JobNo, Place, useClientOf, Ways } from '../ui/jobbits'
 import { LiveDay } from '../ui/liveday'
 import { close, go, oops, open, say, turn, useNav } from '../ui/nav'
 import { LateFor, useInvoices } from '../ui/owing'
@@ -39,7 +38,7 @@ import { InEProject } from './Linked'
 import { CostRow } from './Money'
 import { PaidCard, TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
-import { AddReview, InvoicePaper, JobFigures, leftOver, MessageSheet, openWrap, QuotesFor, ReportSheet } from './later'
+import { AddReview, DocsOn, InvoiceButton, InvoicePaper, JobFigures, leftOver, MessageSheet, openWrap, QuotesFor, ReportSheet } from './later'
 import { TimeForm } from './Times'
 
 /** The photos and the documents on a job, the newest first. */
@@ -71,8 +70,9 @@ export function JobPage() {
   const job = useRow('jobs', at.id)
   const { photos, papers } = useFiled(at.id)
   const notes = useRows('notes').filter((n) => n.job_id === at.id)
+  const makes = useMakes()
   if (!job) return <div className="cp-page"><Card><Empty icon={<BriefcaseBusiness />} title="Job not found" more={<Btn onClick={() => go('jobs')}>Jobs</Btn>}>The job may have been deleted, or you may no longer be assigned to it.</Empty></Card></div>
-  const tab = oneOf(at.tab, me.boss ? TABS : TABS.slice(0, 6), 'job')
+  const tab = oneOf(at.tab, me.boss ? TABS : TABS.slice(0, makes ? 7 : 6), 'job')
   const n = (x: number) => (x ? <span className="cp-3 cp-num">{x}</span> : null)
   return (
     <div className="cp-page">
@@ -90,7 +90,8 @@ export function JobPage() {
           ['materials', 'Materials'],
           ['time', 'Labour'],
           ['certs', 'Certificates'],
-          ...(me.boss ? ([['money', 'Financials'], ['history', 'Activity']] as [Tab, ReactNode][]) : []),
+          ...(makes ? ([['money', 'Financials']] as [Tab, ReactNode][]) : []),
+          ...(me.boss ? ([['history', 'Activity']] as [Tab, ReactNode][]) : []),
         ]}
       />
       {tab === 'job' && <Overview job={job} />}
@@ -99,7 +100,7 @@ export function JobPage() {
       {tab === 'materials' && <Materials job={job} />}
       {tab === 'time' && <Times job={job} />}
       {tab === 'certs' && <Certs job={job} />}
-      {tab === 'money' && me.boss && <MoneyFor job={job} />}
+      {tab === 'money' && (me.boss ? <MoneyFor job={job} /> : <MoneyMine job={job} />)}
       {tab === 'history' && me.boss && <Card><Feed job={job.id} most={200} /></Card>}
     </div>
   )
@@ -107,6 +108,7 @@ export function JobPage() {
 
 function Top({ job }: { job: Job }) {
   const me = useMe()
+  const makes = useMakes()
   const c = useClientOf(job)
   const on = useOn()
   const here = on?.job_id === job.id
@@ -116,9 +118,7 @@ function Top({ job }: { job: Job }) {
     <header className="cp-job-top">
       <div className="cp-grow">
         <div className="cp-row wrap" style={{ marginBottom: 6 }}>
-          <button type="button" title="Copy job number" onClick={() => void navigator.clipboard?.writeText(job.number).then(() => say(`${job.number} copied`), () => {})}>
-            <Tag big>{job.number}</Tag>
-          </button>
+          <JobNo big no={job.number} />
           <StatusPill status={job.status} />
           {job.urgent && <Pill look="bad">Urgent</Pill>}
           {late > 0 && <Pill look="bad">Payment {lateSaid(late)}</Pill>}
@@ -144,6 +144,7 @@ function Top({ job }: { job: Job }) {
             <Btn onClick={() => open(<ReceiptForm job={job.id} />)}><ReceiptText size={16} />Add receipt</Btn>
           </>
         )}
+        {!me.boss && makes && <Btn onClick={() => open(<ReportSheet job={job} />)}><FileDown size={16} /><span className="cp-wide-only">Job report</span><span className="cp-phone-only">Report</span></Btn>}
       </div>
     </header>
   )
@@ -208,6 +209,7 @@ function MoreFor({ job }: { job: Job }) {
 
 function Overview({ job }: { job: Job }) {
   const me = useMe()
+  const makes = useMakes()
   const c = useClientOf(job)
   const p = placeOf(job, c)
   const signed = useRows('files').filter((f) => f.job_id === job.id && f.kind === 'signature')
@@ -243,6 +245,7 @@ function Overview({ job }: { job: Job }) {
           </div>
         </Card>
         <Visits job={job} />
+        {makes && <DocsOn job={job} />}
         {job.staff.length > 0 && (
           <Card title="Assigned employees">
             <div className="cp-col tight">{job.staff.map((s) => <div key={s} className="cp-row"><Face who={s} size="s" /><Name who={s} /></div>)}</div>
@@ -634,6 +637,53 @@ function MoneyFor({ job }: { job: Job }) {
         </div>
       </div>
     </>
+  )
+}
+/** For somebody who makes quotes and invoices and is not the creator: the price, the quotes, the invoices and what has been paid. What it has cost and what it makes are not theirs to see. */
+function MoneyMine({ job }: { job: Job }) {
+  const me = useMe()
+  const m = useRow('money', job.id)
+  const had = usePaid(job.id)
+  const list = useInvoices(job.id)
+  const hourly = isHourly(m)
+  const boss = useRows('staff').find((s) => s.boss)
+  const put = (x: Parameters<typeof set<'money'>>[2]) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
+  const mine = !hourly && (!m?.invoiced_on || m.billed_by === me.id)
+  return (
+    <div className="cp-cols even">
+      <div className="cp-col">
+        <Card title="Price and invoice">
+          <div className="cp-col">
+            {hourly ? <p className="cp-2">This job is charged by the hour. {boss ? <Name who={boss.id} first /> : 'The creator'} makes its invoices.</p> : mine ? (
+              <div className="cp-two half">
+                <Pounds label="Agreed price" value={m?.quote_pence ?? null} set={(quote_pence) => put({ quote_pence })} hint="Excluding VAT" />
+                <Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />
+              </div>
+            ) : <p className="cp-2">Agreed price {m?.quote_pence ? `${pounds(m.quote_pence)}, excluding VAT` : 'not set'}</p>}
+            {!list.length && !hourly && <div className="cp-btns"><InvoiceButton job={job} /></div>}
+          </div>
+        </Card>
+        {list.length > 0 && (
+          <Card className="none" title="Invoices">
+            <div className="cp-list">
+              {list.map((x) => (
+                <Item key={x.charge ?? x.job} press={() => open(<InvoicePaper job={job.id} charge={x.charge} />)}>
+                  <span className="cp-grow"><span className="cp-b">{x.number || job.number}</span><span className="cp-2 cp-sm" style={{ display: 'block' }}>{full(x.on)}{x.paid > 0 && !x.settled && ` · ${pounds(x.left)} outstanding`}</span></span>
+                  {x.settled ? <Pill look="good">Paid</Pill> : <LateFor invoice={x} />}
+                  <b className="cp-b cp-num">{pounds(x.total)}</b>
+                </Item>
+              ))}
+            </div>
+          </Card>
+        )}
+        {had.length > 0 && (
+          <Card className="none" title="Customer payments">
+            <div className="cp-list">{had.map((p) => <div key={p.id} className="cp-item"><span className="cp-grow">{full(p.on_day)}{p.pence < 0 && ', refund'}</span><b className="cp-b cp-num">{pounds(p.pence)}</b></div>)}</div>
+          </Card>
+        )}
+      </div>
+      <div className="cp-col"><QuotesFor job={job} /><DocsOn job={job} /></div>
+    </div>
   )
 }
 /** Nobody is to pay for it, as for work under a guarantee. It is then not among those that are awaiting payment. */

@@ -122,7 +122,8 @@ describe('the people, and what there is to try', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
+    // a whole company is made up for each day of a week
+  }, 60_000)
 
   it('is told of each in a few plain words, in an order that works, and never of too much at once', () => {
     const { TASKS } = c

@@ -2,12 +2,12 @@
 // on one, with its project in EProject put right as well; how it is charged; a receipt with its pages. The pages do it here, and so does the
 // AI, so that what is asked for in words comes out the same as it does by hand.
 
-import type { JobSaid } from '../host'
+import type { Drawn, JobSaid } from '../host'
 import { bitsOf } from '../model/archive'
 import { nextFor, nextNumber, putAgainst, standingOf, startsKept, vatOn } from '../model/charge'
 import { timesFor } from '../model/figures'
 import { daysFor, type Invoice, payOf, usualWords } from '../model/invoice'
-import { onlyChanged } from '../model/jobs'
+import { onlyChanged, sameNumber } from '../model/jobs'
 import { vatAt } from '../model/money'
 import { holdsTo, quoteFor, quoteSum, quoteTitle, realLines, wordsOf, workOf } from '../model/quote'
 import { isPart } from '../model/scenes'
@@ -16,6 +16,7 @@ import { addDays, at, dayOf, daysBetween, today } from '../model/when'
 import { book, deleteJob, usual } from './acts'
 import { addFile, type Ready, type Where } from './files'
 import { add, change, choicesNow, del, listOf, set, theHost, useCp } from './store'
+import { payingThere, ratesThere } from './usual'
 
 // ── who it is for ──
 
@@ -25,6 +26,8 @@ const addClient = (draft: ClientDraft): ID => add('clients', { ...draft, name: d
 /** Taken back, unless something else has been put down for them since. False: they stay for that. */
 export function dropClient(id: ID): boolean {
   const { all } = useCp.getState()
+  // only the creator can take one off the books again
+  if (!useCp.getState().me.boss) return false
   if (listOf(all, 'jobs').some((j) => j.client_id === id) || listOf(all, 'certs').some((c) => c.client_id === id) || listOf(all, 'quotes').some((q) => q.client_id === id)) return false
   if (all.clients[id]) del('clients', id)
   return true
@@ -37,7 +40,7 @@ export const UNPRICED: Priced = { basis: 'price', quote_pence: null, rate_pence:
 export type Rates = Pick<Priced, 'rate_pence' | 'markup' | 'vat_rate'>
 /** What an hourly rate starts with: the prices in EProject or, without that, whatever the last job that was charged by the hour had. */
 export function startWith(all: All): Rates {
-  const there = theHost().eproject?.rates?.()
+  const there = ratesThere()
   if (there) return { rate_pence: there.rate_pence, markup: there.markup, vat_rate: there.vat_rate }
   const last = listOf(all, 'money').filter((m) => m.basis === 'hourly').sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]
   return { rate_pence: last?.rate_pence ?? null, markup: last?.markup ?? null, vat_rate: last?.vat_rate ?? null }
@@ -65,7 +68,7 @@ export function reprice(job: ID, x: Partial<Priced>): (() => void) | string {
   }
 }
 /** How an invoice is to be paid, as it has been put in here or, without that, in EProject. */
-export const payNow = (): Paying => payOf(choicesNow(), theHost().eproject?.paying?.())
+export const payNow = (): Paying => payOf(choicesNow(), payingThere())
 /** The day that an invoice of that day is to be paid by: as long after it as this client had the last time, or as is usual. It is written down with the invoice, so that it stays as it was sent. */
 export function dueAfter(job: ID, on: Day): Day {
   const { all } = useCp.getState()
@@ -73,14 +76,14 @@ export function dueAfter(job: ID, on: Day): Day {
 }
 /** VAT that the customer accounts for themselves, where that is how it is done in EProject and there is none on the invoice. */
 export const usualReverse = (vat: number | null | undefined): Pick<Money, 'reverse_rate'> | object => {
-  const usual = theHost().eproject?.rates?.()
+  const usual = ratesThere()
   return !vat && usual?.own && usual.reverse ? { reverse_rate: usual.reverse } : {}
 }
 /** What goes down for a job at an agreed price that has nothing put in for its invoice yet: its own number, the price, the VAT that has been set in EProject for what is charged there, and when it is to be paid by. */
 export function firstInvoice(job: Job, on: Day = today()): { row: Pick<Money, 'invoice_number' | 'invoice_pence' | 'due_on'> & Partial<Pick<Money, 'vat_pence' | 'reverse_rate'>>; /** The rate of the VAT that was put to it. */ rate?: number } {
   const { all, full } = useCp.getState()
   const m = all.money[job.id]
-  const usual = theHost().eproject?.rates?.()
+  const usual = ratesThere()
   // one with a quote that was accepted has the VAT that the customer was told of
   const q = quoteFor(all, job.id)
   const at_ = q ? q.vat_rate : usual?.own ? usual.vat_rate : null
@@ -141,7 +144,9 @@ function putOnSince(id: ID, own: ReadonlySet<ID>): string[] {
 export function makeJob({ job, client, price, checklist, visits }: NewJobSaid): { id: ID; client: ID | null; own: Set<ID>; back: () => void } {
   const made = client && typeof client === 'object' ? addClient(client) : undefined
   const client_id = made ?? (client as ID | null)
-  const id = add('jobs', { ...job, client_id })
+  const { me } = useCp.getState()
+  // one that an engineer puts in is their own: who else goes to it is for the creator to say
+  const id = add('jobs', { ...job, client_id, ...(me.boss ? {} : { staff: [me.id] }) })
   if (price.basis === 'hourly') add('money', { id, ...price, quote_pence: null })
   else if (price.quote_pence !== null) add('money', { id, quote_pence: price.quote_pence })
   const own = new Set([...checklist.map((text, sort) => add('tasks', { job_id: id, text, sort })), ...visits.flatMap((v) => (v.staff.length ? [book({ job_id: id, ...v })] : []))])
@@ -189,9 +194,10 @@ export async function makeDone(x: DoneSaid, failed: (e: unknown) => void): Promi
   const { me } = useCp.getState()
   const staff = [...new Set(x.hours.map((h) => h.staff))]
   const finished_at = new Date(Math.min(Date.now(), Date.parse(at(x.on, usual(staff[0]).end)))).toISOString()
+  // somebody who is not the creator puts down their own hours, which are agreed like any others
   const made = makeJob({ job: { ...x.job, staff, status: 'finished', finished_at, finished_by: staff[0] ?? me.id }, client: x.client, price: x.price, checklist: [], visits: [] })
   if (x.po_number?.trim()) putMoney(made.id, { po_number: x.po_number.trim() })
-  const times = x.hours.map((h) => add('times', { staff_id: h.staff, job_id: made.id, kind: 'job', ...whenFor(h.staff, h.on, h.mins, useCp.getState().all), break_mins: 0, state: 'agreed' }))
+  const times = x.hours.map((h) => add('times', { staff_id: h.staff, job_id: made.id, kind: 'job', ...whenFor(h.staff, h.on, h.mins, useCp.getState().all), break_mins: 0, state: me.boss ? 'agreed' : 'sent' }))
   for (const t of times) made.own.add(t)
   for (const m of x.materials) made.own.add(add('materials', { job_id: made.id, name: m.name.trim(), qty: m.qty, unit: m.unit?.trim() ?? '', pence: m.pence, state: 'used' }))
   for (const p of x.photos ?? [])
@@ -234,10 +240,14 @@ export function billNow(job: ID, words?: string): { charge?: ID; back: () => voi
 
 // ── a quote ──
 
+/** The build in EProject that a quote is for, by its number: one that has no job here yet. */
+export const buildOf = (q: Pick<Quote, 'job_no' | 'job_id'>, all: All): Drawn | undefined =>
+  q.job_id || !q.job_no ? undefined : theHost().eproject?.jobs().find((d) => !d.sample && sameNumber(d.ref, q.job_no) && !listOf(all, 'jobs').some((j) => j.eproject === d.id))
+
 /** What a new one starts with: the VAT that is usual, how long the price holds, and the terms that were on the last one. */
 export function freshQuote(): Pick<Quote, 'vat_rate' | 'reverse_rate' | 'made_on' | 'until_on' | 'terms'> {
   const { all } = useCp.getState()
-  const usual = theHost().eproject?.rates?.()
+  const usual = ratesThere()
   const last = listOf(all, 'quotes').sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]
   const vat_rate = usual?.own ? usual.vat_rate : last ? last.vat_rate : startWith(all).vat_rate
   return { vat_rate, reverse_rate: !vat_rate && usual?.own && usual.reverse ? usual.reverse : null, made_on: today(), until_on: holdsTo(today()), terms: last?.terms ?? '' }
@@ -276,8 +286,11 @@ export function acceptQuote(id: ID): { job: ID; made: boolean; back: () => void 
     if (!had?.invoiced_on) set('money', job, words)
     undo = () => (back(), set('money', job, { invoice_words: had?.invoice_words ?? '' }))
   } else {
+    // it has the number that the quote went out with, unless another job has been given that since. Where a build has it, that is what it is for
+    const taken = listOf(all, 'jobs').some((j) => sameNumber(j.number, q.job_no))
+    const build = buildOf(q, all)
     const made = makeJob({
-      job: { title: quoteTitle(q).slice(0, 200), about: workOf(q), ...(q.address.trim() || q.postcode.trim() ? { address: q.address, postcode: q.postcode } : {}) },
+      job: { ...(q.job_no && !taken ? { number: q.job_no } : {}), ...(build ? { eproject: build.id } : {}), title: quoteTitle(q).slice(0, 200), about: workOf(q), ...(q.address.trim() || q.postcode.trim() ? { address: q.address, postcode: q.postcode } : {}) },
       client: q.client_id, price: { ...UNPRICED, quote_pence }, checklist: choicesNow().tasks, visits: [],
     })
     set('money', made.id, words)

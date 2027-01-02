@@ -89,7 +89,7 @@ export function JobsScreen() {
   // the builds and the certificates with nothing drawn are put apart, or only one of them is shown
   const ofSide = (x: Side) => both.filter((m) => sideOf(m) === x).length
   const has = (rows: readonly ProjectMeta[]) => SIDES.filter((x) => rows.some((m) => sideOf(m) === x))
-  // a quote that is only under Quotes is not one of these
+  // a quote that is only under Documents is not one of these
   const sides = has(index.filter((m) => isListed(m, f) || scope.includes(m)))
   // nothing to choose where they are all of the one kind, unless some are being left out
   const apart = sides.length > 1 && (wanted !== 'all' || has(scope).length > 1)
@@ -325,7 +325,7 @@ export function JobsScreen() {
 
           {!at && !away && !looking && only === 'all' && papers > 0 && (
             <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => setUi({ screen: 'papers' })}>
-              {papers === 1 ? '1 quote or invoice with no build is' : `${papers} quotes and invoices with no build are`} under Quotes <ChevronRight size={15} />
+              {papers === 1 ? '1 quote or invoice with no build is' : `${papers} quotes and invoices with no build are`} under Documents <ChevronRight size={15} />
             </button>
           )}
           {!at && !looking && <Deleted />}

@@ -1,4 +1,4 @@
-import { Activity, Armchair, ArrowLeft, CirclePlay, CircuitBoard, ClipboardCheck, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, FlaskConical, Folders, GraduationCap, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, Armchair, ArrowLeft, CirclePlay, CircuitBoard, ClipboardCheck, ClipboardList, DraftingCompass, Ellipsis, Eye, Files, FileText, Film, FlaskConical, Folders, GraduationCap, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobSheets } from './features/JobSheets'
@@ -51,7 +51,7 @@ const NotesTab = soon(() => import('./features/NotesTab').then((m) => m.NotesTab
 const JobsTab = soon(() => import('./features/JobsTab').then((m) => m.JobsTab))
 const MoreTab = soon(() => import('./features/MoreTab').then((m) => m.MoreTab))
 const JobsScreen = soon(() => import('./features/Jobs').then((m) => m.JobsScreen), undefined, worksHere)
-const PapersScreen = soon(() => import('./features/Papers').then((m) => m.PapersScreen), undefined, worksHere)
+const DocumentsScreen = soon(() => import('./features/Documents').then((m) => m.DocumentsScreen), undefined, worksHere)
 const LibraryScreen = soon(() => import('./certs/Library').then((m) => m.LibraryScreen), undefined, worksHere)
 const ThingsScreen = soon(() => import('./features/things/Library').then((m) => m.ThingsScreen), undefined, worksHere)
 const AssetsTab = soon(() => import('./features/AssetsTab').then((m) => m.AssetsTab))
@@ -113,7 +113,7 @@ const TOP: Partial<Record<UI['screen'], Partial<UI>>> = { tools: { calc: undefin
 const SCREENS: { id: UI['screen']; label: ReactNode; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
   { id: 'jobs', label: 'Builds', icon: <Folders size={20} />, not: ['customer'], phone: true },
   { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
-  { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
+  { id: 'papers', label: <span><span className="desk-only">Documents</span><span className="phone-only">Docs</span></span>, icon: <Files size={20} />, not: ['customer'], phone: true },
   { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'], phone: true },
   { id: 'things', label: 'Library', icon: <Armchair size={20} />, not: ['customer'] },
   { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
@@ -250,6 +250,11 @@ function Inside() {
   }, [])
 
   useEffect(watchFaults, [])
+  // each build is given its job number in the background, once this page is up
+  useEffect(() => {
+    const t = setTimeout(() => void import('./account/jobNumbers').then((m) => m.keepNumbered()).catch(() => {}), 1200)
+    return () => clearTimeout(t)
+  }, [])
 
   // whether they can have the AI is asked once they are in, and something it was in the middle of is gone on with
   useEffect(() => {
@@ -497,7 +502,7 @@ function Inside() {
             ) : screen === 'tools' ? (
               <ToolsScreen />
             ) : screen === 'papers' && role !== 'customer' ? (
-              <PapersScreen />
+              <DocumentsScreen />
             ) : screen === 'library' ? (
               <LibraryScreen />
             ) : screen === 'things' && !customer ? (

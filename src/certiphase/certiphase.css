@@ -1650,6 +1650,37 @@ select.cp-input.mini {
   color: var(--bad);
   font-weight: 500;
 }
+/* what to do on the phone, one thing after another */
+.cp-howto {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.cp-howto > li {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding-left: 36px;
+  counter-increment: step;
+}
+.cp-howto > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: -1px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--well);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
 .cp-toggle {
   display: flex;
   align-items: center;

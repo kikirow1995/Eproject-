@@ -104,7 +104,7 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
   c.laid = form.laid === 2 ? 2 : LAID
   c.issued = today
   c.firstIssued ??= today
-  c.snapshot = snapshotOf(s, c, form, new Date().toISOString())
+  c.snapshot = { ...snapshotOf(s, c, form, new Date().toISOString()), ...(d.ref.trim() ? { job: d.ref.trim() } : {}) }
   // a Minor Works is for the circuits it names, never for all of them
   if (forWhole(c.formId) && !c.covers) c.whole = true
   const covers = settleCovers(d, c)

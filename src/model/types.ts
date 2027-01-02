@@ -1037,6 +1037,8 @@ export interface CertSnapshot {
   company: Settings['company']
   engineer?: { name: string; position: string }
   at: string
+  /** The number of the job that it was for. */
+  job?: string
 }
 
 // ───────────────────────── Progress on the job ─────────────────────────
@@ -1662,6 +1664,8 @@ export interface ProjectMeta {
   work?: string
   counts: { buildings: number; circuits: number; points: number; certificates: number }
   kind?: 'house' | 'site'
+  /** There is something drawn on it. */
+  drawn?: true
   /** Left out for a home. */
   premises?: Project['premises']
   only?: 'certs' | 'paper'
@@ -1734,6 +1738,8 @@ export interface Settings {
   }
   theme: 'dark' | 'light'
   certSeq: number
+  /** The next job number, where there is no account to give them out (jobno.ts): they start again each year. */
+  jobSeq?: { year: number; next: number }
   welcomed: boolean
   /** Point out wiring that looks unusual, and routes that look awkward. Off unless it is asked for: the wiring is taken as drawn. */
   hints?: boolean

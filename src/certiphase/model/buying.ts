@@ -88,12 +88,25 @@ export const asked = (x: Pick<ItemLot, 'name' | 'code' | 'qty' | 'unit'>): strin
   const many = howMany(x)
   return `${many}${/\D$/.test(many) ? ' of' : ' x'} ${x.name}${x.code ? ` (${x.code})` : ''}`
 }
-/** What is sent to whoever it is bought from. In parts, each under the number of the job that it is for, where it was put together by job. */
-export function orderWords(parts: { number?: string; items: ItemLot[] }[], from: { me: string; company: string; phone: string }): string {
+/** An order, in parts: each under the number of the job that it is for, where it was put together by job. */
+export type Parts = { number?: string; items: ItemLot[] }[]
+/** The numbers of the jobs that an order is for, as the wholesaler is to have them. `of`: the number of a job, for what was put together by what it is. */
+export const numbersOn = (parts: Parts, of: (job: ID) => string | undefined): string[] => [...new Set(parts.flatMap((p) => (!p.items.length ? [] : p.number ? [p.number] : p.items.flatMap((x) => x.list.map((m) => of(m.job_id)?.trim() ?? '')))))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+const and = (list: readonly string[]) => (list.length < 2 ? list.join() : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`)
+/** What is sent to whoever it is bought from. The number of each job is on it, and is asked for on what comes back, so that a delivery and its invoice are known for what they are for. */
+export function orderWords(parts: Parts, from: { me: string; company: string; phone: string }, of: (job: ID) => string | undefined = () => undefined): string {
   const some = parts.filter((p) => p.items.length)
+  const numbers = numbersOn(some, of)
+  /** Which of several jobs so many of one thing are for. */
+  const split = (x: ItemLot) => {
+    const by = new Map<string, number>()
+    for (const m of x.list) by.set(of(m.job_id) ?? '', Math.round(((by.get(of(m.job_id) ?? '') ?? 0) + Number(m.qty)) * 100) / 100)
+    return numbers.length < 2 || by.has('') ? '' : by.size < 2 ? `, for ${[...by.keys()][0]}` : `, ${and([...by].map(([no, n]) => `${n} for ${no}`))}`
+  }
   return [
     'Hello, please could you supply the following:',
-    ...some.map((p) => [p.number && `For job ${p.number}:`, ...p.items.map(asked)].filter(Boolean).join('\n')),
+    ...some.map((p) => [p.number && `For job ${p.number}:`, ...p.items.map((x) => asked(x) + (p.number ? '' : split(x)))].filter(Boolean).join('\n')),
+    numbers.length > 0 && `Our job ${numbers.length === 1 ? 'number is' : 'numbers are'} ${and(numbers)}. Please put ${numbers.length === 1 ? 'it' : 'them'} on the delivery note and the invoice.`,
     [from.me, from.company, from.phone].map((x) => x.trim()).filter(Boolean).join(', '),
   ].filter(Boolean).join('\n\n')
 }

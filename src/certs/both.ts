@@ -182,7 +182,7 @@ export const SHARED: Record<string, Box> = {
   }),
   occupier: text('eicr', 'Occupier', (p, v) => void (p.occupier = v)),
   premises: { on: FULL, label: 'Premises', read: one(PREMISES, true), put: (p, v: Project['premises']) => setPremises(p, v) },
-  jobRef: text('handover', 'Job reference', (p, v) => void (p.ref = v)),
+  jobRef: text('handover', 'Job number', (p, v) => void (p.ref = v)),
 
   earthing: found('earthing', `${BONDED} visual ev`, 'Earthing', one(EARTHINGS), (s, v: Earthing) => void (s.earthing = v)),
   liveConductors: found('phases', FULL, 'Supply', (v) => PHASES[v], (s, v: 1 | 3) => void (s.phases = v), { has: (p) => saidOf(p.supply, 'phases') }),

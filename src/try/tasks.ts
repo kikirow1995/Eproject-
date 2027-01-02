@@ -781,7 +781,7 @@ const TRADE = as('trade', [
     worked: (now) => all([answered(now, 'trade'), 'It has not said anything yet.'], [now.ai_said.some((x) => x.who === 'did' && !x.more?.wrong && !x.more?.dropped && by(now.ai_chats, x.chat_id)?.owner_id === WHO.trade), 'It has answered, but has not done anything.']),
   },
   {
-    id: 'quote', part: 'Quotes and invoices', name: 'Write a quote for somebody new', go: PAPERS,
+    id: 'quote', part: 'Documents', name: 'Write a quote for somebody new', go: PAPERS,
     say: 'Press Quote, then Straight to a client. Say what it is for, and who, with any email, and press Start the quote. Add a line with a price, press Send the quote, then I have sent it another way.',
     worked: (now, was) => {
       // one for somebody new is on a job that was not there: what Alex sends Pat is not it
@@ -790,7 +790,7 @@ const TRADE = as('trade', [
     },
   },
   {
-    id: 'again', part: 'Quotes and invoices', name: 'Send it again at another price, then take it back', after: 'trade/quote', go: PAPERS,
+    id: 'again', part: 'Documents', name: 'Send it again at another price, then take it back', after: 'trade/quote', go: PAPERS,
     say: 'Open the quote that you wrote. Press Send it again, then Send it to their account. Change its price, press Send it again, then Bring theirs up to date: they have the one, as it is now. Then press Take it back, on the line that says whose account it is in. No email goes from here.',
     worked: (now) => {
       const those = (how: string): ID[] => (now.did ?? []).flatMap((x) => (x.by === WHO.trade && x.did === 'papers' && x.do === how && !x.no ? x.ids : []))
@@ -800,12 +800,12 @@ const TRADE = as('trade', [
     },
   },
   {
-    id: 'answer', part: 'Quotes and invoices', name: 'See that Morgan said yes', after: 'let-in/accept', go: PAPERS,
+    id: 'answer', part: 'Documents', name: 'See that Morgan said yes', after: 'let-in/accept', go: PAPERS,
     say: 'The quote for the lights in the loft room says that it was accepted, without anybody touching it.',
     worked: (now) => all([loft(now) === 'accepted', 'It does not say so on the build yet.']),
   },
   {
-    id: 'invoice', part: 'Quotes and invoices', name: 'Make the invoice from it, and have it paid', after: 'trade/answer', go: PAPERS,
+    id: 'invoice', part: 'Documents', name: 'Make the invoice from it, and have it paid', after: 'trade/answer', go: PAPERS,
     say: 'On the same one press Make the invoice. Send it, or say that you have. Then press Paid, under Where it has got to.',
     worked: (now, was) => {
       const paid = (t: Tables) => jobs(t, CARTER).flatMap((j) => papersOf(j.data).filter((q) => q.invoice?.paid)).length

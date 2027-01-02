@@ -2,12 +2,13 @@
 // somebody. And the tools, which belong to no job at all.
 
 import { Armchair, Calculator, ChevronLeft, CirclePlay, ClipboardList, DraftingCompass, FolderInput, FolderOpen, Images, ListChecks, MessageSquareWarning, Package, PoundSterling, Printer, Search, Send, SlidersHorizontal, Workflow } from 'lucide-react'
-import { type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { JobThere } from '../account/Sides'
 import { useAccount } from '../account/state'
 import { inOneLine } from '../model/address'
 import { equipmentOf } from '../model/assets'
+import { alsoBy, tidyNumber } from '../model/jobno'
 import { invoiceStep, paperId, papersOf, setStage, sumsFor } from '../model/papers'
 import { JOB_STATUSES, overall } from '../model/progress'
 import { emptyPages } from '../model/share'
@@ -161,6 +162,26 @@ export function MoreTab() {
 
 const PREMISES = { domestic: 'Domestic', commercial: 'Commercial', industrial: 'Industrial', other: 'Other' } as const
 
+/**
+ * The number that everything about it goes by, in both apps. It is the app's to give, and can be another: it is kept as it is left, and not at
+ * every key, as the job in Certiphase goes by it too.
+ */
+function JobNumber({ p }: { p: Project }) {
+  const { mutate } = useStore.getState()
+  const others = useStore((s) => alsoBy(s.index, p.ref, p.id).join(', '))
+  const [typed, setTyped] = useState<string>()
+  const keep = () => {
+    const said = tidyNumber(typed ?? p.ref)
+    setTyped(undefined)
+    if (said !== p.ref) mutate((d) => void (d.ref = said))
+  }
+  return (
+    <Field label="Job number" hint={others ? `Also the number of ${others}.` : p.ref || p.example ? undefined : 'You are given one as soon as there is a signal.'}>
+      <input value={typed ?? p.ref} autoCapitalize="characters" autoCorrect="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onBlur={keep} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+    </Field>
+  )
+}
+
 /** What the job is called, how far it has got, who it is for and where it is. */
 function Details({ p }: { p: Project }) {
   const { mutate, toastUndo } = useStore.getState()
@@ -172,7 +193,7 @@ function Details({ p }: { p: Project }) {
         <div className="section-title">The build</div>
         <div className="grid c2">
           <Text label="Name" value={p.name} onChange={(v) => mutate((d) => void (d.name = v), 'pn')} />
-          <Text label="Job reference" value={p.ref} onChange={(v) => mutate((d) => void (d.ref = v), 'pr')} />
+          <JobNumber p={p} />
           <Select<JobStatus | ''>
             label="Where it has got to"
             value={p.status ?? ''}
@@ -249,7 +270,7 @@ function ReadOnlyDetails({ p, customer }: { p: Project; customer: boolean }) {
   const theme = useStore((s) => s.settings.theme)
   const said: [string, string][] = [
     ['Name', p.name],
-    ['Reference', p.ref],
+    ['Job number', p.ref],
     ['Address', inOneLine(p.siteAddress, p.sitePostcode)],
     ['Client', p.client.name],
   ]

@@ -5,7 +5,7 @@
 import './certiphase.css'
 import { CloudOff, LogOut, RotateCw } from 'lucide-react'
 import { useEffect, useLayoutEffect } from 'react'
-import { getReady as read, start, useCp, used, wake } from './data/store'
+import { getReady as read, makesNow, start, useCp, used, wake } from './data/store'
 import { letGo } from './data/files'
 import type { Host } from './host'
 import { Shell } from './Shell'
@@ -17,11 +17,14 @@ import { leaveFor, startNav } from './ui/nav'
 import { fetchPieces } from './ui/pieces'
 
 export type { Host, Linked, Rates } from './host'
-export { putAway, useCp, used, wake } from './data/store'
+export { freshen, putAway, useCp, used, wake } from './data/store'
 export { arriveAt, leaveFor } from './ui/nav'
 
+/** Which of its pages whoever is here can open. */
+const opens = (host: Host) => host.me.boss || (makesNow() && 'makes')
+
 /** Nobody has opened it yet, but they may: what is kept on the device is read, and the rest of its pages are fetched. `on`: and the account is asked from now on what has changed, as it is once it has been opened. */
-export const getReady = (host: Host, on = false): Promise<void> => read(host, on).then(() => fetchPieces(host.me.boss))
+export const getReady = (host: Host, on = false): Promise<void> => read(host, on).then(() => fetchPieces(opens(host)))
 
 export function Certiphase({ host }: { host: Host }) {
   const [night, flip] = useNight()
@@ -35,7 +38,7 @@ export function Certiphase({ host }: { host: Host }) {
       if (document.visibilityState !== 'visible') return
       wake()
       // those that there was no signal for the last time
-      if (useCp.getState().phase === 'ready') void fetchPieces(host.me.boss)
+      if (useCp.getState().phase === 'ready') void fetchPieces(opens(host))
     }
     // not each time it is tapped after an app beside it: it has been in sight all along, and has kept looking by itself
     const events = ['online', 'pageshow'] as const
@@ -55,7 +58,7 @@ export function Certiphase({ host }: { host: Host }) {
   // what is on the screen is never the last person's
   const now = whose === host.me.id ? phase : 'loading'
   // the page first
-  useEffect(() => void (now === 'ready' && fetchPieces(host.me.boss)), [now, host.me.boss])
+  useEffect(() => void (now === 'ready' && fetchPieces(opens(host))), [now, host.me.boss])
   return (
     <div className="cp" data-look={night ? 'night' : 'day'}>
       {now === 'ready' ? <Shell night={night} flip={flip} /> : now === 'loading' ? <Loading /> : <Shut phase={now} host={host} />}

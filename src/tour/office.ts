@@ -108,6 +108,7 @@ const FIND: Section = {
   ],
 }
 
+const FIND_DOC = T('find-doc')
 const QUOTE: Section = {
   id: 'quote',
   title: 'A quote, sent',
@@ -157,6 +158,14 @@ const QUOTE: Section = {
       at: B('Send the quote', '.page'),
       act: (h) => h.tap(B('Send the quote', '.page')),
       then: '.modal',
+    },
+    {
+      title: 'Found by its job number',
+      say: 'Documents has every quote, invoice, certificate and drawing, each in a section of its own. Type the job number, and everything for that job comes up.',
+      ui: { screen: 'papers' },
+      at: FIND_DOC,
+      act: (h) => h.type(FIND_DOC, useStore.getState().index.find((m) => m.name === '8 Orchard Road')?.ref ?? '8 Orchard Road'),
+      then: '.doc-job',
     },
   ],
 }
@@ -241,7 +250,7 @@ const PAID: Section = {
   steps: [
     { title: 'They said yes', say: accountsOn ? 'Press it when they tell you. A customer with an account can press it for you, and it is on your Home page when they do.' : 'Press it when they tell you. The job is then ready to be booked in.', at: `${CAR} button{They said yes}`, act: (h) => h.tap(`${CAR} button{They said yes}`), then: CAR },
     { title: 'Make the invoice', say: 'It is made from the quote, with nothing to type again. You can ask for a deposit first, or for a part of it at a time.', at: `${CAR} button{Make the invoice}`, act: (h) => h.tap(`${CAR} button{Make the invoice}`), then: '.page :has(> .price-big)' },
-    { title: 'Who owes you', say: 'The top of Quotes adds it up for you: what is waiting for an answer, what is to be paid, and what is late.', ui: { screen: 'papers' }, at: '.page .card{Overdue}', act: (h) => h.tap('.page button.card{Overdue}'), then: LATE },
+    { title: 'Who owes you', say: 'The top of Documents adds it up for you: what is waiting for an answer, what is to be paid, and what is late.', ui: { screen: 'papers' }, at: '.page .card{Overdue}', act: (h) => h.tap('.page button.card{Overdue}'), then: LATE },
     { title: 'Remind them', say: 'The words are written for you. Change them as you like, and send them by text, WhatsApp or email.', at: `${LATE} button{Remind them}`, act: (h) => h.tap(`${LATE} button{Remind them}`), then: '.modal' },
     {
       title: 'And when it comes in',
