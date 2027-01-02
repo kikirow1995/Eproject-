@@ -28,6 +28,8 @@ const sql = (q) => execFileSync('psql', [DB, '-qtAc', q], { encoding: 'utf8' }).
 // what these hold of prices, and of what is only the creator's, comes with cp_pull to whoever may know it, and never as the answer to a change. So what is wanted back is asked for by name
 const OPEN = { cp_settings: 'id,job_next', cp_bills: 'id,state,file_id,pages', cp_materials: 'id,name', cp_pay: 'id,hour_pence,shown', cp_rates: 'id,staff_id,from_on,hour_pence' }
 const named = (path) => (!OPEN[path.split('?')[0]] || /[?&]select=/.test(path) ? path : `${path}${path.includes('?') ? '&' : '?'}select=${OPEN[path.split('?')[0]]}`)
+/** What the app is told that there is a place for. */
+const PLACES = ['record_only', 'scenes', 'invoices', 'own_tasks', 'ranks', 'quotes']
 const PASS = 'a long password 1'
 
 async function join(name, meta = {}) {
@@ -68,7 +70,7 @@ const ago = (h) => new Date(Date.now() - h * 3600000).toISOString()
 const today = (n = 0) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
 // what the last run left behind, which some of the counts below would take for their own
-sql('delete from cp_links; delete from cp_todos; delete from cp_handovers; delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits')
+sql('delete from cp_quotes; delete from cp_links; delete from cp_todos; delete from cp_handovers; delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits; update cp_staff set above = null where above is not null')
 
 // nor is a creator out of another of these files told of what goes on in this one, as though there were two; nor are there two of anybody else, by name
 sql('set session_replication_role = replica; update cp_staff set active = false')
@@ -125,7 +127,7 @@ const jo = await (async () => {
 }
 
 // ── nobody else gets anywhere near it ──
-const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log', 'rates', 'client_notes', 'withheld', 'scenes']
+const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log', 'rates', 'client_notes', 'withheld', 'scenes', 'quotes']
 for (const t of tables) {
   is(`signed out: nothing in ${t}`, (await call(`/rest/v1/cp_${t}?select=*`)).ok, false)
   is(`an outsider: nothing in ${t}`, [(await outsider.get(`cp_${t}?select=id`)).rows, (await customer.get(`cp_${t}?select=id`)).rows], [0, 0])
@@ -576,7 +578,7 @@ const sam2 = await as(sam.email, sam.id)
   await sam.set(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`, { record_only: false, note: 'Again' })
   is('or undo what the creator chose', sql(`select record_only, note from cp_bills where job_id = '${j.id}' and by_id = '${sam.id}'`), 't|Again')
   await boss.del(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`)
-  is('the app is told that there is a place for it', (await sam.rpc('cp_pull')).data.has, ['record_only', 'scenes', 'invoices'])
+  is('the app is told that there is a place for it', (await sam.rpc('cp_pull')).data.has, PLACES)
   await boss.set(`cp_bills?id=eq.${b.id}`, { record_only: false })
   await boss.set(`cp_costs?id=eq.${own.id}`, { record_only: false })
   is('and it can be added again', worth(), 13500 + 7130 + 1149 + 2300)
@@ -1082,7 +1084,7 @@ const longAgo = (t, key, columns, by) => sql(`set session_replication_role = rep
   is('they are told, and so is the creator', [await news(sam, one1), await news(ben, one1), await news(mat, one1), await news(boss, one1)], [[`You have been assigned to ${made.number}`], [`You have been assigned to ${made.number}`], [], [`New job from Mat: ${made.number}`]])
   is('it has both of its scenes, in turn', await rows('e1', 'step,sort,called,say,words,view,pic,w,h,done_at,closed_at'), [1, 2].map((n) => ({ step: `s${n}`, sort: n, called: 'Do part 1', say: n === 1 ? 'Key is with the neighbour' : '', words: `Do part ${n}. Then tidy up.`, view: 'plan', pic: `jobs/${creators}/p${n}-${run}`, w: 4, h: 3, done_at: null, closed_at: null })))
   is('whoever is on it has them, and nobody else', [(await sam.get(`cp_scenes?job_id=eq.${one1}&select=id`)).rows, (await jo.get(`cp_scenes?job_id=eq.${one1}&select=id`)).rows, (await amy.get('cp_scenes?select=id')).rows, (await una.get('cp_scenes?select=id')).rows, (await outsider.get('cp_scenes?select=id')).rows, (await customer.get('cp_scenes?select=id')).rows, (await call('/rest/v1/cp_scenes?select=id')).ok], [2, 0, 0, 0, 0, 0, false])
-  is('they come with everything else that is on a job', [(await pull(sam, 'scenes')).filter((x) => x.job_id === one1).length, (await sam.rpc('cp_pull')).data.has], [2, ['record_only', 'scenes', 'invoices']])
+  is('they come with everything else that is on a job', [(await pull(sam, 'scenes')).filter((x) => x.job_id === one1).length, (await sam.rpc('cp_pull')).data.has], [2, PLACES])
   is('saved again as it is, nothing is sent again', [await save(mat, but('e1', (e) => ({ ...e, folder: 'Kitchen' }))), (await pull(sam, 'scenes', new Date(Date.now() + 1000).toISOString())).length], [true, 0])
 
   // the pictures
@@ -1911,7 +1913,138 @@ is('a client with jobs cannot go before them', [(await boss.add('cp_jobs', { tit
   sql(`alter table cp_files disable trigger user; update cp_files set created_at = now() - interval '15 days' where job_id = '${j.id}'; alter table cp_files enable trigger user; update storage.objects set created_at = now() - interval '15 days' where name like 'jobs/${j.id}/%'`)
   is('then it is what nothing points at', await found(), [false, true, true])
   is('which the creator can take away', [(await boss.drop(gone)).ok, (await boss.file(gone)).ok, (await boss.file(kept)).ok], [true, false, true])
-  is('and nobody else is told of', (await (await as(sam.email, sam.id)).rpc('cp_loose')).status, 403)
+  is('and nobody else is told of', (await (await as(sam.email, sam.id)).rpc('cp_loose')).data, [])
+}
+
+// ── who is above whom, private tasks, and signing off what you asked for ──
+{
+  const [amy2, ben2, cat, dan] = [await as(amy.email, amy.id), await as(ben.email, ben.id), await join('cat'), await join('dan')]
+  sql(`update cp_staff set active = true where id in ('${amy.id}', '${ben.id}')`)
+  for (const [who, name] of [[cat, 'Cat'], [dan, 'Dan']]) sql(`update profiles set role = 'employee', status = 'active' where id = '${who.id}'; insert into cp_staff (id, name) values ('${who.id}', '${name} Jones') on conflict (id) do update set name = excluded.name, active = true`)
+  const above = async (who, to) => boss.set(`cp_staff?id=eq.${who.id}`, { above: to?.id ?? null })
+  const has = async (who) => (await who.get('cp_staff?select=id,above')).data.filter((s) => s.above).length
+  await above(ben, amy)
+  await above(cat, ben)
+  is('everybody can see who is above whom', [await has(boss), await has(cat)], [2, 2])
+  is('nobody can be put below somebody who is below them', (await above(amy, cat)).data.message, 'Somebody cannot report to a person who is below them.')
+  is('or below themselves', (await above(amy, amy)).ok, false)
+  is('whoever reports to the creator has nobody else above them', (await above(dan, boss)).data[0].above, null)
+  is('and the creator has nobody', (await above(boss, amy)).data[0].above, null)
+  is('nobody but the creator says so', [(await cat.set(`cp_staff?id=eq.${cat.id}`, { above: null })).data[0]?.above, (await amy2.set(`cp_staff?id=eq.${cat.id}`, { above: amy.id })).rows], [ben.id, 0])
+
+  // sent down
+  sql('delete from cp_alerts')
+  const sent = (who, staff, more = {}) => who.add('cp_todos', { title: 'Sort the van', staff: staff.map((s) => s.id), starts_on: today(), photo: false, told: true, ...more })
+  const t = (await sent(amy2, [cat])).data[0]
+  is('somebody above can send a task to anybody below, however far down', [t.by_id, (await cat.get(`cp_todos?id=eq.${t.id}`)).rows, (await boss.get(`cp_todos?id=eq.${t.id}`)).rows, (await ben2.get(`cp_todos?id=eq.${t.id}`)).rows], [amy.id, 1, 1, 0])
+  is('who is told whose it is', await news(cat, t.id), ['New task from Amy: Sort the van'])
+  const no = 'You can only send tasks to people who are below you.'
+  is('and not to anybody else', [(await sent(cat, [ben])).data.message, (await sent(amy2, [cat, dan])).data.message, (await sent(ben2, [amy])).data.message, (await sent(amy2, [boss])).data.message], [no, no, no, no])
+  is('or to everybody at once', (await sent(amy2, [])).data.message, 'Choose who this task is for.')
+  is('what it pays is for the creator to say', [(await sent(amy2, [ben], { pence: 5000 })).data[0].pence, (await boss.set(`cp_todos?id=eq.${t.id}`, { pence: 5000 })).data[0].pence], [0, 0])
+  const one_ = { todo_id: t.id, staff_id: cat.id, due_on: today() }
+  is('it is not done without a word of what was done', (await cat.add('cp_dones', { ...one_, said: 'done' })).data.message, 'Say what was done, or add a photo, before this is sent as completed.')
+  const mark = id()
+  const photo = `staff/${cat.id}/${id()}.jpg`
+  await cat.put(photo, 'image/jpeg')
+  const f = await cat.add('cp_files', { staff_id: cat.id, kind: 'photo', path: photo, type: 'image/jpeg', for_id: mark, todo_id: t.id })
+  is('a photo of it is as good', [f.ok, (await cat.add('cp_dones', { ...one_, id: mark, said: 'done' })).ok], [true, true])
+  is('whoever asked is told, and not the creator', [await news(amy, mark), await news(boss, mark)], [['Cat completed: Sort the van'], []])
+  is('and sees what was said and shown', [(await amy2.get(`cp_dones?id=eq.${mark}`)).rows, (await amy2.get(`cp_files?for_id=eq.${mark}`)).rows, (await amy2.file(photo)).ok], [1, 1, true])
+  is('which somebody in between does not', [(await ben2.get(`cp_dones?id=eq.${mark}`)).rows, (await ben2.get(`cp_files?for_id=eq.${mark}`)).rows, (await ben2.file(photo)).ok], [0, 0, false])
+  is('it is not for whoever did it to sign off', [(await cat.add('cp_passes', { ...one_, passed: true })).ok, (await ben2.add('cp_passes', { ...one_, passed: true })).ok], [false, false])
+  const p = (await amy2.add('cp_passes', { ...one_, passed: false, reply: 'The back is still full' })).data[0]
+  is('whoever asked can send it back', [p.by_id, await news(cat, p.id)], [amy.id, ['Returned to you: Sort the van']])
+  await cat.set(`cp_dones?id=eq.${mark}`, { said: 'done', note: 'Emptied the back' })
+  is('the creator can sign it off as well, and whoever asked is told', [(await boss.set(`cp_passes?id=eq.${p.id}`, { passed: true, reply: '' })).rows, await news(cat, p.id), (await news(amy, p.id))[0]], [1, ['Signed off: Sort the van'], 'Signed off by boss: Sort the van'])
+  is('then it stays as it is', (await cat.set(`cp_dones?id=eq.${mark}`, { note: 'x' })).data.message, 'This task has been signed off, so it can no longer be changed.')
+  await above(cat, undefined)
+  is('somebody who has been moved keeps what they were sent, and is sent no more', [(await amy2.set(`cp_todos?id=eq.${t.id}`, { title: 'Sort the van out' })).rows, (await sent(amy2, [cat])).ok], [1, false])
+  is('and nobody changes what somebody else has asked for', [(await cat.set(`cp_todos?id=eq.${t.id}`, { title: 'x' })).rows, (await cat.del(`cp_todos?id=eq.${t.id}`)).rows, (await ben2.set(`cp_todos?id=eq.${t.id}`, { title: 'x' })).rows], [0, 0, 0])
+  await amy2.del(`cp_todos?id=eq.${t.id}`)
+  is('whoever asked can take it away', [(await boss.get(`cp_todos?id=eq.${t.id}`)).rows, (await cat.get(`cp_dones?id=eq.${mark}`)).rows, (await cat.get(`cp_files?for_id=eq.${mark}`)).rows], [0, 0, 0])
+
+  // private
+  sql('delete from cp_alerts')
+  const mine = (await cat.add('cp_todos', { title: 'Ask about the course', private: true, told: true, starts_on: today(), photo: false })).data[0]
+  const sees = async (path) => [(await cat.get(path)).rows, (await boss.get(path)).rows, (await amy2.get(path)).rows, (await ben2.get(path)).rows]
+  is('anybody can make a task that nobody else can see, the creator included', await sees(`cp_todos?id=eq.${mine.id}`), [1, 0, 0, 0])
+  is('nor is the creator sent it', ((await boss.rpc('cp_pull', { only_these: ['todos'] })).data.rows.todos ?? []).some((x) => x.id === mine.id), false)
+  is('or able to change it, or to take it away', [(await boss.set(`cp_todos?id=eq.${mine.id}`, { title: 'x' })).rows, (await boss.del(`cp_todos?id=eq.${mine.id}`)).rows, (await boss.add('cp_dones', { todo_id: mine.id, staff_id: boss.id, due_on: today(), said: 'not' })).ok], [0, 0, false])
+  const m1 = id()
+  const kept = `tasks/${mine.id}/${id()}.jpg`
+  is('a photo of theirs has a place of its own', [(await cat.put(kept, 'image/jpeg')).ok, (await boss.file(kept)).ok, (await ben2.file(kept)).ok, (await cat.file(kept)).ok, (await boss.put(`tasks/${mine.id}/${id()}.jpg`, 'image/jpeg')).ok], [true, false, false, true, false])
+  is('and is kept nowhere that the creator can look', (await cat.add('cp_files', { staff_id: cat.id, kind: 'photo', path: photo, type: 'image/jpeg', for_id: m1, todo_id: mine.id })).ok, false)
+  await cat.add('cp_files', { staff_id: cat.id, kind: 'photo', path: kept, type: 'image/jpeg', for_id: m1, todo_id: mine.id })
+  is('and nobody sees that there is one', await sees(`cp_files?for_id=eq.${m1}`), [1, 0, 0, 0])
+  is('nor can anybody add one of theirs to it', (await ben2.add('cp_files', { staff_id: ben.id, kind: 'photo', path: `staff/${ben.id}/x.jpg`, todo_id: mine.id, for_id: m1 })).ok, false)
+  const soon = { todo_id: mine.id, staff_id: cat.id, due_on: today() }
+  await cat.del(`cp_files?for_id=eq.${m1}`)
+  is('with nobody else in on it, it is ticked off without a word', (await cat.add('cp_dones', { ...soon, id: m1, said: 'done' })).ok)
+  is('and nobody is told', [await news(boss, m1), await sees(`cp_dones?id=eq.${m1}`)], [[], [1, 0, 0, 0]])
+  await cat.del(`cp_dones?id=eq.${m1}`)
+  // shared
+  const then = new Date().toISOString()
+  is('it can be shared with anybody', (await cat.set(`cp_todos?id=eq.${mine.id}`, { staff: [cat.id, dan.id, ben.id] })).data[0].staff, [dan.id, ben.id])
+  is('who are told, and see it, and nobody else does', [await news(dan, mine.id), (await dan.get(`cp_todos?id=eq.${mine.id}`)).rows, await sees(`cp_todos?id=eq.${mine.id}`)], [['Cat shared a task with you: Ask about the course'], 1, [1, 0, 0, 1]])
+  is('whoever it is shared with cannot share it on, or take it away', [(await dan.set(`cp_todos?id=eq.${mine.id}`, { staff: [] })).rows, (await dan.del(`cp_todos?id=eq.${mine.id}`)).rows], [0, 0])
+  const by = (who, more) => who.add('cp_dones', { todo_id: mine.id, staff_id: who.id, due_on: today(), id: m1, ...more })
+  is('now it takes a word of what was done', (await by(dan, { said: 'done' })).ok, false)
+  is('which any one of them can give', [(await by(dan, { said: 'done', note: 'Booked for May' })).ok, await news(cat, m1)], [true, ['Dan completed: Ask about the course']])
+  is('it is then done, for all of them', (await ben2.set(`cp_dones?id=eq.${m1}`, { staff_id: ben.id, said: 'done', note: 'Me too' })).data.message, 'Dan has already completed this task.')
+  is('and they all see who by', (await ben2.get(`cp_dones?id=eq.${m1}&select=staff_id,note`)).data, [{ staff_id: dan.id, note: 'Booked for May' }])
+  is('only whoever made it signs it off', [(await ben2.add('cp_passes', { ...soon, passed: true })).ok, (await boss.add('cp_passes', { ...soon, passed: true })).ok], [false, false])
+  const back = (await cat.add('cp_passes', { ...soon, passed: false, reply: 'Which day?' })).data[0]
+  is('sent back, it goes to whoever did it', [back.staff_id, await news(dan, back.id)], [dan.id, ['Returned to you: Ask about the course']])
+  is('and another of them can do it then', (await ben2.set(`cp_dones?id=eq.${m1}`, { staff_id: ben.id, said: 'done', note: 'The 4th of May' })).data[0].staff_id, ben.id)
+  is('the sign-off is then for them', (await cat.set(`cp_passes?id=eq.${back.id}`, { passed: true, reply: '' })).data[0].staff_id, ben.id)
+  const got = (await ben2.rpc('cp_pull', { since: then })).data
+  is('it all goes to their devices', [got.rows.todos.length, got.rows.dones.length, got.rows.passes.length, got.has.includes('own_tasks')], [1, 1, 1, true])
+  await cat.set(`cp_todos?id=eq.${mine.id}`, { staff: [ben.id] })
+  is('not shared with somebody any more, they have nothing left of it', [(await dan.get(`cp_todos?id=eq.${mine.id}`)).rows, (await dan.get(`cp_dones?todo_id=eq.${mine.id}`)).rows, await news(dan, mine.id), await news(dan, back.id)], [0, 0, [], []])
+  await cat.set(`cp_todos?id=eq.${mine.id}`, { staff: [ben.id, boss.id] })
+  is('shared with the creator, the creator can sign it off too, and not rewrite it', [(await boss.set(`cp_passes?id=eq.${back.id}`, { reply: 'Good' })).rows, (await boss.set(`cp_todos?id=eq.${mine.id}`, { title: 'x' })).rows], [1, 0])
+  const since = new Date().toISOString()
+  await cat.set(`cp_todos?id=eq.${mine.id}`, { about: 'The new one' })
+  is('with what was said of it before then', ((await boss.rpc('cp_pull', { since })).data.rows.dones ?? []).map((x) => x.id), [m1])
+  // the creator's own
+  const secret = (await boss.add('cp_todos', { title: 'Look at the wages', private: true, starts_on: today() })).data[0]
+  is('the creator’s own are theirs alone as well', (await sees(`cp_todos?id=eq.${secret.id}`)), [0, 1, 0, 0])
+  await boss.set(`cp_todos?id=eq.${secret.id}`, { staff: [amy.id] })
+  is('until they are shared', (await sees(`cp_todos?id=eq.${secret.id}`)), [0, 1, 1, 0])
+  const own = (await dan.add('cp_todos', { title: 'Nobody else’s', private: true, starts_on: today() })).data[0]
+  await call(`/auth/v1/admin/users/${dan.id}`, { token: SERVICE, key: SERVICE, method: 'DELETE' })
+  is('somebody’s private tasks go with them', sql(`select count(*) from cp_todos where id = '${own.id}'`), '0')
+  sql('delete from cp_todos; delete from cp_alerts')
+}
+
+// ── quotes ──
+{
+  const c = (await boss.add('cp_clients', { name: 'Mrs Quote' })).data[0]
+  const q = (await boss.add('cp_quotes', { client_id: c.id, title: 'Garden lights', lines: [{ id: 'a', words: 'Six spike lights', qty: 1, pence: 42000 }, { id: 'b', words: 'Discount', qty: 1, pence: -2000 }], vat_rate: 20 })).data[0]
+  const q2 = (await boss.add('cp_quotes', { title: 'Another' })).data[0]
+  const n = (x) => Number(x.number.slice(6))
+  is('a quote has a number of its own', [/^CQ-\d\d-\d{4}$/.test(q.number), n(q2) - n(q)], [true, 1])
+  await boss.del(`cp_quotes?id=eq.${q2.id}`)
+  is('which is not given out again', n((await boss.add('cp_quotes', { title: 'One more' })).data[0]) - n(q), 2)
+  is('two cannot have the same', (await boss.add('cp_quotes', { number: q.number.toLowerCase() })).ok, false)
+  const amy2 = await as(amy.email, amy.id)
+  is('nobody but the creator sees one, or can put one in', [(await amy2.get('cp_quotes')).rows, (await amy2.add('cp_quotes', { title: 'x' })).ok, (await amy2.rpc('cp_pull')).data.counts.quotes], [0, false, 0])
+  is('a client with one stays', (await boss.del(`cp_clients?id=eq.${c.id}`)).data.message, 'This client has quotes on record, so they cannot be deleted. Archive the client instead.')
+  const j = (await boss.add('cp_jobs', { title: 'Garden lights', client_id: c.id })).data[0]
+  await boss.set(`cp_quotes?id=eq.${q.id}`, { state: 'accepted', job_id: j.id, decided_on: today() })
+  await boss.del(`cp_jobs?id=eq.${j.id}`)
+  is('with its job gone the quote is still there', (await boss.get(`cp_quotes?id=eq.${q.id}&select=state,job_id`)).data, [{ state: 'accepted', job_id: null }])
+  is('and comes with everything else', (await boss.rpc('cp_pull')).data.rows.quotes.length, 2)
+}
+
+// ── a job that was done before it was put in ──
+{
+  const when = new Date(Date.now() - 9 * 86400000).toISOString()
+  const j = (await boss.add('cp_jobs', { title: 'Done last week', status: 'finished', finished_at: when })).data[0]
+  is('it has a number, and is completed on the day that it was', [j.number.length > 0, j.status, Date.parse(j.finished_at) === Date.parse(when)], [true, 'finished', true])
+  await boss.add('cp_times', { staff_id: amy.id, job_id: j.id, starts: when, ends: new Date(Date.parse(when) + 7200000).toISOString(), state: 'agreed' })
+  is('hours put on it leave it so', (await boss.get(`cp_jobs?id=eq.${j.id}&select=status`)).data, [{ status: 'finished' }])
 }
 
 console.log(`${ok} right, ${bad.length} wrong`)
