@@ -4,14 +4,15 @@
 
 import type { JobSaid } from '../host'
 import { bitsOf } from '../model/archive'
-import { putAgainst, standingOf, startsKept } from '../model/charge'
-import { daysFor, type Invoice, payOf } from '../model/invoice'
+import { nextFor, nextNumber, putAgainst, standingOf, startsKept, vatOn } from '../model/charge'
+import { timesFor } from '../model/figures'
+import { daysFor, type Invoice, payOf, usualWords } from '../model/invoice'
 import { onlyChanged } from '../model/jobs'
 import { vatAt } from '../model/money'
 import { isPart } from '../model/scenes'
 import type { All, Bill, Charge, Client, CostKind, Day, ID, Job, Money, Paying } from '../model/types'
-import { addDays, daysBetween, today } from '../model/when'
-import { book, deleteJob } from './acts'
+import { addDays, at, dayOf, daysBetween, today } from '../model/when'
+import { book, deleteJob, usual } from './acts'
 import { addFile, type Ready, type Where } from './files'
 import { add, change, choicesNow, del, listOf, set, theHost, useCp } from './store'
 
@@ -91,7 +92,7 @@ export function invoiceIt(job: ID, row: Billed): () => void {
   const was = {
     invoiced_on: m?.invoiced_on ?? null, invoice_pence: m?.invoice_pence ?? null, invoice_number: m?.invoice_number ?? '',
     ...('vat_pence' in row ? { vat_pence: m?.vat_pence ?? null } : {}), ...('due_on' in row ? { due_on: m?.due_on ?? null } : {}), ...('reverse_rate' in row ? { reverse_rate: m?.reverse_rate ?? null } : {}),
-    ...(row.papers ? { papers: m?.papers ?? [] } : {}),
+    ...('invoice_words' in row ? { invoice_words: m?.invoice_words ?? '' } : {}), ...(row.papers ? { papers: m?.papers ?? [] } : {}),
   }
   if (m) set('money', job, row)
   else add('money', { id: job, ...row })
@@ -132,8 +133,8 @@ function putOnSince(id: ID, own: ReadonlySet<ID>): string[] {
   const on = bitsOf(useCp.getState().all)
   return (Object.keys(ON_IT) as (keyof typeof ON_IT)[]).flatMap((t) => ((on[t].get(id) as { id: ID }[] | undefined)?.some((x) => !own.has(x.id)) ? [ON_IT[t]] : []))
 }
-/** Put in a job. The way back takes all of it out again, unless something else has been put on it since: it is not for an Undo to lose that. */
-export function makeJob({ job, client, price, checklist, visits }: NewJobSaid): { id: ID; client: ID | null; back: () => void } {
+/** Put in a job. The way back takes all of it out again, unless something else has been put on it since: it is not for an Undo to lose that. `own`: what it was made with, for whoever puts more on it straight away. */
+export function makeJob({ job, client, price, checklist, visits }: NewJobSaid): { id: ID; client: ID | null; own: Set<ID>; back: () => void } {
   const made = client && typeof client === 'object' ? addClient(client) : undefined
   const client_id = made ?? (client as ID | null)
   const id = add('jobs', { ...job, client_id })
@@ -143,6 +144,7 @@ export function makeJob({ job, client, price, checklist, visits }: NewJobSaid): 
   return {
     id,
     client: client_id,
+    own,
     back: () => {
       const j = useCp.getState().all.jobs[id]
       const since = j ? putOnSince(id, own) : []
@@ -151,6 +153,79 @@ export function makeJob({ job, client, price, checklist, visits }: NewJobSaid): 
       if (made) dropClient(made)
     },
   }
+}
+
+// ── a job that has been done already ──
+
+export interface DoneSaid {
+  /** What it is, and where. */
+  job: Partial<Job>
+  client: ClientDraft | ID | null
+  price: Priced
+  po_number?: string
+  /** The day that it was finished. */
+  on: Day
+  /** Who was there, and for how long. */
+  hours: readonly { staff: ID; on: Day; mins: number }[]
+  materials: readonly { name: string; qty: number; unit?: string; /** What one of them cost. */ pence: number | null }[]
+  photos?: readonly Ready[]
+}
+/** When somebody was there for so many minutes, where only that is known: from when they usually start or, where they have something down for that day already, after it. */
+function whenFor(staff: ID, on: Day, mins: number, all: All): { starts: string; ends: string } {
+  const start = at(on, usual(staff).start)
+  const last = listOf(all, 'times').reduce((most, t) => (t.staff_id === staff && t.ends && dayOf(t.starts) === on && t.ends > most ? t.ends : most), start)
+  const from = dayOf(new Date(Date.parse(last) + mins * 60000).toISOString()) === on ? last : start
+  return timesFor({ starts: from, ends: null, break_mins: 0 }, mins)
+}
+/**
+ * Put in a job that was done before it was in here. It gets its number like any other and is completed from the start, with nothing scheduled. What was
+ * done is its description, which is what the invoice and the report say. The way back takes all of it out again.
+ */
+export async function makeDone(x: DoneSaid, failed: (e: unknown) => void): Promise<{ id: ID; client: ID | null; back: () => void }> {
+  const { me } = useCp.getState()
+  const staff = [...new Set(x.hours.map((h) => h.staff))]
+  const finished_at = new Date(Math.min(Date.now(), Date.parse(at(x.on, usual(staff[0]).end)))).toISOString()
+  const made = makeJob({ job: { ...x.job, staff, status: 'finished', finished_at, finished_by: staff[0] ?? me.id }, client: x.client, price: x.price, checklist: [], visits: [] })
+  if (x.po_number?.trim()) putMoney(made.id, { po_number: x.po_number.trim() })
+  const times = x.hours.map((h) => add('times', { staff_id: h.staff, job_id: made.id, kind: 'job', ...whenFor(h.staff, h.on, h.mins, useCp.getState().all), break_mins: 0, state: 'agreed' }))
+  for (const t of times) made.own.add(t)
+  for (const m of x.materials) made.own.add(add('materials', { job_id: made.id, name: m.name.trim(), qty: m.qty, unit: m.unit?.trim() ?? '', pence: m.pence, state: 'used' }))
+  for (const p of x.photos ?? [])
+    try {
+      made.own.add(await addFile(p, { job_id: made.id }, 'after'))
+    } catch (e) {
+      failed(e)
+    }
+  // hours outlast the job that they are on, so they are taken out by themselves
+  const back = () => {
+    made.back()
+    for (const t of times) if (useCp.getState().all.times[t]) del('times', t)
+  }
+  return { id: made.id, client: made.client, back }
+}
+const putMoney = (job: ID, x: Partial<Money>) => void (useCp.getState().all.money[job] ? set('money', job, x) : add('money', { id: job, ...x }))
+
+/** What an invoice says that it is for: what the job is, and under that what was done. */
+export const invoiceWords = (j: Pick<Job, 'title' | 'kind' | 'about'>): string => [usualWords(j), j.about.trim()].filter((s, i, all) => s && all.indexOf(s) === i).join('\n').slice(0, 2000)
+/**
+ * Make the invoice for all that is still to be charged for a job, there and then. Nothing, where nothing is: with no price on it, or with all of it
+ * invoiced already. `charge`: which one it is, on a job that is charged by the hour.
+ */
+export function billNow(job: ID, words?: string): { charge?: ID; back: () => void } | undefined {
+  const { all, has } = useCp.getState()
+  const [j, m, is] = [all.jobs[job], all.money[job], standingOf(all, job)]
+  const said = has.includes('invoices') ? (words ?? invoiceWords(j)) : undefined
+  if (!is) {
+    if (!m || m.invoiced_on || !(m.invoice_pence ?? m.quote_pence)) return undefined
+    return { back: invoiceIt(job, { invoiced_on: today(), ...firstInvoice(j).row, ...(said && !m.invoice_words ? { invoice_words: said } : {}) }) }
+  }
+  const { labour, materials } = nextFor(is.due)
+  if (labour + materials <= 0) return undefined
+  const charge = addCharge({
+    job_id: job, on_day: today(), number: nextNumber(j.number, listOf(all, 'charges').filter((c) => c.job_id === job)),
+    labour_pence: labour, material_pence: materials, vat_pence: vatOn(labour + materials, is.terms), ...(said ? { words: said } : {}),
+  })
+  return { charge, back: () => del('charges', charge) }
 }
 
 /** Its number always goes over to its project in EProject, and whatever else it says where that is wanted. What comes back undoes it. */

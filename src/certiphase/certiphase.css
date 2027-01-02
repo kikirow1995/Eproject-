@@ -1617,6 +1617,19 @@ select.cp-input.mini {
   place-items: center;
   color: var(--ink-3);
 }
+/* plus or minus, for a phone with no minus on its number pad */
+.cp-with > .cp-minus {
+  font-size: 19px;
+  line-height: 1;
+  border-radius: 8px;
+}
+.cp-with > .cp-minus.on {
+  background: var(--well-2);
+  color: var(--ink);
+}
+.cp-with:has(> .cp-minus) > .cp-input {
+  padding-right: 42px;
+}
 .cp-hint {
   font-size: 12.5px;
   line-height: 1.45;
@@ -6337,4 +6350,37 @@ button.cp-shot:hover img {
   .cp-balances tr > :last-child {
     padding-left: 6px;
   }
+}
+
+/* ── things that are filled in one under another: hours, materials, the lines of a quote ── */
+.cp-entries {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cp-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: start;
+  padding: 10px 4px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.cp-entry-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cp-entry-boxes > * {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.cp-entry-boxes > .two {
+  flex: 2 1 220px;
+}
+.cp-entry-boxes > .all {
+  flex: 1 1 100%;
 }

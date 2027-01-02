@@ -39,8 +39,7 @@ import { InEProject } from './Linked'
 import { CostRow } from './Money'
 import { PaidCard, TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
-import { ReportSheet } from './ReportSheet'
-import { AddReview, InvoicePaper, JobFigures, leftOver, MessageSheet, openWrap } from './later'
+import { AddReview, InvoicePaper, JobFigures, leftOver, MessageSheet, openWrap, ReportSheet } from './later'
 import { TimeForm } from './Times'
 
 /** The photos and the documents on a job, the newest first. */

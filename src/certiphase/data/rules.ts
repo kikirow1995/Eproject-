@@ -7,7 +7,7 @@
 
 import { choicesOf } from '../model/choices'
 import { paidBy } from '../model/bonus'
-import { goesOn, nextAt, numberAt } from '../model/jobs'
+import { goesOn, isDone, nextAt, numberAt } from '../model/jobs'
 import { invoiced } from '../model/charge'
 import { owed, paidInFull, pounds } from '../model/money'
 import { quoteNumber } from '../model/quote'
@@ -619,7 +619,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     const by = firstName(d, me.id)
     if (t === 'jobs') {
       noteDown(op.key, 'made')
-      for (const s of (r as unknown as Job).staff) tell(s, 'job', `You have been assigned to ${(r as unknown as Job).number}`, (r as unknown as Job).title, 'job', op.key)
+      // nobody is told of one that was done before it was put in here
+      if (!isDone(r as unknown as Job)) for (const s of (r as unknown as Job).staff) tell(s, 'job', `You have been assigned to ${(r as unknown as Job).number}`, (r as unknown as Job).title, 'job', op.key)
     }
     if (t === 'notes' && !r.hidden) {
       const j = d.all.jobs[r.job_id]

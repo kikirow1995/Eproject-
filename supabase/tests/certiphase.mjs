@@ -2041,9 +2041,10 @@ is('a client with jobs cannot go before them', [(await boss.add('cp_jobs', { tit
 // ── a job that was done before it was put in ──
 {
   const when = new Date(Date.now() - 9 * 86400000).toISOString()
-  const j = (await boss.add('cp_jobs', { title: 'Done last week', status: 'finished', finished_at: when })).data[0]
+  const j = (await boss.add('cp_jobs', { title: 'Done last week', status: 'finished', finished_at: when, staff: [amy.id] })).data[0]
   is('it has a number, and is completed on the day that it was', [j.number.length > 0, j.status, Date.parse(j.finished_at) === Date.parse(when)], [true, 'finished', true])
   await boss.add('cp_times', { staff_id: amy.id, job_id: j.id, starts: when, ends: new Date(Date.parse(when) + 7200000).toISOString(), state: 'agreed' })
+  is('whoever did it is not told that they have been assigned to it', sql(`select count(*) from cp_alerts where ref = '${j.id}'`), '0')
   is('hours put on it leave it so', (await boss.get(`cp_jobs?id=eq.${j.id}&select=status`)).data, [{ status: 'finished' }])
 }
 

@@ -306,10 +306,28 @@ export function useAmount(value: number | null, set: (v: number | null) => void,
     set(last.current)
   }]
 }
+/** Turns what is in a box into so much less than nothing, and back: the number pad of a phone has no minus on it. */
+export function PlusMinus({ text, put }: { text: string; put: (said: string) => void }) {
+  const on = text.trim().startsWith('-')
+  return (
+    <button
+      type="button"
+      className={cls('cp-x cp-minus', on && 'on')}
+      aria-label="Minus"
+      aria-pressed={on}
+      title="Plus or minus"
+      // the box keeps the cursor, and the phone its number pad
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => (put(on ? text.trim().slice(1) : `-${text.trim()}`), e.currentTarget.parentElement?.querySelector('input')?.focus())}
+    >
+      ±
+    </button>
+  )
+}
 /** An amount of money, kept in pence, and typed as anybody would. */
 export function Pounds({ label, hint, bad, optional, value, set, autoFocus, placeholder = '0', below }: WithLabel & { value: number | null; set: (v: number | null) => void; autoFocus?: boolean; placeholder?: string; /** It can be less than nothing, as on a credit note. */ below?: boolean }) {
   const [text, put] = useAmount(value, set, below)
-  const wrong = penceOf(text) === undefined
+  const wrong = penceOf(text) === undefined && text.trim() !== '-'
   return (
     <Field label={label} hint={hint} bad={wrong ? 'Enter an amount, for example 240 or 12.50.' : bad} optional={optional}>
       {(id) => (
@@ -326,6 +344,7 @@ export function Pounds({ label, hint, bad, optional, value, set, autoFocus, plac
             aria-invalid={wrong || undefined}
             onChange={(e) => put(e.target.value)}
           />
+          {below && <PlusMinus text={text} put={put} />}
         </div>
       )}
     </Field>

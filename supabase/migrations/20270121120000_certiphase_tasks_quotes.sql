@@ -472,6 +472,55 @@ begin
   return old;
 end $$;
 
+-- ───────────────────────── a job that was done before it was put in ─────────────────────────
+
+-- as it was, but those who did one that is finished as it is put in are not told that they have been assigned to it
+create or replace function private.cp_job_after() returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  was uuid[] := '{}';
+  one uuid;
+  said text;
+  last public.cp_log;
+  untold boolean := false;
+begin
+  if tg_op = 'INSERT' then
+    perform private.cp_note_down(new.id, 'made', '');
+  else
+    was := old.staff;
+    if new.status is distinct from old.status and current_setting('cp.as_it_was', true) is distinct from new.id::text then
+      last := private.cp_last_change(new.id, old.status);
+      insert into public.cp_log (job_id, by_id, what, detail, was, returns) values (new.id, auth.uid(), 'status', new.status, old.status, old.returns);
+      if auth.uid() is not null and not private.is_creator() then
+        if private.cp_sets_back(last, old.status, old.finished_by, new.status) then
+          delete from public.cp_alerts a where a.kind = old.status and a.ref = new.id and a.read_at is null and a.at >= last.created_at;
+          -- they were told how it stood before that at the time
+          untold := found and new.status = last.was;
+        end if;
+        -- what they said as they did it goes in with it, rather than in a message of its own. Where there is none for it to go in with, it keeps its own
+        if new.status in ('finished', 'unfinished') and not untold then
+          select n.text into said from public.cp_notes n where n.job_id = new.id and n.by_id = auth.uid() and n.outcome = new.status and exists (
+            select 1 from public.cp_alerts a where a.kind = 'note' and a.ref = n.job_id and a.read_at is null and a.text = left(n.text, 500) and a.at > now() - interval '5 minutes') order by n.created_at desc limit 1;
+          delete from public.cp_alerts a where a.kind = 'note' and a.ref = new.id and a.read_at is null and a.text = left(said, 500);
+        end if;
+        if untold then
+          null;
+        elsif new.status = 'finished' then
+          perform private.cp_tell_boss('finished', new.number || ' completed by ' || private.cp_first(auth.uid()), concat_ws(' · ', nullif(new.title, ''), said), 'job', new.id);
+        elsif new.status = 'unfinished' then
+          perform private.cp_tell_boss('unfinished', new.number || ' needs a return visit', concat_ws(' · ', nullif(new.title, ''), coalesce(said, 'another visit is needed')), 'job', new.id);
+        end if;
+      end if;
+    end if;
+  end if;
+  -- put on it by name. Those booked in are told when, by the booking, and nobody is told of one that was done before it was put in here
+  if pg_trigger_depth() = 1 and not (tg_op = 'INSERT' and new.status in ('finished', 'closed')) and new.staff is distinct from was then
+    foreach one in array new.staff loop
+      if not one = any (was) then perform private.cp_tell(one, 'job', 'You have been assigned to ' || new.number, new.title, 'job', new.id); end if;
+    end loop;
+  end if;
+  return null;
+end $$;
+
 -- ───────────────────────── what goes to each device ─────────────────────────
 
 -- as it was, with the quotes and a place for the rest of this. What has been said and shown of a task goes with it when the task has changed: it may have been shared since

@@ -1,6 +1,6 @@
 // Adding something new, and searching for anything there is.
 
-import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, Clock, FileBadge, FilePlus, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
+import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, CheckCheck, Clock, FileBadge, FilePlus, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
 import { type ReactNode, useDeferredValue, useMemo, useState } from 'react'
 import { listOf, useCp, useMe, useNewest } from '../data/store'
 import { archive, findIn, isPutAway } from '../model/archive'
@@ -11,7 +11,7 @@ import { Dotted, JobLine } from '../ui/jobbits'
 import { Face, Item, Search, Sheet } from '../ui/kit'
 import { close, go, open, type Page } from '../ui/nav'
 import { waysFor } from '../ui/ways'
-import { AddPerson, AskLeave, BookIn, CertForm, ClientForm, CostForm, GiveAward, MaterialForm, NewJob, PhotosFor, PostForm, ReceiptForm, TimeForm } from './later'
+import { AddPerson, AskLeave, BookIn, CertForm, ClientForm, CostForm, DoneJob, GiveAward, MaterialForm, NewJob, PhotosFor, PostForm, ReceiptForm, TimeForm } from './later'
 import { GiveFeedback } from './Feedback'
 import { TodoForm } from './Tasks'
 
@@ -21,6 +21,7 @@ export function QuickAdd() {
   const things: [string, LucideIcon, () => ReactNode][] = me.boss
     ? [
         ['Job', FilePlus, () => <NewJob />],
+        ['Job already completed', CheckCheck, () => <DoneJob />],
         ['Scheduled visit', CalendarPlus, () => <BookIn />],
         ...(newest ? ([['Task', ListTodo, () => <TodoForm />]] as [string, LucideIcon, () => ReactNode][]) : []),
         ['Client', Briefcase, () => <ClientForm done={(id) => go('client', { id })} />],

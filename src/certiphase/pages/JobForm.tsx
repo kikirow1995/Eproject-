@@ -129,16 +129,41 @@ export function PickClient({ value, set: to, draft, setDraft, tried, typed }: { 
 }
 
 /** These are long forms: whatever is missing is said where it goes, and that is brought into sight. */
-const showWrong = () => void requestAnimationFrame(() => [...document.querySelectorAll('.cp-sheet')].at(-1)?.querySelector('[role=alert]')?.scrollIntoView({ block: 'center' }))
+export const showWrong = () => void requestAnimationFrame(() => [...document.querySelectorAll('.cp-sheet')].at(-1)?.querySelector('[role=alert]')?.scrollIntoView({ block: 'center' }))
+
+/** The number that a job will have, and a way to give it another. */
+export function JobNumber({ own, set: to, next, used }: { /** Nothing: the next one. */ own: string | undefined; set: (own?: string) => void; next: string; used: boolean }) {
+  return own === undefined ? (
+    <div className="cp-chosen">
+      <div className="cp-grow">
+        <div className="cp-2 cp-sm">Job number</div>
+        <div className="cp-h cp-num">{next || '…'}</div>
+      </div>
+      <Btn small onClick={() => to('')}>Use a different number</Btn>
+    </div>
+  ) : (
+    <div className="cp-row top">
+      <div className="cp-grow">
+        <Text label="Job number" value={own} set={to} placeholder={next} bad={used && 'This job number is already in use.'} />
+      </div>
+      <Btn style={{ marginTop: 25 }} onClick={() => to(undefined)}>Use {next}</Btn>
+    </div>
+  )
+}
+/** What the next job is to be numbered, and whether the number put in instead has gone to another. */
+export function useJobNumber(own: string | undefined): { next: string; used: boolean } {
+  const settings = useSettings()
+  const taken = useRows('jobs')
+  const next = useMemo(() => nextNumber(settings, undefined, taken), [settings, taken])
+  return { next, used: own !== undefined && taken.some((j) => j.number.toUpperCase() === own.trim().toUpperCase()) }
+}
 
 export function NewJob({ client, day, staff, start, like }: { client?: ID; day?: string; staff?: ID[]; start?: string; /** Some of it filled in already. */ like?: Partial<Job> }) {
-  const settings = useSettings()
   const choices = useChoices()
   const people = useTeam()
   const host = theHost()
-  const taken = useRows('jobs')
-  const next = useMemo(() => nextNumber(settings, undefined, taken), [settings, taken])
   const [own, setOwn] = useState<string>()
+  const { next, used } = useJobNumber(own)
   const [who, setWho] = useState<ID | null>(client ?? null)
   const [draft, setDraft] = useState<ClientDraft>()
   const typed = useState('')
@@ -159,7 +184,6 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
   const [draw, setDraw] = useState(false)
   const [busy, setBusy] = useState(false)
   const [tried, setTried] = useState(false)
-  const used = own !== undefined && taken.some((j) => j.number.toUpperCase() === own.trim().toUpperCase())
   // one that ends before it starts goes past midnight
   const starts = on && from ? at(on, from) : ''
   const ends = starts && to ? endsAt(starts, to) : ''
@@ -197,22 +221,7 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
         </Btn>
       }
     >
-      {own === undefined ? (
-        <div className="cp-chosen">
-          <div className="cp-grow">
-            <div className="cp-2 cp-sm">Job number</div>
-            <div className="cp-h cp-num">{next || '…'}</div>
-          </div>
-          <Btn small onClick={() => setOwn('')}>Use a different number</Btn>
-        </div>
-      ) : (
-        <div className="cp-row top">
-          <div className="cp-grow">
-            <Text label="Job number" value={own} set={setOwn} placeholder={next} bad={used && 'This job number is already in use.'} />
-          </div>
-          <Btn style={{ marginTop: 25 }} onClick={() => setOwn(undefined)}>Use {next}</Btn>
-        </div>
-      )}
+      <JobNumber own={own} set={setOwn} next={next} used={used} />
       <PickClient value={who} set={setWho} draft={draft} setDraft={setDraft} tried={tried} typed={typed} />
       <h3 className="cp-part">Job details</h3>
       <div className="cp-two wide">
@@ -258,7 +267,7 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
     </Sheet>
   )
 }
-const SiteFields = ({ x, put }: { x: Pick<Job, 'site' | 'address' | 'postcode' | 'contact' | 'contact_phone'>; put: (v: Partial<Pick<Job, 'site' | 'address' | 'postcode' | 'contact' | 'contact_phone'>>) => void }) => (
+export const SiteFields = ({ x, put }: { x: Pick<Job, 'site' | 'address' | 'postcode' | 'contact' | 'contact_phone'>; put: (v: Partial<Pick<Job, 'site' | 'address' | 'postcode' | 'contact' | 'contact_phone'>>) => void }) => (
   <>
     <Text label="Site name" optional value={x.site} set={(site) => put({ site })} placeholder="For example, Flat 3 or Plot 12" />
     <Area label="Site address" rows={2} value={x.address} set={(address) => put({ address })} />
