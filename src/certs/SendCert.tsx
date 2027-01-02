@@ -8,7 +8,7 @@ import { readOnly, useStore } from '../model/store'
 import { canSend } from '../platform/send'
 import { Modal, Text } from '../ui/kit'
 import { closePdf, showPdf } from '../ui/pdf'
-import { covering, goesTo, makePdf, markSent, passOn } from './actions'
+import { covering, goesTo, certPdf, markSent, passOn } from './actions'
 import { Chips } from './Area'
 import './certs.css'
 import { tellBy } from './front'
@@ -26,7 +26,7 @@ export function SendBoxes({ cert, p, file: made, onSent }: Going & { onSent?: ()
   useEffect(() => {
     if (made) return
     let live = true
-    void makePdf(cert, p).then((f) => live && setFile(f))
+    void certPdf(cert, p).then((f) => live && setFile(f))
     return () => {
       live = false
     }

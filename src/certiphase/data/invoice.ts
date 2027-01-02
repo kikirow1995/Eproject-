@@ -6,6 +6,7 @@ import { clientOf, placeOf, plain as tidy } from '../model/jobs'
 import { penceSaid as money } from '../model/money'
 import type { Day, Paying } from '../model/types'
 import { dayOf, full, span } from '../model/when'
+import { calledHere } from './calledHere'
 import { paper } from './paper'
 import { choicesNow, useCp } from './store'
 
@@ -86,6 +87,5 @@ export async function invoicePdf(x: Invoice, pay: Paying, whole = false): Promis
     const used = days.flatMap((t) => t.materials.map((m) => [full(t.day), m.name, m.qty, money(m.pence)]))
     if (used.length) table('Materials', ['Date', 'Item', 'Quantity', taxed ? 'Before VAT' : 'Amount'], used, [3], [32])
   }
-  const named = [`Invoice ${number}`, co.name].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, '-')
-  return { blob: on.finish(), name: `${named}.pdf` }
+  return { blob: on.finish(), name: `${calledHere({ ids: [`i:${x.charge ?? x.job}`], sort: 'invoice', job_no: j.number, on: x.on })}.pdf` }
 }

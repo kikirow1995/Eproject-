@@ -284,6 +284,8 @@ async function bring(x: Bring): Promise<ID> {
     const p = newProject(jobName(client.name, place.address))
     p.id = project = idFor('job for', row.id, ...anew)
     p.only = 'certs'
+    // the same job as it is there, so it goes by the same number
+    if (x.job?.number) p.ref = x.job.number
     p.client = { name: client.name.trim(), phone: client.phone || client.phone2, email: client.email, address: client.address, postcode: client.postcode }
     p.siteAddress = site
     p.sitePostcode = place.postcode

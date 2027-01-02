@@ -63,4 +63,4 @@ export function docsHere(index: readonly ProjectMeta[], samples = false, now = l
   return list
 }
 /** The builds themselves, each to be kept as a file of its own. */
-export const buildsHere = (index: readonly ProjectMeta[]): { id: string; name: string; ref: string; mark: string }[] => index.filter((m) => isOwn(m) && !m.only && !isExample(m)).map((m) => ({ id: m.id, name: m.name, ref: m.ref, mark: m.updated }))
+export const buildsHere = (index: readonly ProjectMeta[]): { id: string; name: string; ref: string; mark: string; on: string }[] => index.filter((m) => isOwn(m) && !m.only && !isExample(m)).map((m) => ({ id: m.id, name: m.name, ref: m.ref, mark: m.updated, on: day(m.created) }))

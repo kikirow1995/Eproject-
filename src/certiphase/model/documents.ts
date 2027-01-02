@@ -65,7 +65,7 @@ export function docsOf(all: All, days: number, on: Day): Doc[] {
     const report = f.kind === 'report'
     out.push({
       key: `f:${f.id}`, id: f.id, kind: report ? 'report' : f.kind === 'drawing' ? 'drawing' : 'other', from: 'certiphase', number: '', job_no, sort: report ? 'Job report' : FILE_KIND[f.kind], title: report ? called(j, c) : ownName(f), who, on: dayOf(f.created_at),
-      says: [j.title, place, f.name].filter(Boolean).join(' '), mark: f.updated_at, ...at,
+      says: [j.title, place, f.name].filter(Boolean).join(' '), mark: f.updated_at, file: f.name.replace(/\.\w{2,5}$/, ''), ...at,
     })
   }
   return out.sort(newest)

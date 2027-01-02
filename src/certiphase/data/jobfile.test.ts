@@ -10,7 +10,7 @@ import { useCp } from './store'
 
 const J = 'j1'
 const file = (id: string, x: Partial<Filed> = {}): Filed => ({ id, job_id: J, kind: 'drawing', path: `jobs/${J}/${id}.pdf`, thumb: null, name: `${id}.pdf`, type: 'application/pdf', caption: '', created_at: `2027-03-0${id.length}T09:00:00.000Z`, ...x }) as Filed
-const cert = (id: string, x: Partial<Cert> = {}): Cert => ({ id, job_id: J, kind: 'Condition Report (EICR)', number: 'N-1042', file_id: null, superseded: false, ...x }) as Cert
+const cert = (id: string, x: Partial<Cert> = {}): Cert => ({ id, job_id: J, kind: 'Condition Report (EICR)', number: 'N-1042', file_id: null, superseded: false, created_at: '2027-03-01T09:00:00.000Z', updated_at: '2027-03-01T09:00:00.000Z', ...x }) as Cert
 const scene = (explain: string, n: number, x: Partial<Scene> = {}): Scene =>
   ({ id: `${explain}-${n}`, job_id: J, eproject: 'b1', explain, step: `s${n}`, sort: n, called: 'Two sockets', say: '', view: 'plan', name: '', words: '', pic: `jobs/f/${explain}-${n}`, w: 4, h: 3, marks: [], photos: [], done_at: null, closed_at: null, created_at: `2027-03-01T09:0${n}:00.000Z`, ...x }) as Scene
 const by = <T extends { id: string }>(...list: T[]) => Object.fromEntries(list.map((x) => [x.id, x]))
@@ -23,13 +23,13 @@ describe('the file of a whole job', () => {
   it('has the PDF that a certificate was converted from beside the new one', () => {
     have({ files: by(file('a', { job_id: null, kind: 'certificate', path: ownPath('a-1'), thumb: 'boss/papers/a.pdf', name: 'EICR-0104.pdf' })), certs: by(cert('c', { file_id: 'a' })) })
     expect(names()).toEqual([
-      ['Certificates/EICR N-1042.pdf', ownPath('a-1')],
-      ['Certificates/EICR N-1042 (original).pdf', 'boss/papers/a.pdf'],
+      ['Certificates/CERT-CP-27-0001-1.pdf', ownPath('a-1')],
+      ['Certificates/CERT-CP-27-0001-1 (original).pdf', 'boss/papers/a.pdf'],
     ])
   })
   it('has one that has always been the company’s own once', () => {
     have({ files: by(file('a', { kind: 'certificate' }), file('bb', { kind: 'photo', type: 'image/jpeg', path: 'jobs/j1/bb.jpg', thumb: 'jobs/j1/bb-small.jpg', name: 'IMG_0001.jpg' })), certs: by(cert('c', { file_id: 'a' })) })
-    expect(names()).toEqual([['Certificates/EICR N-1042.pdf', 'jobs/j1/a.pdf'], ['Photos/Photo 01.jpg', 'jobs/j1/bb.jpg']])
+    expect(names()).toEqual([['Certificates/CERT-CP-27-0001-1.pdf', 'jobs/j1/a.pdf'], ['Photos/Photo 01.jpg', 'jobs/j1/bb.jpg']])
   })
   it('has the pictures of one that was made on a build, scene by scene', () => {
     const photo = (path: string) => ({ path, w: 4, h: 3, marks: [] })

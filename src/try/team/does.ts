@@ -208,7 +208,7 @@ const DOES: Record<string, () => unknown> = {
     const x = the(invoicesAt(all(), late.job, payNow().days).find((i) => i.charge === late.charge), 'invoice')
     const { invoicePdf } = await import('../../certiphase/data/invoice')
     const { blob, name } = await invoicePdf(x, payNow())
-    if (blob.size < 2000 || !name.includes(x.number)) throw new Error('The invoice did not come out as a PDF.')
+    if (blob.size < 2000 || !name.startsWith('INVOICE-')) throw new Error('The invoice did not come out as a PDF.')
     the(remindedOf(x), 'reminder that has not been sent today')
   },
   'certiphase/hourly'() {

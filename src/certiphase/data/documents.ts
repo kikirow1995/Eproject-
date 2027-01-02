@@ -3,18 +3,25 @@
 
 import { invoicesAt } from '../model/invoice'
 import type { Doc } from '../model/documents'
+import { docCalled } from './calledHere'
 import { blobOf } from './files'
 import { payNow } from './doing'
+import { withEnd } from './named'
 import { theHost, useCp } from './store'
 
 const GONE = 'This document has been deleted.'
 const ending = (type: string, path: string) => (type === 'application/pdf' ? 'pdf' : (/\.([a-z0-9]{2,5})$/i.exec(path)?.[1].toLowerCase() ?? 'bin'))
 
+/** Called what it is saved as. */
 export async function fileOf(d: Doc): Promise<{ blob: Blob; name: string }> {
+  const made = await make(d)
+  return { ...made, name: withEnd(docCalled(d), made.name) }
+}
+async function make(d: Doc): Promise<{ blob: Blob; name: string }> {
   if (d.from === 'eproject') {
-    const make = theHost().eproject?.docPdf
-    if (!make) throw new Error('This document was made in EProject, and can be opened there.')
-    return make(d)
+    const there = theHost().eproject?.docPdf
+    if (!there) throw new Error('This document was made in EProject, and can be opened there.')
+    return there(d)
   }
   const { all } = useCp.getState()
   if (d.kind === 'quote') {

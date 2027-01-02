@@ -8,6 +8,7 @@ import { originalOf } from '../model/own'
 import { thereAt, worksOf } from '../model/scenes'
 import type { Filed, FileKind, ID } from '../model/types'
 import { dayOf } from '../model/when'
+import { fileCalled } from './calledHere'
 import { blobOf } from './files'
 import { invoicePdf } from './invoice'
 import { jobRecord } from './report'
@@ -39,7 +40,7 @@ export function filesOf(id: ID): { at: string; path: string; name: string }[] {
     const was = originalOf(f)
     if (was) out.push({ at: f.created_at, path: was.path, name: apart(names, `${name(f)} (original).pdf`) })
   }
-  for (const c of bits.certs.get(id) ?? []) put(c.file_id, () => `Certificates/${fileName(certName(c) + (c.superseded ? ' (superseded)' : ''))}`)
+  for (const c of bits.certs.get(id) ?? []) put(c.file_id, (f) => `Certificates/${fileCalled(f) ?? fileName(certName(c))}${c.superseded ? ' (superseded)' : ''}`)
   for (const b of bits.bills.get(id) ?? []) [b.file_id, ...b.pages].forEach((p, i) => put(p, () => `Supplier invoices/${fileName([b.supplier || 'Supplier', b.number || b.dated].filter(Boolean).join(' '))}${i ? ` page ${i + 1}` : ''}`))
   for (const c of bits.costs.get(id) ?? []) [c.file_id, ...c.pages].forEach((p, i) => put(p, () => `Expenses/${fileName([c.on_day, all.staff[c.staff_id]?.name, c.note].filter(Boolean).join(' '))}${i ? ` page ${i + 1}` : ''}`))
   const count = new Map<string, number>()

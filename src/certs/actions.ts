@@ -3,6 +3,7 @@
 
 import { original } from 'immer'
 import { accountsOn } from '../account/config'
+import { madeCalled } from '../features/called'
 import { changeJob, openCert, run } from '../features/jobs'
 import { makeInvoiceOf, openPaper, startPaper } from '../features/papers'
 import { downloadBlob, safeName } from '../model/actions'
@@ -56,11 +57,18 @@ export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: B
   }
 }
 
+/** The same, called what it is saved as. */
+export async function certPdf(c: Certificate, from?: Project): Promise<{ blob: Blob; name: string } | undefined> {
+  const p = from ?? useStore.getState().project
+  const made = await makePdf(c, from)
+  return made && p ? { ...made, name: `${madeCalled(p, 'certificate', c.id)}.pdf` } : made
+}
+
 /** The certificate as it prints, to look through in the app, with Send and Save to hand. */
 export async function lookAtPdf(c: Certificate, from?: Project): Promise<void> {
   const p = from ?? useStore.getState().project
   const show = showPdfSoon()
-  const file = await makePdf(c, from)
+  const file = await certPdf(c, from)
   if (file && p) show({ ...file, ...covering(c, p), send: () => (closePdf(), sendCert({ cert: c, p, file })), sendLabel: canSend() ? 'Send' : 'Email it' })
 }
 

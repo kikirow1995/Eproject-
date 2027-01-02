@@ -14,6 +14,8 @@ import type { ID, Project } from '../model/types'
 import { whoIsHere } from '../platform/me'
 import { defaultPlanOpts, sheets } from '../print/sheets'
 import { twice } from '../ui/lazy'
+import { withEnd } from '../certiphase/data/named'
+import { buildCalled, docCalled } from './called'
 import { openAt } from './jobs'
 import { readPaper } from './papers'
 
@@ -54,7 +56,9 @@ export async function docPdf(d: Doc): Promise<Made> {
 /** The same for one from either half of the app: one that was made in Certiphase is made by what makes them there. */
 export async function fileFor(d: Listed): Promise<Made> {
   const one = theOne(d)
-  return one.from === 'eproject' ? docPdf(one) : (await twice(() => import('../certiphase/data/documents'))).fileOf(one)
+  if (one.from !== 'eproject') return (await twice(() => import('../certiphase/data/documents'))).fileOf(one)
+  const made = await docPdf(one)
+  return { ...made, name: withEnd(docCalled(one), made.name) }
 }
 
 /** Go to where it is kept, with a way straight back to here. Whether it was there to go to. */
@@ -66,5 +70,5 @@ export const openDoc = (d: Doc): Promise<boolean> =>
 export async function buildFile(id: ID): Promise<Made> {
   const p = await buildOf(id)
   if (!p) throw new Error(NOT_HERE)
-  return { blob: await packFile({ app: 'eproject', version: 1 }, [p], true), name: `${safeName(p.name)}.eproject.json` }
+  return { blob: await packFile({ app: 'eproject', version: 1 }, [p], true), name: `${buildCalled(p)}.eproject.json` }
 }

@@ -99,7 +99,7 @@ export default function SaveDocs({ docs, onClose }: { docs: readonly Listed[]; o
             </p>
           )}
           {lost && <p className="note-line">{lost}</p>}
-          <p className="tiny faint">Each file starts with its job number. Drafts are left out. A build is saved as a file that it can be opened from again here.</p>
+          <p className="tiny faint">Each file is called what it is, its job number and a number of its own, such as CERT-CP-27-0042-1. Drafts are left out. A build is saved as a file that it can be opened from again here.</p>
         </div>
       ) : (
         <Empty icon={<FolderDown size={28} />} title="Nothing to save yet" text="Documents can be saved once they have been sent or issued." />

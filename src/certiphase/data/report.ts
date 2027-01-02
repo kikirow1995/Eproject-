@@ -10,6 +10,7 @@ import { worksOf } from '../model/scenes'
 import type { Filed, ID } from '../model/types'
 import { dayOf, full, lastOn, span, timeOf, today } from '../model/when'
 import { happened } from '../model/whereabouts'
+import { calledHere } from './calledHere'
 import { INK, M, paper, photo, plain, scenePhoto, SOFT, W } from './paper'
 import { choicesNow, listOf, useCp } from './store'
 
@@ -172,5 +173,5 @@ export async function jobReport(id: ID, parts: Part[], whole = false): Promise<{
     if (log.length) table('Activity', ['Date', 'Employee', 'What happened'], log.map((h) => [`${full(dayOf(h.at))}, ${timeOf(h.at)}`, all.staff[h.who ?? '']?.name ?? '', h.words[0].toUpperCase() + h.words.slice(1)]), [], [48, 44])
   }
 
-  return { blob: on.finish(), name: `${j.number.replace(/[^\w-]+/g, '-')} job ${whole ? 'record' : 'report'} ${today()}.pdf` }
+  return { blob: on.finish(), name: whole ? `${j.number.replace(/[^\w-]+/g, '-')} job record ${today()}.pdf` : `${calledHere({ ids: [`new:${id}`], sort: 'report', job_no: j.number, on: '' }, false)}.pdf` }
 }

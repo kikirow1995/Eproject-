@@ -2,7 +2,6 @@
 
 import { FileText, PanelTop, Printer } from 'lucide-react'
 import { useState } from 'react'
-import { safeName } from '../model/actions'
 import { today } from '../model/ops'
 import { isLinked } from '../model/site'
 import { readOnly, useProject, useStore } from '../model/store'
@@ -13,6 +12,7 @@ import { printAs, showDoorChart } from '../print/doorChart'
 import { defaultChartOpts, defaultPlanOpts, drawnAs, nextRev, sheets } from '../print/sheets'
 import { twice } from '../ui/lazy'
 import { Empty, Fold, Seg, Text, Toggle } from '../ui/kit'
+import { madeCalled } from './called'
 import './work.css'
 
 const without = (all: ID[], off: Set<ID>) => all.filter((x) => !off.has(x))
@@ -95,7 +95,7 @@ export function DrawingsView() {
     try {
       if (what === 'chart') return await showDoorChart({ ...chart, boards: doors })
       const doc = await twice(() => import('../print/planPdf')).then((m) => m.buildPlanPdf(p, printAs(p, settings), { ...plan, levels, by }))
-      show({ blob: doc.output('blob'), name: `${safeName(p.name)}-drawings.pdf`, title: `Drawings — ${p.name}` })
+      show({ blob: doc.output('blob'), name: `${madeCalled(p, 'drawing')}.pdf`, title: `Drawings — ${p.name}` })
     } catch {
       toast('The PDF could not be made. Try again.')
     } finally {

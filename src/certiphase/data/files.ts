@@ -261,6 +261,12 @@ export async function handOver(blob: Blob, name: string, title = name, text?: st
   setTimeout(() => URL.revokeObjectURL(a.href), 60000)
   return true
 }
-export async function openFile(f: Pick<Filed, 'path' | 'name' | 'type'>): Promise<void> {
-  await handOver(await blobOf(f.path), f.name || `Certiphase.${endOf(f.type, f.path)}`)
+/** What it is saved as: by its job, where it is one of the documents, and otherwise by its own name. */
+export async function savedName(f: Pick<Filed, 'id' | 'kind' | 'path' | 'name' | 'type'>): Promise<string> {
+  const own = f.name || `Certiphase.${endOf(f.type, f.path)}`
+  const called = (await import('./calledHere')).fileCalled(f)
+  return called ? `${called}.${endOf(f.type, f.path)}` : own
+}
+export async function openFile(f: Pick<Filed, 'id' | 'kind' | 'path' | 'name' | 'type'>): Promise<void> {
+  await handOver(await blobOf(f.path), await savedName(f))
 }

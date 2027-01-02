@@ -6,9 +6,10 @@ import { penceSaid as money } from '../model/money'
 import { lineSum, quotePlace, quoteSum, quoteTitle, realLines } from '../model/quote'
 import type { Client, Paying, Quote } from '../model/types'
 import { full } from '../model/when'
+import { calledHere } from './calledHere'
 import { rateSaid } from './invoice'
 import { paper } from './paper'
-import { choicesNow } from './store'
+import { choicesNow, useCp } from './store'
 
 export async function quotePdf(q: Quote, c: Client | undefined, pay: Paying): Promise<{ blob: Blob; name: string }> {
   const co = choicesNow().company
@@ -62,6 +63,5 @@ export async function quotePdf(q: Quote, c: Client | undefined, pay: Paying): Pr
   heading('To go ahead')
   const ways = [co.phone.trim() && `call ${co.phone.trim()}`, co.email.trim() && `email ${co.email.trim()}`].filter(Boolean).join(' or ')
   text(`${ways ? `Please ${ways}` : 'Please reply to the message that this came with'}, and give the ${q.job_no ? `job number ${q.job_no}` : `quote number ${q.number}`}.${q.until_on ? ` This price is valid until ${full(q.until_on)}.` : ''}`)
-  const named = [`Quote ${q.number}`, co.name].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, '-')
-  return { blob: on.finish(), name: `${named}.pdf` }
+  return { blob: on.finish(), name: `${calledHere({ ids: [`q:${q.id}`], sort: 'quote', job_no: useCp.getState().all.jobs[q.job_id ?? '']?.number || q.job_no, on: q.made_on })}.pdf` }
 }

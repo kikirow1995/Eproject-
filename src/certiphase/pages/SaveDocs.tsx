@@ -39,7 +39,7 @@ export function SaveDocs() {
           {!list.length && <Note as="good">{fresh ? 'All of these have been saved from this device already.' : 'Choose what to save.'}</Note>}
           {made && made.left > 0 && <Note as="info">This is the first {made.files.length}. The other {made.left} can be saved straight after.</Note>}
           {lost && <Note>{lost}</Note>}
-          <p className="cp-hint">Each file starts with its job number. Drafts are left out.</p>
+          <p className="cp-hint">Each file is called what it is, its job number and a number of its own, such as CERT-CP-27-0042-1. Drafts are left out.</p>
         </>
       ) : <Empty title="Nothing to save yet">Documents can be saved once they have been sent or issued.</Empty>}
     </Sheet>

@@ -54,6 +54,9 @@ describe('the documents that are here', () => {
     expect(found('inv-0007')).toEqual(['i:j1'])
     expect(found('invoice patel')).toEqual(['i:j1'])
     expect(found('PO 88')).toEqual(['i:j1'])
+    // typed in as its file is called
+    expect(found('CERT-CP-27-0009-1')).toEqual(['c:x1'])
+    expect(found('INVOICE-CP-27-0009-2.pdf')).toEqual(['i:j1'])
   })
 })
 
@@ -65,6 +68,18 @@ describe('the two halves as one list', () => {
     expect(both.also?.key).toBe('e:1')
     expect(theOne(both).key).toBe('e:1')
     expect(list.filter((d) => d.from === 'eproject').map((d) => d.key)).toEqual(['e:2'])
+  })
+  it('gives one that is on a job the number of that job from either side, whatever the build that keeps it goes by', () => {
+    const cert = (x: Partial<Doc>): Doc => there({ kind: 'certificate', link: 'certificate 1', ...x })
+    const here = cert({ key: 'c:1', from: 'certiphase', job: 'j', job_no: 'CP-27-0001', copied: true })
+    const number = (a: Doc, b: Doc) => [together([a], [b])[0].job_no, together([b], [a])[0].job_no]
+    // it was filed on a job that has no build, and is kept on one that was made for it
+    expect(number(here, cert({ key: 'e:1', build: 'kept', job_no: 'CP-27-0002' }))).toEqual(['CP-27-0001', 'CP-27-0001'])
+    // the build is that job: what was made there has the number of it on it
+    expect(number({ ...here, build: 'b' }, cert({ key: 'e:1', build: 'b', job_no: 'CP-27-0002' }))).toEqual(['CP-27-0002', 'CP-27-0002'])
+    // on no job there, or on a build with no number yet
+    expect(number({ ...here, job: undefined, job_no: '' }, cert({ key: 'e:1', build: 'b', job_no: 'CP-27-0002' }))).toEqual(['CP-27-0002', 'CP-27-0002'])
+    expect(number({ ...here, build: 'b' }, cert({ key: 'e:1', build: 'b', job_no: '' }))).toEqual(['CP-27-0001', 'CP-27-0001'])
   })
   it('keeps one with the same number that is for another build', () => {
     expect(together(docsOf(world(), 14, DAY), [there({ key: 'e:1', kind: 'invoice', number: 'INV-0007', link: invoiceLink('b2', 'INV-0007') })]).filter((d) => d.kind === 'invoice')).toHaveLength(2)

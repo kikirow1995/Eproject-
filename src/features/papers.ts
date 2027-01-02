@@ -16,6 +16,7 @@ import { migrate, useStore, wayBack } from '../model/store'
 import type { ID, Party, Project, Quote, Trade } from '../model/types'
 import { twice } from '../ui/lazy'
 import { showPdfSoon } from '../ui/pdf'
+import { madeCalled } from './called'
 import { changeJob, run } from './jobs'
 import { openPaper, type PaperAt, sendPaper } from './sending'
 
@@ -41,7 +42,7 @@ export async function makePaper(p: Project, q: Quote, kind: PaperKind): Promise<
   try {
     const m = await twice(() => import('../print/quotePdf'))
     const doc = await m.buildQuotePdf(p, q, settingsOn(p, st().settings), kind)
-    return { blob: doc.output('blob'), name: m.quoteFile(p, q, kind) }
+    return { blob: doc.output('blob'), name: `${madeCalled(p, kind, paperId(q))}.pdf` }
   } catch (e) {
     console.error(e)
     st().toast('The PDF could not be made. Try again.')

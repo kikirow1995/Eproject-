@@ -14,12 +14,12 @@ import { join } from 'node:path'
 const NAME = 'Save to certiphase'
 /** What is between the folder and the name in the ZIP file: MARK in filing.ts. */
 const MARK = '~'
-const ID = { files: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C01', path: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C02', saved: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C03', each: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C04' }
+const ID = { files: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C01', path: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C02', saved: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C03', each: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C04', name: 'A0D2F6B1-6C5E-4E57-9C1B-3B1E6F0A7C05' }
 
 const attached = (Value) => ({ Value, WFSerializationType: 'WFTextTokenAttachment' })
 const made = (OutputUUID, OutputName) => ({ OutputUUID, OutputName, Type: 'ActionOutput' })
 const item = { Type: 'Variable', VariableName: 'Repeat Item' }
-const its = (PropertyName, PropertyUserInfo) => ({ ...item, Aggrandizements: [{ Type: 'WFPropertyVariableAggrandizement', PropertyName, ...(PropertyUserInfo ? { PropertyUserInfo } : {}) }] })
+const its = (PropertyName) => ({ ...item, Aggrandizements: [{ Type: 'WFPropertyVariableAggrandizement', PropertyName }] })
 /** Words with something else put in among them. */
 const words = (...parts) => {
   let string = ''
@@ -35,7 +35,9 @@ const action = (id, WFWorkflowActionParameters) => ({ WFWorkflowActionIdentifier
 const actions = [
   action('unzip', { UUID: ID.files, WFArchive: attached({ Type: 'ExtensionInput' }) }),
   action('repeat.each', { GroupingIdentifier: ID.each, WFControlFlowMode: 0, WFInput: attached(made(ID.files, 'Files')) }),
-  action('text.replace', { UUID: ID.path, WFInput: words(its('Name', 'WFItemName')), WFReplaceTextFind: MARK, WFReplaceTextReplace: '/' }),
+  // asked for by an action of its own: where the thing itself is put in among words, a phone puts in what is written in the PDF
+  action('properties.files', { UUID: ID.name, WFInput: attached(item), WFContentItemPropertyName: 'Name' }),
+  action('text.replace', { UUID: ID.path, WFInput: words(made(ID.name, 'Name')), WFReplaceTextFind: MARK, WFReplaceTextReplace: '/' }),
   action('documentpicker.save', { UUID: ID.saved, WFInput: attached(item), WFAskWhereToSave: false, WFSaveFileOverwrite: true, WFFileDestinationPath: words(made(ID.path, 'Updated Text'), '.', its('File Extension')) }),
   action('repeat.each', { GroupingIdentifier: ID.each, WFControlFlowMode: 2 }),
   action('notification', { WFNotificationActionTitle: NAME, WFNotificationActionBody: 'Your documents are in the Files app.', WFNotificationActionSound: false }),

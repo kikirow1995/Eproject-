@@ -23,7 +23,7 @@ Everything on the earlier lists was finished in December 2026. What the app does
 These were tested in a browser set to phone and tablet sizes with touch switched on, not on a device in the hand:
 
 - The Share sheet when backing up all builds, and saving to Files or a cloud drive.
-- **Save to Files** under Documents, with the **Save to certiphase** shortcut. The file that `node shortcut/make.mjs <folder>` makes has not been on an iPhone: it has to be signed first (see the top of `shortcut/make.mjs`). To look at once it is on one: that it asks for the folder, makes the folders that are not there, puts the latest in place of the one before, and is in the Share sheet for a ZIP file. When there is an iCloud link to it, put that in `SHORTCUT_LINK` in `src/certiphase/data/filing.ts`, and the app gives people the link in place of the steps.
+- **Save to Files** under Documents, with the **Save to certiphase** shortcut. One that was put together by hand has been on an iPhone: it opened the ZIP file and saved what was in it, and needed **Get Details of Files** to get at the name. The file that `node shortcut/make.mjs <folder>` makes has not: it has to be signed first (see the top of `shortcut/make.mjs`). To look at once it is on one: that it asks for the folder, makes the folders that are not there, puts the latest in place of the one before, and is in the Share sheet for a ZIP file. When there is an iCloud link to it, put that in `SHORTCUT_LINK` in `src/certiphase/data/filing.ts`, and the app gives people the link in place of the steps.
 - The install prompts on Android and iPhone.
 - A two-finger tap, a palm resting on the screen while using a pen, and a touch interrupted by a call or a swipe.
 - The app inside the Claude app on a phone.

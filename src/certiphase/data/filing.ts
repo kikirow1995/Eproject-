@@ -1,11 +1,12 @@
 // Saving the documents to the Files app of a phone, or to a folder on a computer: each in the folder of its section, under one folder for all of
-// them, with the job number at the front of its name so that what belongs to a job is together in any list. A web page cannot put a file in a folder
-// of a phone by itself, so they are handed over there: to a shortcut that files each of them, or a section at a time to be saved by hand. On a
-// computer whose browser lets a folder be chosen they go straight into it. Both halves of the app save them by this.
+// them, called what it is with the number of its job and one of its own (named.ts). A web page cannot put a file in a folder of a phone by itself,
+// so they are handed over there: to a shortcut that files each of them, or a section at a time to be saved by hand. On a computer whose browser
+// lets a folder be chosen they go straight into it. Both halves of the app save them by this.
 
-import { type Doc, type Listed, nameOf, sectionOf, SECTIONS, theOne } from '../model/documents'
+import { type Doc, type Listed, sectionOf, SECTIONS, theOne } from '../model/documents'
 import { remember, remembered } from './kv'
-import { apart, fileName, type Packed, zip } from './zip'
+import { buildThing, namesOf, thingsOf } from './named'
+import { apart, type Packed, zip } from './zip'
 
 export const TOP = 'certiphase'
 export const BUILDS = 'Builds'
@@ -25,23 +26,18 @@ export interface ToFile {
   name: string
   make: () => Promise<{ blob: Blob; name: string }>
 }
-/** A name with nothing in it that a folder or the shortcut would take for something else. */
-const plain = (s: string): string => fileName(s.replace(/[.~]+/g, ' ')).replace(/\s+/g, ' ').trim()
-/** What one is called: the same each time, so that it takes the place of what was saved before. */
-export const calledAs = (d: Doc): string => {
-  const no = d.job_no.trim()
-  const own = nameOf(d)
-  const what = no && d.number.trim().toUpperCase() === no.toUpperCase() ? d.sort || sectionOf(d.kind).one : own
-  return plain([no, what, d.kind === 'report' ? d.on : '', d.kind === 'drawing' || d.kind === 'other' ? d.title : d.who || d.title].filter(Boolean).join(' '))
-}
 /** What of the documents is to be saved: nothing that has not been finished or sent. `make`: one of them as a file. */
-export const docsToFile = (list: readonly Listed[], make: (d: Doc) => Promise<{ blob: Blob; name: string }>): ToFile[] =>
-  list.filter((d) => !d.draft).map((d) => {
+export function docsToFile(list: readonly Listed[], make: (d: Doc) => Promise<{ blob: Blob; name: string }>): ToFile[] {
+  const names = namesOf(thingsOf(list))
+  return list.filter((d) => !d.draft).map((d) => {
     const one = theOne(d)
-    return { key: one.key, mark: one.mark, folder: sectionOf(d.kind).folder, name: calledAs({ ...one, job_no: one.job_no || d.job_no }), make: () => make(one) }
+    return { key: one.key, mark: one.mark, folder: sectionOf(d.kind).folder, name: names.get(one.key)!, make: () => make(one) }
   })
-export const buildsToFile = (list: readonly { id: string; name: string; ref: string; mark: string }[], make: (id: string) => Promise<{ blob: Blob; name: string }>): ToFile[] =>
-  list.map((b) => ({ key: `b:${b.id}`, mark: b.mark, folder: BUILDS, name: plain([b.ref.trim(), b.name.trim() || 'Build'].join(' ')), make: () => make(b.id) }))
+}
+export function buildsToFile(list: readonly { id: string; ref: string; mark: string; on?: string }[], make: (id: string) => Promise<{ blob: Blob; name: string }>): ToFile[] {
+  const names = namesOf(list.map(buildThing))
+  return list.map((b) => ({ key: `b:${b.id}`, mark: b.mark, folder: BUILDS, name: names.get(`b:${b.id}`)!, make: () => make(b.id) }))
+}
 
 // ── what has been saved already ──
 
@@ -152,7 +148,8 @@ export const STEPS: readonly [does: string, more: string][] = [
   ['Open the Shortcuts app and press +', `Press the name at the top, choose Rename, and call it ${SHORTCUT}.`],
   ['Add the action Extract Archive', 'Search for it in the box at the bottom.'],
   ['Press ⓘ and switch on Show in Share Sheet', 'Then go back. The first line now says that it receives something from the Share Sheet. If Archive is still faded, press it and choose Shortcut Input.'],
-  ['Add the action Repeat with Each', 'It should say Files. The next two go inside it: drag each one up above End Repeat if it lands below.'],
-  ['Add the action Replace Text', `Put ${MARK} in Hello and / in World. For the text, choose Repeat Item, press it, and see that Name is ticked: it goes on saying Repeat Item.`],
+  ['Add the action Repeat with Each', 'It should say Files. The next three go inside it: drag each one up above End Repeat if it lands below.'],
+  ['Add the action Get Details of Files', 'It should say Get Name from Repeat Item. If it says something else, press it and choose Name.'],
+  ['Add the action Replace Text', `Put ${MARK} in Hello and / in World. At the end it should say Name. If it does not, press there, choose Select Variable, and press Name under Get Name.`],
   ['Add the action Save File', `It has to save Repeat Item, which has two arrows beside it. If it says Updated Text, press that, clear it, then choose Select Variable and press Repeat Item further up. Press the arrow, switch off Ask Where to Save, and choose your ${TOP} folder. For Subpath choose Updated Text, type a dot, then choose Repeat Item, press it, and choose File Extension. That box is narrow, so slide along it to see all three. Switch on Overwrite If File Exists.`],
 ]

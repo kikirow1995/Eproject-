@@ -124,7 +124,9 @@ export async function exportProject(id: ID): Promise<void> {
   const p = await buildOf(id)
   if (!p) return useStore.getState().toast('That build could not be loaded.')
   const file = await packFile({ app: 'eproject', version: 1 }, [p], true)
-  if (still()) await sendFile(file, `${FILED[sideOf({ only: p.only, counts: { certificates: p.certificates.length } })]}-${safeName(p.name)}.eproject.json`, p.name)
+  const side = sideOf({ only: p.only, counts: { certificates: p.certificates.length } })
+  const name = side === 'build' ? (await import('../features/called')).buildCalled(p) : `${FILED[side]}-${safeName(p.name)}`
+  if (still()) await sendFile(file, `${name}.eproject.json`, p.name)
 }
 
 /** The client's copy of the open build, and of any others picked to go with it, in one file. */

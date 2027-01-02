@@ -3,7 +3,7 @@
 import { Camera, ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileText, ImagePlus, Send, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { takeOut } from '../data/acts'
-import { addFile, canChange, handOver, openFile, PDF, TAKES, useBlob, useFile, type Where } from '../data/files'
+import { addFile, canChange, handOver, openFile, PDF, savedName, TAKES, useBlob, useFile, type Where } from '../data/files'
 import { ROOM } from '../data/room'
 import { set, useCp, useRow } from '../data/store'
 import { FILE_KIND } from '../model/choices'
@@ -240,6 +240,15 @@ export function Look({ files, at }: { files: Filed[]; at: number }) {
   const shown = [url, small].find((x) => x && !bad.includes(x))
   const pdf = f.type === PDF && canRead()
   const blob = useBlob(pdf ? f.path : undefined, turn)
+  // found out beforehand, as a phone only opens its Share sheet straight from a press
+  const [saveAs, setSaveAs] = useState('')
+  useEffect(() => {
+    let gone = false
+    setSaveAs('')
+    if (pdf) void savedName(f).then((n) => !gone && setSaveAs(n))
+    return () => void (gone = true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by the file, and not by what else is changed on it
+  }, [f.id, pdf])
   const [zoom, setZoom] = useState(1)
   const [pages, setPages] = useState<number>()
   const mine = canChange(all, f, me)
@@ -284,7 +293,7 @@ export function Look({ files, at }: { files: Filed[]; at: number }) {
       }
       foot={
         <>
-          {pdf && <PdfFoot zoom={zoom} setZoom={setZoom} pages={pages} blob={blob} name={f.name || 'Certiphase.pdf'} />}
+          {pdf && <PdfFoot zoom={zoom} setZoom={setZoom} pages={pages} blob={blob} name={saveAs || f.name || 'Certiphase.pdf'} />}
           {mine && isPicture(f) && (
             <footer>
               <Live key={f.id} value={f.caption} save={(caption) => set('files', f.id, { caption })} placeholder="Add a caption" aria-label="Caption" maxLength={ROOM.files!.caption} />

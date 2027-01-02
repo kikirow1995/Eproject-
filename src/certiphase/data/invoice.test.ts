@@ -12,7 +12,7 @@ const at = '2027-01-04T09:00:00.000Z'
 const row = (id: string, x: object) => ({ [id]: { id, created_at: at, updated_at: at, ...x } }) as never
 const company = { name: 'Carter Electrical', phone: '01632 960 100', email: 'office@carter.example', address: 'Unit 3, Station Yard\nSampleton', web: '' }
 const pay = { ...PAYING, name: 'Carter Electrical', sort: '123456', account: '12345678' }
-const money = { basis: 'price', quote_pence: 48000, invoice_pence: 48000, vat_pence: 9600, invoiced_on: '2027-01-05', paid_on: null, invoice_number: '27-0042', po_number: '', notes: 'Slow payers', due_on: '2027-01-19', invoice_words: '', reverse_rate: null, reminded_on: null }
+const money = { basis: 'price', quote_pence: 48000, invoice_pence: 48000, vat_pence: 9600, invoiced_on: '2027-01-05', paid_on: null, invoice_number: '27-0042', po_number: '', notes: 'Slow payers', due_on: '2027-01-19', invoice_words: '', reverse_rate: null, reminded_on: null, papers: [] }
 const job = { number: '27-0042', title: 'New consumer unit', kind: '', status: 'finished', staff: [], client_id: 'c1', site: '', address: '', postcode: '', contact: '', contact_phone: '', about: 'The one who complains', finished_at: '2027-01-04T15:00:00.000Z', returns: 0 }
 const client = { name: 'Mrs A. Patel', kind: 'home', contact: '', phone: '07700 900101', phone2: '', email: 'patel@example.com', address: '12 Hill Road\nSampleton', postcode: 'ZZ1 2AB', notes: 'Large dog' }
 const have = (x: Partial<All> = {}) =>

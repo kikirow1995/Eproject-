@@ -2,6 +2,7 @@
 
 import { Eye, FileDown, Send } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { goneAs } from '../data/calledHere'
 import { addFile, handOver } from '../data/files'
 import { remember, remembered } from '../data/kv'
 import { del, listOf, useCp, useHas } from '../data/store'
@@ -80,6 +81,8 @@ export function ReportSheet({ job }: { job: Job }) {
     // it goes first: a phone only opens its Share sheet straight from a press
     if (!(await handOver(made.blob, made.name)) || kept === made.blob) return
     setKept(made.blob)
+    // that one is out of the door: the next is a number on, whether or not a copy of this one is kept
+    goneAs(`sent:${job.id}:${Date.now()}`, made.name)
     await keep(job, made)
   }
   return (

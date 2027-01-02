@@ -3,7 +3,7 @@
 
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
-import { safeName } from '../model/actions'
+import { madeCalled } from '../features/called'
 import { inOneLine, isOnlyWhere } from '../model/address'
 import { showPdfSoon } from '../ui/pdf'
 import { fmtDate, forecast, groups, history, localToday } from '../model/progress'
@@ -168,5 +168,5 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
 export async function exportProgressPdf(p: Project, s: Settings): Promise<void> {
   const show = showPdfSoon()
   const doc = await buildProgressPdf(p, s)
-  show({ blob: doc.output('blob'), name: `${safeName(p.name)}-progress-${localToday()}.pdf`, title: `Progress report — ${p.name}` })
+  show({ blob: doc.output('blob'), name: `${madeCalled(p, 'report')}.pdf`, title: `Progress report — ${p.name}` })
 }

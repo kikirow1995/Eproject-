@@ -51,6 +51,8 @@ export interface Doc {
   id: string
   /** Different once the document is. */
   mark: string
+  /** What the file of it is called, without its ending, for one that is kept as a file. */
+  file?: string
   /** Not finished, or not sent: it is listed, and not saved with the rest. */
   draft?: true
   /** The same for one that is in both halves. */
@@ -69,6 +71,15 @@ export const newest = (a: Doc, b: Doc): number => (a.on === b.on ? b.number.loca
 
 /** One that is in both is there once. `also`: the same one on the other side, which is the one to be sent where this was only written down from it. */
 export type Listed = Doc & { also?: Doc }
+/**
+ * The job number of one that is in both. What is on a job of its own in Certiphase goes by that job, and not by where it happens to be kept in EProject:
+ * a certificate that was filed there is on a build that was only made to keep it, which may have others on it.
+ */
+function jobNoOf(a: Doc, b: Doc): string {
+  const [here, there] = a.from === 'certiphase' ? [a, b] : [b, a]
+  const [first, then] = here.job && here.build !== there.build ? [here, there] : here.copied ? [there, here] : [here, there]
+  return first.job_no || then.job_no
+}
 /** What is here and what is on the other side, as one list. */
 export function together(own: readonly Doc[], theirs: readonly Doc[]): Listed[] {
   const known = new Set([...own, ...theirs].flatMap((d) => (d.link ? [d.link] : [])))
@@ -82,7 +93,7 @@ export function together(own: readonly Doc[], theirs: readonly Doc[]): Listed[] 
     both.add(also.key)
     // a payment may only have been put down on one of the sides so far
     const paid = (also.left ?? Infinity) < (d.left ?? -Infinity) ? { left: also.left, is: also.is, step: also.step } : {}
-    return { ...d, ...paid, also }
+    return { ...d, ...paid, job_no: jobNoOf(d, also), also }
   })
   return [...mine, ...theirs.filter((d) => !both.has(d.key) && !sums(d))].sort(newest)
 }
@@ -94,7 +105,9 @@ export const nameOf = (d: Pick<Doc, 'kind' | 'number' | 'sort'>): string => {
   const what = d.kind === 'quote' || d.kind === 'invoice' ? sectionOf(d.kind).one : d.sort || sectionOf(d.kind).one
   return !d.number ? what : d.number.toUpperCase().startsWith(what.toUpperCase()) ? d.number : `${what} ${d.number}`
 }
-export const docMatches = (typed: string, d: Doc): boolean => matches(typed, d.job_no, d.number, nameOf(d), sectionOf(d.kind).one, d.title, d.who, d.says)
+/** What one is called as a file, typed in to find it again: what it is and its job number are what it is found by. */
+const AS_FILE = /^\s*(quote|invoice|cert|report|drawing|doc)-(.+)-\d+(\.\w+)?\s*$/i
+export const docMatches = (typed: string, d: Doc): boolean => matches(typed.replace(AS_FILE, (_, what: string, no: string) => `${/^doc$/i.test(what) ? '' : what} ${no}`), d.job_no, d.number, nameOf(d), sectionOf(d.kind).one, d.title, d.who, d.says)
 /** How many there are in each section. */
 export function countOf(list: readonly Doc[]): Record<DocKind, number> {
   const n: Record<DocKind, number> = { quote: 0, invoice: 0, certificate: 0, report: 0, drawing: 0, other: 0 }
