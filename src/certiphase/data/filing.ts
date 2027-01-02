@@ -150,9 +150,9 @@ export const SHORTCUT_LINK = ''
 /** How it is put together on the phone: what to add, and what to set on it. */
 export const STEPS: readonly [does: string, more: string][] = [
   ['Open the Shortcuts app and press +', `Press the name at the top, choose Rename, and call it ${SHORTCUT}.`],
-  ['Add the action Extract Archive', 'Search for it in the box at the bottom. It fills itself in.'],
-  ['Press ⓘ and switch on Show in Share Sheet', 'Then go back. The first line now says that it receives something from the Share Sheet, and Extract Archive says Shortcut Input.'],
-  ['Add the action Repeat with Each', 'The next two go inside it, above End Repeat.'],
+  ['Add the action Extract Archive', 'Search for it in the box at the bottom.'],
+  ['Press ⓘ and switch on Show in Share Sheet', 'Then go back. The first line now says that it receives something from the Share Sheet. If Archive is still faded, press it and choose Shortcut Input.'],
+  ['Add the action Repeat with Each', 'It should say Files. The next two go inside it: drag each one up above End Repeat if it lands below.'],
   ['Add the action Replace Text', `Put ${MARK} in Hello and / in World. For the text, choose Repeat Item, press it, and choose Name.`],
-  ['Add the action Save File', `It should say Repeat Item. Press the arrow, switch off Ask Where to Save, and choose your ${TOP} folder. For Subpath choose Updated Text, type a dot, then choose Repeat Item and its File Extension. Switch on Overwrite If File Exists.`],
+  ['Add the action Save File', `It has to say Repeat Item: if it says Updated Text, press that and change it. Press the arrow, switch off Ask Where to Save, and choose your ${TOP} folder. For Subpath choose Updated Text, type a dot, then choose Repeat Item and its File Extension. Switch on Overwrite If File Exists.`],
 ]
