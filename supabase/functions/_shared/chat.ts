@@ -7,6 +7,7 @@ import { clean, contentOf, endOf, filesIn, type Line, NO_MONEY, notFor, paidWord
 import { Fail, isId, type Kit, needId, type Person } from './kit.ts'
 import { chosen, choices, EFFORTS, type Open } from './models.ts'
 import { forOlder, isOlder, OLDER } from './older.ts'
+import { gone as deleted, wait } from './session.ts'
 import { isOff, type Side } from './skills.ts'
 import { takeDue } from './tab.ts'
 
@@ -73,6 +74,8 @@ const MINUTE = 60000
 const DAY = 86400000
 /** A function is stopped after two and a half minutes: well before that the app is told to ask again, which it does at once. */
 const LONG = 100000
+/** When nothing at all has come for this long it is asked how it stands. Word of something can be lost on the way, and a line can go dead without either end of it knowing. */
+const QUIET = 12000
 /** Below this there is no use in starting. */
 const LEAST = 5
 const WATCHED = ['user.message', 'agent.message', 'agent.custom_tool_use', 'session.error', 'session.status_idle', 'session.status_running', 'session.status_terminated'] as const
@@ -228,6 +231,11 @@ const sideOf = (x: unknown): Side => (x === 'certiphase' ? 'certiphase' : 'eproj
 
 // ───────────────────────── saying something ─────────────────────────
 
+/** What comes of it, or nothing where that takes longer than this. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([p, new Promise<undefined>((ok) => (timer = setTimeout(() => ok(undefined), ms)))]).finally(() => clearTimeout(timer))
+}
 type Write = (e: Record<string, unknown>) => void
 /** An answer made as it goes, a line of it at a time. `go` is over when it is. */
 function live(go: (write: Write, gone: AbortSignal) => Promise<void>): Response {
@@ -298,6 +306,8 @@ async function follow(k: Kit, claude: Its, chat: Chat, a: Allowed, write: Write,
   const calls = new Map<string, Happened>()
   let error: Happened['error']
   let cents = 0
+  /** Why it came to a stop, by the word that it sent of it, while it still says of itself that it is at work. That is so for a moment after every stop. */
+  let over: string | undefined
   // another of their devices may be in on it too, and what that one did is told here as well before this is over
   const lately = new Date(Date.parse(c.turn_at ?? c.last_at) - 2 * MINUTE).toISOString()
   const catchUp = async () => {
@@ -305,6 +315,8 @@ async function follow(k: Kit, claude: Its, chat: Chat, a: Allowed, write: Write,
   }
   /** Whether that was the end of it. */
   const take = async (e: Happened): Promise<boolean> => {
+    // it is at work again, so what looked like the end was that of something before this
+    if (/^(agent\.|event_)|^session\.status_(running|rescheduled)$/.test(e.type)) over = undefined
     if (e.type === 'event_start') {
       if (e.event?.type === 'agent.thinking') write({ t: 'thinking' })
       return false
@@ -363,8 +375,11 @@ async function follow(k: Kit, claude: Its, chat: Chat, a: Allowed, write: Write,
   }
   const finish = async (stopReason: string): Promise<boolean> => {
     const s = await claude.beta.sessions.retrieve(c.session!).catch(() => undefined)
-    // that was the end of something before this, and it has gone straight on
-    if (stopReason === 'end_turn' && s?.status === 'running') return false
+    // either it has not caught up with itself yet, and is asked again in a moment, or that was the end of something before this and it has gone straight on, and then word of that comes next
+    if (stopReason === 'end_turn' && s?.status === 'running') {
+      over = stopReason
+      return false
+    }
     await settle(k, c, Math.max(cents, centsOf(s)), 'idle')
     // they may have pressed Stop since this began to listen, or it may have begun to before what they said had gone
     const [was] = await k.db<Pick<Chat, 'stopped' | 'turn_event'>[]>(`ai_chats?id=eq.${c.id}&select=stopped,turn_event`)
@@ -381,20 +396,37 @@ async function follow(k: Kit, claude: Its, chat: Chat, a: Allowed, write: Write,
     write({ t: 'end', why: end.why, ...(await moneyOf(k, c.id, a)) })
     return true
   }
+  /** What has happened up to now, of which not all may have been heard here, and whether that was the end of it. */
+  const look = async (): Promise<boolean> => {
+    const { all, last } = await since(claude, c)
+    // where it stands is said last, whatever order things were heard in
+    for (const e of all.filter((x) => !x.type.startsWith('session.status_'))) await take(e)
+    return !!last && last.type !== 'session.status_running' && take(last)
+  }
   /** From here on it is under way there, whatever becomes of this line to it. */
   let begun = !o.say
   try {
     if (o.say) await o.say()
     begun = true
-    if (o.caught) {
-      const { all, last } = await since(claude, c)
-      let over = false
-      // where it stands is said last, whatever order things were heard in
-      for (const e of all.filter((x) => !x.type.startsWith('session.status_'))) await take(e)
-      if (last && last.type !== 'session.status_running') over = await take(last)
-      if (over) return
+    if (o.caught && (await look())) return
+    const heard = stream[Symbol.asyncIterator]()
+    const more = () => {
+      const next = heard.next()
+      // the line may be let go of with one still asked for, and that it does not come is no trouble then
+      next.catch(() => undefined)
+      return next
     }
-    for await (const e of stream) if (await take(e as unknown as Happened)) return
+    for (let next = more(), asked = 0; ; ) {
+      const e = await within(next, over ? Math.min(250 * ++asked, 2000) : QUIET)
+      if (!e) {
+        if (over ? await finish(over) : await look()) return
+        continue
+      }
+      if (e.done) break
+      if (await take(e.value as unknown as Happened)) return
+      next = more()
+      asked = 0
+    }
   } catch (e) {
     if (!stream.controller.signal.aborted) {
       if (!begun || e instanceof Claude.NotFoundError) throw e
@@ -427,7 +459,7 @@ async function letGo(k: Kit, claude: Its, c: Chat, why: string): Promise<void> {
   for (let i = 0; i < 20; i++) {
     const s = await claude.beta.sessions.retrieve(c.session!)
     if (s.status !== 'running' && s.status !== 'rescheduling') return
-    await new Promise((ok) => setTimeout(ok, 400))
+    await wait(400)
   }
 }
 
@@ -628,14 +660,7 @@ export async function deleteChat(k: Kit, who: Person, id: string) {
 /** Take a session away at Anthropic. What it came to has to have been put down first. */
 async function clear(k: Kit, claude: Its, c: Pick<Chat, 'id' | 'session'>): Promise<boolean> {
   if (!c.session) return true
-  try {
-    await claude.beta.sessions.delete(c.session)
-  } catch (e) {
-    if (!(e instanceof Claude.NotFoundError)) {
-      console.error('left at Anthropic for now:', c.session, e)
-      return false
-    }
-  }
+  if (!(await deleted(claude, c.session))) return false
   await patch(k, c.id, { session: null, seen_cents: 0 })
   return true
 }

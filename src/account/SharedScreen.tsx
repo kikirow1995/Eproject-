@@ -1,7 +1,7 @@
 // Notes, and jobs, that go between engineers: what has been shared with whoever is signed in, and what
 // their company has shared. The creator has everybody's here as well, without being sent them. Each has a way to the place itself.
 
-import { Footprints, ListVideo, MapPin, Share2, X } from 'lucide-react'
+import { Footprints, MapPin, Play, Share2, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { explainName, stepsOf } from '../model/explain'
 import { ago, NOTE_KIND, writer } from '../model/notes'
@@ -46,7 +46,7 @@ function Line({ kind, color, text, tag, meta, place, fresh, done, busy, go, more
       <div className="note-do" onClick={(e) => e.stopPropagation()}>
         {kind === 'steps' ? (
           <button className="btn sm" disabled={busy} onClick={() => go(false)}>
-            <ListVideo size={16} /> Go through it
+            <Play size={16} /> Go through it
           </button>
         ) : (
           <>

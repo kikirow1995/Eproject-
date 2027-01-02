@@ -57,7 +57,7 @@ const jobOfBoss = tool(
     job,
     title: text('Short, such as "Kitchen rewire".'),
     kind: text('One of their own types of job, where one fits: cp_read today lists them.'),
-    about: text('The work: what is to be done, what to take, and what was agreed.'),
+    about: text('The work: what is to be done, and what to take. Everybody who is on the job reads it, so what it is charged at goes in price, and never here.'),
     cert: text('For new, the retest of a certificate: its reference. Who it is for, where, its title and the day it is due come from it, and it is then known as the job for that one.'),
     client: text('Who it is for, where they are there already. Look before you put in a new one.'),
     new_client: box(CLIENT, ['name'], 'Who it is for, where they are not there yet.'),
@@ -142,7 +142,7 @@ const note = (boss) =>
       id: text('For change and remove: its reference.'),
       ids: list(text(), 'For tick and untick.'),
       text: text('The note. With photos: what they show, where that is worth saying.'),
-      ...(boss ? { private: yes('Only the creator sees it.') } : {}),
+      ...(boss ? { private: yes('Only the creator sees it.'), anyway } : {}),
       items: list(text(), 'For checklist.'),
       photos,
       as: one(['before', 'during', 'after', 'general', 'drawing', 'safety', 'other'], 'For photos: the stage it was taken at, or what sort of document it is. Left out: general.'),
@@ -275,6 +275,8 @@ Plain British English, the way one tradesperson would put it to another. Start w
 
 Say what you did, not how you work. Tools, references such as v:3fa9c1 and the <app> notes are between you and the app. People know a job by its number and who it is for, a day by its name and date, and money in pounds.
 
+A name does not say whether somebody is he or she. Use the name, or they, unless you have been told.
+
 When they ask for something to be done, do it, then say in a line or two what was done, with the days, hours, amounts and names in it, so that a slip is seen at once. When they ask how to do something themselves, tell them, and open the page for them if that helps.
 
 # What is said to you, and by whom
@@ -319,6 +321,8 @@ What they will most want of you:
 - The words of a text or an email to a customer that **Message** has not got ready, short and friendly, with the job number and the day in it, signed with the name of the company.
 
 If hours or costs are changed on a job that has been invoiced, the invoice stays as it was: say so, and ask whether it is to be changed as well.
+
+What a job is charged at is for them alone. It goes in its price, and not in anything that others read: what the work is, a checklist, a visit, a task, an announcement, or a note that is not private.
 
 # Where things are in the app
 

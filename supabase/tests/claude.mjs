@@ -2,7 +2,7 @@
 // the same made-up board, and costs nothing. Run it beside cards.mjs, with ANTHROPIC_API in supabase/functions/.env set to where it is.
 //   node supabase/tests/claude.mjs
 // What is said along with the photos decides how it goes: "wrong first", "no board", "nothing put down", "no credit", "refuse", "for ever".
-// It answers in the chat as well. What it is asked decides what it does there: see `toDo`.
+// It answers in the chat as well. What it is asked decides what it does there: see `toDo`. With "lose the end", word of the end of it does not arrive.
 import { createServer } from 'node:http'
 import { boardSaid } from '../../src/tour/aBoard.ts'
 import { CHAIR, CHAIR_RIGHT } from '../../src/tour/aChair.ts'
@@ -12,6 +12,8 @@ import { EXAMPLE } from '../ai/agents.mjs'
 const PORT = Number(process.env.PORT ?? 5198)
 /** How long it takes over a reading. */
 const PACE = Number(process.env.PACE ?? 2500)
+/** How long a session still says that it is at work after it has sent word that it is not. At Anthropic it is a moment as well. */
+const LAG = Number(process.env.LAG ?? 400)
 const sessions = new Map()
 const agents = []
 const places = []
@@ -27,10 +29,14 @@ const tell = (s, e) => {
 const add = (s, type, more = {}) => {
   const e = { id: id('sevt'), type, processed_at: now(), ...more }
   s.events.push(e)
-  tell(s, e)
+  // word of it can be lost on the way: it is in what has happened all the same
+  if (!(type === 'session.status_idle' && more.stop_reason?.type === 'end_turn' && /lose the end/.test(JSON.stringify(s.said?.at(-1) ?? '')))) tell(s, e)
+  if (type === 'session.status_idle' && s.status === 'running') s.late = Date.now() + LAG
   if (type === 'session.status_running') s.status = 'running'
   if (type === 'session.status_idle') s.status = 'idle'
 }
+/** How it says that it stands. */
+const stands = (s) => (Date.now() < (s.late ?? 0) ? 'running' : s.status)
 /** The next go at it, once something has been said to it. */
 function read(s) {
   add(s, 'session.status_running')
@@ -221,7 +227,7 @@ function take(s, events) {
   }
 }
 
-const shown = (s) => ({ id: s.id, type: 'session', status: s.status, title: s.title, created_at: s.made, environment_id: s.place, metadata: s.metadata, agent: { type: 'agent', id: s.agent.id ?? s.agent, version: s.agent.version, tools: s.agent.tools ?? [] }, budget: s.budget ?? null, usage: { list_cost: { amount: String(s.cents), currency: 'USD' }, active_seconds: 9 } })
+const shown = (s) => ({ id: s.id, type: 'session', status: stands(s), title: s.title, created_at: s.made, environment_id: s.place, metadata: s.metadata, agent: { type: 'agent', id: s.agent.id ?? s.agent, version: s.agent.version, tools: s.agent.tools ?? [] }, budget: s.budget ?? null, usage: { list_cost: { amount: String(s.cents), currency: 'USD' }, active_seconds: 9 } })
 const page = (data) => ({ data, next_page: null })
 
 function answer(method, path, q, body) {
@@ -285,7 +291,7 @@ function answer(method, path, q, body) {
     if (method === 'POST') {
       if (body.budget && Number(body.budget.max_list_cost.amount) <= s.cents) return wrong(400, 'invalid_request_error', "budget.max_list_cost must be greater than the session's consumed list cost")
       if (body.agent) {
-        if (s.status !== 'idle') return wrong(400, 'invalid_request_error', 'the tools of a session can only be changed while it is idle')
+        if (stands(s) !== 'idle') return wrong(400, 'invalid_request_error', 'the tools of a session can only be changed while it is idle')
         if (Object.keys(body.agent).some((k) => k !== 'tools')) return wrong(400, 'invalid_request_error', 'only the tools of a session can be changed')
         s.agent = { ...s.agent, tools: body.agent.tools }
         s.given++
@@ -297,7 +303,7 @@ function answer(method, path, q, body) {
       return { body: shown(s) }
     }
     if (method === 'DELETE') {
-      if (s.status === 'running') return wrong(400, 'invalid_request_error', 'a session that is running cannot be deleted')
+      if (stands(s) === 'running') return wrong(400, 'invalid_request_error', 'a session that is running cannot be deleted')
       sessions.delete(s.id)
       return { body: { id: s.id, type: 'session_deleted' } }
     }

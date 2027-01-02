@@ -5,6 +5,7 @@ import { aboutOf, askedOf, wrongWith } from './boardRead.ts'
 // made by supabase/board/kit.mjs
 import Claude from './claude.js'
 import { Fail, type Kit, type Person } from './kit.ts'
+import { gone, settled } from './session.ts'
 import { takeDue } from './tab.ts'
 
 interface Read {
@@ -85,7 +86,8 @@ export async function boardState(k: Kit, who: Person) {
 
 /** The end of one, however it went: what it cost is put down, and nothing of it is left at Anthropic. */
 async function end(k: Kit, claude: Its, x: Read, how: Partial<Read>): Promise<ReturnType<typeof said>> {
-  const s = x.session ? await claude.beta.sessions.retrieve(x.session).catch(() => undefined) : undefined
+  // one that is stopped in the middle of it has cost what it has up to then
+  const s = !x.session ? undefined : how.status === 'stopped' ? await claude.beta.sessions.retrieve(x.session).catch(() => undefined) : await settled(claude, x.session)
   const [now] = await k.db<Read[]>(`board_reads?id=eq.${x.id}&status=eq.reading`, { method: 'PATCH', body: { ...how, cents: Math.round(Number(s?.usage?.list_cost?.amount ?? 0)) || 0, ended_at: new Date().toISOString() } })
   if (now) {
     await k.db('rpc/ai_charge_board', { method: 'POST', body: { read: x.id } }).catch((e) => console.error(e))
@@ -100,19 +102,9 @@ async function end(k: Kit, claude: Its, x: Read, how: Partial<Read>): Promise<Re
 /** Delete what there is of it at Anthropic. If that cannot be done yet it is tried again the next time anybody has one read. */
 async function clear(k: Kit, claude: Its, x: Pick<Read, 'id' | 'session'>): Promise<void> {
   const session = x.session!
-  const gone = async () => {
-    try {
-      await claude.beta.sessions.delete(session)
-      return true
-    } catch (e) {
-      return e instanceof Claude.NotFoundError
-    }
-  }
-  if (!(await gone())) {
-    // it may be in the middle of something
-    await claude.beta.sessions.events.send(session, { events: [{ type: 'user.interrupt' }] }).catch(() => {})
-    if (!(await gone())) return console.error('left at Anthropic for now:', session)
-  }
+  // it may be in the middle of something
+  if ((await claude.beta.sessions.retrieve(session).catch(() => undefined))?.status === 'running') await claude.beta.sessions.events.send(session, { events: [{ type: 'user.interrupt' }] }).catch(() => {})
+  if (!(await gone(claude, session))) return
   await k.db(`board_reads?id=eq.${x.id}`, { method: 'PATCH', body: { session: null } })
 }
 

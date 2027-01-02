@@ -3753,21 +3753,25 @@ button.cp-shot:hover img {
   }
 }
 .cp-cal-wrap {
+  --side: 124px;
   overflow-x: auto;
+  /* what is come to with the keyboard is not left behind the names, which stay where they are */
+  scroll-padding-left: calc(var(--side) + 6px);
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--card);
   box-shadow: var(--shade);
 }
 .cp-grid {
-  --side: 124px;
   --day: 122px;
   display: grid;
   min-width: max-content;
 }
 @media (max-width: 899.9px) {
-  .cp-grid {
+  .cp-cal-wrap {
     --side: 52px;
+  }
+  .cp-grid {
     --day: 146px;
   }
   .cp-grid .cp-side .cp-cut {

@@ -20,7 +20,7 @@ import { shows } from './made'
 import { pictures } from './pics'
 import { client as clientNamed, found, job as jobOf, jobNamed, jobWords, nameOf, namesOf, people, ref, the } from './refs'
 import { type Bag, bagOf, box, day, named, need, no, number, oneOf, pence, text, textsOf, yes } from './said'
-import { capital, charged, SAME, stopped, taken, unless, whenSaid } from './time'
+import { capital, charged, keptOut, SAME, stopped, taken, unless, whenSaid } from './time'
 
 const me = () => useCp.getState().me
 
@@ -175,9 +175,10 @@ function newJob(x: Bag, d: Doing): Did {
   if (booked && !who.length) no('Say who the visit is for, with who or staff. Nobody can be told of it otherwise.')
   const when = booked ? whenSaid(v, who, { hours: hours ?? null } as Job) : []
   unless(x, [...(there ? [`${jobWords(all, there)} (${STATUS[there.status].name}) is there for that certificate already`] : []), ...taken(all, who, when), ...mayBe(all, x)])
-  const { client, said } = whoFor(x, d)
   const price = priceSaid(x.price, all)
   const list = textsOf(x.checklist)
+  keptOut(x, price, 'what the work is, how to get in and the checklist', title, text(x.about), text(x.access), ...list)
+  const { client, said } = whoFor(x, d)
   const made = makeJob({
     job: {
       ...(own ? { number: own } : {}), title: title || kind, kind, about: [like.about, text(x.about)].filter(Boolean).join('\n'), access: text(x.access) ?? like.access ?? '', due_on: day(x.due, 'due') ?? like.due_on ?? null, urgent: !!yes(x.urgent), staff, hours: hours || null,
@@ -231,6 +232,7 @@ function changeJob(x: Bag, d: Doing): Did {
   const m = all.money[j.id]
   const price = priceSaid(x.price, all, m)
   unless(x, mayBe(all, x))
+  keptOut(x, price ?? m, 'what the work is and how to get in', to.title, to.about, to.access)
   const { client, said } = whoFor(x, d)
   const draft = client && typeof client === 'object' ? client : undefined
   if (typeof client === 'string') to.client_id = client
@@ -293,6 +295,7 @@ function standJob(x: Bag, d: Doing): Did {
   const name = STATUS[status].name
   const words = text(x.done) ?? ''
   if (j.status === status && !words) return { text: `${j.number} is ${name} already.` }
+  keptOut(x, all.money[j.id], 'its notes', words)
   const shut = (more = ''): Did => ({ text: () => `${j.number} is now ${STATUS[d.all().jobs[j.id].status].name}.${more}`, did: `${j.number} ${status === 'new' ? 'is not scheduled any more' : name.toLowerCase()}`, made: shows('job', { id: j.id }) })
   if (status === 'finished' || status === 'unfinished') {
     const t = onNow(listOf(all, 'times'), me().id)
@@ -365,6 +368,7 @@ export async function note(x: Bag, d: Doing): Promise<Did> {
     const j = jobOf(all, x.job)
     const words = need(text(x.text), 'There is nothing in the note.')
     const hidden = boss && !!yes(x.private)
+    if (!hidden) keptOut(x, all.money[j.id], 'its notes, other than one that is private', words)
     const id = add('notes', { job_id: j.id, text: words, hidden })
     d.back(() => del('notes', id))
     return { text: `Kept on ${jobNamed(all, j.id)}: ${noteLine(d.all(), d.all().notes[id])}`, did: `Note on ${j.number}`, made: at(j.id, 'notes') }
@@ -373,6 +377,7 @@ export async function note(x: Bag, d: Doing): Promise<Did> {
     const n = ofNote(all, x)
     const to = onlyChanged({ ...(named(x, 'text') ? { text: need(text(x.text), 'There is nothing in the note: to take it out, remove it.') } : {}), ...(boss && yes(x.private) !== undefined ? { hidden: yes(x.private)! } : {}) }, n)
     if (!Object.keys(to).length) return { text: SAME }
+    if (!(to.hidden ?? n.hidden)) keptOut(x, all.money[n.job_id ?? ''], 'its notes, other than one that is private', to.text ?? n.text)
     d.back(change('notes', n.id, to))
     return { text: `Changed. It was: ${clip(n.text, 600)}\nIt is now: ${noteLine(d.all(), d.all().notes[n.id])}`, did: `Changed a note on ${jobNamed(all, n.job_id)}`, made: at(n.job_id, 'notes') }
   }
@@ -388,6 +393,7 @@ export async function note(x: Bag, d: Doing): Promise<Did> {
     const some = [...new Set(textsOf(x.items))].filter((w) => !had.some((t) => plain(t.text) === plain(w)))
     if (!textsOf(x.items).length) no('Say what goes on it, in items.')
     if (!some.length) return { text: 'All of that is on its checklist already.' }
+    keptOut(x, all.money[j.id], 'its checklist', ...some)
     const last = had.reduce((n, t) => Math.max(n, t.sort), 0)
     const ids = some.map((w, i) => add('tasks', { job_id: j.id, text: w, sort: last + 1 + i }))
     d.back(() => ids.forEach((id) => del('tasks', id)))

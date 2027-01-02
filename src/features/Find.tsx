@@ -1,4 +1,4 @@
-// Find: one place to look up anything on a job — or on every job — and go to it.
+// Find: one place to look up anything on a build — or on every build — and go to it.
 // Type a few words, or browse the building room by room; tap to see it on the
 // plan, tap the footprints to be stood next to it in 3D.
 
@@ -259,8 +259,8 @@ function FindPanel() {
   const { setUi } = useStore.getState()
   const role = useAccount((s) => s.me?.role)
   const ro = useStore(readOnly)
-  // what a customer has is called a build on every page of theirs
-  const job = role === 'customer' ? 'build' : 'job'
+  /** Quotes, prices and the trade's calculators are for those who do the work. */
+  const trade = role !== 'customer'
   const inProject = !!p && screen === 'project'
   const [q, setQ] = useState(first.findQuery ?? '')
   const [group, setGroup] = useState<Group>('all')
@@ -305,7 +305,7 @@ function FindPanel() {
   const asked = !!q.trim()
   const pool = useMemo(() => [...mine, ...(everywhere ? rest.list : []), ...(asked ? pages : [])], [everywhere, mine, rest, asked, pages])
   /** Not everything has been looked at yet: what is not found may be about to be. */
-  const reading = everywhere && rest.read < rest.of ? `Looking through ${rest.read} of ${rest.of} ${job}s…` : ''
+  const reading = everywhere && rest.read < rest.of ? `Looking through ${rest.read} of ${rest.of} builds…` : ''
   const words = useMemo(() => terms(q), [q])
   const counts = useMemo(() => tally(pool, q), [pool, q])
   const total = Object.values(counts).reduce((a, b) => a + b, 0)
@@ -345,7 +345,7 @@ function FindPanel() {
             <input
               ref={input}
               className="input"
-              placeholder={everywhere && !inProject ? `Search every ${job}…` : 'Find a room, a circuit, a socket, a note…'}
+              placeholder={everywhere && !inProject ? 'Search every build…' : 'Find a room, a circuit, a socket, a note…'}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label="Find anything"
@@ -372,7 +372,7 @@ function FindPanel() {
           {FIND_GROUPS.map((g) =>
             counts[g.id] || group === g.id ? (
               <button key={g.id} className={`find-chip ${group === g.id ? 'on' : ''}`} onClick={() => setGroup(group === g.id ? 'all' : g.id)}>
-                {g.id === 'jobs' && job === 'build' ? 'Builds' : g.label}
+                {g.label}
                 <b>{counts[g.id]}</b>
               </button>
             ) : null,
@@ -381,10 +381,10 @@ function FindPanel() {
         {several && inProject && (
           <div className="find-scope">
             <button className={everywhere ? '' : 'on'} onClick={() => setEverywhere(false)}>
-              This {job}
+              This build
             </button>
             <button className={everywhere ? 'on' : ''} onClick={() => setEverywhere(true)}>
-              Every {job}
+              Every build
             </button>
           </div>
         )}
@@ -421,7 +421,7 @@ function FindPanel() {
                     <>
                       {' '}
                       <button className="link" onClick={() => setEverywhere(true)}>
-                        Look in every {job}
+                        Look in every build
                       </button>
                     </>
                   )}
@@ -444,9 +444,9 @@ function FindPanel() {
               ) : (
                 <div className="find-empty">
                   <Search size={22} />
-                  <div className="bold">Search every {job} on this device</div>
+                  <div className="bold">Search every build on this device</div>
                   <div className="small muted">
-                    Type any part of a client, an address, a certificate{job === 'job' ? ', a quote or an invoice number' : ' number'}, a room, a circuit, an asset number, a serial number or a note{job === 'job' ? ' — or what you want to do, such as “volt drop” or “price list”' : ''}.
+                    Type any part of a client, an address, a certificate{trade ? ', a quote or an invoice number' : ' number'}, a room, a circuit, an asset number, a serial number or a note{trade ? ' — or what you want to do, such as “volt drop” or “price list”' : ''}.
                   </div>
                 </div>
               )}

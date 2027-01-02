@@ -4,14 +4,14 @@
 import { agreeAll, book, changeVisit, clashes, clockOff, clockOn, decideLeave, movedTo, onNow, removeVisit, sendWeek, unbook, usual, wayOf } from '../data/acts'
 import { add, change, choicesNow, del, listOf, set, useCp } from '../data/store'
 import { isPutAway } from '../model/archive'
-import { standingOf } from '../model/charge'
+import { isHourly, standingOf } from '../model/charge'
 import { inLine, LONGEST, sameDay, timesFor } from '../model/figures'
 import { daysOfWork } from '../model/holidays'
 import { breakFor, leftOn, lookAt, sentIn, total, weekFor, worked } from '../model/hours'
 import { isLive, nextVisit, onlyChanged, STATUS } from '../model/jobs'
 import { comesTo, days as daysSaid } from '../model/leave'
-import { pounds } from '../model/money'
-import type { All, Day, ID, Job, Leave, LeaveKind, Moment, Time, TimeKind, Visit } from '../model/types'
+import { pounds, VAT_RATES, vatAt } from '../model/money'
+import type { All, Day, ID, Job, Leave, LeaveKind, Moment, Money, Time, TimeKind, Visit } from '../model/types'
 import { at, dayOf, daysBetween, endsAt, lastOn, meets, short, span, timeOf, timesSaid, today } from '../model/when'
 import type { Did, Doing } from './doing'
 import { leaveLine, many, on, timeLine, visitLine } from './lines'
@@ -31,6 +31,17 @@ export function unless(x: Bag, ways: readonly (string | false | undefined)[]): v
   if (some.length && !yes(x.anyway)) no(`Something is in the way of it: ${some.join('; ')}. Tell them, and send it again with anyway if they want it all the same.`)
 }
 export const SAME = 'Nothing about it was different, so nothing was changed.'
+
+const AMOUNT = /£\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*(?:pounds|quid)\b/gi
+/** What a job is charged at is for the creator alone. It is not put where everybody who is on the job reads it, unless they have said that it is to be. */
+export function keptOut(x: Bag, m: Partial<Money> | undefined, where: string, ...words: (string | null | undefined)[]): void {
+  if (!me().boss || !m || yes(x.anyway)) return
+  const sums = (isHourly(m as Money) ? [m.rate_pence] : [m.quote_pence, m.invoice_pence]).filter((p): p is number => !!p)
+  // before VAT, or with it
+  const all = new Set(sums.flatMap((p) => VAT_RATES.map((r) => p + vatAt(p, r))))
+  const is = [...words.filter(Boolean).join('\n').matchAll(AMOUNT)].map((a) => Math.round(Number((a[1] ?? a[2]).replace(/,/g, '')) * 100)).find((p) => all.has(p))
+  if (is !== undefined) no(`${pounds(is)} is what the job is charged at, which is for the creator alone, and everybody who is on the job reads ${where}. Leave the amount out of there. Send it again with anyway only if they want everybody on it to see it.`)
+}
 
 // ── the calendar ──
 
@@ -81,6 +92,7 @@ function addVisit(x: Bag, d: Doing): Did {
   if (!who.length) no(j ? `Nobody is on ${j.number} yet: say who is going.` : 'Say who it is for.')
   const when = whenSaid(x, who, j)
   unless(x, [...taken(all, who, when), j?.status === 'finished' && `${j.number} is down as completed, and a visit opens it again`])
+  keptOut(x, j && all.money[j.id], 'what it says on a visit', text(x.notes))
   const made = when.map((w) => book({ job_id: j?.id ?? null, kind: as, title: j ? '' : (title ?? ''), all_day: !!yes(x.all_day), staff: who, notes: text(x.notes) ?? '', ...w }))
   d.back(() => unbook(made, j))
   if (j?.status === 'finished' && d.all().jobs[j.id].status !== 'booked') set('jobs', j.id, { status: 'booked' })
@@ -122,6 +134,7 @@ function changeIt(x: Bag, d: Doing): Did {
   if (boss && named(x, 'who')) row.staff = who
   if (named(x, 'title')) row.title = box(x, 'title')
   if (named(x, 'notes')) row.notes = box(x, 'notes')
+  keptOut(x, all.money[v.job_id ?? ''], 'what it says on a visit', row.notes)
   if (boss && text(x.job)) Object.assign(row, { job_id: job(all, x.job).id, kind: 'job', title: '' })
   else if (boss && text(x.kind) && oneOf(x.kind, ['job', 'quote', 'meeting', 'training', 'other'] as const, 'kind') !== 'job') Object.assign(row, { kind: oneOf(x.kind, ['quote', 'meeting', 'training', 'other'] as const, 'kind'), job_id: null })
   const to_ = onlyChanged(row, v, ['starts', 'ends', 'all_day'].filter((k) => k in row) as (keyof Visit)[])

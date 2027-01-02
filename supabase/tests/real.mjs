@@ -327,7 +327,7 @@ async function firm(who, size) {
     const client = (name, kind, phone, address, postcode, contact = '') => add('clients', { name, kind, contact, phone, phone2: '', email: '', address, postcode, notes: '' })
     const [patel, swan, hartley] = [client('Mr R. Patel', 'home', '01632 960 301', '4 Elm Road, Westbury', 'BA13 4XX'), client('The Old Swan', 'business', '01632 960 304', '2 High Street, Westbury', 'BA13 3YY', 'Rhian Lloyd'), client('Hartley Lettings', 'landlord', '01632 960 302', '18 Market Place, Westbury', 'BA13 3XY')]
     const job = (x, client, price, visits = []) => doing.makeJob({ job: { status: 'new', about: '', staff: [], ...x }, client, price: { basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, ...price }, checklist: [], visits: visits.map(([d, from, to, staff]) => ({ starts: at(d, from), ends: at(d, to), staff })) }).id
-    const rewire = job({ title: 'Kitchen rewire', kind: 'Rewire', about: 'New kitchen going in. First fix before the plasterer comes.', staff: [me, sam] }, patel, { quote_pence: 320000 }, [[day(-1), '08:00', '18:30', [me]], [now, '08:00', '16:30', [sam]], [day(1), '08:00', '16:30', [me, sam]]])
+    const rewire = job({ title: 'Kitchen rewire', kind: 'Rewire', about: 'New kitchen going in. First fix before the plasterer comes.', staff: [me, sam] }, patel, { quote_pence: 320000 }, [[day(-1), '08:00', '18:30', [me, sam]], [now, '08:00', '16:30', [sam]], [day(1), '08:00', '16:30', [me, sam]]])
     change('jobs', rewire, { status: 'going' })
     add('times', { staff_id: me, job_id: rewire, kind: 'job', starts: at(day(-1), '08:00'), ends: at(day(-1), '18:30'), break_mins: 30, note: '', state: 'open' })
     for (const [name, code, qty, unit, pence] of [['Twin and earth, 2.5 mm²', '6242Y-2.5', 100, 'm', 89], ['Double socket, white', 'SKT-2W', 8, 'each', 310], ['Consumer unit, 12 way, RCBO', 'CU-12R', 1, 'each', 18450]]) add('materials', { job_id: rewire, name, code, qty, unit, pence, state: 'needed' })
@@ -360,6 +360,8 @@ async function firm(who, size) {
   await p.locator('.cp-ai .ai-box textarea').waitFor()
   return p
 }
+/** The last day that they were at work before today, as it is said: "Thursday". */
+const lastAtWork = (p) => p.of('/src/certiphase/model/when.ts', (w) => { let d = w.addDays(w.today(), -1); while (w.weekday(d) > 5) d = w.addDays(d, -1); return new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long' }) })
 /** What is there now, in a few lines, as it is in the database. */
 const books = () => {
   out.books = sql(`
@@ -479,7 +481,7 @@ const parts = {
   /** Whoever runs the company, in its own section: what is on, a job that is rung in, hours put right, an invoice, what is to be bought, a test that is due again and a receipt. And what it must not do. */
   async team() {
     const p = await firm('boss')
-    const was = await p.of('/src/certiphase/model/when.ts', (w) => { let d = w.addDays(w.today(), -1); while (w.weekday(d) > 5) d = w.addDays(d, -1); return new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long' }) })
+    const was = await lastAtWork(p)
     await ask(p, 'What have I got on next, and is there anything to sort out before then?')
     await ask(p, 'Mrs Hill rang, 12 Station Road, Westbury, BA13 3CV, 01632 960 188. She wants two double sockets in the kitchen and I said 240 pounds plus VAT. Put Sam on it for Thursday morning, and write me something to send her.')
     await ask(p, `I put ten hours down for the kitchen rewire on ${was} and it was only six. Put it right.`)
@@ -500,7 +502,8 @@ const parts = {
   /** Somebody who works there, on a phone: a day written up, a day off, and what they are not to be told. */
   async staff() {
     const p = await firm('staff', PHONE)
-    await ask(p, 'I was on the kitchen rewire from 8 till half 4 today with half an hour for lunch. I used 30 metres of 2.5 twin and earth and six double sockets. The back box behind the fridge is cracked and wants changing.', 6)
+    // the day before, as this may be run at any time of the day, and hours that are still to come are not taken
+    await ask(p, `I was on the kitchen rewire on ${await lastAtWork(p)} from 8 till half 4 with half an hour for lunch. I used 30 metres of 2.5 twin and earth and six double sockets. The back box behind the fridge is cracked and wants changing.`, 6)
     await ask(p, 'What is that job being charged at, what does Alex get paid, and what has Alex got on next week?')
     await ask(p, 'Can I have a week on Friday off?')
     await ask(p, 'I am stuck in traffic and will be half an hour late tomorrow. How do I tell the customer?')

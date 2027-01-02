@@ -168,6 +168,18 @@ await talk(boss, say('hello'))
 await wait(600)
 is('a picture that was never sent is cleared away', [(await kept()).includes(hall.id), sql(`select count(*) from ai_files where id='${hall.id}'`)], [false, '0'])
 
+// ── an answer is over when it is over ──
+// it says that it is at work for a moment after it has sent word that it is not, as it does at Anthropic
+const took = async (words) => {
+  const at = Date.now()
+  const r = await talk(boss, say(words))
+  return [r.last.t, r.last.why, r.said.at(-1).who, Date.now() - at, r.chat]
+}
+const [soon, lost] = await Promise.all([took('Is that right?'), took('lose the end, please')])
+is('as soon as word of it comes, whatever it says of itself just then', [...soon.slice(0, 3), soon[3] < 15000], ['end', 'done', 'ai', true])
+is('and where word of it is lost on the way, it is not waited for either', [...lost.slice(0, 3), lost[3] < 40000], ['end', 'done', 'ai', true])
+is('either can be deleted straight away', [(await boss.ai({ do: 'delete', id: soon[4] })).status, (await boss.ai({ do: 'delete', id: lost[4] })).status], [200, 200])
+
 // ── and nothing is left lying about ──
 const old = await talk(oz, say('two things'))
 sql(`update ai_chats set last_at = now() - interval '1 hour' where id='${old.chat}'`)

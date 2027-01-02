@@ -86,6 +86,46 @@ describe('a new job', () => {
   })
 })
 
+describe('what a job is charged at', () => {
+  const board = { do: 'new', title: 'A new fuse board', new_client: { name: 'Mrs Jean Ford' } }
+  const refused = /^NOT done\. £(240|288|45) is what the job is charged at, which is for the creator alone, and everybody who is on the job reads /
+  it('is kept out of what everybody on it reads, for a new one', async () => {
+    const n = [jobs().length, Object.keys(a.all().clients).length]
+    for (const more of [
+      { about: 'Ten ways. Price agreed by phone: £240 plus VAT.' },
+      { about: 'They will pay 288 pounds with the VAT.' },
+      { title: 'Fuse board, £240.00' },
+      { checklist: ['Fit the board', 'Ask for the £240'] },
+      { price: { hourly: 45 }, access: 'Key under the pot. £45 an hour.' },
+    ]) expect((await a.run('cp_job', { ...board, price: { pounds: 240 }, ...more })).text).toMatch(refused)
+    expect([jobs().length, Object.keys(a.all().clients).length]).toEqual(n)
+    // other amounts are no secret, and it is theirs to say that they want it there
+    for (const more of [{ about: 'Ten ways. The board is £90 at the counter.' }, { about: 'Collect the £240 in cash.', anyway: true }]) {
+      const told = await a.run('cp_job', { ...board, price: { pounds: 240 }, ...more })
+      expect(told.wrong, told.text).toBeFalsy()
+    }
+  })
+  it('is kept out of it for one that is there', async () => {
+    await a.run('cp_job', { ...board, price: { pounds: 240 } })
+    const j = jobs().find((x) => x.title === 'A new fuse board')!
+    const on = { job: j.number }
+    for (const [tool, x] of [
+      ['cp_job', { do: 'change', ...on, about: 'Agreed at £240' }],
+      ['cp_job', { do: 'change', ...on, about: 'Agreed at £300', price: { pounds: 300 } }],
+      ['cp_job', { do: 'status', ...on, status: 'completed', done: 'All done, £240 to come.' }],
+      ['cp_note', { do: 'add', ...on, text: 'Agreed at £240' }],
+      ['cp_note', { do: 'checklist', ...on, items: ['Take the £240'] }],
+      ['cp_visit', { do: 'add', ...on, who: ['Sam'], day: day(20), notes: 'They pay £240 on the day' }],
+    ] as const) expect((await a.run(tool, x)).text, JSON.stringify(x)).toMatch(/^NOT done\. £(240|300) is what the job is charged at/)
+    expect([a.all().jobs[j.id].about, a.all().money[j.id].quote_pence, onJob(a.all().notes, j.id), onJob(a.all().visits, j.id)]).toEqual(['', 24000, [], []])
+    // a note of their own can say so, for as long as it is theirs alone
+    const kept = await a.run('cp_note', { do: 'add', ...on, text: 'Agreed at £240', private: true })
+    expect(kept.wrong, kept.text).toBeFalsy()
+    expect((await a.run('cp_note', { do: 'change', id: refIn(kept, 'n'), private: false })).text).toMatch(refused)
+    expect(onJob(a.all().notes, j.id)).toMatchObject([{ text: 'Agreed at £240', hidden: true }])
+  })
+})
+
 describe('a certificate that is due again', () => {
   it('has its job made from it, once', async () => {
     const list = await a.run('cp_read', { what: 'certificates' })
