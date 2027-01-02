@@ -1,11 +1,12 @@
 // The AI where everything is tried out: it is made up, as everybody there is. It answers in the page, so nothing that is said to it
 // goes to anybody and nothing is paid for. It keeps to the same turns as the real one (supabase/functions/_shared/chat.ts): what it
 // wants done to a job it asks the app for, and tools.ts really does it on the job that is open. That is what is being tried, all of it
-// but Claude. What it knows how to do is a short list, in pretendDoes.ts.
+// but Claude. What it knows how to do is a short list, in pretendDoes.ts, and in team/pretendDoes.ts for the company's own side of the app,
+// where what it wants done is done by the section itself.
 
 import { type Pic, type Result, shut, tidyResults, tidySent, titleOf } from '../../supabase/functions/_shared/chatSay'
 import { USUAL } from '../../supabase/functions/_shared/models'
-import { isOff } from '../../supabase/functions/_shared/skills'
+import { isOff, type Side } from '../../supabase/functions/_shared/skills'
 import { ask, Refused, whichAccount } from '../account/api'
 import { MADE_UP } from '../account/state'
 import type { ID } from '../model/types'
@@ -13,10 +14,13 @@ import { type Row, type Tables, aiUsed } from '../tour/server'
 import { useTry } from '../try/state'
 import { answerTo, type Step, type Steps } from './pretendDoes'
 import type { Can, ChatLine, Said } from './state'
+import { teamAnswer } from './team/pretendDoes'
 
 /** A chat as it stands in the made-up account. */
 interface Chat extends ChatLine {
   owner_id: ID
+  /** Which of the two apps it is in. Each of them only lists its own. */
+  side: Side
   job_id: string | null
   stopped: boolean
   made_at: string
@@ -75,9 +79,10 @@ const mark = (what: string) => `made-up-${what}-${++n}`
 const COSTS: Record<string, number> = { build: 90, make: 12, lesson: 15 }
 const costOf = (step: Step): number => ('calls' in step ? step.calls.reduce((sum, [name]) => sum + (COSTS[name] ?? 2), 0) : 3)
 const NOT_ON = 'That has not been switched on for you. Whoever runs the app can do that.'
+const sideOf = (body: Row): Side => (body.side === 'certiphase' ? 'certiphase' : 'eproject')
 /** Whether it is there for them is the made-up account's to say, as it goes by what they pay for. */
-async function letIn(): Promise<Can> {
-  const can = await ask<Can>('chat', { do: 'state' })
+async function letIn(side: Side): Promise<Can> {
+  const can = await ask<Can>('chat', { do: 'state', side })
   if (!can.may) throw new Refused('The AI has not been switched on for you.', 403)
   if (can.why) throw new Refused(can.said ?? shut(can), 402)
   return can
@@ -152,10 +157,11 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
   }
 
   async function send(body: Row, hear: Hear, stop: AbortController): Promise<void> {
-    const { off = [] } = await letIn()
+    const was = body.chat ? mine(body.chat) : undefined
+    const side = was?.side ?? sideOf(body)
+    const { off = [] } = await letIn(side)
     const s = tidySent(body)
     if (!s.words && !s.files.length) throw new Refused('There is nothing to send.', 400)
-    const was = body.chat ? mine(body.chat) : undefined
     // it was left in the middle of something: that is over with first
     if (was && was.status !== 'idle') leave(was)
     const at = now()
@@ -168,10 +174,10 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
       last_at: at,
       ...(s.job ? { job_id: s.job.id, job_name: s.job.name } : {}),
     } as const
-    const c: Chat = was ? Object.assign(was, working) : { id: newChat(), owner_id: me.id, title: titleOf(s), job_id: null, job_name: '', pence: 0, made_at: at, ...working }
+    const c: Chat = was ? Object.assign(was, working) : { id: newChat(), owner_id: me.id, side, title: titleOf(s), job_id: null, job_name: '', pence: 0, made_at: at, ...working }
     if (!was) t.ai_chats.push(c)
     const line = put(c.id, 'you', s.words, null, s.files.length ? { files: s.files as Pic[] } : {})
-    const steps = answerTo({ words: s.words, pics: s.files.length, role: me.role })
+    const steps = (side === 'certiphase' ? teamAnswer : answerTo)({ words: s.words, pics: s.files.length, role: me.role })
     talks.set(c.id, { steps, next: after(steps), cents: 0, off })
     hear({ t: 'chat', chat: { id: c.id, title: c.title, model: c.model, effort: c.effort } })
     hear({ t: 'said', m: line })
@@ -209,7 +215,7 @@ export function openAi(t: Pick<Tables, 'ai_chats' | 'ai_said'>, me: { id: ID; ro
       switch (body.do) {
         // it is there to go with what is said. What is in it is never looked at, and it is not kept
         case 'file':
-          await letIn()
+          await letIn(sideOf(body))
           if (typeof body.data !== 'string' || !body.data.startsWith('/9j/')) throw new Refused('That is not a picture.', 400)
           return { id: mark('picture') }
         case 'stop': {

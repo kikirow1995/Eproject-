@@ -5,9 +5,10 @@
 import { Camera, FileText, Paperclip, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useOn } from '../data/acts'
-import { addFile, type Ready, ready, type Where } from '../data/files'
+import { mayKeep, type Paid, sameBill, saveReceipt, vatIn } from '../data/doing'
+import { type Ready, ready } from '../data/files'
 import { MORE_PAGES } from '../data/room'
-import { add, del, useCp, useHas, useLatest, useMe, useRows } from '../data/store'
+import { useCp, useLatest, useMe, useRows } from '../data/store'
 import { startsKept } from '../model/charge'
 import { COST_KIND } from '../model/choices'
 import { toPick } from '../model/jobs'
@@ -19,7 +20,6 @@ import { oops, open, say, useShut } from '../ui/nav'
 import { FileBtn, HELD } from '../ui/photos'
 import { AddMaterial, InCost, Supplier } from './JobSheets'
 
-type Paid = 'account' | 'card' | 'own'
 const PAID: Record<Paid, [name: string, about: string, boss: string]> = {
   account: ['Supplier account', 'The supplier will invoice the company. Your manager will check it.', 'To be paid to the supplier. Added to invoices to pay.'],
   card: ['Company card', 'Already paid by the company. Your manager will check it.', 'Already paid. Recorded against the job.'],
@@ -29,7 +29,6 @@ const PAID: Record<Paid, [name: string, about: string, boss: string]> = {
 interface Page extends Ready {
   url: string
 }
-const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 
 export function ReceiptForm({ job }: { job?: ID }) {
   const me = useMe()
@@ -49,20 +48,18 @@ export function ReceiptForm({ job }: { job?: ID }) {
   const [on, setOn] = useState<ID | ''>(job ?? now?.job_id ?? '')
   const [note, setNote] = useState('')
   const all = useCp((s) => s.all)
-  const can = useHas('record_only')
   const [record, setRecord] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const made = useRef<string[]>([])
   useEffect(() => () => made.current.forEach((u) => URL.revokeObjectURL(u)), [])
   const own = paid === 'own'
-  // what the job has cost is not added up from what somebody paid to park
-  const asks = me.boss && can && !!on && (!own || kind === 'materials')
-  const kept = asks && (record ?? startsKept(all, on))
-  const tax = ownVat ? vat : total === null ? null : Math.round(total / 6)
+  const asks = mayKeep(on, paid, kind)
+  const kept = asks && !!on && (record ?? startsKept(all, on))
+  const tax = ownVat ? vat : total === null ? null : vatIn(total)
   // not worked out for somebody's own money, a good deal of which has none in it: only what they have put in is said of that, and only where there is a box for it
   const said = latest && ownVat ? vat : null
   const over = vatOver(own ? said : ownVat ? vat : null, total)
-  const again = number.trim() && !own ? bills.find((b) => plain(b.number) === plain(number) && plain(b.supplier) === plain(supplier)) : undefined
+  const again = own ? undefined : sameBill(bills, supplier, number)
   const take = async (files: File[]) => {
     const room = 1 + MORE_PAGES - pages.length
     if (files.length > room) say(`One ${paid === 'account' ? 'invoice' : 'receipt'} can have up to ${1 + MORE_PAGES} pages, so the rest were left out.`)
@@ -80,24 +77,10 @@ export function ReceiptForm({ job }: { job?: ID }) {
   const save = async () => {
     setBusy(true)
     try {
-      // somebody's own expenses are between them and the creator, so the receipt goes with them and not on the job
-      const where: Where = own ? { staff_id: me.id } : on ? { job_id: on } : me.boss ? { boss: true } : { staff_id: me.id }
-      const ids: ID[] = []
-      for (const p of pages) ids.push(await addFile(p, where, own ? 'receipt' : 'invoice'))
-      const shared = { job_id: on || null, file_id: ids[0] ?? null, pages: ids.slice(1), ...(kept ? { record_only: true } : {}) }
-      if (own) {
-        const id = add('costs', { ...shared, staff_id: me.id, kind, on_day: day, pence: total ?? 0, vat_pence: said, note: [supplier.trim(), note.trim()].filter(Boolean).join(', '), ...(me.boss ? { state: 'agreed' as const } : {}) })
-        shut()
-        return say(me.boss ? 'Expense added' : 'Expense submitted for approval', { name: 'Undo', act: () => del('costs', id) })
-      }
-      const bill = add('bills', {
-        ...shared, supplier: supplier.trim(), number: number.trim(), dated: day, card: paid === 'card', note: note.trim(),
-        net_pence: total === null ? null : total - (tax ?? 0), vat_pence: total === null ? null : (tax ?? 0),
-        // what the creator puts in with an amount has been looked at already
-        ...(me.boss && total !== null ? { state: 'checked' as const } : {}),
-      })
+      const { id, back } = await saveReceipt({ pages, paid, supplier, number, day, total, vat: own ? said : tax, kind, job: on || null, note, kept })
       shut()
-      say(paid === 'card' ? 'Receipt added' : 'Invoice added', on ? { name: 'List materials', act: () => open(<AddMaterial job={on} bill={bill} />) } : { name: 'Undo', act: () => del('bills', bill) })
+      if (own) return say(me.boss ? 'Expense added' : 'Expense submitted for approval', { name: 'Undo', act: back })
+      say(paid === 'card' ? 'Receipt added' : 'Invoice added', on ? { name: 'List materials', act: () => open(<AddMaterial job={on} bill={id} />) } : { name: 'Undo', act: back })
     } catch (e) {
       setBusy(false)
       oops(e)

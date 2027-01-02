@@ -1,9 +1,10 @@
 // What somebody who works for the company may put in, change and take out, one list at a time: the rules that the database goes by.
-// The pages only offer what is allowed, so there it is never asked. Should one of them ever offer something that is not, the database
-// lets it come to nothing without a word. Here it is said, since finding that out is what trying things is for.
+// The pages only offer what is allowed, so there it is never asked. What is asked for in words may not be, so the AI asks here before
+// it does anything for them; and so does the company that is made up to try things in, where the database would let it come to nothing
+// without a word.
 
-import type { Op } from '../../certiphase/data/rules'
-import type { All, ID, Table } from '../../certiphase/model/types'
+import type { All, ID, Table } from '../model/types'
+import type { Op } from './rules'
 
 /** What the rules look at in a row, whichever list it is in. */
 interface One {

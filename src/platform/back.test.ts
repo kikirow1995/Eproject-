@@ -215,7 +215,9 @@ describe('Escape', () => {
     expect(times('../features/Find.tsx', /useLayer\(\(/g)).toBe(1)
     expect(times('../three/MiniMap.tsx', /useOver\(/g)).toBe(1)
     expect(times('../three/View3D.tsx', /useOver\(/g)).toBe(1)
-    expect(times('../ai/Chat.tsx', /useOver\(/g)).toBe(1)
+    // the chat's panel is the same on both sides of the app, and each says what hears Back for it
+    expect(times('../ai/Panel.tsx', /useBack\(/g)).toBe(1)
+    expect(times('../ai/Chat.tsx', /useBack: useOver,/g)).toBe(1)
     expect(times('../features/ModelTab.tsx', /overPage\(\) \?\? nextOnDrawing\(\)/g)).toBe(1)
   })
 })

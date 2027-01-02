@@ -2,7 +2,7 @@
 // it says and does, and what happens when somebody tries for more. What it costs them, and what the creator can switch off, are in tab.mjs.
 // See ACCOUNTS.md for how to start it all.
 //   node supabase/tests/ai.mjs
-import { ANON, at, call, did, everybody, fromClaude, is, kept, PHOTO, say, seen, session, sql, talk, tell, wait } from './talk.mjs'
+import { ANON, at, call, did, employee, everybody, fromClaude, is, kept, PHOTO, say, seen, session, sql, talk, tell, wait } from './talk.mjs'
 
 const { boss, anna, carol, oz, state } = await everybody()
 
@@ -97,6 +97,37 @@ is('that is done the once', (await at(one.chat)).given, 1)
 const fresh = await talk(boss, say('hello'))
 await talk(boss, say('hello again', { chat: fresh.chat }))
 is('and one that was begun with all of it is left as it is', (await at(fresh.chat)).given, 0)
+
+// ── on the company's own side of the app there are two more: one for the creator, and one for whoever works there ──
+const sam = await employee(boss, 'sam')
+const IN = { side: 'certiphase' }
+const there = async (who) => (await who.ai({ do: 'state', ...IN })).data
+is('the creator has it there, with everything to choose from, and is told which of the two it is', await there(boss).then((s) => [s.side, s.on, s.may, s.pays, s.models.length, s.off]), ['certiphase', true, true, false, 4, []])
+is('nobody who works there has, until the creator says', [await there(sam), await there(oz)], [{ on: true, may: false, ...IN }, { on: true, may: false, ...IN }])
+is('and they cannot get round that', [(await talk(sam, say('hello', IN))).error, (await sam.ai({ do: 'file', data: PHOTO, ...IN })).status], ['The AI has not been switched on for you.', 403])
+is('it is for the creator to say', [(await sam.set('ai_settings?one=eq.true', { staff: true })).rows, (await boss.set('ai_settings?one=eq.true', { staff: true })).rows], [0, 1])
+is('those who work there have it then, and never pay for it', await there(sam).then((s) => [s.side, s.on, s.may, s.pays, s.card, s.models, s.efforts.at(-1)]), ['certiphase', true, true, false, undefined, ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], 'high'])
+is('nobody else has it with them: not even one of the creator’s own engineers, who has not been given Certiphase', [(await there(oz)).may, (await there(anna)).may, (await there(carol)).may], [false, false, false])
+is('and it is not the one of EProject that they have', [(await state(sam)).may, (await talk(sam, say('hello'))).status >= 400], [false, true])
+const day = await talk(boss, say('What is on today?', { ...IN, app: 'They are on Dashboard.' }))
+is('it asks for what there is on that side', [day.last.t, day.calls.map((c) => [c.name, c.input.what])], ['calls', [['cp_read', 'today']]])
+is('with everything that the creator can have done there, and nothing of the other side', await tools(day.chat).then((x) => [['cp_money', 'cp_client', 'cp_post', 'cp_job', 'cp_undo'].every((n) => x.includes(n)), x.filter((n) => !/^(cp_|work_out$)/.test(n))]), [true, []])
+is('told what is there, it goes on', (await talk(boss, did(day.chat, day.calls))).last.why, 'done')
+is('it is kept as one of that side’s', (await boss.get(`ai_chats?side=eq.certiphase&select=id,side`)).data, [{ id: day.chat, ...IN }])
+is('and gone on with from the other it is still what it was', [(await talk(boss, say('And tomorrow?', { chat: day.chat }))).last.why, (await tools(day.chat)).includes('cp_read'), (await boss.get(`ai_chats?id=eq.${day.chat}&select=side`)).data[0].side], ['done', true, 'certiphase'])
+const hers = await talk(sam, say('What is on today?', IN))
+is('whoever works there has the other one, which can do what they can', await tools(hers.chat).then((x) => [x.includes('cp_hours'), ['cp_money', 'cp_client', 'cp_post'].filter((n) => x.includes(n))]), [true, []])
+await talk(sam, did(hers.chat, hers.calls))
+// whose company it is goes by the creator who has been here the longest, and another test can have left one
+is('the creator pays for it', [sql(`select string_agg(distinct (firm_id = private.creators_firm())::text || ' ' || pence::int, ',') from ai_credit where chat_id='${hers.chat}'`), (await boss.rpc('ai_money')).data.month.find((x) => x.id === sam.id)?.certiphase > 0], ['true 0', true])
+await boss.add('ai_people?select=id', { id: sam.id, off: ['team_hours', 'team_leave'], cp_open: { 'claude-haiku-5-5': ['low'] } })
+is('what is switched off for one of them is off, and what is locked is locked', await there(sam).then((s) => [s.off, s.models, s.efforts]), [['team_hours', 'team_leave'], ['claude-haiku-5-5'], ['low']])
+is('in what they had begun as well, whatever they ask for', [(await talk(sam, say('Put down my hours', { ...IN, chat: hers.chat }))).last.why, await tools(hers.chat).then((x) => ['cp_hours', 'cp_leave', 'cp_note'].filter((n) => x.includes(n))), (await at(hers.chat)).agent.model], ['done', ['cp_note'], { id: 'claude-haiku-5-5', effort: 'low' }])
+is('a picture goes to it too', await sam.ai({ do: 'file', data: PHOTO, ...IN }).then((x) => [x.ok, !!x.data.id]), [true, true])
+await boss.set(`ai_people?id=eq.${sam.id}`, { certiphase: false })
+is('switched off for them, it is off at once', [(await there(sam)).may, (await talk(sam, say('hello', { ...IN, chat: hers.chat }))).status], [false, 403])
+await boss.fn('people', { do: 'access', id: oz.id, certiphase: true })
+is('one who is given Certiphase as well has both, each with its own', [await there(oz).then((s) => [s.side, s.may]), await state(oz).then((s) => [s.side, s.may])], [['certiphase', true], [undefined, true]])
 
 // ── stopping, and leaving ──
 const long = talk(boss, say('go on for ever'))

@@ -6,6 +6,8 @@ vi.mock('./config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'http
 const { isIn, onTheHouse, plain, setLevel, setModel, switchTo, usually } = await import('./aiPeople')
 // @ts-expect-error it is for the server, and has no types
 const server = (await import('../../supabase/ai/tools.mjs')) as Record<'TRADE' | 'CUSTOMER', { name: string }[]>
+// @ts-expect-error nor has this
+const team = (await import('../../supabase/ai/team.mjs')) as Record<'TEAM' | 'TEAM_BOSS', { name: string }[]>
 
 const [opus, sonnet, haiku, fable] = MODELS.map((m) => m.id)
 const ALL: Open = Object.fromEntries(MODELS.map((m) => [m.id, EFFORTS]))
@@ -84,6 +86,7 @@ describe('what it does for them', () => {
       expect([s.id, /^[A-Z]/.test(s.name), /[.]$/.test(s.name), s.says === undefined || /[.]$/.test(s.says)]).toEqual([s.id, true, false, true])
     }
     for (const who of ['trade', 'customer'] as const) expect(skillsOf('eproject', who).length).toBeGreaterThan(1)
+    expect([skillsOf('certiphase', 'trade').length > 1, skillsOf('certiphase', 'customer'), isIn('certiphase')]).toEqual([true, [], true])
   })
   it('takes away what it does that with, and nothing that whoever has it is always to have', () => {
     const has = { trade: server.TRADE.map((t) => t.name), customer: server.CUSTOMER.map((t) => t.name) }
@@ -94,6 +97,15 @@ describe('what it does for them', () => {
       const off = new Set(skillsOf('eproject', who).flatMap((s) => s.tools))
       expect(has[who].filter((t) => !off.has(t) && !always.includes(t))).toEqual([])
     }
+  })
+  it('does the same for those who work in Certiphase, without a tool of the one app being taken for one of the other', () => {
+    const has = team.TEAM.map((t) => t.name)
+    for (const s of skillsOf('certiphase', 'trade')) for (const t of s.tools) expect([s.id, t, has.includes(t)]).toEqual([s.id, t, true])
+    const off = new Set(skillsOf('certiphase', 'trade').flatMap((s) => s.tools))
+    expect(has.filter((t) => !off.has(t)).sort()).toEqual(['cp_feedback', 'cp_find', 'cp_open', 'cp_read', 'cp_undo', 'work_out'])
+    const there = new Set([...server.TRADE, ...server.CUSTOMER].map((t) => t.name))
+    expect([...off].filter((t) => there.has(t))).toEqual([])
+    expect([...team.TEAM, ...team.TEAM_BOSS].filter((t) => there.has(t.name) && t.name !== 'work_out')).toEqual([])
   })
   it('is off where it has been switched off, and is said in words', () => {
     expect([isOff('change', ['change']), isOff('note', ['change']), isOff('make', ['change']), isOff('change', []), isOff('change', undefined), isOff('look', SKILLS.map((s) => s.id))]).toEqual([true, true, false, false, false, false])

@@ -32,11 +32,11 @@ export interface Asked {
 }
 
 const job = () => useStore.getState().project
-const say = (...parts: (string | false | undefined)[]): Step => ({ say: parts.filter(Boolean).join('\n\n') })
-const list = (xs: readonly string[]) => xs.map((x) => `- ${x}`).join('\n')
+export const say = (...parts: (string | false | undefined)[]): Step => ({ say: parts.filter(Boolean).join('\n\n') })
+export const list = (xs: readonly string[]) => xs.map((x) => `- ${x}`).join('\n')
 /** The first so many of them, and how many more there are. */
-const some = (xs: readonly string[], most: number) => list(xs.length > most ? [...xs.slice(0, most), `and ${xs.length - most} more`] : xs)
-const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+export const some = (xs: readonly string[], most: number) => list(xs.length > most ? [...xs.slice(0, most), `and ${xs.length - most} more`] : xs)
+export const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 // ───────────────────────── what is meant ─────────────────────────
 

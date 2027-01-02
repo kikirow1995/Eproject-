@@ -5,6 +5,7 @@ import type { Alert, Day, ID, Job, Leave, LeaveKind, Outcome, Status, Tables, Ti
 import { daysOfWork } from '../model/holidays'
 import { asItStood, goesAhead, nextVisit } from '../model/jobs'
 import { balance, covers, inTheWay, workingDays } from '../model/leave'
+import { type Turn, turnId } from '../model/todos'
 import { GOES_BY, goingBy, lastChange } from './rules'
 import { add, change, choicesNow, del, listOf, set, useCp } from './store'
 
@@ -47,14 +48,22 @@ export function clockOff(more: { note?: string; break_mins?: number; ends?: stri
     else add('times', was)
   }
 }
-/** Say how a job stands, with or without having clocked on to it. */
-export function wrapUp(job: Job, outcome: Outcome, note: string, more: { ends?: string; break_mins?: number; ticked?: string[] } = {}): void {
-  const t = onNow(listOf(all(), 'times'), me())
+/** Say how a job stands, with or without having clocked on to it. What comes back undoes it: they are clocked on again, unless they are on to something else by then. */
+export function wrapUp(job: Job, outcome: Outcome, note: string, more: { ends?: string; break_mins?: number; ticked?: string[] } = {}): () => void {
+  const on = onNow(listOf(all(), 'times'), me())
+  const t = on?.job_id === job.id ? on : undefined
   const words = note.trim()
   const text = [words, more.ticked?.length ? `Completed: ${more.ticked.join(' · ')}` : ''].filter(Boolean).join('\n')
-  if (text) add('notes', { job_id: job.id, text, outcome })
-  if (t?.job_id === job.id) stopTime(t, more.ends ?? new Date().toISOString(), { outcome, note: words, break_mins: more.break_mins ?? 0 })
+  const noted = text ? add('notes', { job_id: job.id, text, outcome }) : undefined
+  if (t) stopTime(t, more.ends ?? new Date().toISOString(), { outcome, note: words, break_mins: more.break_mins ?? 0 })
   else if (job.status !== outcome) set('jobs', job.id, { status: outcome })
+  return () => {
+    if (noted && all().notes[noted]) del('notes', noted)
+    if (t && all().times[t.id]) set('times', t.id, onNow(listOf(all(), 'times'), t.staff_id) ? { outcome: null } : { ends: null, outcome: null, note: t.note, break_mins: t.break_mins })
+    const is = all().jobs[job.id]
+    // somebody who works there can only say how it stands. The dates that go with that are for the account to put right
+    if (is && is.status !== job.status) set('jobs', job.id, useCp.getState().me.boss ? asItStood(job) : { status: job.status })
+  }
 }
 
 /**
@@ -75,6 +84,25 @@ export function takeOut<T extends keyof typeof GOES_BY>(t: T, row: Tables[T]): (
     for (const x of by) if ((all()[x.t][x.id] as unknown as Record<string, unknown> | undefined)?.[x.box] === null) set(x.t, x.id, { [x.box]: row.id })
   }
 }
+// ── tasks ──
+
+/** Say of a task that it is done, or that it is not. What comes back takes that back. */
+export function answer(t: Turn, said: 'done' | 'not', note = ''): () => void {
+  const id = t.done?.id ?? turnId('done', t.todo, t.who, t.due)
+  if (t.done) set('dones', id, { said, note })
+  else add('dones', { id, todo_id: t.todo.id, staff_id: t.who, due_on: t.due, said, note })
+  return () => (t.done ? set('dones', id, { said: t.done.said, note: t.done.note }) : del('dones', id))
+}
+/** Sign one off, send it back, or take back whichever it was. */
+export function pass(t: Turn, passed: boolean | null, reply = ''): void {
+  const id = t.pass?.id ?? turnId('pass', t.todo, t.who, t.due)
+  if (passed === null) return del('passes', id)
+  if (t.pass) set('passes', id, { passed, reply })
+  else add('passes', { id, todo_id: t.todo.id, staff_id: t.who, due_on: t.done?.due_on ?? t.due, passed, reply })
+}
+/** As it was before it was signed off, or sent back, just now. */
+export const unpass = (t: Turn) => (): void => (t.pass ? set('passes', t.pass.id, { passed: t.pass.passed, reply: t.pass.reply }) : pass(t, null))
+
 /** Delete a job and what is on it. What a supplier has charged is kept, so the scans of that are taken off the job first: they would go with it. */
 export function deleteJob(id: ID): void {
   const { bills, files } = all()

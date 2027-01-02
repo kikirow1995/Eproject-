@@ -1,8 +1,8 @@
 // The frame round every page: the logo, the menu, the bar along the top, what somebody is clocked in to, and
 // whatever is open over the page.
 
-import { ArrowLeft, Bell, Ellipsis, MessageSquareText, Moon, Plus, Search, Sun } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { ArrowLeft, Bell, Ellipsis, MessageSquareText, Moon, Plus, Search, Sparkles, Sun } from 'lucide-react'
+import { Suspense, useEffect, useRef, useSyncExternalStore } from 'react'
 import { readAbout, useOn } from './data/acts'
 import { freshen, onTrouble, theHost, useMe, useRow, useRows } from './data/store'
 import { running } from './model/when'
@@ -72,9 +72,38 @@ function Say({ phone }: { phone?: boolean }) {
   )
 }
 
+const still = () => () => {}
+const none = () => undefined
+/** The AI, where whoever is signed in has it, and how it stands. */
+function useAi() {
+  const { ai } = theHost()
+  const is = useSyncExternalStore(ai?.watch ?? still, ai?.now ?? none)
+  return ai && is ? { ...ai, ...is } : undefined
+}
+/** One press away on every page, as it can be asked about whatever is on the screen. */
+function AskAi({ phone }: { phone?: boolean }) {
+  const ai = useAi()
+  if (!ai) return null
+  const open = ai.up === 'open'
+  return (
+    <button
+      type="button"
+      className={phone ? 'cp-top-ai' : cls('cp-btn mini cp-bar-ai', open && 'on')}
+      aria-label={`Ask AI${ai.busy ? ': it is at work' : ai.news ? ': it has answered' : ''}`}
+      aria-expanded={open}
+      onClick={open ? ai.away : ai.open}
+    >
+      <Sparkles size={phone ? 18 : 16} className={cls(ai.busy && 'cp-beat')} />
+      {phone ? 'AI' : <span>Ask AI</span>}
+      {ai.news && !open && <i />}
+    </button>
+  )
+}
+
 export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
   const me = useMe()
   const { at, sheets, toasts } = useNav()
+  const ai = useAi()
   useDay()
   const counts = useCounts()
   const main = useRef<HTMLElement>(null)
@@ -100,7 +129,11 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
   useEffect(() => {
     main.current?.scrollTo(0, 0)
     if (first.current) first.current = false
-    else main.current?.focus({ preventScroll: true })
+    else {
+      main.current?.focus({ preventScroll: true })
+      // a page that has been gone to is there to be seen
+      theHost().ai?.aside()
+    }
   }, [at.page, at.id])
   useEffect(freshen, [at.page, at.id, at.tab])
   useEffect(() => {
@@ -120,7 +153,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
   return (
     <>
       <div className="cp-frame" ref={frame}>
-        <aside className="cp-rail">
+        <aside className="cp-rail" onClickCapture={ai?.aside}>
           <button type="button" className="cp-rail-logo" onClick={() => go('home')} aria-label="Certiphase Electrical: dashboard">
             <Logo />
             <span>
@@ -164,6 +197,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
           <span className="cp-grow" />
           <OnNow bar />
           <Say />
+          <AskAi />
           <Btn small onClick={() => open(<QuickAdd />)}>
             <Plus size={16} />
             New
@@ -194,8 +228,9 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
           <button type="button" className="cp-round" onClick={() => open(<Find />)} aria-label="Search">
             <Search size={20} />
           </button>
-          <Say phone />
-          <UpTop tight={deep} />
+          {/* what they think of the app is under More as well: where there is an AI, its button has the place of that here */}
+          {ai ? <AskAi phone /> : <Say phone />}
+          <UpTop tight={deep || !!ai} />
           <Bellring />
           {!deep && (
             <button type="button" className="cp-round cp-top-me" onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})} aria-label={me.name}>
@@ -212,7 +247,16 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
         </main>
         {/* an employee's dashboard says it already */}
         {(me.boss || at.page !== 'home') && <OnNow />}
-        <nav className="cp-tabs" aria-label="Main">
+        {ai?.up && (
+          <div className={cls('cp-ai', ai.up)}>
+            <Guard gone={ai.away}>
+              <Suspense fallback={null}>
+                <ai.Chat />
+              </Suspense>
+            </Guard>
+          </div>
+        )}
+        <nav className="cp-tabs" aria-label="Main" onClickCapture={ai?.aside}>
           {phone.map((w) =>
             w ? (
               <button type="button" key={w.page} className={cls('cp-tab', here(w) && 'on')} aria-current={here(w) ? 'page' : undefined} onClick={() => go(w.page)}>

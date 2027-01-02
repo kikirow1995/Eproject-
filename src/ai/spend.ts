@@ -101,6 +101,12 @@ export const lookAtSpend = (): Promise<void> =>
     }
   })().finally(() => (asking = undefined)))
 
+/** What an amount is, for the creator, and what others had of it this week who pay for their own. */
+export function atCost(it: Extract<Spend, { kind: 'creator' }>): string {
+  const week = it.weeks.at(-1)
+  return week && week.others > 0 ? `At what Anthropic charge. Others used ${pounds2(week.others)} and were charged ${pounds2(week.charged)}.` : 'At what Anthropic charge, for you and those you pay for. There is no limit on it.'
+}
+
 /** To where it is on the Account page. */
 export function openMySpend(): void {
   useSpend.setState({ go: Date.now() })

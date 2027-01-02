@@ -3,13 +3,14 @@
 
 import { Check, ChevronRight, Clock, PackagePlus, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
+import { type Priced, type Rates, reprice as doReprice, startWith, UNPRICED } from '../data/doing'
 import { add, change, del, listOf, set, theHost, useCp, useFull, useHourly, useMe, useRow, useRows } from '../data/store'
 import { forTime, invoicesOf, minsOf, nextFor, nextNumber, type Piece, putAgainst, type Standing, standingOf, sumOf, type Terms, termsOf, vatOn } from '../model/charge'
 import { called, isLive, nextVisit } from '../model/jobs'
 import { balance, owed, pounds, received } from '../model/money'
 import { profits } from '../model/profit'
 import { type Told, toldOf } from '../model/there'
-import type { All, Charge, Day, ID, Job, Money } from '../model/types'
+import type { Charge, Day, ID, Job, Money } from '../model/types'
 import { brief, dated, dayOf, full, long, near, saying, short, span, timeOf, today } from '../model/when'
 import { Tag } from '../ui/brand'
 import { Btn, Card, Choose, cls, Empty, Field, Item, Named, Name, Note, Pill, Pounds, Seg, Sheet, sure, Text, useAsked, useNow } from '../ui/kit'
@@ -28,16 +29,6 @@ import { TimeForm } from './Times'
 
 // ── how it is charged ──
 
-export type Priced = Pick<Money, 'basis' | 'quote_pence' | 'rate_pence' | 'markup' | 'vat_rate'>
-export const UNPRICED: Priced = { basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null }
-type Rates = Pick<Priced, 'rate_pence' | 'markup' | 'vat_rate'>
-/** What it starts with: the prices in EProject or, without that, whatever the last job that was charged by the hour had. */
-export function startWith(all: All): Rates {
-  const there = theHost().eproject?.rates?.()
-  if (there) return { rate_pence: there.rate_pence, markup: there.markup, vat_rate: there.vat_rate }
-  const last = listOf(all, 'money').filter((m) => m.basis === 'hourly').sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]
-  return { rate_pence: last?.rate_pence ?? null, markup: last?.markup ?? null, vat_rate: last?.vat_rate ?? null }
-}
 export const percent = (n: number | null) => `${Number(n ?? 0)}%`
 export const vatName = (vat: number | null): string => (vat === null ? 'no VAT' : vat === 0 ? 'no VAT charged' : `VAT at ${percent(vat)}`)
 const inWords = (r: Rates) => `${pounds(r.rate_pence)} an hour, ${percent(r.markup)} on materials, ${vatName(r.vat_rate === null ? null : Number(r.vat_rate))}`
@@ -111,27 +102,11 @@ export function Pricing({ value: v, set: to, beside, headed }: { value: Priced; 
   )
 }
 
-/** Change how a job is charged. One that has been invoiced already, in one figure, keeps that as the first of its invoices. It gives back the way to undo it, where it could be done. */
+/** Change how a job is charged (data/doing.ts), and say why where that cannot be done. */
 export function reprice(job: ID, x: Partial<Priced>): (() => void) | undefined {
-  const { all } = useCp.getState()
-  const m = all.money[job]
-  const sent = listOf(all, 'charges').some((c) => c.job_id === job)
-  if (x.basis === 'price' && m?.basis === 'hourly' && sent) return void say('This job has invoices for its hourly rate. Delete them before changing it to an agreed price.')
-  if (!m) {
-    add('money', { id: job, ...x })
-    return () => set('money', job, UNPRICED)
-  }
-  const back = change('money', job, x)
-  if (x.basis !== 'hourly' || sent || !m.invoiced_on || !m.invoice_pence) return back
-  const due = standingOf(useCp.getState().all, job)!.due
-  const first = { on_day: m.invoiced_on, number: m.invoice_number, ...putAgainst(Number(m.invoice_pence), due), vat_pence: Number(m.vat_pence ?? 0) }
-  const id = add('charges', { job_id: job, ...first })
-  return () => {
-    del('charges', id)
-    back()
-    // taking the invoice away takes what the job says of it as well, and the day that it was paid
-    set('money', job, { invoice_number: m.invoice_number, invoiced_on: m.invoiced_on, invoice_pence: m.invoice_pence, vat_pence: m.vat_pence, paid_on: m.paid_on })
-  }
+  const undo = doReprice(job, x)
+  if (typeof undo === 'function') return undo
+  say(undo)
 }
 export function SetPrice({ job, basis }: { job: ID; basis: Priced['basis'] }) {
   const all = useCp((s) => s.all)

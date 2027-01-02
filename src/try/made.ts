@@ -261,8 +261,8 @@ export async function madeWorld(): Promise<Made> {
   t.handed.push(line({ from_firm: CARTER, job_id: jobs.workshop.id, to_email: jo.email, to_name: jo.name, name: jobs.workshop.name, by_name: alex.name, by_email: alex.email, by_firm: 'Carter Electrical', data: workshop, ready: true, status: 'waiting', sent_at: ago(1), answered_at: null }))
 
   // ───────── the AI ─────────
-  // switched on for every company that pays for what it uses, so that it can be seen from both sides, and for one customer by name
-  Object.assign(t.ai_settings[0], { engineers: true })
+  // switched on for every company that pays for what it uses, so that it can be seen from both sides, for whoever works for the creator, and for one customer by name
+  Object.assign(t.ai_settings[0], { engineers: true, staff: true })
   t.ai_people = [{ id: rowan.id, eproject: true, certiphase: null, off: [], open: null, cp_open: null, free: false, month_cents: null }]
   usedBefore(t, { boss: alex, trade: robin, owner: sam, staff: lee, customer: rowan })
   // the bank has stopped Rowan's since the last time that it paid, and nobody knows that yet

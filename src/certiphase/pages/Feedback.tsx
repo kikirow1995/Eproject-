@@ -145,14 +145,14 @@ export const FeedbackStrip = () => (
   </aside>
 )
 
-/** Write some. `about`: the page it is about, where that is known. */
-export function GiveFeedback({ kind = 'idea' }: { kind?: FeedbackKind }) {
+/** Write some. `words`: what is in it already. */
+export function GiveFeedback({ kind = 'idea', words = '' }: { kind?: FeedbackKind; words?: string }) {
   const me = useMe()
   const ways = waysFor(me.boss).flatMap((g) => g.ways)
   const pages = [...new Set(ways.map((w) => w.name).filter((x) => x !== 'App feedback')), 'Job details', 'Signing in']
   // one client's page goes under Clients, and one employee's under Employees
   const guess = last === 'job' ? 'Job details' : (ways.find((w) => last && (w.page === last || w.has?.includes(last)))?.name ?? '')
-  const [x, setX] = useState<{ kind: FeedbackKind; words: string; page: string }>({ kind, words: '', page: guess })
+  const [x, setX] = useState<{ kind: FeedbackKind; words: string; page: string }>({ kind, words, page: guess })
   const [pics, setPics] = useState<{ blob: Blob; url: string }[]>([])
   const [busy, setBusy] = useState(false)
   const shut = useShut()

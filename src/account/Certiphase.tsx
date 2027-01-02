@@ -21,6 +21,9 @@ import { own } from './certiphaseOwn'
 import { requested } from './certiphaseRequests'
 import { hearOfScenes } from './certiphaseScenes'
 import { ADDRESS, setSide } from './side'
+import { lookForTeamAi } from '../ai/team/ask'
+import { teamUnfinished } from '../ai/team/state'
+import { teamAi } from '../ai/team/way'
 import { goOutBy, toEProject } from './Sides'
 import { lookNow, setLook, useSkin } from './skin'
 import { inEProject, onTeam, type Standing, useAccount } from './state'
@@ -133,6 +136,7 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   // instead, as a customer or with another company, and an employee has only this
   ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { ...forBoss, link, own: ownHere } : {}) } } : {}),
   ...(me.role === 'creator' ? { requests: requested } : {}),
+  ai: teamAi(me.role === 'creator'),
   training: trainingFor(me),
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true, feedback: itsFeedback } : { back: () => setSide('eproject') }),
   marked: async (picture, on) => (await import('../features/Marks')).withMarks(picture, on),
@@ -253,6 +257,12 @@ export default function CertiphaseScreen() {
     return () => goOutBy(undefined)
   }, [])
   useEffect(() => (role === 'creator' ? stayInStep() : undefined), [role])
+  // whether they can have the AI here is asked once they are in, and something it was in the middle of is gone on with
+  useEffect(() => {
+    if (teamUnfinished()) void import('../ai/team/chat').then((m) => m.engine.pickUp()).catch(() => {})
+    const t = setTimeout(() => void lookForTeamAi(), 1000)
+    return () => clearTimeout(t)
+  }, [id])
   useEffect(keepLearning, [id])
   return <Certiphase host={host} />
 }

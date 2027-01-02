@@ -581,6 +581,16 @@ const everyNote = (most = 500): Row[] =>
         .sort((a, b) => b.made.localeCompare(a.made))
         .slice(0, Math.max(1, Math.min(most, 2000)))
 
+/** Whether the AI is switched on for them in each of the two, and whether anything else has been said of them by name. */
+const aiOf = (p: Row) => {
+  const x = saidOf(p)
+  return { ai_eproject: aiSwitch(p, 'eproject'), ai_certiphase: aiSwitch(p, 'certiphase'), ai_own: !!x.off.length || !!x.open || !!x.cp_open || x.free || x.month_cents !== null }
+}
+/** The same, for the company's own side of the app, which has a list of its own of who there is. Nothing, where nobody made up is there to be told. */
+export const aiKnown = (id: ID): Partial<ReturnType<typeof aiOf>> => {
+  const p = over || !boss() ? undefined : by(t.profiles, id)
+  return p ? aiOf(p) : {}
+}
 /** Which of the two apps each person has. The creator has both, and is not in the list. */
 const accessList = (): Row[] =>
   !boss()
@@ -590,7 +600,7 @@ const accessList = (): Row[] =>
         .map((p) => ({
           ...{ id: p.id, name: p.name, email: p.email, kind: p.role === 'employee' ? (p.was_role ?? 'engineer') : p.role, ours: (p.role === 'employee' && !p.was_role) || (p.firm_id ?? p.was_firm) === myFirm(), company: by(t.firms, p.firm_id ?? p.was_firm)?.name ?? '' },
           ...{ certiphase: hasNow(p).certiphase, eproject: hasNow(p).eproject, staff: p.staff !== undefined, joined: !!p.agreed_at, seen_at: p.agreed_at ?? null },
-          ...{ ai_eproject: aiSwitch(p, 'eproject'), ai_certiphase: aiSwitch(p, 'certiphase'), ai_own: !!saidOf(p).off.length || !!saidOf(p).open || !!saidOf(p).cp_open || saidOf(p).free || saidOf(p).month_cents !== null },
+          ...aiOf(p),
         }))
         .sort((a, b) => ((a.name || a.email).toLowerCase() < (b.name || b.email).toLowerCase() ? -1 : 1))
 
@@ -850,7 +860,7 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     return {
       month: [...new Set(used.filter((x) => thisMonth(x.at)).map((x) => x.by_id as ID))]
         .map((id) => ({ p: by(t.profiles, id)!, of: used.filter((x) => x.by_id === id && thisMonth(x.at)) }))
-        .map(({ p, of }) => ({ id: p.id, name: p.name, firm: by(t.firms, p.firm_id)?.name ?? '', role: p.role, cents: sum(of, 'cents'), pence: -sum(of, 'pence'), boards: of.filter((x) => x.board_id).length, certiphase: 0 }))
+        .map(({ p, of }) => ({ id: p.id, name: p.name, firm: by(t.firms, p.firm_id)?.name ?? '', role: p.role, cents: sum(of, 'cents'), pence: -sum(of, 'pence'), boards: of.filter((x) => x.board_id).length, certiphase: sum(of.filter((x) => by(t.ai_chats, x.chat_id)?.side === 'certiphase'), 'cents') }))
         .sort((a, b) => b.cents - a.cents),
       purses: [...purses.values()]
         .map((u) => ({ u, of: t.ai_credit.filter(goesOn(u)), tab: tabOf(u) }))
@@ -1016,17 +1026,17 @@ function tabClosed(m: Row): void {
   Object.assign(tabOf(u)!, { agreed_at: null, agreed_by: null })
 }
 /** What something came to goes down against whoever pays for it, and £10 is taken each time that £10 is owed. */
-function spend(cents: number, said: string, more: Row): { pence: number; took: Took } {
-  const u = purseOf(me)
+function spend(cents: number, said: string, more: Row, side: Side = 'eproject'): { pence: number; took: Took } {
+  const u = purseOf(me, side)
   const pence = u.pays ? Math.round(cents * priceNow() * 10000) / 10000 : 0
   putIn(u, 'used', pence && -pence, said, { cents, ...more })
   return { pence, took: takeDue(u) }
 }
 /** The same for an answer of the made-up AI, where everything is tried out. Gives back what the chat has come to by now, and what there is to say of it there in the words of the real one. */
 export function aiUsed(chat: Row, cents: number): { pence: number; say: string[] } {
-  const { pence, took } = cents ? spend(cents, '', { chat_id: chat.id }) : { pence: 0, took: NOTHING }
+  const { pence, took } = cents ? spend(cents, '', { chat_id: chat.id }, chat.side) : { pence: 0, took: NOTHING }
   Object.assign(chat, { cents: (chat.cents ?? 0) + cents, pence: Math.round((chat.pence + pence) * 10000) / 10000 })
-  const a = aiAllowed(me)
+  const a = aiAllowed(me, chat.side)
   const told = paidWords(took, !!a.owner)
   // where it is the card, that has just been said
   const no = cents && a.may && a.why && !(told && a.why === 'card') ? whyNot(a) : undefined
@@ -1514,10 +1524,11 @@ const aiState = ({ side }: Row): Row => {
   const of: Side = side === 'certiphase' ? 'certiphase' : 'eproject'
   const on = SKILLS.some((s) => s.side === of)
   const a = aiAllowed(me, of)
-  if (!a.may) return { on, may: false }
+  const which = of === 'certiphase' ? { side: of } : {}
+  if (!a.may) return { on, may: false, ...which }
   const { models, efforts } = choices(a.open)
   const { pays, owner, pence, why, off } = a
-  return { on, may: true, pays, owner, pence, why, said: why ? whyNot(a) : undefined, models: models.map((m) => m.id), efforts: EFFORTS.filter((e) => models.some((m) => efforts[m.id].includes(e))), open: efforts, off, ...(pays ? { week: a.week, limit: a.limit, card: a.card } : {}) }
+  return { on, may: true, ...which, pays, owner, pence, why, said: why ? whyNot(a) : undefined, models: models.map((m) => m.id), efforts: EFFORTS.filter((e) => models.some((m) => efforts[m.id].includes(e))), open: efforts, off, ...(pays ? { week: a.week, limit: a.limit, card: a.card } : {}) }
 }
 
 /** What each part of the server can be asked for, by whom. */

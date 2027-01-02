@@ -4,13 +4,14 @@
 export interface Model {
   id: string
   name: string
-  /** What it is for, for whoever is choosing. */
+  /** What it is for, for whoever is choosing: in EProject, and in Certiphase where that is another thing. */
   says: string
+  there?: string
   /** US dollars for a million words' worth in, and out. */
   price: readonly [number, number]
 }
 export const MODELS: readonly Model[] = [
-  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', says: 'The best at building a property from photos and plans.', price: [4, 20] },
+  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', says: 'The best at building a property from photos and plans.', there: 'The best for putting things in and working things out.', price: [4, 20] },
   { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', says: 'Half the cost. Good for questions and changes.', price: [2, 10] },
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', says: 'The quickest, and next to nothing to use. For simple questions.', price: [0.1, 0.5] },
   { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', says: 'Anthropic’s most able, at twice the cost and slower. For the very hardest.', price: [8, 40] },
@@ -19,13 +20,15 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
 export const isEffort = (x: unknown): x is Effort => EFFORTS.includes(x as Effort)
 /** What each is called, and what it is for. */
-export const EFFORT: Record<Effort, { name: string; says: string }> = {
+export const EFFORT: Record<Effort, { name: string; says: string; there?: string }> = {
   low: { name: 'Low', says: 'Quick, and the cheapest. For questions and small changes.' },
   medium: { name: 'Medium', says: 'Right for most things.' },
-  high: { name: 'High', says: 'Thinks for longer. For a whole property, or something tricky.' },
+  high: { name: 'High', says: 'Thinks for longer. For a whole property, or something tricky.', there: 'Thinks for longer. For something tricky.' },
   xhigh: { name: 'Extra high', says: 'Longer again, and it costs more.' },
   max: { name: 'Max', says: 'As long as it takes. The slowest, and it costs the most.' },
 }
+/** What it is for, in the one app or the other. */
+export const saysIn = (x: { says: string; there?: string }, side: string | undefined): string => (side === 'certiphase' && x.there) || x.says
 /** What it is unless something else is chosen. */
 export const USUAL: { model: string; effort: Effort } = { model: 'claude-opus-5-6', effort: 'medium' }
 

@@ -38,6 +38,10 @@ export interface Account extends Somebody {
   seen_at: Moment | null
   /** The account system is from before the two could be given one at a time: only the staff are known of. */
   old?: boolean
+  /** Whether the AI is switched on for them in each of the two, and whether anything else has been said of it for them by name. Nothing, where that is not known. */
+  ai_certiphase?: boolean
+  ai_eproject?: boolean
+  ai_own?: boolean
 }
 /** Somebody who has an account in EProject, and was not known to when they were added here. */
 export interface Known {

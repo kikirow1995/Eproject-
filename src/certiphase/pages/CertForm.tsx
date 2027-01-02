@@ -5,6 +5,7 @@
 import { Eye, FileCheck2, FileText, Paperclip, PenLine, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { takeOut } from '../data/acts'
+import { BLANK, type ClientDraft } from '../data/doing'
 import { addFile, blobOf, known, MOST, PDF, type Ready, ready, withPdf } from '../data/files'
 import { add, change, del, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import type { NotTurned } from '../host'
@@ -17,7 +18,7 @@ import { dropLater } from '../ui/dropped'
 import { Btn, Chip, Choose, Named, Note, Seg, Sheet, sure, Text, useAsked } from '../ui/kit'
 import { close, leaveFor, oops, open, say, useShut } from '../ui/nav'
 import { FileBtn, Look, readPdf, Shots } from '../ui/photos'
-import { BLANK, type ClientDraft, PickClient } from './JobForm'
+import { PickClient } from './JobForm'
 
 const OTHER = 'Other'
 /** Reading what a PDF says is a help, and nothing waits on it for longer than this. */

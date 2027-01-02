@@ -181,13 +181,17 @@ export function act(...asked: Doing[]): void {
   // what is shown has the list done to it already: only what is new need be, however much is waiting for a signal
   let all: All | undefined = s.all
   for (const o of ops) {
+    const no = watching && isChange(o) ? watching.may((all ??= seen(queue)), o, who()) : undefined
+    if (no) throw new Refused(no)
     const last = queue[queue.length - 1]
     // changed again before the last change had gone: sent as one
     if (last && o.do === 'set' && last.do === 'set' && last.t === o.t && last.key === o.key && !last.sent && last.id !== flying) {
       queue[queue.length - 1] = { ...last, row: { ...last.row, ...o.row } }
+      watching?.ids.add(last.id)
       all = undefined
     } else {
       queue.push({ ...o, at })
+      watching?.ids.add(o.id)
       if (all && isChange(o)) all = carry(all, o, who(), false, at)
     }
   }
@@ -197,6 +201,56 @@ export function act(...asked: Doing[]): void {
   if (long) tellThem('Some of what was typed is longer than can be kept, so the end of it was left out.')
 }
 let flying: string | undefined
+
+/** Each thing that is done while somebody is watching, and what became of it. */
+interface Watched {
+  may: (all: All, o: Change, me: Who) => string | undefined
+  ids: Set<string>
+  refused: string[]
+}
+let watching: Watched | undefined
+/** They are all noted until nobody is waiting to hear of them any more. */
+const watched = new Set<Watched>()
+export interface Watch {
+  /** Nothing that is done from now on is part of it. */
+  off: () => void
+  /** Until the account has all of it and what came of that has been fetched, such as the number of a new job, or it would not have it, or there is no signal: at most this long. What of it is still to go, and what was refused and why. */
+  came: (ms: number) => Promise<{ waiting: boolean; refused: string[] }>
+}
+/**
+ * For whoever has to say truthfully what came of something. What is done here shows at once, and the account may refuse it a moment later: that
+ * is taken back off the screen, and somebody who was told that it was done has been told wrong. `may` is asked about each change before it
+ * is made: one that it has a reason against is not made at all, and fails with that.
+ */
+export function watch(may: Watched['may']): Watch {
+  const w: Watched = { may, ids: new Set(), refused: [] }
+  const before = watching
+  watching = w
+  watched.add(w)
+  const off = () => void (watching === w && (watching = before))
+  return {
+    off,
+    came: async (ms) => {
+      off()
+      const mine = () => useCp.getState().queue.filter((o) => w.ids.has(o.id))
+      const left = () => mine().some((o) => !o.sent)
+      await new Promise<void>((done) => {
+        const over = () => {
+          clearTimeout(slow)
+          stop()
+          done()
+        }
+        // with no signal it is not waited for, once that has been tried
+        const settled = (s: State) => !mine().length || (!s.online && !s.busy)
+        const stop = useCp.subscribe((s) => settled(s) && over())
+        const slow = setTimeout(over, ms)
+        if (settled(useCp.getState())) over()
+      })
+      watched.delete(w)
+      return { waiting: left(), refused: w.refused }
+    },
+  }
+}
 
 /** The device had no room for what is waiting: it is only here for as long as the app is open. */
 let loose: 'said' | boolean = false
@@ -429,6 +483,7 @@ async function send(mine: number): Promise<void> {
     } catch (e) {
       if (mine !== turn) return
       if (!(e instanceof Refused)) throw e
+      for (const w of watched) if (w.ids.has(o.id) && !w.refused.includes(e.message)) w.refused.push(e.message)
       // it would not have it: it is taken back off the screen, and they are told once, whatever else that brings down with it
       const own = ownWork(o)
       const queue = useCp.getState().queue.filter((x) => x.id !== o.id)

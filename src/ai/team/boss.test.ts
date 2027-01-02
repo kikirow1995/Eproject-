@@ -1,0 +1,349 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { type AtWork, atWork, day, refIn } from './practice'
+
+// What the AI can do for the creator of a company, each of it done to the practice company on their own sign-in.
+
+let a: AtWork
+beforeEach(async () => void (a = await atWork('boss')))
+afterEach(() => a.stop())
+
+const jobs = () => Object.values(a.all().jobs)
+const onJob = <T extends { job_id: string | null }>(list: Record<string, T>, job: string) => Object.values(list).filter((x) => x.job_id === job)
+const HOURLY = 'CP-26-0365'
+const hourly = () => jobs().find((j) => j.number === HOURLY)!
+
+describe('a new job', () => {
+  const ford = { do: 'new', title: 'Kitchen sockets', about: 'Two doubles by the hob', new_client: { name: 'Mrs Jean Ford', phone: '07700 900123', address: '4 Mill Lane, Leeds LS1 2AB' }, price: { pounds: 240 }, staff: ['Jess'], visit: { day: day(12), start: '9', end: '11:30' } }
+  it('is put in whole from one thing that was said, and taken back whole', async () => {
+    const before = { jobs: jobs().length, clients: Object.keys(a.all().clients).length, visits: Object.keys(a.all().visits).length, tasks: Object.keys(a.all().tasks).length, money: Object.keys(a.all().money).length }
+    const told = await a.run('cp_job', { ...ford, anyway: true })
+    expect(told.wrong, told.text).toBeFalsy()
+    const j = jobs().find((x) => x.title === 'Kitchen sockets')!
+    const c = a.all().clients[j.client_id!]
+    expect([c.name, c.phone, c.address, c.postcode]).toEqual(['Mrs Jean Ford', '07700 900123', '4 Mill Lane, Leeds', 'LS1 2AB'])
+    expect(a.all().money[j.id]).toMatchObject({ basis: 'price', quote_pence: 24000 })
+    const [v] = onJob(a.all().visits, j.id)
+    expect([v.staff, new Date(v.starts).getHours(), new Date(v.ends).getHours()]).toEqual([[a.person('Jess')], 9, 11])
+    expect(j.status).toBe('booked')
+    // its number is the one that the account gave it, and the account has all of it
+    expect(j.number).toMatch(/^CP-\d\d-\d{4}$/)
+    expect(told.text).toContain(j.number)
+    expect(told.did).toBe(`New job ${j.number}, Kitchen sockets`)
+    expect(told.made).toBe(`cp-job-${j.id}`)
+    expect(a.world.all.jobs[j.id]).toMatchObject({ title: 'Kitchen sockets', number: j.number })
+    expect(a.state().queue).toEqual([])
+
+    const back = await a.undo()
+    expect(back.wrong, back.text).toBeFalsy()
+    expect({ jobs: jobs().length, clients: Object.keys(a.all().clients).length, visits: Object.keys(a.all().visits).length, tasks: Object.keys(a.all().tasks).length, money: Object.keys(a.all().money).length }).toEqual(before)
+    expect(a.world.all.jobs[j.id]).toBeUndefined()
+    expect((await a.undo()).wrong).toBe(true)
+  })
+  it('has the number that was free when it got to the account, not the one that looked to be', async () => {
+    const { carry } = await import('../../certiphase/data/rules')
+    // somebody puts one in on another device, and this one has not heard of it
+    a.world.all = carry(a.world.all, { id: '1', do: 'add', t: 'jobs', key: '11111111-1111-4111-8111-111111111111', row: { title: 'From the other phone', staff: [] } }, { id: a.me.id, boss: true })
+    const other = a.world.all.jobs['11111111-1111-4111-8111-111111111111'].number
+    const told = await a.run('cp_job', { do: 'new', title: 'The second one' })
+    const j = jobs().find((x) => x.title === 'The second one')!
+    expect(j.number).not.toBe(other)
+    expect(told.text).toContain(j.number)
+    expect(told.text).not.toContain(other)
+  })
+  it('says what is in the way, and does nothing until they have said yes', async () => {
+    const busy = Object.values(a.all().visits).find((v) => v.job_id && v.staff.includes(a.person('Sam')) && v.starts > new Date().toISOString() && new Date(v.starts).getHours() === 8)!
+    const on = `${new Date(busy.starts).getFullYear()}-${String(new Date(busy.starts).getMonth() + 1).padStart(2, '0')}-${String(new Date(busy.starts).getDate()).padStart(2, '0')}`
+    const before = [jobs().length, Object.keys(a.all().clients).length]
+    const x = { ...ford, staff: ['Sam'], visit: { day: on, start: '9:00' } }
+    const no = await a.run('cp_job', x)
+    expect(no.wrong).toBe(true)
+    expect(no.text).toMatch(/^NOT done\. Something is in the way of it: Sam Carter is already scheduled on CP-/)
+    expect([jobs().length, Object.keys(a.all().clients).length]).toEqual(before)
+    const done = await a.run('cp_job', { ...x, anyway: true })
+    expect(done.wrong, done.text).toBeFalsy()
+    expect(jobs().length).toBe(before[0] + 1)
+  })
+  it('is for the client who is there already, where it is the same one', async () => {
+    const n = Object.keys(a.all().clients).length
+    const patel = Object.values(a.all().clients).find((c) => c.name === 'Mrs A. Patel')!
+    await a.run('cp_job', { do: 'new', title: 'One more light', new_client: { name: 'mrs a patel', postcode: patel.postcode } })
+    expect(Object.keys(a.all().clients).length).toBe(n)
+    expect(jobs().find((j) => j.title === 'One more light')!.client_id).toBe(patel.id)
+    // and is asked about where the name is another, but the phone number or the address is theirs
+    for (const x of [{ name: 'Anita Patel', postcode: patel.postcode }, { name: 'A friend', phone: `+44 ${patel.phone.slice(1)}` }]) {
+      const told = await a.run('cp_job', { do: 'new', title: 'Another', new_client: x })
+      expect(told.text).toMatch(/Mrs A\. Patel \(u:[0-9a-f]+: .*\) is a client already, with the same (surname and postcode|phone number)\. If that is who is meant, give them as client/)
+    }
+    expect(Object.keys(a.all().clients).length).toBe(n)
+  })
+  it('is refused without a title, with a number that is taken, or for a visit with nobody on it', async () => {
+    for (const [x, why] of [[{}, /needs a title/], [{ title: 'X', number: HOURLY }, /is the number of another job/], [{ title: 'X', visit: { day: day(3) } }, /Say who the visit is for/]] as const) {
+      const n = jobs().length
+      const told = await a.run('cp_job', { do: 'new', ...x })
+      expect(told).toMatchObject({ wrong: true, text: expect.stringMatching(why) })
+      expect(jobs().length).toBe(n)
+    }
+  })
+})
+
+describe('a job that is there', () => {
+  it('has only what was said changed on it', async () => {
+    const was = jobs().find((j) => j.number === 'CP-26-0392')!
+    const told = await a.run('cp_job', { do: 'change', job: 'CP-26-0392', about: 'Two sockets, a light and a fan', urgent: true, price: { pounds: 420 } })
+    expect(told.wrong, told.text).toBeFalsy()
+    const is = a.all().jobs[was.id]
+    expect(is).toMatchObject({ about: 'Two sockets, a light and a fan', urgent: true, title: was.title, client_id: was.client_id, due_on: was.due_on, staff: was.staff })
+    expect(a.all().money[was.id].quote_pence).toBe(42000)
+    expect((await a.run('cp_job', { do: 'change', job: 'CP-26-0392', urgent: true })).text).toMatch(/Nothing about it was different/)
+    await a.undo()
+    expect(a.all().jobs[was.id]).toMatchObject({ about: was.about, urgent: was.urgent })
+  })
+  it('is asked about where more than one fits', async () => {
+    const told = await a.run('cp_job', { do: 'change', job: 'Lounge downlights', urgent: true })
+    expect(told.wrong).toBe(true)
+    expect(told.text).toMatch(/More than one job fits/)
+    expect(told.text).toContain(HOURLY)
+  })
+  it('is only cancelled with visits to come, or archived with something missing, once they have said so', async () => {
+    const j = jobs().find((x) => x.status === 'booked' && onJob(a.all().visits, x.id).some((v) => v.starts > new Date().toISOString()))!
+    const no = await a.run('cp_job', { do: 'status', job: j.number, status: 'cancelled' })
+    expect(no.text).toMatch(/would come out of the calendar/)
+    expect(a.all().jobs[j.id].status).toBe('booked')
+    const visits = onJob(a.all().visits, j.id).length
+    expect((await a.run('cp_job', { do: 'status', job: j.number, status: 'cancelled', anyway: true })).wrong).toBeFalsy()
+    expect(a.all().jobs[j.id].status).toBe('cancelled')
+    expect((await a.run('cp_job', { do: 'status', job: j.number, status: 'archived' })).text).toMatch(/only a completed job goes to the archive/)
+    await a.undo()
+    expect([a.all().jobs[j.id].status, onJob(a.all().visits, j.id).length]).toEqual(['booked', visits])
+  })
+  it('keeps a job that has been invoiced as it was invoiced when its price is changed, and says so', async () => {
+    const j = jobs().find((x) => a.all().money[x.id]?.invoiced_on && a.all().money[x.id].basis === 'price' && !a.all().money[x.id].paid_on && !onJob(a.all().payments, x.id).length && Number(a.all().money[x.id].invoice_pence) === Number(a.all().money[x.id].quote_pence))!
+    const was = a.all().money[j.id]
+    const told = await a.run('cp_job', { do: 'change', job: j.number, price: { pounds: 1 } })
+    expect(told.text).toMatch(/stays as it was, at £.*ask whether it is to be changed as well/)
+    expect(a.all().money[j.id]).toMatchObject({ quote_pence: 100, invoice_pence: was.invoice_pence, vat_pence: was.vat_pence })
+  })
+})
+
+describe('the calendar and hours', () => {
+  it('puts a visit in, moves it, and takes it out', async () => {
+    const j = jobs().find((x) => x.number === 'CP-26-0392')!
+    const put = await a.run('cp_visit', { do: 'add', job: j.number, day: day(13), start: '8:30', end: '10', who: ['Jess'], anyway: true })
+    expect(put.wrong, put.text).toBeFalsy()
+    expect(put.made).toBe(`cp-calendar-${day(13).replaceAll('-', '')}`)
+    const id = onJob(a.all().visits, j.id)[0].id
+    expect(a.all().jobs[j.id].status).toBe('booked')
+    const moved = await a.run('cp_visit', { do: 'change', id: refIn(put, 'v'), day: day(14), anyway: true })
+    expect(moved.wrong, moved.text).toBeFalsy()
+    // the same hours on another day
+    expect([new Date(a.all().visits[id].starts).getHours(), new Date(a.all().visits[id].ends).getHours()]).toEqual([8, 10])
+    await a.run('cp_visit', { do: 'remove', id: refIn(put, 'v') })
+    expect(a.all().visits[id]).toBeUndefined()
+    await a.undo()
+    expect(onJob(a.all().visits, j.id)).toEqual([])
+    expect(a.all().jobs[j.id].status).toBe(j.status)
+  })
+  it('puts right hours that are there and does not add to them', async () => {
+    const j = hourly()
+    const mine = () => onJob(a.all().times, j.id).filter((t) => t.staff_id === a.me.id)
+    const put = await a.run('cp_hours', { do: 'add', job: HOURLY, hours: 10, day: day(-3) })
+    expect(put.wrong, put.text).toBeFalsy()
+    expect(put.text).toMatch(/now comes to £/)
+    const again = await a.run('cp_hours', { do: 'add', job: HOURLY, hours: 6, day: day(-3) })
+    expect(again.text).toMatch(/they have 10 h on CP-26-0365 Lounge downlights that day already.*change that one in place of this/)
+    expect(mine().length).toBe(1)
+    const right = await a.run('cp_hours', { do: 'change', id: refIn(put, 'h'), hours: 6 })
+    expect(right.wrong, right.text).toBeFalsy()
+    expect(mine().map((t) => (Date.parse(t.ends!) - Date.parse(t.starts)) / 3600000 - t.break_mins / 60)).toEqual([6])
+    // what the creator puts down needs nobody to approve it
+    expect(mine()[0].state).toBe('agreed')
+    await a.undo()
+    expect(mine()).toEqual([])
+  })
+  it('approves the week that somebody sent in, and asks about one of them', async () => {
+    const waits = () => Object.values(a.all().times).filter((t) => t.staff_id === a.person('Priya') && t.state === 'sent')
+    const n = waits().length
+    expect(n).toBeGreaterThan(1)
+    const one = (await a.run('cp_read', { what: 'hours', who: 'Priya', state: 'Awaiting approval', from: day(-40), to: day(0) }))
+    const asked = await a.run('cp_hours', { do: 'query', id: refIn(one, 'h'), note: 'Was the break taken?' })
+    expect(asked.wrong, asked.text).toBeFalsy()
+    expect(Object.values(a.all().times).some((t) => t.query === 'Was the break taken?' && t.state === 'queried')).toBe(true)
+    await a.run('cp_hours', { do: 'approve', who: 'Priya' })
+    expect(waits()).toEqual([])
+    await a.undo()
+    expect(waits().length).toBe(n)
+  })
+})
+
+describe('notes, photos and the checklist', () => {
+  it('keeps them on the job', async () => {
+    const j = hourly()
+    const put = await a.run('cp_note', { do: 'add', job: HOURLY, text: 'Warm white, 2700K.', private: true })
+    expect(onJob(a.all().notes, j.id).find((n) => n.text === 'Warm white, 2700K.')).toMatchObject({ hidden: true })
+    await a.run('cp_note', { do: 'change', id: refIn(put, 'n'), text: 'Warm white.' })
+    expect(onJob(a.all().notes, j.id).some((n) => n.text === 'Warm white.')).toBe(true)
+    const list = await a.run('cp_note', { do: 'checklist', job: HOURLY, items: ['Fit the drivers', 'Label the switch', 'Fit the drivers'] })
+    expect(onJob(a.all().tasks, j.id).map((t) => t.text)).toEqual(expect.arrayContaining(['Fit the drivers', 'Label the switch']))
+    expect(onJob(a.all().tasks, j.id).filter((t) => t.text === 'Fit the drivers').length).toBe(1)
+    await a.run('cp_note', { do: 'tick', ids: [refIn(list, 'c')] })
+    expect(onJob(a.all().tasks, j.id).find((t) => t.text === 'Fit the drivers')!.done_at).toBeTruthy()
+  })
+  it('keeps the photos that were sent, by their numbers, and says where there is no such one', async () => {
+    const j = hourly()
+    const n = onJob(a.all().files, j.id).length
+    expect((await a.run('cp_note', { do: 'photos', job: HOURLY, photos: [1] })).text).toMatch(/have not sent any pictures/)
+    a.send('before', 'after')
+    expect((await a.run('cp_note', { do: 'photos', job: HOURLY, photos: [3] })).text).toMatch(/no picture 3/)
+    const put = await a.run('cp_note', { do: 'photos', job: HOURLY, photos: ['picture 2'], as: 'after', text: 'Finished' })
+    expect(put.wrong, put.text).toBeFalsy()
+    expect(onJob(a.all().files, j.id).filter((f) => f.caption === 'Finished')).toMatchObject([{ kind: 'after' }])
+    await a.run('cp_note', { do: 'photos', job: HOURLY, photos: ['all'], as: 'during' })
+    expect(onJob(a.all().files, j.id).length).toBe(n + 3)
+    expect(a.state().queue).toEqual([])
+    await a.undo()
+    expect(onJob(a.all().files, j.id).length).toBe(n)
+  })
+})
+
+describe('what was bought and spent', () => {
+  it('says when a receipt and the prices of what was on it would both be counted', async () => {
+    const told = await a.run('cp_cost', { do: 'add', what: 'materials', job: HOURLY, items: [{ name: 'LED downlight', qty: 6, price: 11.5 }] })
+    expect(told.text).toMatch(/they are counted twice now/)
+  })
+  it('keeps a receipt as a record only where the materials have their prices', async () => {
+    const j = jobs().find((x) => x.number === 'CP-26-0392')!
+    await a.run('cp_cost', { do: 'add', what: 'materials', job: j.number, items: [{ name: 'Double socket', qty: 2, price: 4.5 }] })
+    a.send('receipt')
+    const ask = await a.run('cp_cost', { do: 'add', what: 'receipt', job: j.number, supplier: 'Volt & Co Wholesale', number: 'VC-1', total: 12 })
+    expect(ask.text).toMatch(/Say how it was paid for/)
+    const told = await a.run('cp_cost', { do: 'add', what: 'receipt', job: j.number, supplier: 'Volt & Co Wholesale', number: 'VC-1', total: 12, paid: 'account', photos: [1] })
+    expect(told.text).toMatch(/record only/)
+    const [b] = onJob(a.all().bills, j.id)
+    expect(b).toMatchObject({ net_pence: 1000, vat_pence: 200, record_only: true })
+    expect(a.all().files[b.file_id!]).toBeTruthy()
+    // the same one again is most likely the same piece of paper
+    const twice = await a.run('cp_cost', { do: 'add', what: 'receipt', job: j.number, supplier: 'volt & co wholesale', number: 'vc 1', total: 12, paid: 'card' })
+    expect(twice.text).toMatch(/is there already/)
+    expect(onJob(a.all().bills, j.id).length).toBe(1)
+    const counts = await a.run('cp_cost', { do: 'change', id: refIn(told, 'b'), record_only: false })
+    expect(counts.wrong, counts.text).toBeFalsy()
+    expect(onJob(a.all().bills, j.id)[0].record_only).toBe(false)
+  })
+  it('prices miles at the company’s rate, and approves what somebody claimed', async () => {
+    const told = await a.run('cp_cost', { do: 'add', what: 'expense', kind: 'mileage', miles: 40, job: 'none', note: 'To the wholesaler' })
+    expect(Object.values(a.all().costs).find((c) => c.note === 'To the wholesaler')).toMatchObject({ pence: 1800, miles: 40, job_id: null, state: 'agreed', staff_id: a.me.id })
+    expect(told.text).toMatch(/at £0\.45 a mile/)
+    const list = await a.run('cp_read', { what: 'expenses', state: 'Awaiting approval' })
+    const ref = refIn(list, 'e')
+    const id = Object.keys(a.all().costs).find((k) => k.endsWith(ref.slice(2)))!
+    expect((await a.run('cp_cost', { do: 'decline', id: ref })).text).toMatch(/Say why/)
+    await a.run('cp_cost', { do: 'approve', id: ref })
+    expect(a.all().costs[id].state).toBe('agreed')
+    await a.run('cp_cost', { do: 'paid', id: ref })
+    expect(a.all().costs[id].state).toBe('paid')
+  })
+})
+
+describe('money', () => {
+  it('invoices everything by the hour that has not been, and takes all that is owed', async () => {
+    const { standingOf } = await import('../../certiphase/model/charge')
+    const j = hourly()
+    const due = standingOf(a.all(), j.id)!.due
+    expect(due.net).toBeGreaterThan(0)
+    const put = await a.run('cp_money', { do: 'invoice', job: HOURLY })
+    expect(put.wrong, put.text).toBeFalsy()
+    expect(put.text).toMatch(/nothing has been sent to anybody/)
+    expect(standingOf(a.all(), j.id)!.due.net).toBe(0)
+    expect((await a.run('cp_money', { do: 'invoice', job: HOURLY })).text).toMatch(/nothing on .* to invoice/)
+    const paid = await a.run('cp_money', { do: 'payment', job: HOURLY })
+    expect(paid.text).toMatch(/That is all of it/)
+    expect(a.all().money[j.id].paid_on).toBeTruthy()
+    await a.undo()
+    expect(standingOf(a.all(), j.id)!.due).toEqual(due)
+    expect(a.all().money[j.id].paid_on).toBeNull()
+  })
+  it('invoices an agreed price once', async () => {
+    const j = jobs().find((x) => x.status === 'finished' && a.all().money[x.id]?.basis === 'price' && !a.all().money[x.id].invoiced_on)!
+    await a.run('cp_money', { do: 'invoice', job: j.number })
+    expect(a.all().money[j.id]).toMatchObject({ invoice_pence: a.all().money[j.id].quote_pence, invoiced_on: day(0) })
+    expect((await a.run('cp_money', { do: 'invoice', job: j.number })).text).toMatch(/was invoiced on/)
+    await a.undo()
+    expect(a.all().money[j.id].invoiced_on).toBeNull()
+  })
+})
+
+describe('people', () => {
+  it('gives a task to whoever is named, and to nobody where that was not said', async () => {
+    const n = Object.keys(a.all().todos).length
+    expect((await a.run('cp_task', { do: 'new', title: 'Check the ladders' })).text).toMatch(/Say who it is for/)
+    expect(Object.keys(a.all().todos).length).toBe(n)
+    const put = await a.run('cp_task', { do: 'new', title: 'Check the ladders', who: ['Sam', 'Jess'], every: 'week' })
+    const t = Object.values(a.all().todos).find((x) => x.title === 'Check the ladders')!
+    expect(t).toMatchObject({ staff: [a.person('Sam'), a.person('Jess')], every: 'week', photo: true })
+    await a.run('cp_task', { do: 'change', id: refIn(put, 'k'), who: ['everybody'] })
+    expect(a.all().todos[t.id].staff).toEqual([])
+    // one for themselves needs no photo, and they can answer it
+    const mine = await a.run('cp_task', { do: 'new', title: 'Ring the insurers', who: ['me'] })
+    expect((await a.run('cp_task', { do: 'done', id: refIn(mine, 'k') })).wrong).toBeFalsy()
+  })
+  it('signs off what somebody has done, or sends it back with the reason', async () => {
+    const { toSignOff } = await import('../../certiphase/model/todos')
+    const n = toSignOff(a.all()).length
+    expect(n).toBeGreaterThan(0)
+    const id = `k:${toSignOff(a.all())[0].todo.id.slice(-6)}`
+    expect((await a.run('cp_task', { do: 'return', id })).text).toMatch(/Say what is not right/)
+    const back = await a.run('cp_task', { do: 'return', id, note: 'The photo is of another van.' })
+    expect(back.wrong, back.text).toBeFalsy()
+    expect(toSignOff(a.all()).length).toBe(n - 1)
+    await a.undo()
+    expect(toSignOff(a.all()).length).toBe(n)
+  })
+  it('answers a request for leave, and says what is in the calendar then', async () => {
+    const l = Object.values(a.all().leave).find((x) => x.state === 'asked')!
+    const told = await a.run('cp_leave', { do: 'approve', id: `l:${l.id.slice(-6)}`, anyway: true })
+    expect(told.wrong, told.text).toBeFalsy()
+    expect(a.all().leave[l.id].state).toBe('agreed')
+    await a.undo()
+    expect(a.all().leave[l.id].state).toBe('asked')
+  })
+  it('puts up an announcement, and equipment, and what is wrong with it', async () => {
+    const put = await a.run('cp_post', { do: 'new', title: 'Yard shut', text: 'The yard is shut on Friday.', must_read: true })
+    expect(Object.values(a.all().posts).find((p) => p.title === 'Yard shut')).toMatchObject({ must_read: true, staff: [] })
+    await a.run('cp_post', { do: 'remove', id: refIn(put, 'a') })
+    expect(Object.values(a.all().posts).some((p) => p.title === 'Yard shut')).toBe(false)
+    expect((await a.run('cp_kit', { do: 'fault', id: 'MFT', fault: 'Will not charge' })).text).toMatch(/More than one fits/)
+    await a.run('cp_kit', { do: 'fault', id: 'MFT-0533', fault: 'Will not charge' })
+    const k = Object.values(a.all().kit).find((x) => x.ident === 'MFT-0533')!
+    expect(k.fault).toBe('Will not charge')
+    await a.run('cp_kit', { do: 'repaired', id: 'MFT-0533' })
+    expect(a.all().kit[k.id].fault).toBe('')
+  })
+})
+
+describe('what it is told of', () => {
+  it('can be read, every page of it', async () => {
+    for (const what of ['today', 'jobs', 'calendar', 'hours', 'clients', 'certificates', 'tasks', 'bills', 'expenses', 'money', 'leave', 'notices', 'documents', 'equipment', 'people']) {
+      const told = await a.run('cp_read', { what })
+      expect(told.wrong, `${what}: ${told.text}`).toBeFalsy()
+      expect(told.text.length, what).toBeGreaterThan(20)
+      expect(told.text.length, what).toBeLessThan(33_000)
+      expect(told.text, what).not.toMatch(/undefined|NaN|\[object|Invalid/)
+    }
+    for (const j of jobs()) {
+      const told = await a.run('cp_read', { what: 'job', of: j.number })
+      expect(told.wrong, told.text).toBeFalsy()
+      expect(told.text).toContain(j.number)
+      expect(told.text, j.number).not.toMatch(/undefined|NaN|\[object|Invalid/)
+    }
+  })
+  it('does not say why somebody is off', async () => {
+    const jess = a.person('Jess')
+    await a.run('cp_leave', { do: 'add', who: 'Jess', kind: 'sick', from: day(0), anyway: true })
+    expect(Object.values(a.all().leave).some((l) => l.staff_id === jess && l.kind === 'sick')).toBe(true)
+    for (const what of ['today', 'calendar', 'leave']) {
+      const { text } = await a.run('cp_read', { what })
+      expect(text, what).toContain('Jess')
+      expect(text, what).not.toMatch(/sick|\bill\b|unwell/i)
+    }
+  })
+})

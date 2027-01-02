@@ -283,6 +283,15 @@ describe('a job on the build', () => {
     expect(told()[0]).toMatchObject({ wrong: true })
     expect(S().ui.through).toMatchObject({ id: 'job1', i: 1, edit: true })
   })
+  it('is not done where it has been switched off for them since they asked, and the rest is', async () => {
+    const certs = now().certificates.length
+    useAi.setState({ can: { on: true, may: true, off: ['certificates'] } })
+    await say(['certificate', { do: 'start', form: 'eicr' }], ['read_build', { part: 'overview' }])
+    expect(told().map((r) => [r.name, r.wrong])).toEqual([['certificate', true], ['read_build', false]])
+    expect(told()[0].text).toMatch(/^NOT done\. .*switched this off/)
+    expect(now().certificates.length).toBe(certs)
+    useAi.setState({ can: undefined })
+  })
   it('is done by a chat that was begun before the tools had the names that they have now, and the server is told what this app can do', async () => {
     withJob()
     await say(['read_job', { part: 'overview' }], ['job', { do: 'list' }], ['change', { changes: [{ id: 'job', set: { name: 'Called this' } }] }])

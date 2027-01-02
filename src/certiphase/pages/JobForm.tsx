@@ -2,9 +2,9 @@
 
 import { Check, Copy, Plus, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { book, clashes, usual } from '../data/acts'
+import { clashes, usual } from '../data/acts'
+import { BLANK, type ClientDraft, makeJob, type Priced, saveJob as doSaveJob, UNPRICED } from '../data/doing'
 import { add, change, del, set, theHost, useChoices, useCp, useRow, useRows, useSettings, useTeam } from '../data/store'
-import type { JobSaid } from '../host'
 import { CLIENT_KIND } from '../model/choices'
 import { inOneLine, matches, nextNumber, onlyChanged, plainName, textTo, whatsappTo } from '../model/jobs'
 import { isPart } from '../model/scenes'
@@ -15,11 +15,8 @@ import { Area, Btn, Card, Chip, Choose, cls, Field, firstName, LinkBtn, Note, nu
 import { Dotted } from '../ui/jobbits'
 import { useDrawn } from '../ui/linked'
 import { close, go, oops, open, say } from '../ui/nav'
-import { type Priced, Pricing, UNPRICED } from './Charges'
+import { Pricing } from './Charges'
 import { BookIn } from './later'
-
-export const BLANK: Pick<Client, 'name' | 'kind' | 'contact' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode' | 'notes'> = { name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '' }
-export type ClientDraft = typeof BLANK
 
 export function ClientFields({ c, set: to, brief, use, tried }: { c: ClientDraft; set: (c: ClientDraft) => void; brief?: boolean; /** For somebody new: take one who is a client already instead. */ use?: (id: ID) => void; /** It has been sent off without a name. */ tried?: boolean }) {
   const put = (x: Partial<ClientDraft>) => to({ ...c, ...x })
@@ -173,12 +170,10 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
       return showWrong()
     }
     setBusy(true)
-    const client_id = draft ? add('clients', { ...draft, name: draft.name.trim() }) : who
-    const id = add('jobs', { ...(own?.trim() ? { number: own.trim() } : {}), title: title.trim() || kind, kind, client_id, about: about.trim(), access: access.trim(), due_on: due || null, urgent, staff: crew, ...(elsewhere ? site : {}) })
-    if (price.basis === 'hourly') add('money', { id, ...price, quote_pence: null })
-    else if (price.quote_pence !== null) add('money', { id, quote_pence: price.quote_pence })
-    choices.tasks.forEach((text, sort) => add('tasks', { job_id: id, text, sort }))
-    if (on && crew.length) book({ job_id: id, starts, ends, staff: crew })
+    const { id, client: client_id } = makeJob({
+      job: { ...(own?.trim() ? { number: own.trim() } : {}), title: title.trim() || kind, kind, about: about.trim(), access: access.trim(), due_on: due || null, urgent, staff: crew, ...(elsewhere ? site : {}) },
+      client: draft ?? who, price, checklist: choices.tasks, visits: on ? [{ starts, ends, staff: crew }] : [],
+    })
     if (draw && host.eproject)
       try {
         const { all } = useCp.getState()
@@ -317,37 +312,11 @@ const useThere = (job: Job): boolean => {
   return !!theHost().eproject?.change && drawn.some((d) => d.id === job.eproject)
 }
 const Also = ({ on, set: to }: { on: boolean; set: (on: boolean) => void }) => <Tick on={on} set={to}>Update the EProject project as well</Tick>
-/** Its number always goes over to the project, and whatever else it says where that is wanted. What comes back undoes it. */
-async function passOn(there: string, was: JobSaid, is: JobSaid, also: boolean): Promise<(() => Promise<void>) | undefined> {
-  const ep = theHost().eproject!
-  if (also && ep.change) return ep.change(there, was, is)
-  if (was.job.number === is.job.number) return undefined
-  await ep.number(there, is.job.number)
-  return () => ep.number(there, was.job.number)
-}
-/** Save what has been changed on a job, and nothing else of it. `draft`: whoever it is for is new. */
+/** Save what has been changed, and close: see data/doing.ts. */
 function saveJob(job: Job, to: Partial<Job>, draft: ClientDraft | undefined, also: boolean): void {
-  const made = draft?.name.trim() ? add('clients', { ...draft, name: draft.name.trim() }) : undefined
-  const row = onlyChanged<Partial<Job>>({ ...to, ...(made ? { client_id: made } : {}) }, job)
+  const undo = doSaveJob(job, to, draft, also, oops)
   close()
-  if (!Object.keys(row).length) return
-  const had = Object.fromEntries(Object.keys(row).map((k) => [k, job[k as keyof Job]])) as Partial<Job>
-  set('jobs', job.id, row)
-  const { clients } = useCp.getState().all
-  const is = { ...job, ...row }
-  // one of several jobs on a build has a name and a number of its own: of what is changed on it, only who it is for is the same for the build
-  const part = isPart(job, Object.values(useCp.getState().all.scenes))
-  const there = theHost().eproject && job.eproject ? passOn(job.eproject, { job, client: clients[job.client_id ?? ''] }, { job: part ? job : is, client: clients[is.client_id ?? ''] }, also) : undefined
-  there?.catch(oops)
-  say('Job updated', {
-    name: 'Undo',
-    act: () => {
-      set('jobs', job.id, had)
-      if (made) del('clients', made)
-      // where it could not be put right there, that has been said already
-      void there?.then((back) => back?.(), () => {}).catch(oops)
-    },
-  })
+  if (undo) say('Job updated', { name: 'Undo', act: undo })
 }
 /** Say who a job is for: somebody who is on file already, or somebody new. */
 export function AssignClient({ job }: { job: Job }) {

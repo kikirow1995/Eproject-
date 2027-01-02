@@ -3,6 +3,7 @@
 // same words. All of it is in memory, and gone with the page.
 
 import { type Account, type Backend, type Invited, NotOnTeam, type Pulled, Refused } from '../../certiphase/data/backend'
+import { mayDo } from '../../certiphase/data/rights'
 import { carry, refusal, visibleTo } from '../../certiphase/data/rules'
 import type { Somebody } from '../../certiphase/model/access'
 import type { Feedback } from '../../certiphase/model/feedback'
@@ -11,7 +12,6 @@ import { isThere } from '../../certiphase/model/scenes'
 import { type All, type Bonus, type ID, type Metric, type Row, SINCE, type Table, TABLES } from '../../certiphase/model/types'
 import { range } from '../../certiphase/model/when'
 import { MADE_UP } from '../../account/state'
-import { mayDo } from './rights'
 
 /** What somebody has in the rest of the app: kept when it is taken away, to be given back as it was. */
 export interface There extends Omit<Somebody, 'certiphase' | 'eproject'> {

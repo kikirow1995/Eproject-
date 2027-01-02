@@ -1,9 +1,9 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
 import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
-import { type CSSProperties, type ReactNode, useMemo } from 'react'
+import { type CSSProperties, type ReactNode, Suspense, useMemo } from 'react'
 import { decideLeave, wayOf } from '../data/acts'
-import { listOf, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { listOf, theHost, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { isOwn } from '../model/bonus'
 import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
@@ -33,6 +33,7 @@ export function BossHome() {
   const staff = useRows('staff')
   const team = useMemo(() => staff.filter((s) => s.active).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff])
   const hands = team.filter((s) => !s.boss)
+  const Cost = theHost().ai?.Spent
   const [full, newest, hourly, latest] = [useFull(), useNewest(), useHourly(), useLatest()]
   // how far it has been brought up to date is known once it has answered
   const heard = useCp((s) => !!s.heard)
@@ -68,6 +69,11 @@ export function BossHome() {
         <div className="cp-col">
           <BonusCard />
           <TeamBonus />
+          {Cost && (
+            <Suspense fallback={null}>
+              <Cost />
+            </Suspense>
+          )}
           <Card title="Recent activity">
             <Feed />
           </Card>

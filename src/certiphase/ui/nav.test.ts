@@ -95,6 +95,39 @@ describe('Back, on a phone', () => {
     expect(now()).toEqual(['home', 0, true])
   })
 
+  for (const page of ['home', 'jobs'] as const)
+    it(`puts away what lies over the page, once nothing is open on top of it, on ${page}`, async () => {
+      if (page !== 'home') nav.go(page)
+      let off = () => {}
+      const away = vi.fn(() => off())
+      off = nav.lies(away)
+      nav.open('something on top of it')
+      await back()
+      expect([now(), away.mock.calls.length]).toEqual([[page, 0, false], 0])
+      await back()
+      expect([now(), away.mock.calls.length]).toEqual([[page, 0, false], 1])
+      // and with that gone Back is for the page again
+      await back()
+      expect(now()).toEqual(['home', 0, page === 'home'])
+      // put away twice over, it takes nothing else with it
+      const other = nav.lies(vi.fn())
+      off()
+      other()
+    })
+  it('has what lay over the page before the section was opened to put away first', async () => {
+    stop()
+    const away = vi.fn()
+    // what is drawn inside is there a moment before the section itself has begun
+    const off = nav.lies(away)
+    stop = nav.startNav('sam')
+    await vi.advanceTimersByTimeAsync(200)
+    await back()
+    expect([now(), away.mock.calls.length]).toEqual([['home', 0, false], 1])
+    off()
+    await back()
+    expect(now()).toEqual(['home', 0, true])
+  })
+
   it('asks about something half filled in before it goes over to EProject, and goes once it has been let go', async () => {
     const [gone, wait] = [vi.fn(), () => vi.advanceTimersByTimeAsync(700)]
     nav.go('jobs')

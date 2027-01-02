@@ -1,13 +1,14 @@
 // Which Claude, and how hard each can think: a switch for each, with what is locked shown locked. It is the same for everybody and for somebody by name.
 
 import { Lock } from 'lucide-react'
-import { EFFORT, EFFORTS, MODELS, type Open } from '../../supabase/functions/_shared/models'
+import { EFFORT, EFFORTS, MODELS, type Open, saysIn } from '../../supabase/functions/_shared/models'
+import type { Side } from '../../supabase/functions/_shared/skills'
 import { useStore } from '../model/store'
 import { Toggle } from '../ui/kit'
 import { setLevel, setModel } from './aiPeople'
 
-export function ModelGrid({ open, onChange }: { open: Open; onChange: (x: Open) => void }) {
-  const to = (x: Open | undefined) => (x ? onChange(x) : useStore.getState().toast('Leave at least one open. To stop it altogether, switch the AI off.'))
+export function ModelGrid({ open, side, onChange, tell = useStore.getState().toast }: { open: Open; side: Side; onChange: (x: Open) => void; /** How something is said in the app that it has come up in. */ tell?: (words: string) => void }) {
+  const to = (x: Open | undefined) => (x ? onChange(x) : tell('Leave at least one open. To stop it altogether, switch the AI off.'))
   return (
     <div className="ai-grid">
       {MODELS.map((m) => {
@@ -17,7 +18,7 @@ export function ModelGrid({ open, onChange }: { open: Open; onChange: (x: Open) 
             <Toggle
               label={
                 <>
-                  <b>{m.name}</b> <span className="small muted">{m.says}</span>
+                  <b>{m.name}</b> <span className="small muted">{saysIn(m, side)}</span>
                 </>
               }
               checked={has.length > 0}

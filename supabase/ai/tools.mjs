@@ -3,13 +3,13 @@
 // setup.mjs gives these to the agents in the creator's Anthropic account. A tool taken away here, or a box of one, has to stay
 // understood by the app for a while: a copy of it that was opened yesterday is still talking to yesterday's agent.
 
-const text = (description) => ({ type: 'string', ...(description ? { description } : {}) })
-const number = (description) => ({ type: 'number', ...(description ? { description } : {}) })
-const yes = (description) => ({ type: 'boolean', ...(description ? { description } : {}) })
-const one = (of, description) => ({ type: 'string', enum: of, ...(description ? { description } : {}) })
-const list = (items, description) => ({ type: 'array', items, ...(description ? { description } : {}) })
-const box = (properties, required = [], description) => ({ type: 'object', properties, ...(required.length ? { required } : {}), ...(description ? { description } : {}) })
-const tool = (name, description, properties, required) => ({ type: 'custom', name, description, input_schema: box(properties, required) })
+export const text = (description) => ({ type: 'string', ...(description ? { description } : {}) })
+export const number = (description) => ({ type: 'number', ...(description ? { description } : {}) })
+export const yes = (description) => ({ type: 'boolean', ...(description ? { description } : {}) })
+export const one = (of, description) => ({ type: 'string', enum: of, ...(description ? { description } : {}) })
+export const list = (items, description) => ({ type: 'array', items, ...(description ? { description } : {}) })
+export const box = (properties, required = [], description) => ({ type: 'object', properties, ...(required.length ? { required } : {}), ...(description ? { description } : {}) })
+export const tool = (name, description, properties, required) => ({ type: 'custom', name, description, input_schema: box(properties, required) })
 
 const SIDE = ['top', 'right', 'bottom', 'left']
 const PAIR = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }
@@ -252,7 +252,7 @@ const show = (trade) =>
 const find = (trade) =>
   tool('find', `Look for anything by words or by its number, such as OCH-003: things on the build that is open, and the pages, settings and calculators of the app. Gives their references, or the name of the page for open_page.${trade ? ' And what there is in the library by name: furniture and appliances with their sizes, for assets; ready-made pieces of building, for parts; and finishes for walls, floors, ceilings, roofs and the ground.' : ''}`, { words: text() }, ['words'])
 const how = tool('how', 'How something is done in the app, step by step: what to press, and what comes of it. It comes from the app\'s own demos. Use it whenever they ask how to do something and your instructions do not say all of it.', { words: text('What they want to do, in a few words: "send a quote".') }, ['words'])
-const work_out = tool(
+export const work_out = tool(
   'work_out',
   'Sums to BS 7671, done by the app from its own tables. Always use it for a figure: never give one from memory. circuit: the smallest cable that will do (or a check of the one given), with its volt drop, Zs, longest run and anything not met. max_zs: the highest Zs for a device. demand: after diversity. ring: what a ring should read. length: how long a cable is from its reading. fault: fault current along a cable. electrode, containment, battery, power (kW and amps).',
   {

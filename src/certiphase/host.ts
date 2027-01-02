@@ -1,7 +1,9 @@
 // What the app that the section lives in does for it. In EProject that is src/account/Certiphase.tsx; for the
 // demo it is src/demo/main.tsx.
 
-import type { Backend } from './data/backend'
+import type { ComponentType } from 'react'
+import type { Account, Backend } from './data/backend'
+import type { App } from './model/access'
 import type { Training } from './model/training'
 import type { Client, Day, ID, Job, Scene, ScenePic } from './model/types'
 
@@ -186,6 +188,29 @@ export interface Rates {
   own: boolean
 }
 
+/** The AI that can be asked about what is here, and does things here when it is asked to. What it knows of the section, and what it can do in it, is in ./ai: the chat itself, and the way to whoever answers, are the app's. */
+export interface Ai {
+  /** How it stands: 'open', or 'strip' where it is one line along the bottom. Nothing, where whoever is signed in has not got it. The same one until something about it changes. */
+  now(): { up?: 'open' | 'strip'; busy: boolean; news: boolean } | undefined
+  watch(told: () => void): () => void
+  open(): void
+  away(): void
+  /** Something on the page is to be seen: it is put away where it lies over the page, and stays where it is beside it. */
+  aside(): void
+  /** The chat. Where it goes is for the section to say. */
+  Chat: ComponentType
+  /** What it has cost, for the dashboard of whoever runs the company. Nothing is shown where none of it has been used. */
+  Spent?: ComponentType
+  /** Who can have it, which only whoever runs the company is asked. Each person has it or not in each of the two apps, and that is said with who they are (Account). */
+  people?: {
+    give(a: Account, app: App, on: boolean): Promise<void>
+    /** What it does for one of them, which Claude it is, and how much of it they can use: to be put in a page of its own. */
+    For: ComponentType<{ a: Account; changed: () => void }>
+    /** The same for everybody in the company who nothing else has been said of. */
+    All: ComponentType<{ changed: () => void }>
+  }
+}
+
 export interface Host {
   me: { id: ID; name: string; email: string; boss: boolean }
   backend: Backend
@@ -254,6 +279,8 @@ export interface Host {
     /** Open it there, with a way back here kept in sight. */
     open(id: ID): unknown
   }
+  /** The AI, where the app around the section has one. Without it there is no button for it. */
+  ai?: Ai
   /** Lessons for the people who work here, where the app around the section has them. Without it there is no Training page, and nothing is said of one. */
   training?: Training
   /** Go back to EProject, for whoever has it as well: theirs may be a company of its own, with nothing to do with the jobs here. */

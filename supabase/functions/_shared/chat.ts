@@ -78,10 +78,10 @@ const LEAST = 5
 const WATCHED = ['user.message', 'agent.message', 'agent.custom_tool_use', 'session.error', 'session.status_idle', 'session.status_running', 'session.status_terminated'] as const
 
 const AGENTS: Partial<Record<Person['role'], string>> = { creator: 'CHAT_CREATOR', engineer: 'CHAT_ENGINEER', customer: 'CHAT_CUSTOMER' }
-/** In Certiphase it is one of its own, which knows of the company's jobs and hours. */
-const IN_TEAM = 'CHAT_TEAM'
+/** In Certiphase there are two of its own, which know of the company's jobs and hours: one for the creator, and one for whoever works there. */
+const IN_TEAM = (who: Person) => (who.role === 'creator' ? 'CHAT_TEAM_BOSS' : 'CHAT_TEAM')
 const setUp = (k: Kit, who: Person, side: Side) => {
-  const which = side === 'certiphase' ? IN_TEAM : (AGENTS[who.role] ?? '')
+  const which = side === 'certiphase' ? IN_TEAM(who) : (AGENTS[who.role] ?? '')
   const [key, place, agent] = ['ANTHROPIC_API_KEY', 'BOARD_PLACE', which].map((x) => (x ? k.env(x)?.trim() : undefined))
   // which of the assistant's versions it was that was put in last. With none said, nobody knows whether a chat is from before that
   const version = k.env(`${which}_V`)?.trim()
@@ -122,11 +122,14 @@ const short = (a: Allowed): boolean => (a.room ?? 0) < LEAST
 export async function chatState(k: Kit, who: Person, side: Side = 'eproject') {
   const on = !!setUp(k, who, side)
   const a = await allowed(k, who.id, side)
-  if (!a.may) return { on, may: false }
+  // said, so that an app that is ahead of this server by a few minutes is not told of the other one and takes it for this
+  const of = side === 'certiphase' ? { side } : {}
+  if (!a.may) return { on, may: false, ...of }
   const { models, efforts } = choices(a.open)
   return {
     on,
     may: true,
+    ...of,
     pays: !!a.pays,
     owner: !!a.owner,
     pence: a.pence ?? 0,

@@ -12,7 +12,7 @@ import type { Task } from '../try/tasks'
 import { openAi } from './state'
 
 /** How often it has had this done by the app for somebody, and said something about it afterwards. */
-function had(t: Tables, who: string, tool: string): number {
+export function had(t: Tables, who: string, tool: string): number {
   const chats = t.ai_chats.filter((c) => c.owner_id === who).map((c) => t.ai_said.filter((x) => x.chat_id === c.id))
   return chats.reduce((n, lines) => n + lines.filter((x: Row, i) => x.who === 'did' && x.more?.name === tool && !x.more.wrong && !x.more.dropped && lines.slice(i).some((y) => y.who === 'ai')).length, 0)
 }

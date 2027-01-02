@@ -27,11 +27,23 @@ export async function join(name, meta = {}) {
   const email = mail(name)
   const made = await call('/auth/v1/admin/users', { token: SERVICE, key: SERVICE, method: 'POST', body: { email, password: PASS, email_confirm: true, user_metadata: { name, agreed: 'true', ...meta } } })
   if (!made.ok) throw new Error(`${name}: ${JSON.stringify(made.data)}`)
+  return as(email, made.data.id)
+}
+/** Somebody who works for the creator's company and has nothing but Certiphase, asked to join as they would be. */
+export async function employee(boss, name) {
+  const email = mail(name)
+  const asked = await boss.fn('people', { do: 'invite', role: 'employee', email, name, link: true })
+  if (!asked.ok) throw new Error(`${name}: ${JSON.stringify(asked.data)}`)
+  const id = sql(`select id from profiles where email='${email}'`)
+  await call(`/auth/v1/admin/users/${id}`, { token: SERVICE, key: SERVICE, method: 'PUT', body: { password: PASS, email_confirm: true } })
+  return as(email, id)
+}
+async function as(email, id) {
   const { data } = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: PASS } })
   const token = data.access_token
   const rest = (path, method, body) => call(`/rest/v1/${path}`, { token, method, body, headers: { prefer: 'return=representation' } })
   const fn = (name, body) => call(`/functions/v1/${name}`, { token, method: 'POST', body, headers: { origin: 'http://localhost:5190' } })
-  return { email, id: made.data.id, token, get: (path) => rest(path), add: (path, body) => rest(path, 'POST', body), save: (path, body) => call(`/rest/v1/${path}`, { token, method: 'POST', body, headers: { prefer: 'return=representation,resolution=merge-duplicates' } }), set: (path, body) => rest(path, 'PATCH', body), del: (path) => rest(path, 'DELETE'), rpc: (f, body = {}) => rest(`rpc/${f}`, 'POST', body), fn, ai: (body) => fn('chat', body) }
+  return { email, id, token, get: (path) => rest(path), add: (path, body) => rest(path, 'POST', body), save: (path, body) => call(`/rest/v1/${path}`, { token, method: 'POST', body, headers: { prefer: 'return=representation,resolution=merge-duplicates' } }), set: (path, body) => rest(path, 'PATCH', body), del: (path) => rest(path, 'DELETE'), rpc: (f, body = {}) => rest(`rpc/${f}`, 'POST', body), fn, ai: (body) => fn('chat', body) }
 }
 /** Say something and listen until it is over, or until `until` has been heard. */
 export async function talk(who, body, until) {

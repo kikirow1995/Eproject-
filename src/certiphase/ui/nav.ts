@@ -30,6 +30,10 @@ let count = 0
 let step = false
 /** On the way out: the steps back are ours, and not somebody pressing Back. */
 let going = false
+/** What lies over the page without being a sheet, as the chat with the AI does on a phone, and how each is put away. */
+const lying: (() => void)[] = []
+/** How many things Back has to close before it goes to another page. */
+const over = () => getState().sheets.length + lying.length
 /** Inside somebody else's page the arrow is that page's, not ours. */
 const framed = () => window.top !== window.self
 const mark = (n: number, over = false) => framed() || history.pushState({ [KEY]: n, ...(over ? { over: 1 } : {}) }, '')
@@ -87,6 +91,8 @@ const keep = (who?: ID) => {
 }
 /** Whether any of it is on the screen. */
 let here = false
+/** For what goes on behind the rest of the app too: a page can only be gone to while the section is there to show it. */
+export const isHere = (): boolean => here
 /** Put away all that is open, one after another, as Close would. Not all of it goes: something half filled in is asked about, and they may want to go on with it. */
 async function allShut(): Promise<boolean> {
   for (let n = getState().sheets.length; n; n = getState().sheets.length) {
@@ -136,13 +142,14 @@ export function startNav(who: ID): () => void {
     left = undefined
     used = true
     for (let n = 1; n <= now; n++) mark(n)
+    if (!now && !step && over()) mark(0, (step = true))
   }, 120)
   const onPop = (e: PopStateEvent) => {
     if (going) return
     const st = e.state as Record<string, number> | null
     const n = Number(st?.[KEY] ?? 0)
-    const over = getState().sheets.length
-    if (n < now && over) {
+    const some = over()
+    if (n < now && some) {
       // something is open over the page: that is what goes, and the page stays
       history.go(now - n)
       leave()
@@ -153,9 +160,9 @@ export function startNav(who: ID): () => void {
     if (!n && !now) {
       if (!had || step) return
       // Back, on the front page: out, if there was nothing open to be closed first
-      if (!over) return history.back()
+      if (!some) return history.back()
       leave()
-      if (getState().sheets.length && !step) mark(0, (step = true))
+      if (over() && !step) mark(0, (step = true))
       return
     }
     if (!places[n] || n === now) return
@@ -178,16 +185,16 @@ function unwind(): Promise<void> {
   if (!n || framed()) return Promise.resolve()
   going = true
   return new Promise((done) => {
-    const over = () => {
-      removeEventListener('popstate', over)
+    const out = () => {
+      removeEventListener('popstate', out)
       clearTimeout(slow)
       places = [{ page: 'home' }]
       now = 0
       going = step = false
       done()
     }
-    const slow = setTimeout(over, 500)
-    addEventListener('popstate', over)
+    const slow = setTimeout(out, 500)
+    addEventListener('popstate', out)
     history.go(-n)
   })
 }
@@ -197,6 +204,12 @@ export function open(node: ReactNode): void {
   if (!now && !step) mark(0, (step = true))
   // what was said about the thing before would lie over this on a phone. What went wrong stays until it has been read
   setState((s) => ({ sheets: [...s.sheets, { key: ++count, node }], toasts: s.toasts.filter((t) => t.bad) }))
+}
+/** Something lies over the page for as long as what comes back is not called: Back puts it away, once nothing is open on top of it. */
+export function lies(away: () => void): () => void {
+  lying.push(away)
+  if (here && !now && !step) mark(0, (step = true))
+  return () => void (lying.includes(away) && lying.splice(lying.indexOf(away), 1))
 }
 /** Close this one, whatever else is open. */
 export const shutOne = (key: number): void => setState((s) => ({ sheets: s.sheets.filter((x) => x.key !== key) }))
@@ -222,16 +235,21 @@ export function asksFirst(key: number, ask: () => void): () => void {
 }
 /** Back, with something open: the same as pressing Close on it. */
 function leave(): void {
-  const ask = asking.get(getState().sheets.at(-1)?.key ?? 0)
+  const top = getState().sheets.at(-1)
+  if (!top && lying.length) return lying.at(-1)!()
+  const ask = asking.get(top?.key ?? 0)
   if (ask) ask()
   else close()
 }
 
 /** A few words at the bottom of the screen, with a way to take it back if there is one. */
-export function say(words: string, press?: { name: string; act: () => void }, bad = false): void {
+export const say = (words: string, press?: { name: string; act: () => void }, bad = false): void => void saying(words, press, bad)
+/** The same, and what is given back takes it away again. */
+export function saying(words: string, press?: { name: string; act: () => void }, bad = false): () => void {
   const key = ++count
   setState((s) => ({ toasts: [...s.toasts.slice(-2), { key, words, press, bad }] }))
   setTimeout(() => hush(key), press ? 7000 : bad ? 6500 : 3200)
+  return () => hush(key)
 }
 export const hush = (key: number) => setState((s) => ({ toasts: s.toasts.filter((t) => t.key !== key) }))
 /** A part of the app that is only fetched when it is wanted could not be had. */

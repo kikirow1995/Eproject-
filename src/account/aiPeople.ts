@@ -34,6 +34,12 @@ export async function rulesNow(): Promise<AiRules> {
   return { ...x, rate: Number(x.rate) }
 }
 
+/** Say how it is for everybody. */
+export async function sayForAll(x: Partial<AiRules>): Promise<void> {
+  const { error } = await db.from('ai_settings').update(x).eq('one', true)
+  if (error) throw new Error(error.message)
+}
+
 /** What has been said of somebody by name. */
 export interface AiPerson {
   id: ID

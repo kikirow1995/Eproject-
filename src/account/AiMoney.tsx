@@ -133,11 +133,11 @@ export function AiPrices({ all }: { all: All }) {
         )}
         <Fold title="Which Claude, and how hard it can think" say="For everybody but you, unless you say otherwise for somebody by name">
           {isIn('certiphase') && <div className="bold">In EProject</div>}
-          <ModelGrid open={now.open} onChange={(open) => put({ open })} />
+          <ModelGrid open={now.open} side="eproject" onChange={(open) => put({ open })} />
           {isIn('certiphase') && (
             <>
               <div className="bold">In Certiphase</div>
-              <ModelGrid open={now.cp_open} onChange={(cp_open) => put({ cp_open })} />
+              <ModelGrid open={now.cp_open} side="certiphase" onChange={(cp_open) => put({ cp_open })} />
             </>
           )}
         </Fold>

@@ -172,6 +172,12 @@
   padding: 0 6px;
   border-bottom: 1px solid var(--line);
 }
+/* a phone on its side with its keyboard up has only room for what is being written, and what it is sent with */
+@media (max-height: 520px) {
+  .kb-low .ai-head {
+    display: none;
+  }
+}
 .ai-head h2 {
   margin: 0 4px;
   font-size: 15px;

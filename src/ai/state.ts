@@ -17,6 +17,8 @@ export interface Can {
   on: boolean
   /** It is for whoever is signed in. */
   may: boolean
+  /** Which of the two apps that is about, where it was asked about the company's. A server from before there was one there does not say. */
+  side?: 'certiphase'
   /** It comes out of their credit, or their company's. */
   pays?: boolean
   /** They are the one who can put more in. */

@@ -13,6 +13,9 @@ import { arriveAt, go, leaveFor, type Place } from '../../certiphase/ui/nav'
 import { isAside, useStore } from '../../model/store'
 import { sendFile } from '../../platform/send'
 import { MADE_UP } from '../../account/state'
+import type { Tables } from '../../tour/server'
+import { teamAi } from '../../ai/team/way'
+import { accountOf } from './account'
 import { backendFor, type World } from './backend'
 import { company } from './company'
 import { ALEX, asItIs, no, SAM, team } from './now'
@@ -21,7 +24,8 @@ import { trainingIn } from './training'
 export { forget } from './now'
 
 export type Who = 'employee' | 'certiphase'
-const IDS: Record<Who, ID> = { employee: SAM, certiphase: ALEX }
+/** Who each of them is there. */
+export const IDS: Record<Who, ID> = { employee: SAM, certiphase: ALEX }
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 /** Whether everything that was done has gone, and what came of it is back. */
@@ -82,6 +86,8 @@ function theWorld(): World {
   team.was = asItIs()
   return world
 }
+/** The made-up account as they have it: what is asked of it from in there is the AI. The same one for as long as the company is. */
+export const accountThere = (t: Tables): Tables => (team.ai ??= accountOf(t, theWorld()))
 
 /** One of the two, as the section wants whoever it is opened for. The same one for as long as they are in it. */
 export function hostOf(who: Who): Host {
@@ -96,6 +102,11 @@ export function hostOf(who: Who): Host {
     me,
     backend: {
       ...backend,
+      // who has the AI is known to the made-up account, and the rest of it to the company
+      accounts: async () => {
+        const [all, { aiKnown }] = await Promise.all([backend.accounts(), import('../../tour/server')])
+        return all.map((a) => ({ ...a, ...aiKnown(a.id) }))
+      },
       send: (op) =>
         backend.send(op).catch((e: Error) => {
           team.no = e.message
@@ -109,6 +120,7 @@ export function hostOf(who: Who): Host {
     // on the device it is among the creator's own, by the name that the real one of the same day has: a payroll, or a calendar to be put on a phone
     save: async (blob, name) => void (await sendFile(blob, `Made up - ${name}`, name)),
     signOut: () => void import('../ways').then((w) => w.stop()),
+    ai: teamAi(boss),
     training: trainingIn(world, me),
     theme: {
       // the strip along the top goes by the app's own, and so does this: they are never different. The creator's is put by for as long as somebody else is there

@@ -3,7 +3,8 @@
 import { Archive, ArchiveRestore, Ban, BriefcaseBusiness, CalendarPlus, Camera, CheckCheck, ChevronRight, Clock, Copy, FileDown, FolderDown, NotebookPen, Pencil, Plus, ReceiptText, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { Fragment, type ReactNode, useMemo, useState } from 'react'
 import { clockOn, deleteJob, useOn } from '../data/acts'
-import { add, change, del, set, theHost, useChoices, useCp, useFull, useHas, useMe, useRow, useRows } from '../data/store'
+import { firstInvoice, invoiceIt, type Priced, UNPRICED } from '../data/doing'
+import { add, change, del, set, useChoices, useCp, useFull, useHas, useMe, useRow, useRows } from '../data/store'
 import { MATERIAL_STATE, TIME_KIND } from '../model/choices'
 import { isPaper, isPutAway, isSnap } from '../model/archive'
 import { boughtFor, costOf, isBought, isHourly, type Piece, termsOf, withMarkup } from '../model/charge'
@@ -29,7 +30,7 @@ import { AssignClient, EditJob } from './JobForm'
 import { CertForm } from './CertForm'
 import { AddMaterial, AddNote, AddPapers, BillRow, inFull, PhotosFor, useSees } from './JobSheets'
 import { ArchiveSheet, AttachCerts, bringBack, bringCert, InArchive, JobFile, useIssued } from './ArchiveSheet'
-import { FromEProject, Invoices, percent, type Priced, Pricing, reprice, Statement, UNPRICED, WhereItStands } from './Charges'
+import { FromEProject, Invoices, percent, Pricing, reprice, Statement, WhereItStands } from './Charges'
 import { InEProject } from './Linked'
 import { CostRow } from './Money'
 import { PaidCard, TakePayment, usePaid } from './Payments'
@@ -642,14 +643,10 @@ function Fixed({ job }: { job: Job }) {
   const by = rate ?? ((m?.vat_pence ?? null) === null ? last : undefined)
   const net = Number(m?.invoice_pence ?? 0)
   const put = (x: Parameters<typeof set<'money'>>[2]) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
-  // what it is invoiced for, until something else is put in: what is charged in EProject has the VAT on it that has been set there
-  const usual = theHost().eproject?.rates?.()
-  const pence = m?.invoice_pence ?? m?.quote_pence ?? null
-  const vat = full_ && pence && (m?.vat_pence ?? null) === null && usual?.own && usual.vat_rate ? vatAt(Number(pence), usual.vat_rate) : undefined
-  const first = { invoice_number: m?.invoice_number || job.number, invoice_pence: pence, ...(vat === undefined ? {} : { vat_pence: vat }) }
   const invoice = () => {
-    put({ invoiced_on: today(), ...first })
-    say(vat ? `Marked as invoiced, with VAT at ${usual!.vat_rate}%` : 'Marked as invoiced', { name: 'Undo', act: () => set('money', job.id, { invoiced_on: null, invoice_pence: m?.invoice_pence ?? null, invoice_number: m?.invoice_number ?? '', ...(vat === undefined ? {} : { vat_pence: null }) }) })
+    const { row, rate: vat } = firstInvoice(job)
+    const undo = invoiceIt(job.id, { invoiced_on: today(), ...row })
+    say(vat ? `Marked as invoiced, with VAT at ${vat}%` : 'Marked as invoiced', { name: 'Undo', act: undo })
   }
   const others = VAT_RATES.filter((r) => r !== rate)
   return (
@@ -661,7 +658,7 @@ function Fixed({ job }: { job: Job }) {
           <Pricing value={{ ...UNPRICED, ...m }} set={(x) => reprice(job.id, x)} beside={<Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />} />
           <div className="cp-two half">
             <Saved label="Invoice number" value={m?.invoice_number ?? ''} save={(invoice_number) => put({ invoice_number })} />
-            <Field label="Invoice date">{(id) => <LiveDay id={id} value={m?.invoiced_on ?? null} save={(d) => put({ invoiced_on: d, ...(d && !m?.invoiced_on ? first : {}) })} />}</Field>
+            <Field label="Invoice date">{(id) => <LiveDay id={id} value={m?.invoiced_on ?? null} save={(d) => put({ invoiced_on: d, ...(d && !m?.invoiced_on ? firstInvoice(job).row : {}) })} />}</Field>
           </div>
           <div className="cp-two half">
             <Pounds label="Invoice amount" value={m?.invoice_pence ?? null} set={(invoice_pence) => put({ invoice_pence, ...(by === undefined ? {} : { vat_pence: invoice_pence ? vatAt(invoice_pence, by) : null }) })} hint="Excluding VAT" />

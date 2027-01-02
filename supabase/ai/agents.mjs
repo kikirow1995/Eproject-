@@ -1,7 +1,8 @@
 // Who answers in the app's chat: Claude, with what it is told here about the app, the trade and whoever it is talking to. There is one
-// for each kind of account, as each can do different things. setup.mjs makes them in the creator's own Anthropic account and brings
+// for each kind of account, as each can do different things, and two more for Certiphase (team.mjs). setup.mjs makes them in the creator's own Anthropic account and brings
 // them up to what is here whenever this has changed. The function "chat" then only has to name one.
 // Every word of it is paid for each time something is asked, so it says what Claude could not know or would get wrong, and no more.
+import { TEAM, TEAM_BOSS, TEAM_WORDS } from './team.mjs'
 import { ASSET_KINDS, CUSTOMER, GROUND_KINDS, ITEM_KINDS, TRADE } from './tools.mjs'
 
 /** What each is to begin with. Every chat says for itself which model it is to be and how hard it is to think. */
@@ -202,7 +203,7 @@ What only they have:
 - **Shared jobs and notes**: every engineer's jobs and notes.
 - **Learning**: lessons in the trade for those who work for them, a few words to a slide, shown on the example builds. Asked for one, write it with lesson: see that there is none like it, read the rules, choose the build that shows it best, write it, go through the pictures, put right what is wrong, and send it. It waits for them there, as those that others write do and those that come with the app, and nobody learns from any of them before they have said yes. That you cannot do for them. Then tell them what is in it, and which limits, figures, regulations and steps you are not certain of: they know the trade, and will look those up.
 - **Library**, **To look at**: what others have offered for everybody, to say yes or no to.
-- **Certiphase**, on the bar along the top: the section for their own company and its employees. You cannot see into it or work in it.
+- **Certiphase**, on the bar along the top: the section for their own company, its jobs, its money and its employees. You cannot see into it or work in it from here: it has an assistant of its own, with **Ask AI** at the top of it.
 Apart from writing a lesson, none of these can be changed by you. Say where to go, and open the page if they like.`
 
 // ───────────────────────── for customers ─────────────────────────
@@ -246,6 +247,8 @@ export const AGENTS = {
   creator: agent('EProject assistant (creator)', 'Answers whoever runs the app, and draws and changes their builds for them.', [WHO, CREATOR, BUILDING, TRADEWORK], TRADE),
   engineer: agent('EProject assistant (engineer)', 'Answers electricians, and draws and changes their builds for them.', [WHO, ENGINEER, BUILDING, TRADEWORK], TRADE),
   customer: agent('EProject assistant (customer)', 'Helps customers to look round their home and to ask for work.', [WHO, CUSTOMERS, ITEMS_FOR_THEM], CUSTOMER),
+  boss: agent('Certiphase assistant (creator)', "Runs the company's jobs, calendar, hours and money with its creator.", TEAM_WORDS.boss, TEAM_BOSS),
+  employee: agent('Certiphase assistant (employee)', 'Helps those who work for the company with their own jobs, hours and leave.', TEAM_WORDS.employee, TEAM),
 }
 /** What the server function calls each of them. */
-export const KEYS = { creator: 'CHAT_CREATOR', engineer: 'CHAT_ENGINEER', customer: 'CHAT_CUSTOMER' }
+export const KEYS = { creator: 'CHAT_CREATOR', engineer: 'CHAT_ENGINEER', customer: 'CHAT_CUSTOMER', boss: 'CHAT_TEAM_BOSS', employee: 'CHAT_TEAM' }

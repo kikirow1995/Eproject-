@@ -7,17 +7,14 @@ import { shut } from '../../supabase/functions/_shared/chatSay'
 import { cardName } from '../account/card'
 import { whichAccount } from '../account/api'
 import './spend.css'
-import { EACH, lookAtSpend, openMySpend, type Spend, useSpend, worthShowing } from './spend'
+import { atCost, EACH, lookAtSpend, openMySpend, type Spend, useSpend, worthShowing } from './spend'
 import { Meter, ThisWeek } from './SpendChart'
 import { useAi, useAsk } from './state'
 import { pounds2 } from './text'
 
 /** A line under it: what comes next, or why it has stopped. */
 function next(it: Exclude<Spend, { kind: 'ours' }>): string {
-  if (it.kind === 'creator') {
-    const week = it.weeks.at(-1)
-    return week && week.others > 0 ? `At what Anthropic charge. Others used ${pounds2(week.others)} and were charged ${pounds2(week.charged)}.` : 'At what Anthropic charge, for you and those you pay for. There is no limit on it.'
-  }
+  if (it.kind === 'creator') return atCost(it)
   if (it.why === 'week' || it.why === 'card' || (it.why === 'credit' && it.used > 0)) return shut(it)
   if (!it.owner) return 'Your company pays for it.'
   if (it.left > 0) return `${pounds2(it.left)} of what was put in for it is left.`

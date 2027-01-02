@@ -447,7 +447,7 @@ describe('the chat', () => {
     await say('Make a note that the loft is boarded')
     await say('What is still to be done on this build?')
     expect(chats()).toHaveLength(1)
-    expect(chats()[0]).toMatchObject({ owner_id: made.me, title: 'Make a note that the loft is boarded', status: 'idle', pence: 0, job_id: job().id })
+    expect(chats()[0]).toMatchObject({ owner_id: made.me, side: 'eproject', title: 'Make a note that the loft is boarded', status: 'idle', pence: 0, job_id: job().id })
     expect(chats()[0].id).toMatch(new RegExp(`^${MADE_UP}[0-9a-f]{12}$`))
     // it is put down, for them to see what it comes to
     expect(made.tables.ai_credit.map((x) => [x.what, x.pence, x.by_id, x.chat_id === chats()[0].id, x.cents > 0])).toEqual(Array(2).fill(['used', 0, made.me, true, true]))
@@ -456,7 +456,11 @@ describe('the chat', () => {
     const { chat: id, said } = A()
     chat.newChat()
     expect(A().said).toEqual([])
+    // one that was had on the other side of the app is listed there, and not here
+    chats().push({ ...chats()[0], id: `${MADE_UP}0000000000cc`, side: 'certiphase' })
     await chat.lookForChats()
+    expect(A().list?.map((c) => c.id)).toEqual([id])
+    chats().pop()
     await chat.openChat(id!)
     expect(A().said).toEqual(said)
     await chat.renameChat(id!, 'The loft')

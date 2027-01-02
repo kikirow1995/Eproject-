@@ -1,18 +1,45 @@
-// Who can use which of the two apps. The creator gives and takes away each on its own, and nobody else can.
+// Who can use which of the two apps, and the AI in each. The creator gives and takes away each on its own, and nobody else can.
 
-import { Building2, HardHat, UserPlus, UserRound } from 'lucide-react'
-import { useState } from 'react'
+import { Building2, HardHat, SlidersHorizontal, Sparkles, UserPlus, UserRound } from 'lucide-react'
+import { type ReactNode, Suspense, useState } from 'react'
 import type { Account } from '../data/backend'
 import { accounts, sync, theHost, useCp } from '../data/store'
 import { type App, APPS, askAbout, called, saidOf, whoIs } from '../model/access'
 import { ago } from '../model/when'
-import { Btn, Card, Empty, Face, Head, Note, Pill, Search, sure, Toggle, useAsked, useSome } from '../ui/kit'
-import { go, oops, open, say } from '../ui/nav'
+import { Btn, Card, Empty, Face, Head, Note, Pill, Search, Sheet, sure, Toggle, useAsked, useSome } from '../ui/kit'
+import { close, go, oops, open, say } from '../ui/nav'
 import { AddPerson } from './Team'
 
-/** The two switches for one of them. Each is asked about first, in the words for what it will do. */
+/** What is the app's own in one of the section's sheets. It is fetched once it is wanted, and only the sheet waits for it. */
+const Theirs = ({ children }: { children: ReactNode }) => <Suspense fallback={<p className="cp-2">Loading…</p>}>{children}</Suspense>
+/** What the AI does for one of them: all of it is the app's own, and is so as soon as it is switched. */
+function WhatItDoes({ a, done }: { a: Account; done: () => void }) {
+  const { For } = theHost().ai!.people!
+  return (
+    <Sheet title={`The AI for ${called(a)}`} wide loses={false} foot={<Btn as="lead" onClick={close}>Done</Btn>}>
+      <Theirs>
+        <For a={a} changed={done} />
+      </Theirs>
+    </Sheet>
+  )
+}
+function ForEverybody({ done }: { done: () => void }) {
+  const { All } = theHost().ai!.people!
+  return (
+    <Sheet title="The AI for everybody" wide loses={false} foot={<Btn as="lead" onClick={close}>Done</Btn>}>
+      <Theirs>
+        <All changed={done} />
+      </Theirs>
+    </Sheet>
+  )
+}
+
+/** The switches for one of them: each of the two apps, which is asked about first in the words for what it will do, and the AI in it. */
 export function Switches({ a, done }: { a: Account; done: () => void }) {
   const [busy, setBusy] = useState(false)
+  /** What has just been switched, until the list has it as well. */
+  const [now, setNow] = useState<Partial<Record<App, boolean>>>({})
+  const ai = theHost().ai?.people
   const change = async (app: App, on: boolean) => {
     setBusy(true)
     try {
@@ -25,21 +52,45 @@ export function Switches({ a, done }: { a: Account; done: () => void }) {
     done()
     setBusy(false)
   }
+  // nothing is lost by this one, and it can be put back as quickly, so nobody is asked
+  const changeAi = async (app: App, on: boolean) => {
+    setNow((x) => ({ ...x, [app]: on }))
+    try {
+      await ai!.give(a, app, on)
+      say(`The AI in ${APPS[app]} is ${on ? 'on' : 'off'} for ${called(a)}`)
+    } catch (e) {
+      setNow((x) => ({ ...x, [app]: undefined }))
+      oops(e)
+    }
+    done()
+  }
   return (
     <div className="cp-switches" role="group" aria-label={`Access for ${called(a)}`} aria-busy={busy}>
       {(['certiphase', 'eproject'] as const).map((app) => (
-        <Toggle
-          key={app}
-          on={a[app]}
-          set={(on) => {
-            if (busy) return
-            const { title, words, yes } = askAbout(a, app, on)
-            sure({ title, children: words, yes, as: on ? 'lead' : 'stop', act: () => void change(app, on) })
-          }}
-        >
-          {APPS[app]}
-        </Toggle>
+        <div key={app} className="cp-switch" role="group" aria-label={APPS[app]}>
+          <Toggle
+            on={a[app]}
+            set={(on) => {
+              if (busy) return
+              const { title, words, yes } = askAbout(a, app, on)
+              sure({ title, children: words, yes, as: on ? 'lead' : 'stop', act: () => void change(app, on) })
+            }}
+          >
+            {APPS[app]}
+          </Toggle>
+          {ai && a[app] && a[`ai_${app}`] !== undefined && (
+            <Toggle on={now[app] ?? !!a[`ai_${app}`]} set={(on) => void changeAi(app, on)}>
+              The AI
+            </Toggle>
+          )}
+        </div>
       ))}
+      {ai && (a.certiphase || a.eproject) && a.ai_own !== undefined && (
+        <Btn small onClick={() => open(<WhatItDoes a={a} done={done} />)}>
+          <SlidersHorizontal size={15} />
+          What the AI does
+        </Btn>
+      )}
     </div>
   )
 }
@@ -56,10 +107,17 @@ export function AccessPage() {
   const words = q.trim().toLowerCase().split(/\s+/)
   // one from before this could be asked of it knows only the staff, and can change nothing here
   const old = got?.some((a) => a.old)
+  const ai = !!theHost().ai?.people && !!got?.some((a) => a.ai_own !== undefined)
   const list = (old ? [] : (got ?? [])).filter((a) => words.every((w) => `${a.name} ${a.email} ${a.company}`.toLowerCase().includes(w)))
   return (
     <div className="cp-page cp-narrow">
-      <Head title="App access" under="Certiphase and EProject are switched on separately for each person. Only you can change this.">
+      <Head title="App access" under={`Certiphase${ai ? ', EProject and the AI in each' : ' and EProject'} are switched on separately for each person. Only you can change this.`}>
+        {ai && (
+          <Btn onClick={() => open(<ForEverybody done={again} />)}>
+            <Sparkles size={17} />
+            AI settings
+          </Btn>
+        )}
         <Btn as="lead" onClick={() => open(<AddPerson />)}>
           <UserPlus size={17} />
           Add employee

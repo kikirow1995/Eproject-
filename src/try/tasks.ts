@@ -4,6 +4,7 @@
 
 import { openPeople } from '../account/people'
 import { openAi } from '../ai/state'
+import { TEAM_AI_TASKS } from '../ai/team/tries'
 import { AI_TASKS } from '../ai/tries'
 import { openAt, openSettings } from '../features/jobs'
 import { isPlain } from '../model/library'
@@ -934,4 +935,4 @@ const WORK = as('work', [
   },
 ])
 
-export const TASKS: Task[] = [...BOSS, ...OWNER, ...STAFF, ...FREE, ...UNPAID, ...CUSTOMER, ...PACKAGE, ...LET_IN, ...NOT_PAID_YET, ...ASKED, ...HOME_CLIENT, ...TRADE, ...SITE, ...WORK, ...AI_TASKS, ...TEAM_TASKS]
+export const TASKS: Task[] = [...BOSS, ...OWNER, ...STAFF, ...FREE, ...UNPAID, ...CUSTOMER, ...PACKAGE, ...LET_IN, ...NOT_PAID_YET, ...ASKED, ...HOME_CLIENT, ...TRADE, ...SITE, ...WORK, ...AI_TASKS, ...TEAM_TASKS, ...TEAM_AI_TASKS]

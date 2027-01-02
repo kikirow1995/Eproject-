@@ -21,6 +21,8 @@ export const team: {
   shown?: number
   /** The lists of the made-up account, for what the two have in common, which is the lessons. */
   account?: Tables
+  /** The same as they are for whoever is in the company, who only has the AI from there (account.ts). */
+  ai?: Tables
 } = {}
 
 /** As it is at this moment. What is in it is only ever put in place of what was there, so this stays as it is. */
@@ -38,11 +40,11 @@ export function since<T>(was: typeof team.was, told: () => T): T {
 
 /** All of it as it was at first, the next time that anybody goes in. */
 export function forget(): void {
-  team.world = team.was = team.no = team.account = undefined
+  team.world = team.was = team.no = team.account = team.ai = undefined
 }
 /** The same, but the one that there is now can be gone back to: for as long as everything there is to try is gone through by itself. Not while anybody is in it. */
 export function putBy(): () => void {
-  const { world, was } = team
+  const { world, was, ai } = team
   forget()
-  return () => void Object.assign(team, { world, was, no: undefined })
+  return () => void Object.assign(team, { world, was, ai, no: undefined })
 }

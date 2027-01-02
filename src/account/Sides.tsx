@@ -55,7 +55,8 @@ export function JobThere({ id }: { id: ID }) {
     </div>
   ))
 }
-const leave = () => (out ? out(toEProject) : toEProject())
+/** Out of the Certiphase part, where it is on the screen, by the way that minds its own steps. */
+export const leave = (): void => (out ? out(toEProject) : toEProject())
 
 /** `both`: whether there is a bar. The page under it is the same one either way, so that nothing half done on it is lost as the bar comes or goes. */
 export function Sides({ both, children }: { both: boolean; children: ReactNode }) {

@@ -36,7 +36,7 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
             </p>
             <h3>The AI</h3>
             <p>
-              Where it is switched on for you, you can ask Claude, made by Anthropic, questions, and have it draw and change your builds. It can get things wrong: check what it says and what it does before you rely on it, and before you sign anything it has filled in. If you pay for it, what you use is added up at what it came to, our fee included, and £10 is taken from your card each time it reaches £10. You say how much can be used in a week, and can stop it at any time: what you have used by then is paid for first.
+              Where it is switched on for you, you can ask Claude, made by Anthropic, questions, and have it do things in the app for you, such as drawing and changing your builds. It can get things wrong: check what it says and what it does before you rely on it, and before you sign anything it has filled in. If you pay for it, what you use is added up at what it came to, our fee included, and £10 is taken from your card each time it reaches £10. You say how much can be used in a week, and can stop it at any time: what you have used by then is paid for first.
             </p>
             <h3>If your membership stops</h3>
             <p>Engineers can still open, print and download everything they have made. Customers cannot look at their builds again until it is restarted.</p>
@@ -62,7 +62,7 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
             <h3>Who else handles it</h3>
             <p>It is stored for us by Supabase. Payments are taken by Stripe: your card number goes straight to them and never comes to us. We are told what kind of card it is, its last four numbers and when it runs out, so that you can see which one pays. If you have said that you will pay for the AI, £10 is taken from it each time that £10 has been used. You say how much can be used in a week, and can stop it at any time, on your Account page.</p>
             <p>
-              If you use the AI, or have a board read from a photo, it is done by Anthropic, in the United States. What you write to it, the pictures you send it, and what it reads of the build you are asking about go to them. A chat is seen only by you: not even the creator can read it. Deleting it deletes it there as well, and what they hold is deleted in any case once you have not used it for two months.
+              If you use the AI, or have a board read from a photo, it is done by Anthropic, in the United States. What you write to it, the pictures you send it, and what it reads of the build or the work you are asking about go to them. A chat is seen only by you: not even the creator can read it. Deleting it deletes it there as well, and what they hold is deleted in any case once you have not used it for two months.
             </p>
             <h3>Your rights</h3>
             <p>You can ask to see what is held about you, to have it put right, or to have it deleted. Some certificates have to be kept for a time by law.</p>

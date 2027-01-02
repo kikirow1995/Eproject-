@@ -4,6 +4,7 @@
 
 import { CalendarClock, Camera, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, ListTodo, Pencil, Plus, Repeat, RotateCcw, Send, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
+import { answer, pass, unpass } from '../data/acts'
 import { add, change, del, set, useCp, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { paidBy } from '../model/bonus'
 import { onlyChanged } from '../model/jobs'
@@ -153,12 +154,7 @@ const Kept = ({ note, photos }: { note?: string; photos: ReturnType<typeof usePh
 )
 
 /** The creator has done one of their own. */
-function finish(t: Turn, note = ''): void {
-  const id = t.done?.id ?? turnId('done', t.todo, t.who, t.due)
-  if (t.done) set('dones', id, { said: 'done', note })
-  else add('dones', { id, todo_id: t.todo.id, staff_id: t.who, due_on: t.due, said: 'done', note })
-  say('Task completed', { name: 'Undo', act: () => (t.done ? set('dones', id, { said: t.done.said, note: t.done.note }) : del('dones', id)) })
-}
+const finish = (t: Turn, note = ''): void => say('Task completed', { name: 'Undo', act: answer(t, 'done', note) })
 /** One of the creator's own. */
 function Own({ t }: { t: Turn }) {
   const { todo, done } = t
@@ -205,17 +201,17 @@ function Say({ t }: { t: Turn }) {
   const photos = usePhotos(id)
   const locked = t.state === 'met'
   /** What was said about it not being done is no help once it is. */
-  const answer = (k: 'done' | 'not') => {
+  const pick = (k: 'done' | 'not') => {
     setSaid(k)
     if (done && note === (k === done.said ? '' : done.note)) setNote(k === done.said ? done.note : '')
   }
   const short = said === 'done' && todo.photo && !photos.length
   const send = () => {
-    if (done) set('dones', id, { said, note: note.trim() })
-    else add('dones', { id, todo_id: todo.id, staff_id: me.id, due_on: t.due, said, note: note.trim() })
+    if (!said) return
+    const back = answer(t, said, note.trim())
     close()
     // in an account that has not been brought up to date a first answer is there for good, and can only be changed
-    say(said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', done || latest ? { name: 'Undo', act: () => (done ? set('dones', id, { said: done.said, note: done.note }) : del('dones', id)) } : undefined)
+    say(said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', done || latest ? { name: 'Undo', act: back } : undefined)
   }
   return (
     <Sheet mid title={todo.title} foot={locked ? <Btn as="lead" big onClick={close}>Done</Btn> : <Btn as="lead" big disabled={!said || short} onClick={send}><Send size={17} />{done ? 'Update' : 'Send to manager'}</Btn>}>
@@ -230,7 +226,7 @@ function Say({ t }: { t: Turn }) {
           <Named label="Is it completed?">
             <div className="cp-two half" role="radiogroup" aria-label="Is it completed?">
               {([['done', 'Completed', <CircleCheck key="i" size={18} />], ['not', 'Not completed', <CircleX key="i" size={18} />]] as const).map(([k, name, icon]) => (
-                <button key={k} type="button" role="radio" aria-checked={said === k} className={cls('cp-answer', k)} onClick={() => answer(k)}>{icon}{name}</button>
+                <button key={k} type="button" role="radio" aria-checked={said === k} className={cls('cp-answer', k)} onClick={() => pick(k)}>{icon}{name}</button>
               ))}
             </div>
           </Named>
@@ -244,16 +240,6 @@ function Say({ t }: { t: Turn }) {
 
 // ── for the creator ──
 
-/** Sign one off, send it back, or take back whichever it was. */
-export function pass(t: Turn, passed: boolean | null, reply = ''): void {
-  const id = t.pass?.id ?? turnId('pass', t.todo, t.who, t.due)
-  if (passed === null) return del('passes', id)
-  if (t.pass) set('passes', id, { passed, reply })
-  else add('passes', { id, todo_id: t.todo.id, staff_id: t.who, due_on: t.done?.due_on ?? t.due, passed, reply })
-}
-/** As it was before it was signed off just now. */
-const undo = (t: Turn) => () => (t.pass ? set('passes', t.pass.id, { passed: t.pass.passed, reply: t.pass.reply }) : pass(t, null))
-
 function Judge({ t }: { t: Turn }) {
   const s = useCp((x) => x.all.staff[t.who])
   const { todo, done } = t
@@ -264,7 +250,7 @@ function Judge({ t }: { t: Turn }) {
   const give = (passed: boolean | null) => {
     pass(t, passed, reply.trim())
     close()
-    say(passed ? (met ? 'Message saved' : 'Task signed off') : passed === false ? `Returned to ${name}` : 'Sign-off removed', { name: 'Undo', act: passed === null ? () => add('passes', t.pass!) : undo(t) })
+    say(passed ? (met ? 'Message saved' : 'Task signed off') : passed === false ? `Returned to ${name}` : 'Sign-off removed', { name: 'Undo', act: passed === null ? () => add('passes', t.pass!) : unpass(t) })
   }
   return (
     <Sheet
@@ -306,7 +292,7 @@ function ToCheck({ list }: { list: Turn[] }) {
   return (
     <Card className="none" title="To sign off" more={<span className="cp-count">{list.length}</span>}>
       <div className="cp-list">
-        {shown.map((t) => <TurnRow key={t.done!.id} t={t} who more={<Btn small as="lead" onClick={() => (pass(t, true), say('Task signed off', { name: 'Undo', act: undo(t) }))}>Sign off</Btn>} />)}
+        {shown.map((t) => <TurnRow key={t.done!.id} t={t} who more={<Btn small as="lead" onClick={() => (pass(t, true), say('Task signed off', { name: 'Undo', act: unpass(t) }))}>Sign off</Btn>} />)}
         {more}
       </div>
     </Card>

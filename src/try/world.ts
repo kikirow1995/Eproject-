@@ -110,7 +110,7 @@ const ways: Ways = {
   leave: () => import('./ways').then((w) => w.stop()),
 }
 /** Asked for each time: what it is in the middle of saying is kept in there, and whoever is there now is the one it is said to. */
-const theAi = async (): Promise<Ways['ai']> => (await import('../ai/pretend')).openAi(visit!.tables, useAccount.getState().me!)
+const theAi = async (): Promise<Ways['ai']> => (await import('../ai/pretend')).openAi((inTeam(on()) && team.ai) || visit!.tables, useAccount.getState().me!)
 
 // a customer who has just paid can see what is in their account, and what is shared with them is fetched
 useAccount.subscribe(({ me }, was) => {
@@ -141,12 +141,12 @@ async function lay(v: Visit, who: PersonId): Promise<void> {
   v.table.clear()
   nothingOver()
   if (inTeam(who)) {
-    // on this side there is only somebody who is made up, and nobody to be asked for anything
-    await v.stand.signIn(v.tables, v.files, WHO.boss)
-    v.stand.shut()
+    // they are in a company of their own, which answers for what is on this side. The account is only asked for the AI
+    const { accountThere, IDS, enterTeam } = await theTeam()
+    await v.stand.signIn(accountThere(v.tables), v.files, IDS[who], ways)
     useTry.setState({ on: who })
     team.account = v.tables
-    await (await theTeam()).enterTeam(who)
+    await enterTeam(who)
     v.moving = false
     return
   }

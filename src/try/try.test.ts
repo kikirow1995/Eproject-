@@ -320,7 +320,7 @@ describe('the people, and what there is to try', () => {
 
   it('has none of it fetched before it is wanted: the door to the app has only who they are', () => {
     // the AI's part of it is with the rest of the AI, and is fetched with the list
-    const all = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.|^try|^ai.(tries|pretend)/.test(f))
+    const all = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.|^try|^ai.(team.)?(tries|pretend)/.test(f))
     const taken = all.flatMap((f) => [...readFileSync(join('src', f), 'utf8').matchAll(/^import (type )?.* from '[./]*\/try\/([\w/]+)'/gm)].filter(([, words]) => !words).map(([, , what]) => what))
     expect(new Set(taken)).toEqual(new Set(['state']))
     expect(readFileSync('src/try/state.ts', 'utf8').match(/^import (?!type ).*/gm)).toEqual(["import { create } from 'zustand'"])

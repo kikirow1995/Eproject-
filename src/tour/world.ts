@@ -80,6 +80,7 @@ const accountParts = () =>
         import('../features/things/making'),
         import('../account/theirs'),
         import('../ai/state'),
+        import('../ai/team/state'),
         import('../platform/me'),
         import('../platform/who'),
         import('../ai/spend'),
@@ -103,9 +104,9 @@ export interface Stand {
 export async function makeStand(): Promise<Stand | undefined> {
   const parts = accountsOn && accountParts()
   if (!parts) return undefined
-  const [, { openServer, shutServer }, api, sync, papers, requests, people, packs, feedback, lessons, shown, boardPhoto, library, { useMaking }, { useTheirs }, { useAi }, { signedInAs }, { setWho, who }, { useSpend }] = await parts
+  const [, { openServer, shutServer }, api, sync, papers, requests, people, packs, feedback, lessons, shown, boardPhoto, library, { useMaking }, { useTheirs }, { useAi }, { useTeamAi }, { signedInAs }, { setWho, who }, { useSpend }] = await parts
   /** All that is known of the account of whoever is signed in. One that is not here would show them their own things in a demo. */
-  const theirs: AnyStore[] = [useAccount, useListed, useTested, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, lessons.useLessons, shown.useShown, boardPhoto.useBoards, library.useLibrary, useMaking, useAi, useSpend]
+  const theirs: AnyStore[] = [useAccount, useListed, useTested, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, lessons.useLessons, shown.useShown, boardPhoto.useBoards, library.useLibrary, useMaking, useAi, useTeamAi, useSpend]
   const asItIs = () => ({ of: theirs.map((s) => s.getState()), who: who(), name: useAccount.getState().me?.name })
   let had = asItIs()
   /** Somebody else has been put in their place. */
@@ -117,6 +118,7 @@ export async function makeStand(): Promise<Stand | undefined> {
   return {
     async settled() {
       if (useAi.getState().busy) throw new Error('Your AI is at work on a build. Wait for it to finish, or stop it, then try again.')
+      if (useTeamAi.getState().busy) throw new Error('Your AI is at work in Certiphase. Wait for it to finish, or stop it, then try again.')
       if (boardPhoto.sending()) throw new Error('Your photos are still being sent to be read. Try again in a moment.')
       // not for ever: with a poor signal it may be a long time
       const until = Date.now() + 8000
