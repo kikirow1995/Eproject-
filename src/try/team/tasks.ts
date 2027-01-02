@@ -230,12 +230,12 @@ const ALEXS: Said[] = [
   },
   {
     id: 'give', part: 'Jobs', name: 'Give a waiting job a day', at: { page: 'calendar' },
-    say: 'Drag a job from Unscheduled jobs on to a day, or press it and choose who and when. They are told, and it is in their calendar.',
+    say: 'Press Unscheduled to see the jobs that wait. Drag one on to a day, or press it and choose who and when. They are told, and it is in their calendar.',
     worked: () => all([any('visits', (v, was) => !was && waited(v)), 'No waiting job has been given a day.'], [any('visits', (v, was) => !was && v.job_id && any('alerts', (a) => a.kind === 'booked' && a.ref === v.id)), NOT_TOLD]),
   },
   {
     id: 'move', part: 'Jobs', name: 'Move a visit to another day', at: { page: 'calendar' },
-    say: 'Drag a visit to another day or person, or press it and change the date. Whoever it is for is told.',
+    say: 'Drag a visit to another time, day or person, or press it and change the date. With a finger, hold it for a moment first. Whoever it is for is told.',
     worked: () => all([any('visits', moved), 'No visit has been moved.'], [any('visits', (v, was) => moved(v, was) && any('alerts', (a) => a.kind === 'booked' && a.ref === v.id)), NOT_TOLD]),
   },
   {
