@@ -4,7 +4,7 @@
 import { addFile, ready, type Ready } from '../../certiphase/data/files'
 import { sendFeedback } from '../../certiphase/data/feedback'
 import { agreeAll, book, clockOff, clockOn, decideLeave, move, onNow, readAlerts, sawIt, sendWeek, wrapUp } from '../../certiphase/data/acts'
-import { addCharge, invoiceOn, makeJob, payNow, remindedOf, UNPRICED } from '../../certiphase/data/doing'
+import { acceptQuote, addCharge, billNow, BLANK, freshQuote, invoiceOn, makeDone, makeJob, payNow, remindedOf, saveQuote, UNPRICED } from '../../certiphase/data/doing'
 import { newId } from '../../certiphase/data/rules'
 import { add, choicesNow, listOf, set, sync, theHost, useCp } from '../../certiphase/data/store'
 import { READY_MADE } from '../../certiphase/model/bonus'
@@ -117,6 +117,14 @@ const DOES: Record<string, () => unknown> = {
     if (turn.done) set('dones', id, { said: 'done', note: 'All of it is back in its place' })
     else add('dones', { id, todo_id: turn.todo.id, staff_id: SAM, due_on: turn.due, said: 'done', note: 'All of it is back in its place' })
   },
+  'employee/private'() {
+    const id = add('todos', { title: 'Ask about a roof rack for the van', about: '', staff: [], every: 'once', days: [], starts_on: ahead(2), ends_on: null, photo: false, private: true, told: false, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '' })
+    set('todos', id, { staff: [TOM], told: true })
+  },
+  'employee/below'() {
+    const t = the(toSignOff(all(), SAM)[0], 'task that Sam gave out to sign off')
+    add('passes', { id: turnId('pass', t.todo, t.who, t.due), todo_id: t.todo.id, staff_id: t.who, due_on: t.done?.due_on ?? t.due, passed: true, reply: 'Thank you' })
+  },
   'employee/measure': () => set('answers', the(rows('answers').find((a) => a.staff_id === SAM && a.said === 'not'), 'measure that is not done').id, { said: 'done', note: 'All of them tested today' }),
   async 'employee/sign'() {
     const h = the(handedOf(all(), SAM).now, 'list to sign')
@@ -143,6 +151,16 @@ const DOES: Record<string, () => unknown> = {
     add('money', { id, quote_pence: 42000 })
     choicesNow().tasks.forEach((text, sort) => add('tasks', { job_id: id, text, sort }))
     book({ job_id: id, starts: at(ahead(6), '08:00'), ends: at(ahead(6), '12:30'), staff: [SAM] })
+  },
+  async 'certiphase/done'() {
+    const n = rows('visits').length
+    const { id } = await makeDone({
+      job: { title: 'Outdoor socket', about: 'A double socket on the back wall, fed from the kitchen ring through a fused spur.' },
+      client: { ...BLANK, name: 'Mr K. Dunn', phone: '01632 960 331', address: '4 Mill Cottages\nWestbury', postcode: 'BA13 4YA' },
+      price: { ...UNPRICED, quote_pence: 18500 }, on: addDays(today(), -1), hours: [{ staff: ALEX, on: addDays(today(), -1), mins: 150 }], materials: [{ name: 'Outdoor double socket', qty: 1, unit: 'each', pence: 1650 }],
+    }, (e) => { throw e })
+    the(billNow(id), 'price to invoice')
+    if (rows('visits').length !== n) throw new Error('Something was put in the calendar for it.')
   },
   'certiphase/give': () => book({ job_id: the(rows('jobs').find((j) => j.status === 'new' && team.was?.all.jobs[j.id]?.status === 'new'), 'job without a day').id, starts: at(ahead(2), '13:00'), ends: at(ahead(2), '15:00'), staff: [TOM] }),
   'certiphase/move'() {
@@ -174,6 +192,16 @@ const DOES: Record<string, () => unknown> = {
     invoiceOn(j, today())
     if (!all().money[j.id].due_on) throw new Error('It does not say by when it is to be paid.')
     add('payments', { job_id: j.id, on_day: today(), pence: balance(all().money[j.id], []), how: 'bank', note: '' })
+  },
+  async 'certiphase/quote'() {
+    const made = the(saveQuote({ ...freshQuote(), title: 'Lights for the yard', about: '', address: '', postcode: '', lines: [{ id: newId(), words: 'LED floodlight with a sensor, fitted', qty: 4, pence: 9500 }, { id: newId(), words: 'Discount for all four', qty: 1, pence: -3000 }] }, the(rows('clients')[0], 'client').id), 'quote')
+    const { quotePdf } = await import('../../certiphase/data/quote')
+    const q = all().quotes[made.id]
+    const { blob } = await quotePdf(q, all().clients[q.client_id!], payNow())
+    if (blob.size < 2000) throw new Error('The quote did not come out as a PDF.')
+    set('quotes', q.id, { state: 'sent', sent_on: today() })
+    const { job } = acceptQuote(q.id)
+    if (all().money[job].quote_pence !== 35000) throw new Error('The job is not at the price on the quote.')
   },
   async 'certiphase/remind'() {
     const late = the(overdue(all(), payNow().days, today())[0], 'invoice that is overdue')
@@ -229,11 +257,13 @@ const DOES: Record<string, () => unknown> = {
     await sync()
     if ((await backend.accounts()).find((a) => a.id === PRIYA)?.eproject === had) throw new Error('It stayed as it was.')
   },
+  'certiphase/ranks': () => set('staff', TOM, { above: all().staff[TOM].above === SAM ? null : SAM }),
   'certiphase/pay'() {
     const now = the(ratesOf(all(), SAM).at(-1), 'rate of Sam’s')
     add('rates', { staff_id: SAM, from_on: today(), hour_pence: now.hour_pence + 50, cost_pence: now.cost_pence + 60 })
   },
   'certiphase/task': () => add('todos', { title: 'Return the spare RCBOs', about: 'To the store, with the label on.', staff: [SAM], every: 'once', days: [], starts_on: ahead(3), ends_on: null, photo: false, private: false, told: true, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '' }),
+  'certiphase/private': () => add('todos', { title: 'Look at a second unit', about: '', staff: [], every: 'once', days: [], starts_on: ahead(5), ends_on: null, photo: false, private: true, told: false, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '' }),
   'certiphase/pass'() {
     const t = the(toSignOff(all(), ALEX)[0], 'task to sign off')
     add('passes', { id: turnId('pass', t.todo, t.who, t.due), todo_id: t.todo.id, staff_id: t.who, due_on: t.done?.due_on ?? t.due, passed: true, reply: '' })

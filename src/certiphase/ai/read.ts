@@ -18,8 +18,11 @@ import { balance as daysLeft, comesTo, covers, days as daysSaid, holidayLeft, ne
 import { balance, owed, pounds, received } from '../model/money'
 import { type Renewal, renewals, toRenew } from '../model/renewals'
 import { worksOf } from '../model/scenes'
+import { quoteSaid, quotesOf, quotesOn } from '../model/quote'
+import { aboveOf, below, theirs } from '../model/ranks'
+import { neverInvoiced, unpaidJobs } from '../model/unpaid'
 import { overdue, pastOf, tasksOf, toSignOff, TURN, type TurnState } from '../model/todos'
-import type { All, Cert, Cost, Day, Filed, ID, Job, Staff, TimeState } from '../model/types'
+import type { All, Cert, Cost, Day, Filed, ID, Job, Quote, Staff, TimeState } from '../model/types'
 import { comingUp, dayFor, dueOf, nobodyAt, whereIs } from '../model/whereabouts'
 import { addDays, dayOf, daysBetween, firstOf, isOn, long, monday, range, span, timeOf, today } from '../model/when'
 import { usualVat } from '../ui/income'
@@ -27,6 +30,7 @@ import { suitName } from '../ui/requested'
 import { waysFor } from '../ui/ways'
 import type { Did, Doing } from './doing'
 import { BILL, billLine, bits, certLine, chargeLine, clientLine, clip, COST, costLine, payBy, fileLine, filesOn, flat, jobLine, kitLine, LEAVE_SAID, leaveLine, many, materialLine, noteLine, on, ownerOf, owingLine, paymentLine, postLine, sceneLine, taskLine, timeLine, turnLine, visitLine } from './lines'
+import { quoteMeant, quotesIn, quotesSaid, quoteWhole } from './quotes'
 import { client, found, job, jobNamed, jobWords, nameOf, namesOf, person, ref } from './refs'
 import { type Bag, day, need, no, oneOf, text, yes } from './said'
 
@@ -157,6 +161,7 @@ function todayForStaff(all: All): string {
     part('Today', visits(d)).length ? part('Today', visits(d)) : '\nNothing in their calendar today.',
     next && part(`Next, on ${long(next)}`, visits(next)),
     part('Materials still required for their visits up to the next working day', shortOf(all, now, me.id)),
+    part('Tasks they asked for, to sign off', toSignOff(all, me.id, d).map((t) => turnLine(all, t, true)), 10),
     part('Their tasks', tasksOf(all, me.id, d).filter((t) => t.state !== 'said').map((t) => turnLine(all, t)), 15),
     part('Weeks that have not been submitted', unsent.map((m) => `week of ${on(m)}: ${span(weekFor(times, me.id, m).hours)}`)),
     part('Hours that their manager has asked about', times.filter((t) => t.state === 'queried').map((t) => timeLine(all, t))),
@@ -260,6 +265,7 @@ async function oneJob(d: Doing, x: Bag): Promise<Did> {
     part('Materials', some(bag.materials.get(j.id)).map((m) => materialLine(all, m)), 120),
     part('Receipts and supplier invoices', [...some(bag.bills.get(j.id)).map((b) => billLine(all, b, false)), ...some(bag.costs.get(j.id)).map((k) => costLine(all, k, me.boss))]),
     me.boss && theMoney(all, j),
+    me.boss && part('Quotes', quotesSaid(all, quotesOn(all, j.id), true), 20),
     part('Certificates', some(bag.certs.get(j.id)).map((k) => certLine(all, k, true))),
     notes.length > 30 && `\nThe last 30 of ${notes.length} notes are below.`,
     part('Notes', notes.slice(-30).map((n) => noteLine(all, n))),
@@ -311,6 +317,7 @@ function oneClient(all: All, x: Bag): string {
     inOneLine(c) || 'No address has been put in.',
     c.notes && `Notes, which everybody on a job for them sees: ${clip(c.notes, 2000)}`,
     part('Jobs', theirs.map((j) => jobLine(all, j)), 40),
+    part('Quotes', quotesSaid(all, quotesOf(all, c.id), true), 20),
     part('Certificates', certs.map((k) => certLine(all, k)), 40),
   )
 }
@@ -320,7 +327,8 @@ const people = (all: All, x: Bag): string => {
   const choices = choicesNow()
   return listed('Who works there', some.map((s) => {
     const p = all.people[s.id]
-    return bits(s.name, s.boss ? 'the creator' : s.title, s.phone || 'no phone number', me.boss && p && `works ${[...(p.days.length ? p.days : choices.day.days)].sort().map((n) => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][n - 1]).join(' ')}, ${p.day_start.slice(0, 5)} to ${p.day_end.slice(0, 5)}`, offSaid(all, s.id, today()) && me.boss && offSaid(all, s.id, today()))
+    const above = aboveOf(all, s.id)
+    return bits(s.name, s.boss ? 'the creator' : s.title, s.phone || 'no phone number', above && (me.boss || above.id === me.id || s.id === me.id) && `reports to ${above.id === me.id ? 'them' : above.name}`, me.boss && p && `works ${[...(p.days.length ? p.days : choices.day.days)].sort().map((n) => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][n - 1]).join(' ')}, ${p.day_start.slice(0, 5)} to ${p.day_end.slice(0, 5)}`, offSaid(all, s.id, today()) && me.boss && offSaid(all, s.id, today()))
   }), 'Nobody fits that.')
 }
 
@@ -357,6 +365,7 @@ function money(all: All, x: Bag): string {
   const is = comingIn(all, usualVat())
   const unpaid = owing(all, payNow().days, today())
   const late = unpaid.filter((o) => o.late > 0)
+  const bare = unpaidJobs(all, usualVat(), payNow().days, today(), is).filter((u) => !u.pence)
   const wait = (j: ID) => {
     const x = unpaid.find((o) => o.job === j)
     const since = waitingFrom(all, j)
@@ -370,6 +379,8 @@ function money(all: All, x: Bag): string {
     ...STEPS.map((s) => part(`${STEP[s]}, ${pounds(is.sum[s].pence)}`, is.at[s].map((c) => bits(jobNamed(all, c.job), clientOf(all.jobs[c.job], all.clients)?.name, pounds(c.pence), s === 'owed' && wait(c.job))), 40)),
     part(`Invoiced from ${on(d.from)} to ${on(d.to)}, ${pounds(sent.reduce((n, c) => n + c.net, 0))} before VAT and ${pounds(sent.reduce((n, c) => n + c.vat, 0))} VAT`, sent.map((c) => bits(on(c.on), c.number, jobNamed(all, c.job), `${pounds(c.net)} before VAT`)), 40),
     part(`Came in from ${on(d.from)} to ${on(d.to)}, ${pounds(received(came))}`, came.map((p) => bits(on(p.on_day), pounds(p.pence), jobNamed(all, p.job_id))), 40),
+    part('Not marked as paid, with nothing to add up', bare.map((u) => bits(jobNamed(all, u.job), clientOf(all.jobs[u.job], all.clients)?.name, u.why, u.also)), 40),
+    part('In the archive with no invoice, which are not expected and are in none of the sums', neverInvoiced(all).map((u) => bits(jobNamed(all, u.job), u.why)), 10),
     !sent.length && !came.length && `\nNothing was invoiced or came in from ${on(d.from)} to ${on(d.to)}.`,
   )
 }
@@ -434,11 +445,28 @@ function tasks(all: All, x: Bag): string {
   const { me } = useCp.getState()
   const d = today()
   const names = Object.fromEntries(Object.entries(TURN).map(([k, v]) => [k, v.name])) as Record<TurnState, string>
-  const want = states(x.state, names)
-  const who = me.boss ? (text(x.who) ? [person(all, x.who)] : active(all)) : [all.staff[me.id]].filter(Boolean)
+  // their own are completed, and what was asked of them is signed off. It is the same to whoever asks
+  const want = states(/^(completed|done)$/i.test(text(x.state) ?? '') ? 'met' : x.state, names)
+  const said = text(x.who) ? person(all, x.who) : undefined
+  if (said && !me.boss && said.id !== me.id && !below(all, me.id).has(said.id)) no('They only see their own tasks, and those of whoever reports to them.')
+  const who = said ? [said] : [all.staff[me.id], ...(me.boss ? active(all) : theirs(all, me.id))].filter((s, i, list) => s && list.indexOf(s) === i)
   const old = want?.some((s) => s === 'met' || s === 'missed') || (text(x.state) && !want)
-  const some = who.flatMap((s) => [...tasksOf(all, s.id, d), ...(old ? pastOf(all, s.id, day(x.from, 'from') ?? addDays(d, -35), d) : [])]).filter((t) => (!want || want.includes(t.state)) && matches(text(x.words) ?? '', t.todo.title, t.todo.about))
-  return listed(many(some.length, 'task'), some.map((t) => turnLine(all, t, me.boss && t.who !== me.id)), 'There are none like that.')
+  const some = who.flatMap((s) => [...tasksOf(all, s.id, d), ...(old ? pastOf(all, s.id, day(x.from, 'from') ?? addDays(d, -35), d) : [])].map((t) => ({ t, s: s.id })))
+    // what somebody else can see of a private one is the same one thing, and is on the list of whoever is asking
+    .filter(({ t, s }) => (!t.todo.private || s === me.id || said) && (!want || want.includes(t.state)) && matches(text(x.words) ?? '', t.todo.title, t.todo.about))
+  const own = some.filter(({ s }) => s === me.id).map(({ t }) => turnLine(all, t))
+  const others = some.filter(({ s }) => s !== me.id).map(({ t }) => turnLine(all, t, true))
+  const wait = said || text(x.state) || text(x.words) ? [] : [...toSignOff(all, me.id, d), ...toSignOff(all, me.id, d, true)]
+  return page(part('Waiting for them to sign off', wait.map((t) => turnLine(all, t, true))), part('Their own', own), part(me.boss ? 'What everybody else has been given' : 'What those below them have been given', others)).trim() || 'There are none like that.'
+}
+function quotes(all: All, x: Bag): string {
+  if (!useCp.getState().has.includes('quotes')) return 'Quotes can be made here once their account system has been updated, with Set up accounts.'
+  if (text(x.of)) return quoteWhole(all, quoteMeant(all, x.of))
+  const d = text(x.from) || text(x.to) ? days(x, today(), 2000, () => today()) : undefined
+  const state = plainly(text(x.state) ?? '')
+  const how = (q: Quote) => plainly(quoteSaid(q, today()).name)
+  const list = quotesOf(all).filter((q) => (!state || state === 'all' || how(q) === state || (state === 'sent' && q.state === 'sent')) && (!d || between(q.made_on, d)) && matches(text(x.words) ?? '', q.number, q.title, q.about, all.clients[q.client_id ?? '']?.name ?? ''))
+  return listed(quotesIn(list), quotesSaid(all, list), 'There are none like that.')
 }
 function notices(all: All): string {
   const { me } = useCp.getState()
@@ -477,9 +505,9 @@ function materials(all: All, x: Bag): string {
   return page(...parts.map((p) => p || undefined)).trim() || (words || want ? 'There are none like that.' : 'Nothing is required, on order or to go back on any job.')
 }
 
-const WHATS = ['today', 'jobs', 'job', 'calendar', 'hours', 'clients', 'client', 'certificates', 'tasks', 'materials', 'bills', 'expenses', 'money', 'leave', 'notices', 'documents', 'equipment', 'people'] as const
+const WHATS = ['today', 'jobs', 'job', 'calendar', 'hours', 'clients', 'client', 'certificates', 'tasks', 'materials', 'bills', 'expenses', 'money', 'quotes', 'leave', 'notices', 'documents', 'equipment', 'people'] as const
 /** What only the creator has pages for. */
-const HIS: readonly (typeof WHATS)[number][] = ['clients', 'client', 'bills', 'money']
+const HIS: readonly (typeof WHATS)[number][] = ['clients', 'client', 'bills', 'money', 'quotes']
 
 export async function read(x: Bag, d: Doing): Promise<Did> {
   const { me } = useCp.getState()
@@ -502,6 +530,7 @@ export async function read(x: Bag, d: Doing): Promise<Did> {
     case 'bills': return { text: bills(all, x) }
     case 'expenses': return { text: expenses(all, x) }
     case 'money': return { text: money(all, x) }
+    case 'quotes': return { text: quotes(all, x) }
     case 'leave': return { text: leave(all, x) }
     case 'notices': return { text: notices(all) }
     case 'documents': return { text: documents(all, x) }

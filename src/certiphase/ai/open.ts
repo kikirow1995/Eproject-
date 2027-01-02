@@ -40,6 +40,7 @@ function placeOf(all: All, t: Called, id: string): Place {
     case 'files': return on_(all.files[id].job_id, 'photos', { page: 'papers' })
     case 'clients': return boss ? { page: 'client', id } : { page: 'jobs' }
     case 'todos': return { page: 'tasks', id }
+    case 'quotes': return { page: 'documents', id }
     case 'costs': return { page: 'costs' }
     case 'leave': return { page: 'leave' }
     case 'posts': return { page: 'board' }
@@ -110,7 +111,7 @@ export function openPage(x: Bag, d: Doing): Did {
   go(page, more)
   d.means.aside?.()
   const name = pages().find(([, p]) => p === page)?.[0]
-  const what = page === 'job' ? [jobNamed(all, to.id), Object.entries(TABS).find(([, t]) => t === to.tab)?.[0]].filter(Boolean).join(', ') : page === 'client' ? all.clients[to.id!]?.name : page === 'person' ? nameOf(all, to.id) : [name, to.day && on(to.day)].filter(Boolean).join(', ')
+  const what = page === 'job' ? [jobNamed(all, to.id), Object.entries(TABS).find(([, t]) => t === to.tab)?.[0]].filter(Boolean).join(', ') : page === 'client' ? all.clients[to.id!]?.name : page === 'person' ? nameOf(all, to.id) : [name, to.page === 'documents' && to.id && all.quotes[to.id]?.number, to.day && on(to.day)].filter(Boolean).join(', ')
   return { text: `It is on their screen: ${what}.`, did: `Opened ${what}` }
 }
 

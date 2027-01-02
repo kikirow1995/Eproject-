@@ -12,6 +12,7 @@ import { cost, money } from './costs'
 import type { Did, Doing, Lot, Means, Tool } from './doing'
 import { client, job, note } from './jobs'
 import { feedback, openPage } from './open'
+import { quote } from './quotes'
 import { find, read } from './read'
 import { type Bag, bagOf, No, text } from './said'
 import { kit, post, task } from './team'
@@ -41,14 +42,15 @@ const TOOLS: Record<string, Can> = {
     }, 'Looking'),
   },
   cp_find: { run: find, looks: true, doing: () => 'Looking for it' },
-  cp_job: { run: job, doing: by('do', { new: 'Putting in the job', change: 'Changing the job' }, 'Updating the job') },
+  cp_job: { run: job, doing: by('do', { new: 'Putting in the job', already_done: 'Putting in the job', change: 'Changing the job' }, 'Updating the job') },
+  cp_quote: { run: quote, boss: true, doing: by('do', { new: 'Writing the quote', accepted: 'Making it a job', remove: 'Taking the quote out' }, 'Changing the quote') },
   cp_client: { run: client, boss: true, doing: by('do', { new: 'Adding the client' }, 'Changing the client') },
   cp_visit: { run: visit, doing: by('do', { add: 'Putting it in the calendar', remove: 'Taking it out of the calendar' }, 'Changing the calendar') },
   cp_hours: { run: hours, doing: by('do', { add: 'Putting the hours in', remove: 'Taking the hours out', start: 'Clocking in', stop: 'Clocking out', submit: 'Submitting the hours', approve: 'Approving the hours', query: 'Asking about the hours' }, 'Putting the hours right') },
   cp_note: { run: note, doing: by('do', { add: 'Writing the note', checklist: 'Adding to the checklist', tick: 'Ticking it off', untick: 'Taking the tick off', photos: 'Keeping the photos', remove: 'Taking the note out' }, 'Changing the note') },
   cp_cost: { run: cost, doing: (x) => (text(x.do) === 'add' ? by('what', { materials: 'Putting the materials in', receipt: 'Filing the receipt' }, 'Putting the expense in')(x) : by('do', { remove: 'Taking it out', approve: 'Approving it', decline: 'Declining it', paid: 'Marking it as paid' }, 'Putting it right')(x)) },
   cp_money: { run: money, boss: true, doing: by('do', { invoice: 'Writing down the invoice', payment: 'Writing down the payment', remove: 'Taking it out' }, 'Putting it right') },
-  cp_task: { run: task, doing: by('do', { new: 'Giving out the task', sign_off: 'Signing it off', return: 'Sending it back', end: 'Ending the task', done: 'Answering the task', not_done: 'Answering the task' }, 'Changing the task') },
+  cp_task: { run: task, doing: by('do', { new: 'Putting in the task', remove: 'Taking the task out', sign_off: 'Signing it off', return: 'Sending it back', end: 'Ending the task', done: 'Answering the task', not_done: 'Answering the task' }, 'Changing the task') },
   cp_post: { run: post, boss: true, doing: by('do', { new: 'Posting the announcement', remove: 'Taking it down' }, 'Changing the announcement') },
   cp_leave: { run: leave, doing: by('do', { approve: 'Approving the leave', decline: 'Declining the leave', cancel: 'Cancelling the leave', ask: 'Asking for the leave' }, 'Putting the leave in') },
   cp_kit: { run: kit, doing: by('do', { fault: 'Writing down the fault', repaired: 'Marking it as repaired', new: 'Adding it' }, 'Changing it') },

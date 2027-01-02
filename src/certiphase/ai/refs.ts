@@ -10,7 +10,7 @@ import type { All, Client, ID, Job, Staff, Tables } from '../model/types'
 import { useNav } from '../ui/nav'
 import { no, text, textsOf } from './said'
 
-const LETTER = { visits: 'v', times: 'h', notes: 'n', tasks: 'c', scenes: 's', materials: 'm', bills: 'b', costs: 'e', charges: 'i', payments: 'p', certs: 'f', leave: 'l', todos: 'k', posts: 'a', kit: 'q', clients: 'u', files: 'd' } as const
+const LETTER = { visits: 'v', times: 'h', notes: 'n', tasks: 'c', scenes: 's', materials: 'm', bills: 'b', costs: 'e', charges: 'i', payments: 'p', certs: 'f', leave: 'l', todos: 'k', posts: 'a', kit: 'q', clients: 'u', files: 'd', quotes: 'o' } as const
 export type Called = keyof typeof LETTER
 const TABLE = Object.fromEntries(Object.entries(LETTER).map(([t, l]) => [l, t])) as Record<string, Called>
 

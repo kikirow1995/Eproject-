@@ -19,6 +19,19 @@ const WAYS: Ways = { done: say, wrong: oops, sure: ({ title, words, yes, act }) 
 
 export const give = async (a: Account, app: App, on: boolean): Promise<void> => sayOf(a.id, switchTo(a, app, on, await rulesNow()))
 
+/** All of them at once. It is said of everybody, so that it goes for whoever comes later too, and nothing is left said of anybody by name. */
+export async function giveAll(list: readonly Account[], on: boolean): Promise<() => Promise<void>> {
+  const was = (await rulesNow()).staff
+  // whoever has it other than as everybody has, has been switched by name
+  const named = list.filter((a) => a.ai_certiphase !== was)
+  await sayForAll({ staff: on })
+  await Promise.all(named.map((a) => sayOf(a.id, { certiphase: null })))
+  return async () => {
+    await sayForAll({ staff: was })
+    await Promise.all(named.map((a) => sayOf(a.id, { certiphase: !!a.ai_certiphase })))
+  }
+}
+
 /** How it is for everybody, as it is being changed. */
 function useRules(): { rules?: AiRules; wrong: boolean; put: (x: Partial<AiRules>) => Promise<void> } {
   const [rules, setRules] = useState<AiRules>()

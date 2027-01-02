@@ -1674,6 +1674,12 @@ select.cp-input.mini {
 .cp-toggle[aria-checked='true'] > i::before {
   transform: translateX(16px);
 }
+/* a switch beside a name, which says what it is for */
+.cp-toggle:has(.cp-hide) {
+  flex: none;
+  justify-content: center;
+  width: 52px;
+}
 [data-look='night'] .cp-toggle:not([aria-checked='true']) > i {
   background: #565e68;
 }

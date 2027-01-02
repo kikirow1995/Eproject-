@@ -4,7 +4,7 @@
 import { useAccount } from '../../account/state'
 import type { Tables as Lists, Table } from '../../certiphase/model/types'
 import type { Place } from '../../certiphase/ui/nav'
-import { ALEX, SAM, team } from '../../try/team/now'
+import { ALEX, SAM, team, TOM } from '../../try/team/now'
 import type { Task } from '../../try/tasks'
 import { had } from '../tries'
 import { openTeamAi, useTeamAi } from './state'
@@ -101,8 +101,23 @@ export const TEAM_AI_TASKS: Task[] = [
     }),
   },
   {
-    id: 'certiphase/ai-who', who: 'certiphase', part: 'The AI', name: 'Say what the AI does for somebody', go: () => void import('../../try/team/visit').then((v) => v.goTo({ page: 'access' })),
-    say: 'Beside Sam Carter press What the AI does. Switch off one of the things that it does for them, or press Their own and lock one of the Claudes. It is so for Sam from then on: go in as them, and it is not there to be had.',
+    id: 'certiphase/ai-all', who: 'certiphase', part: 'The AI', name: 'Switch the AI on or off for your employees', go: () => void import('../../try/team/visit').then((v) => v.goTo({ page: 'ai' })),
+    say: 'There is a switch beside each name, and one at the top for all of them. Switch one off: go in as them, and Ask AI is not there.',
+    worked: () => (team.ai?.ai_people.some((x) => x.certiphase === false) ? undefined : 'It is still on for everybody.'),
+    run: as('certiphase', async () => {
+      const [{ giveAll }, { theHost }] = await Promise.all([import('./People'), import('../../certiphase/data/store')])
+      const people = async () => (await theHost().backend.accounts()).filter((a) => a.certiphase && a.id !== ALEX)
+      const back = await giveAll(await people(), false)
+      if ((await people()).some((a) => a.ai_certiphase)) throw new Error('Somebody still has it.')
+      await back()
+      if ((await people()).some((a) => !a.ai_certiphase)) throw new Error('It did not come back for everybody.')
+      const { give } = await import('./People')
+      await give((await people()).find((a) => a.id === TOM)!, 'certiphase', false)
+    }),
+  },
+  {
+    id: 'certiphase/ai-who', who: 'certiphase', part: 'The AI', name: 'Say what the AI does for somebody', go: () => void import('../../try/team/visit').then((v) => v.goTo({ page: 'ai' })),
+    say: 'Beside Sam Carter press What it does. Switch off one of the things that it does for them, or press Their own and lock one of the Claudes. It is so for Sam from then on: go in as them, and it is not there to be had.',
     worked: () => (team.ai?.ai_people.some((x) => x.off?.length || x.cp_open || x.open) ? undefined : 'Nothing has been said of what it does for anybody yet.'),
     run: as('certiphase', async () => {
       const { say } = await import('../../account/aiPeople')

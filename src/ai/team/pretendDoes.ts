@@ -277,11 +277,30 @@ function price(words: string): Steps {
     return say([sum && `The price of ${jobWas(j)} is ${pounds(Math.round(sum * 100))} before VAT`, invoice && `it is down as invoiced ${saying(daySaid(words) ?? today())}${m?.invoice_number ? `, number ${m.invoice_number}` : ''}`].filter(Boolean).map((x, i) => (i ? x : upper(String(x)))).join(', and ') + '.', 'It is under **Financials**.')
   })
 }
+/** Who something is for: a client who is there, where one is named, or else somebody made up. */
+function forWho(words: string): Record<string, unknown> {
+  const c = listOf(all(), 'clients').find((x) => words.toLowerCase().includes((x.name.split(' ').at(-1) ?? x.name).toLowerCase()))
+  return c ? { client: c.name } : { new_client: { name: 'Mrs H. Lind', kind: 'home', phone: '01632 960 714', address: '27 Made Up Lane\nWestbury', postcode: 'BA13 9ZZ' } }
+}
+const poundsSaid = (words: string): number | undefined => Number(/£\s*([\d,]+(?:\.\d\d)?)/.exec(words)?.[1].replace(/,/g, '') ?? NaN) || undefined
+function quote(words: string): Steps {
+  const title = upper(words.replace(/^.*?\bquote\b\s*/i, '').replace(/£\s*[\d,.]+/, '').replace(/^(for|to)\s+(a new client|(mrs?|ms|miss|dr)\.?\s+(\w\.\s*)?\w+|\w+)[,:\s]*/i, '').replace(/^(for|at|to)\s+/i, '').replace(/\s+(for|at)\s*$/i, '').replace(/[\s.,]+$/, '').trim()) || 'Garden lights'
+  return act([['cp_quote', { do: 'new', title, ...forWho(words), lines: [{ words: title, pounds: poundsSaid(words) ?? 450 }] }]], () => {
+    const q = newest(listOf(all(), 'quotes'))
+    return say(`Quote **${q?.number}** is made: ${q?.title}, for ${all().clients[q?.client_id ?? '']?.name}, at ${pounds(q?.lines.reduce((n, l) => n + l.pence * l.qty, 0) ?? 0)} before VAT.`, 'It has not been sent. Open it to look it over and press **Send**.')
+  })
+}
+function alreadyDone(words: string): Steps {
+  const sum = poundsSaid(words)
+  return act([['cp_job', { do: 'already_done', title: 'Shower circuit', about: 'New supply from the board, and a pull switch.', ...forWho(words), day: today(), worked: [{ hours: 4 }], price: { pounds: sum ?? 380 }, invoice: true, anyway: true }]], () => {
+    const j = newest(listOf(all(), 'jobs'))
+    return say(`**${j?.number}** is in as completed, for ${clientOf(j, all().clients)?.name}, and its invoice is made.`, 'I am made up, so I made up what was done and for how long. The real one puts in what you tell it. Open the job and press **Send invoice** to send it.')
+  })
+}
 function remind(words: string): Steps {
-  if (!me().boss) return NOT_THEIRS('give out a task')
   const title = restOf(words, /^.*?\b(?:remind me|task)\b\s*(?:to|for me to)?\s*/i).replace(/\s+(on |by )?(today|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day)\b.*$/i, '')
   const day = daySaid(words) ?? addDays(today(), 1)
-  return act([['cp_task', { do: 'new', title, who: ['me'], day }]], () => say(`It is under **Tasks** for ${saying(day)}.`))
+  return act([['cp_task', { do: 'new', title, who: ['me'], day }]], () => say(`It is under **Tasks** for ${saying(day)}. Nobody else can see it, unless you share it.`))
 }
 
 function* undo(): Steps {
@@ -303,7 +322,7 @@ function* find(words: string): Steps {
 const knows = (boss: boolean) =>
   say(
     'I am made up, so that this can be tried without paying for it, and I only know a few things. What I do is really done here. Try one of these:',
-    list(boss ? ['what is on tomorrow, and who is free?', 'what are we owed?', 'put in a job for a new client on Thursday morning', 'I worked 6 hours on my last job, not 10', 'remind me to order the boards on Monday', 'open the calendar', 'undo that'] : ['what am I on tomorrow?', 'put down 8 to 4:30 for today, with half an hour for lunch', 'note: the customer would like a call first', 'used 3 double sockets and 10 m of 2.5 mm cable', 'ask for Friday off', 'undo that']),
+    list(boss ? ['what is on tomorrow, and who is free?', 'what are we owed?', 'put in a job for a new client on Thursday morning', 'write a quote for Mrs Patel: garden lights, £450', 'I have already done a job for a new client, £380, invoice it', 'I worked 6 hours on my last job, not 10', 'remind me to order the boards on Monday', 'open the calendar', 'undo that'] : ['what am I on tomorrow?', 'put down 8 to 4:30 for today, with half an hour for lunch', 'note: the customer would like a call first', 'used 3 double sockets and 10 m of 2.5 mm cable', 'remind me to restock the van on Monday', 'ask for Friday off', 'undo that']),
     'With a job open I can say what is left to do on it, and put things on it.',
   )
 
@@ -321,6 +340,8 @@ export function teamAnswer({ words, pics, role }: Asked): Steps {
   if (is(/\bworked?\b.*\bnot\b|\bhours?\b.*\b(wrong|should (be|have been))\b/i)) return hoursWere(words)
   if (is(/\bhow (much|many)\b.*\b(holiday|leave)\b|\b(holiday|leave)\b.*\bleft\b/i)) return holidayOf()
   if (is(/\bcertificates?\b.*\b(run|runs|due|expire)|\b(run|runs|due|expire)\b.*\bcertificates?\b/i)) return runningOut()
+  if (is(/\balready (done|finished|completed)\b/i)) return boss ? alreadyDone(words) : NOT_THEIRS('put in a job')
+  if (is(/\bquote\b/i)) return boss ? quote(words) : NOT_THEIRS('write a quote')
   if (is(/\bprice\b|\bmark\b.*\binvoiced\b/i)) return boss ? price(words) : NOT_THEIRS('put a price on a job')
   if (is(/\bowed?\b|\bto invoice\b/i)) return boss ? whatIsOwed() : NOT_THEIRS('see what is owed')
   if (is(/\b(text|message|email|letter)\b.*\b(client|customer|them)\b/i)) return job ? toClient(job) : only(`Which job is it about? ${WHICH}`)

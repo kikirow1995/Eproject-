@@ -10,11 +10,12 @@ import { TIME_STATE, worked } from '../model/hours'
 import { certName, clientOf, howMany, inOneLine, nextVisit, placeOf, STATUS, town } from '../model/jobs'
 import { covers, days as daysSaid, LEAVE, leaveState } from '../model/leave'
 import { balance, pounds } from '../model/money'
+import { lineSum, quoteSaid, quoteSum, quoteTitle } from '../model/quote'
 import { sceneCalled } from '../model/scenes'
-import { dueWords, howOften, type Turn, TURN } from '../model/todos'
-import type { All, Bill, Cert, Charge, Client, Cost, Day, Filed, Job, Kit, Leave, LeaveState, Material, Moment, Note, Payment, Post, Scene, Task, Time, Visit } from '../model/types'
+import { dueWords, howOften, isAlone, stands, type Turn, wants } from '../model/todos'
+import type { All, Bill, Cert, Charge, Client, Cost, Day, Filed, Job, Kit, Leave, LeaveState, Material, Moment, Note, Payment, Post, Quote, Scene, Task, Time, Todo, Visit } from '../model/types'
 import { dayOf, daysBetween, lastOn, short, span, timeOf, timesSaid, today } from '../model/when'
-import { useCp } from '../data/store'
+import { listOf, useCp } from '../data/store'
 import { jobNamed, jobWords, nameOf, namesOf, ref } from './refs'
 
 type Bit = string | number | false | null | undefined
@@ -97,6 +98,17 @@ export const payBy = (x: Pick<Invoice, 'due' | 'left' | 'reminded'>): string => 
 export const owingLine = (all: All, x: Owing): string => bits(`Invoice ${x.number || 'with no number'}`, jobNamed(all, x.job), clientOf(all.jobs[x.job], all.clients)?.name, `${pounds(x.left)}${x.left < x.total ? ` of ${pounds(x.total)}` : ''}`, payBy(x))
 export const paymentLine = (all: All, p: Payment): string => bits(`${ref(all, 'payments', p.id)} ${Number(p.pence) < 0 ? 'Refund' : 'Payment'} ${pounds(Math.abs(Number(p.pence)))}`, on(p.on_day), PAY_WAY[p.how], p.note && `"${flat(p.note, 200)}"`)
 
+/** `own`: it is under whoever it is for already. */
+export const quoteLine = (all: All, q: Quote, own = false): string => {
+  const sum = quoteSum(q)
+  return bits(
+    `${ref(all, 'quotes', q.id)} Quote ${q.number}`, flat(quoteTitle(q), 160), !own && (all.clients[q.client_id ?? '']?.name ?? 'for nobody yet'), `${pounds(sum.net)} before VAT${sum.vat ? `, ${pounds(sum.total)} with it` : sum.reverse ? ', reverse charge' : ', no VAT'}`, quoteSaid(q, today()).name,
+    on(q.made_on), q.until_on && (q.state === 'draft' || q.state === 'sent') && `holds until ${on(q.until_on)}`, q.job_id && all.jobs[q.job_id] && `job ${all.jobs[q.job_id].number}`,
+  )
+}
+/** What is on one, line by line. */
+export const quoteLines = (q: Quote): string[] => q.lines.map((l) => bits(`${Number(l.qty)} × ${flat(l.words, 400) || (l.pence < 0 ? 'discount' : 'work')}`, `${pounds(l.pence)} each`, Number(l.qty) !== 1 && pounds(lineSum(l))))
+
 // ── the rest ──
 
 export const clientLine = (all: All, c: Client, jobs: number): string => bits(`${ref(all, 'clients', c.id)} ${c.name}`, town(c), CLIENT_KIND[c.kind], c.phone || c.phone2, many(jobs, 'job'), c.archived && 'archived')
@@ -125,11 +137,20 @@ const dueSaid = (t: Turn): string => {
   const words = dueWords(t)
   return words.includes(on(t.due)) ? words : `${words} (${on(t.due)})`
 }
+/** Who can see a private one, and who asked for what did not come from the creator. */
+export function keptSaid(all: All, t: Todo): string {
+  const me = useCp.getState().me.id
+  if (t.private) return isAlone(t) ? 'private, only they can see it' : `private, ${t.by_id === me ? 'shared' : `from ${nameOf(all, t.by_id)}, shared`} with ${t.staff.map((s) => (s === me ? 'them' : nameOf(all, s))).join(', ')}`
+  return t.by_id && t.by_id !== me && !all.staff[t.by_id]?.boss ? `from ${nameOf(all, t.by_id)}` : ''
+}
+/** What whoever does it has to show for it. */
+export const wantSaid = (t: Todo): string => ({ photo: 'asks for a photo', told: 'asks for what was done, in words or a photo', '': '' })[wants(t) ?? '']
 export const turnLine = (all: All, t: Turn, who = false): string =>
   bits(
-    `${ref(all, 'todos', t.todo.id)} ${flat(t.todo.title, 200)}`, who && nameOf(all, t.who), dueSaid(t), TURN[t.state].name, t.todo.every !== 'once' && howOften(t.todo), t.todo.photo && 'asks for a photo', t.todo.about && `"${flat(t.todo.about, 600)}"`,
-    t.done?.note && `they said: "${flat(t.done.note, 300)}"`, t.pass?.reply && `answered: "${flat(t.pass.reply, 300)}"`,
+    `${ref(all, 'todos', t.todo.id)} ${flat(t.todo.title, 200)}`, who && nameOf(all, t.who), dueSaid(t), stands(t), t.todo.every !== 'once' && howOften(t.todo), keptSaid(all, t.todo), t.state !== 'met' && wantSaid(t.todo), t.todo.about && `"${flat(t.todo.about, 600)}"`,
+    t.done && `${t.done.said === 'done' ? 'done' : 'answered'} by ${nameOf(all, t.done.staff_id)} ${when(t.done.said_at)}${t.done.note ? `: "${flat(t.done.note, 300)}"` : ''}`, t.done && photosOf(all, t.done.id) > 0 && many(photosOf(all, t.done.id), 'photo'), t.pass?.reply && `answered: "${flat(t.pass.reply, 300)}"`,
   )
+const photosOf = (all: All, id: string) => listOf(all, 'files').filter((f) => f.for_id === id).length
 export const postLine = (all: All, p: Post, seen: string): string => `${bits(`${ref(all, 'posts', p.id)} ${flat(p.title, 200)}`, on(dayOf(p.created_at)), nameOf(all, p.by_id), p.pinned && 'pinned', p.must_read && 'has to be read', p.staff.length > 0 && boss() && `for ${namesOf(all, p.staff)}`, seen)}${p.text.trim() ? `\n  ${flat(p.text, 900)}` : ''}`
 export const fileLine = (all: All, f: Filed): string => bits(`${ref(all, 'files', f.id)} ${FILE_KIND[f.kind]}`, f.name && flat(f.name, 120), f.caption && `"${flat(f.caption, 200)}"`, nameOf(all, f.by_id), on(dayOf(f.created_at)))
 export const kitLine = (all: All, k: Kit): string =>

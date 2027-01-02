@@ -2,7 +2,7 @@
 // EProject, and a quote needs no job either. An invoice or a report for work that is not in here yet puts the job in as it goes.
 
 import { BriefcaseBusiness, CheckCheck, ChevronRight, FileCheck, FileText, type LucideIcon, Plus, ReceiptText } from 'lucide-react'
-import { type ReactNode, useDeferredValue, useMemo, useState } from 'react'
+import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { billNow } from '../data/doing'
 import { add, set, theHost, useCp, useHas, useRow, useRows } from '../data/store'
 import { bitsOf } from '../model/archive'
@@ -70,6 +70,13 @@ export function DocumentsPage() {
   const has = useHas('quotes')
   const which = oneOf(at.tab, TABS)
   const docs = useDocs()
+  // one of them by itself, where something leads to it
+  const one = useCp((s) => (at.id ? s.all.quotes[at.id]?.id : undefined))
+  useEffect(() => {
+    if (!one) return
+    turn({ id: undefined })
+    open(<QuotePaper id={one} />)
+  }, [one])
   const [typed, setTyped] = useState('')
   const find = useDeferredValue(typed)
   const [ref, w] = useWidth<HTMLDivElement>()

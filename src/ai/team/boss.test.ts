@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { dayOf } from '../../certiphase/model/when'
 import { type AtWork, atWork, day, refIn } from './practice'
 
 // What the AI can do for the creator of a company, each of it done to the practice company on their own sign-in.
@@ -381,6 +382,74 @@ describe('money', () => {
   })
 })
 
+describe('a job that was done already, and a quote', () => {
+  // the day is worked out once the clock has been set
+  const done = () => ({ do: 'already_done', title: 'Shower circuit', about: 'New 10 mm² supply and a 50 A pull switch.', new_client: { name: 'Mr Ian Boyd', address: '9 Canal Row, Leeds LS2 8JB' }, day: day(-2), worked: [{ hours: 4 }, { who: 'Sam', hours: 3.5 }], used: [{ name: '10 mm² cable', qty: 12, unit: 'm', price: 3.2 }], price: { pounds: 380 } })
+  it('goes in as completed with its hours and materials, is invoiced, and comes out whole', async () => {
+    const count = () => ['jobs', 'clients', 'times', 'materials', 'money', 'visits'].map((t) => Object.keys(a.all()[t as 'jobs']).length)
+    const before = count()
+    const told = await a.run('cp_job', { ...done(), invoice: true })
+    expect(told.wrong, told.text).toBeFalsy()
+    const j = jobs().find((x) => x.title === 'Shower circuit')!
+    expect(j).toMatchObject({ status: 'finished', about: done().about, staff: [a.me.id, a.person('Sam')] })
+    expect(dayOf(j.finished_at!)).toBe(day(-2))
+    expect(onJob(a.all().times, j.id).map((t) => [t.staff_id, t.state, (Date.parse(t.ends!) - Date.parse(t.starts)) / 3600000])).toEqual([[a.me.id, 'agreed', 4], [a.person('Sam'), 'agreed', 3.5]])
+    expect(onJob(a.all().materials, j.id)).toMatchObject([{ qty: 12, unit: 'm', pence: 320, state: 'used' }])
+    expect(onJob(a.all().visits, j.id)).toEqual([])
+    expect(a.all().money[j.id]).toMatchObject({ quote_pence: 38000, invoice_pence: 38000, invoiced_on: day(0) })
+    expect(told.text).toContain(j.number)
+    expect(told.text).toMatch(/has not been sent/)
+    expect(told.made).toBe(`cp-job_money-${j.id}`)
+    const back = await a.undo()
+    expect(back.wrong, back.text).toBeFalsy()
+    expect(count()).toEqual(before)
+  })
+  it('says what was left out, and does not invoice for nothing', async () => {
+    const told = await a.run('cp_job', { do: 'already_done', about: 'Swapped a broken light switch', invoice: true })
+    expect(told.wrong, told.text).toBeFalsy()
+    expect(told.text).toMatch(/Not put in: who it was for, a price, anybody’s hours, any materials/)
+    expect(told.text).toMatch(/NOT invoiced/)
+    expect((await a.run('cp_job', { ...done(), day: day(3) })).text).toMatch(/has not come yet/)
+  })
+  const lamps = { do: 'new', title: 'Garden lighting', client: 'Patel', lines: [{ words: 'Spike lights, fitted', qty: 6, pounds: 45 }, { words: 'Discount', pounds: -20 }], vat_rate: 20 }
+  it('is written for a client, put right, and becomes a job once it is accepted', async () => {
+    const told = await a.run('cp_quote', lamps)
+    expect(told.wrong, told.text).toBeFalsy()
+    const q = () => Object.values(a.all().quotes).find((x) => x.title === 'Garden lighting')!
+    expect(q()).toMatchObject({ state: 'draft', vat_rate: 20, lines: [{ qty: 6, pence: 4500 }, { qty: 1, pence: -2000 }] })
+    expect(told.text).toMatch(/£250 before VAT, £300 with it/)
+    expect(told.text).toMatch(/Nothing has been sent/)
+    expect(told.made).toBe(`cp-documents-${q().id}`)
+    const { number } = q()
+    expect((await a.run('cp_read', { what: 'quotes', of: number })).text).toMatch(/6 × Spike lights, fitted · £45/)
+    await a.run('cp_quote', { do: 'change', id: number, lines: [{ words: 'Spike lights, fitted', qty: 8, pounds: 45 }] })
+    expect(q().lines).toMatchObject([{ qty: 8, pence: 4500 }])
+    await a.run('cp_quote', { do: 'sent', id: number })
+    expect(q()).toMatchObject({ state: 'sent', sent_on: day(0) })
+    a.asks()
+    const yes = await a.run('cp_quote', { do: 'accepted', id: number })
+    expect(yes.wrong, yes.text).toBeFalsy()
+    const j = a.all().jobs[q().job_id!]
+    expect(j).toMatchObject({ title: 'Garden lighting', client_id: q().client_id, status: 'new' })
+    expect(a.all().money[j.id].quote_pence).toBe(36000)
+    expect(yes.text).toContain(j.number)
+    await a.undo()
+    expect([q().state, q().job_id, a.all().jobs[j.id]]).toEqual(['sent', null, undefined])
+    await a.run('cp_quote', { do: 'remove', id: number })
+    expect(q()).toBeUndefined()
+  })
+  it('is for somebody new as well, and says so where the account cannot keep one', async () => {
+    const told = await a.run('cp_quote', { ...lamps, client: undefined, new_client: { name: 'Ms Dee Hall' } })
+    expect(told.wrong, told.text).toBeFalsy()
+    expect(Object.values(a.all().clients).some((c) => c.name === 'Ms Dee Hall')).toBe(true)
+    await a.undo()
+    expect(Object.values(a.all().clients).some((c) => c.name === 'Ms Dee Hall')).toBe(false)
+    const { useCp } = await import('../../certiphase/data/store')
+    useCp.setState({ has: [] })
+    expect((await a.run('cp_quote', lamps)).text).toMatch(/Set up accounts/)
+  })
+})
+
 describe('people', () => {
   it('gives a task to whoever is named, and to nobody where that was not said', async () => {
     const n = Object.keys(a.all().todos).length
@@ -388,12 +457,37 @@ describe('people', () => {
     expect(Object.keys(a.all().todos).length).toBe(n)
     const put = await a.run('cp_task', { do: 'new', title: 'Check the ladders', who: ['Sam', 'Jess'], every: 'week' })
     const t = Object.values(a.all().todos).find((x) => x.title === 'Check the ladders')!
-    expect(t).toMatchObject({ staff: [a.person('Sam'), a.person('Jess')], every: 'week', photo: true })
+    expect(t).toMatchObject({ staff: [a.person('Sam'), a.person('Jess')], every: 'week', photo: false, told: true, private: false })
     await a.run('cp_task', { do: 'change', id: refIn(put, 'k'), who: ['everybody'] })
     expect(a.all().todos[t.id].staff).toEqual([])
-    // one for themselves needs no photo, and they can answer it
+    // one for themselves needs nothing to show for it, and they can answer it
     const mine = await a.run('cp_task', { do: 'new', title: 'Ring the insurers', who: ['me'] })
     expect((await a.run('cp_task', { do: 'done', id: refIn(mine, 'k') })).wrong).toBeFalsy()
+  })
+  it('keeps a task private, shares it with whoever is named, and stops', async () => {
+    const title = 'Look at a second van'
+    const put = await a.run('cp_task', { do: 'new', title, who: ['me'] })
+    const id = refIn(put, 'k')
+    const is = () => Object.values(a.all().todos).find((x) => x.title === title)!
+    expect(put.text).toMatch(/nobody else can see it/)
+    expect(is()).toMatchObject({ private: true, staff: [], photo: false })
+    expect((await a.run('cp_task', { do: 'change', id, share: ['Priya'] })).text).toMatch(/shared with Priya/)
+    expect(is()).toMatchObject({ private: true, staff: [a.person('Priya')] })
+    // with somebody else in on it, whoever does it says what was done
+    expect((await a.run('cp_task', { do: 'done', id })).text).toMatch(/Ask what was done/)
+    await a.run('cp_task', { do: 'change', id, share: [] })
+    expect(is()).toMatchObject({ private: true, staff: [] })
+    await a.undo()
+    expect(is()).toBeUndefined()
+    // and straight off, with somebody
+    await a.run('cp_task', { do: 'new', title, private: true, who: ['Sam'] })
+    expect(is()).toMatchObject({ private: true, staff: [a.person('Sam')], told: true })
+    expect((await a.run('cp_task', { do: 'remove', id: `k:${is().id.slice(-6)}` })).wrong).toBeFalsy()
+    expect(is()).toBeUndefined()
+  })
+  it('is never told of a private task that the creator is not in on', async () => {
+    const secret = Object.values(a.world.all.todos).find((t) => t.private && t.by_id === a.person('Sam'))!
+    for (const x of [{ what: 'tasks' }, { what: 'tasks', who: 'Sam', state: 'all' }, { what: 'today' }]) expect((await a.run('cp_read', x)).text).not.toContain(secret.title)
   })
   it('signs off what somebody has done, or sends it back with the reason', async () => {
     const { toSignOff } = await import('../../certiphase/model/todos')

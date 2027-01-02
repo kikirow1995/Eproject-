@@ -13,7 +13,7 @@ import { AddPerson } from './Team'
 /** What is the app's own in one of the section's sheets. It is fetched once it is wanted, and only the sheet waits for it. */
 const Theirs = ({ children }: { children: ReactNode }) => <Suspense fallback={<p className="cp-2">Loading…</p>}>{children}</Suspense>
 /** What the AI does for one of them: all of it is the app's own, and is so as soon as it is switched. */
-function WhatItDoes({ a, done }: { a: Account; done: () => void }) {
+export function WhatItDoes({ a, done }: { a: Account; done: () => void }) {
   const { For } = theHost().ai!.people!
   return (
     <Sheet title={`The AI for ${called(a)}`} wide loses={false} foot={<Btn as="lead" onClick={close}>Done</Btn>}>
@@ -23,7 +23,7 @@ function WhatItDoes({ a, done }: { a: Account; done: () => void }) {
     </Sheet>
   )
 }
-function ForEverybody({ done }: { done: () => void }) {
+export function ForEverybody({ done }: { done: () => void }) {
   const { All } = theHost().ai!.people!
   return (
     <Sheet title="The AI for everybody" wide loses={false} foot={<Btn as="lead" onClick={close}>Done</Btn>}>

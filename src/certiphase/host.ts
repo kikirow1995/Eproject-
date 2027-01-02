@@ -207,6 +207,8 @@ export interface Ai {
   /** Who can have it, which only whoever runs the company is asked. Each person has it or not in each of the two apps, and that is said with who they are (Account). */
   people?: {
     give(a: Account, app: App, on: boolean): Promise<void>
+    /** The same in Certiphase for all of them at once, and for whoever comes later. What comes back puts each of them as they were. */
+    giveAll(list: readonly Account[], on: boolean): Promise<() => Promise<void>>
     /** What it does for one of them, which Claude it is, and how much of it they can use: to be put in a page of its own. */
     For: ComponentType<{ a: Account; changed: () => void }>
     /** The same for everybody in the company who nothing else has been said of. */

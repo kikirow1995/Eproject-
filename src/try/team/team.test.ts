@@ -125,8 +125,11 @@ describe('the made-up company', () => {
       return Object.fromEntries(TABLES.map((t) => [t, Object.fromEntries((rows[t] ?? []).map((r) => [r.id, r]))])) as unknown as All
     }
     const boss = await has(ALEX)
-    // what somebody else has been told is theirs
-    for (const t of TABLES) if (t !== 'alerts') expect(Object.keys(boss[t]).length, t).toBe(Object.keys(all[t]).length)
+    // what somebody else has been told is theirs, and so is a task that they have kept to themselves: not even the creator is sent that
+    const own = Object.values(all.todos).filter((t) => t.private && t.by_id !== ALEX && !t.staff.includes(ALEX))
+    expect(own.length).toBeGreaterThan(0)
+    for (const t of own) expect(boss.todos[t.id]).toBeUndefined()
+    for (const t of TABLES) if (t !== 'alerts') expect(Object.keys(boss[t]).length, t).toBe(Object.keys(all[t]).length - (t === 'todos' ? own.length : 0))
     // there is some of each for the creator to see
     for (const t of ['money', 'rates', 'client_notes', 'withheld'] as Table[]) expect(Object.keys(all[t]).length, t).toBeGreaterThan(0)
     let kept = 0

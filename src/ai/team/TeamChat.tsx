@@ -158,7 +158,7 @@ function Which({ boss }: { boss: boolean }) {
       foot={
         <>
           {boss && isHere() && (
-            <Btn onClick={() => (besidePage() || putTeamAway(), go('access'))}>Who can use it</Btn>
+            <Btn onClick={() => (besidePage() || putTeamAway(), go('ai'))}>AI for employees</Btn>
           )}
           <Btn as="lead" onClick={close}>
             Done

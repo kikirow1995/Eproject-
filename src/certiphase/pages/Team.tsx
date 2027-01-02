@@ -1,6 +1,6 @@
 // The people who work here: the creator adds them, and each has a page of their own.
 
-import { AppWindow, Copy, KeyRound, MessageSquare, Phone, Send, Share2, UserPlus, UserRoundX } from 'lucide-react'
+import { AppWindow, Copy, KeyRound, MessageSquare, Phone, Send, Share2, Sparkles, UserPlus, UserRoundX } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { accounts, set, sync, theHost, useChoices, useCp, useMe, useRows } from '../data/store'
 import type { Account, Invited, Known } from '../data/backend'
@@ -33,6 +33,12 @@ export function Team() {
               <AppWindow size={17} />
               App access
             </Btn>
+            {theHost().ai?.people && (
+              <Btn onClick={() => go('ai')}>
+                <Sparkles size={17} />
+                AI for employees
+              </Btn>
+            )}
             <Btn as="lead" onClick={() => open(<AddPerson />)}>
               <UserPlus size={17} />
               Add employee

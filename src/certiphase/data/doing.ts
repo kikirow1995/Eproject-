@@ -172,7 +172,7 @@ export interface DoneSaid {
   /** Who was there, and for how long. */
   hours: readonly { staff: ID; on: Day; mins: number }[]
   materials: readonly { name: string; qty: number; unit?: string; /** What one of them cost. */ pence: number | null }[]
-  photos?: readonly Ready[]
+  photos?: readonly (Blob | Ready)[]
 }
 /** When somebody was there for so many minutes, where only that is known: from when they usually start or, where they have something down for that day already, after it. */
 function whenFor(staff: ID, on: Day, mins: number, all: All): { starts: string; ends: string } {
