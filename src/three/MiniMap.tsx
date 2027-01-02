@@ -18,8 +18,8 @@ const str = (pts: Vec2[]) => pts.map((q) => `${q.x},${q.y}`).join(' ')
 const feet = (b: Building): Level | undefined => b.levels.reduce<Level | undefined>((m, l) => (!m || Math.abs(l.elevation) < Math.abs(m.elevation) ? l : m), undefined)
 
 /** Everything on the map but the person: drawn again only when the job or the storey changes. */
-const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; b: Building; l: Level; out: boolean; big: boolean; box: Box }) {
-  const size = Math.max(box.w, box.h) * 0.036
+export const Drawing = memo(function Drawing({ p, b, l, out, big, box, text = 0.036 }: { p: Project; b: Building; l: Level; out: boolean; big: boolean; box: Box; /** How big the names are, as a share of the map. */ text?: number }) {
+  const size = Math.max(box.w, box.h) * text
   return (
     <>
       {out &&
@@ -109,7 +109,7 @@ const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; 
 })
 
 /** Whoever is walking, and the way they are looking. Where they are is told only a few times a second, so the mark goes on from each place to the next instead of hopping there. */
-function Walker({ size }: { size: number }) {
+export function Walker({ size }: { size: number }) {
   const on = useWalking((s) => !!s.pose)
   const ref = useRef<SVGGElement>(null)
   const big = useRef(size)

@@ -94,6 +94,18 @@ export interface PutLooks {
   frame?: number
 }
 
+/** The 3D is only being looked at: nothing is said in it, and there is nothing to press in it but its doors. */
+export interface Calm {
+  /** The whole of it to go round as anybody likes, or held to one room at a time and to the house from outside. */
+  as: 'free' | 'rooms'
+  /** The view that it was begun from, and goes back to. */
+  from: Mode
+  /** The room being stood in, one at a time. None: the house from outside. */
+  room?: ID
+  /** Bumped each time a room is asked for, to go back to where it is begun from. */
+  nonce?: number
+}
+
 export interface UI {
   /** 'library' is that of the certificates, and 'things' that of all there is to put in a building. */
   screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'things' | 'papers' | 'people' | 'requests' | 'shared' | 'learning' | 'films' | 'try' | 'feedback' | 'account' | 'certiphase'
@@ -151,6 +163,8 @@ export interface UI {
   target?: Target
   /** Bumped to ask the 3D view to move the camera to `target`. */
   teleportNonce: number
+  /** Nothing but the view, in 3D and on foot. */
+  calm?: Calm
   /** Being shown round on foot, room by room: `mode: 'walk'` goes with it. */
   round?: boolean
   /** Highlighted cables (fault finder, point-to-point). */

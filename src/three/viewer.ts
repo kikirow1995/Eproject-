@@ -4,7 +4,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { findLevel } from '../elec/routes'
-import { bbox, closestOnSeg, fromSite, insetPoly, levelBelow, levelPoints, pointInPoly, roomForItem, roomsAt, spotsIn, toSite, v } from '../geom/geom'
+import { bbox, centroid, closestOnSeg, fromSite, insetPoly, levelBelow, levelPoints, pointInPoly, roomForItem, roomsAt, spotsIn, toSite, v } from '../geom/geom'
 import { enclosedRooms, levelFootprint, merge, onFloor, overlap, roomsIn, type Region } from '../geom/regions'
 import { roofForm } from '../geom/roof'
 import { groundHeight, groundPieces, isLine, slopes } from '../model/ground'
@@ -15,7 +15,7 @@ import type { Hit3D } from '../model/place'
 import { type Box, clearPlace, roomLeft } from '../plan/clear'
 import type { Ink } from '../plan/ink'
 import type { Layers, Target } from '../model/store'
-import type { Building, ID, Level, Project, Road, Room, Selection, Vec2, Vec3 } from '../model/types'
+import type { Building, ID, Level, Project, Road, Room, Selection, Stand as RoomStand, Vec2, Vec3 } from '../model/types'
 import { guardTap } from '../plan/hit'
 import { PointerSet, isMouseWheel, wasTap } from '../plan/pointers'
 import { TURF, letGo, pattern } from './finishes'
@@ -27,7 +27,8 @@ import { longWay, runAlong, wornOn } from './coverings'
 import { beforeStairs, meantOf, type Grip, type Met, type Ray } from './grip'
 import { Heap, rgb } from './heap'
 import { LampLight } from './lamps'
-import { inWay, justInside, lookFrom, roomByWall, roomView, standBefore } from './look'
+import { fromStand, outOf, roomById, stayIn } from './calm'
+import { atDoorway, inWay, justInside, lookFrom, roomByWall, roomView, standBefore } from './look'
 import { mergedMesh } from './mesh'
 import { solidInk } from './pen'
 import { roofOn, wallAlong, wallOn } from './parts'
@@ -63,6 +64,11 @@ export interface ViewOpts {
   hold?: boolean
   /** A floor is being drawn on. */
   floor?: Underfoot
+  /**
+   * It is only being looked at: a tap does nothing but work a door. `held`: to one room, which nobody walks out of, or with none to the house from
+   * outside, which stays in the middle. `stand`: where that room is begun from, where it is not its doorway. `nonce`: changed to go back there.
+   */
+  calm?: { held: boolean; room?: ID; stand?: RoomStand; nonce?: number }
   /** What is being looked at on the way round what the app has pointed out: marked for as long as it is. */
   pins?: readonly Target[]
   /** What is pointed out in the scene of a job, or is shown by itself. */
@@ -137,6 +143,8 @@ export interface Pose {
 export interface ViewerEvents {
   /** Something was tapped to be picked, or nothing was. */
   onPick(sel: Selection): void
+  /** A door has been tapped while the 3D is only being looked at. */
+  onDoor?(id: ID): void
   /** The same, before anything is made of it: where on the view, and all that there is to say of the place. Says whether that was all that was wanted of it. */
   onTap?(at: Vec2, f: Found): boolean
   onPose(p: Pose | null): void
@@ -544,9 +552,93 @@ export class Viewer {
       this.widen()
       if (o.mode === 'walk') this.enterWalk()
       else this.frameBuilding()
-    } else if (!o.hold) this.follow(prev, o)
+    } else if (!o.hold && !o.calm?.held) this.follow(prev, o)
+    this.keepHeld(modeChanged ? undefined : prev?.calm, o)
     if (!o.measuring) this.dropTape()
     this.dirty = true
+  }
+
+  // ───────────────────────── Held to one room, or to the house ─────────────────────────
+
+  /** The house that is kept in the middle of the view: where the middle of it is, and how far it goes to each side of that. */
+  private homed: { at: THREE.Vector3; half: { w: number; h: number; d: number }; turned: number } | null = null
+
+  /** Go to the room that is asked for, or stand back from the house. `was`: what it was held to before, in the same view. */
+  private keepHeld(was: ViewOpts['calm'], o: ViewOpts) {
+    const to = o.calm
+    const out = !!to?.held && o.mode === '3d'
+    this.orbit.enablePan = !out
+    this.orbit.zoomToCursor = !out
+    if (!out && this.homed) {
+      this.homed = null
+      this.orbit.minDistance = 1.5
+      this.orbit.maxDistance = 220 * this.big
+    }
+    if (!to?.held) return
+    if (out) {
+      if (!this.homed || !was?.held) this.faceHouse(!!was)
+      return
+    }
+    if (!to.room || (was?.held && was.room === to.room && was.nonce === to.nonce)) return
+    const loc = roomById(this.p!, to.room)
+    if (!loc) return
+    const { b, l, r } = loc
+    // whoever is in it already goes on from where they are, unless they ask to begin again
+    if (was && !to.nonce && this.walkLevel === l.id && pointInPoly(fromSite(b, v(this.pos.x, this.pos.z)), r.poly)) return
+    this.lookIn(b, l, r, to.stand, !!was && this.walkLevel === l.id)
+  }
+
+  /** Stand where a room is begun from: where somebody chose, in its doorway, or else wherever there is the most of it to be seen. */
+  private lookIn(b: Building, l: Level, r: Room, stand: RoomStand | undefined, slowly: boolean) {
+    const own = fromStand(b, r, stand)
+    const seen = own ? undefined : (atDoorway(this.p!, b, l, r, this.scenery.barriers) ?? (b.grounds ? undefined : roomView(this.p!, b, l, r, this.scenery.barriers)))
+    const at = own?.at ?? seen?.at ?? toSite(b, this.standIn(b, l, r))
+    const mid = seen?.look ?? { x: toSite(b, centroid(r.poly)).x, y: l.elevation + EYE - 0.25, z: toSite(b, centroid(r.poly)).y }
+    const on = nearest(this.standing(at.x, at.y).filter((c) => c.levelId === l.id), l.elevation)
+    const y = on?.y ?? l.elevation
+    const [yaw, pitch] = own ? [own.yaw, own.pitch] : [Math.atan2(mid.x - at.x, mid.z - at.y), Math.atan2(mid.y - (y + EYE), Math.hypot(mid.x - at.x, mid.z - at.y) || 1)]
+    if (slowly) {
+      this.setWalkLevel(b.id, l.id)
+      const eye = new THREE.Vector3(at.x, y + EYE, at.y)
+      return this.flyTo(eye, eye.clone().add(new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))))
+    }
+    this.put(at.x, at.y, y, b.id, l.id)
+    this.yaw = yaw
+    this.pitch = Math.max(-1.2, Math.min(1.2, pitch))
+    this.applyWalkCamera()
+  }
+
+  /** Stand back from the house with the middle of it in the middle of the view, from whichever side it is being looked at, and with room for all of it whichever way it is turned. */
+  private faceHouse(slowly: boolean) {
+    const p = this.p!
+    const b = p.buildings.find((x) => x.id === this.opts!.buildingId && !x.grounds) ?? p.buildings.find((x) => !x.grounds)
+    if (!b) return
+    const pts = b.levels.flatMap((l) => levelPoints(l, b))
+    const bb = pts.length ? bbox(pts) : { minX: 0, minY: 0, maxX: 8, maxY: 6 }
+    const top = Math.max(2.5, roofForm(b)?.top ?? 0, ...b.levels.map((l) => l.elevation + l.height))
+    const mid = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
+    const half = { w: Math.max(1, (bb.maxX - bb.minX) / 2), h: top / 2, d: Math.max(1, (bb.maxY - bb.minY) / 2) }
+    const at = new THREE.Vector3(mid.x, half.h, mid.y)
+    this.homed = { at, half, turned: (b.rotation * Math.PI) / 180 }
+    const way = this.camera.position.clone().sub(this.orbit.target)
+    if (!slowly || way.length() < 0.1) way.set(0.75, 0.55, 1.15)
+    way.normalize().setY(Math.max(0.2, Math.min(0.7, way.y))).normalize()
+    const up = (this.camera.fov * Math.PI) / 360
+    const across = Math.atan(Math.tan(up) * (this.camera.aspect || 1))
+    const far = (Math.hypot(half.w, half.h, half.d) / Math.sin(Math.min(up, across))) * 0.94
+    this.orbit.maxDistance = Math.max(far * 3, 60)
+    this.orbit.minDistance = 0.5
+    this.posed = null
+    this.aside = null
+    this.goStand({ at, cam: at.clone().addScaledVector(way, far) }, slowly)
+  }
+  /** As close to the house as anybody can come from the side that they are on, without going in through the wall. */
+  private hug() {
+    const h = this.homed
+    if (!h || this.swing) return
+    const way = this.camera.position.clone().sub(h.at).normalize()
+    const [c, s] = [Math.cos(h.turned), Math.sin(h.turned)]
+    this.orbit.minDistance = outOf(h.half, { x: way.x * c + way.z * s, y: way.y, z: way.z * c - way.x * s }) + 0.9
   }
 
   /** What there is underfoot out of doors, laid again as far as something about it has changed. */
@@ -688,7 +780,7 @@ export class Viewer {
 
   /** The tools over the view have changed: a building that nobody has yet looked at any closer goes on being clear of them. `slowly`: for the eye to follow. */
   keepClear(slowly = true) {
-    if (this.away || this.opts?.mode !== '3d' || this.held || this.drag || !this.untouched()) return
+    if (this.away || this.opts?.mode !== '3d' || this.homed || this.held || this.drag || !this.untouched()) return
     this.frameBuilding(this.posed!.alone, slowly)
   }
   /** What was tapped just now has come to lie under something, as a rule its own details: the view is slid over the ground until it does not. */
@@ -1696,6 +1788,12 @@ export class Viewer {
     const o = this.opts
     if (!o) return
     const { x, y } = this.within(cx, cy)
+    if (o.calm) {
+      // the handle of a door, or whatever hangs on it, is not as good as the door here: there is nothing else to press
+      const [kind, door] = this.find(x, y, { wide }).hit?.split(':') ?? []
+      if (kind === 'opening') this.ev.onDoor?.(door)
+      return
+    }
     if (o.measuring) return this.mark(this.ray(x, y))
     if (this.hands?.tap(x, y, wide)) return
     const f = this.find(x, y, { wide, names: true })
@@ -2081,8 +2179,22 @@ export class Viewer {
     const dx = (fx * move.y - fz * move.x) / n
     const dz = (fz * move.y + fx * move.x) / n
     let at = { x: this.pos.x, z: this.pos.z, y: this.floorY, buildingId: this.walkBuilding, levelId: this.walkLevel }
+    const held = this.opts!.calm?.held ? roomById(this.p!, this.opts!.calm.room) : undefined
+    const { barriers } = this.scenery
     for (let i = 0; i < n; i++) {
-      const next = stepTo(this.p!, at, at.x + dx, at.z + dz, this.scenery.barriers, this.opts!.ghost)
+      let next = stepTo(this.p!, at, at.x + dx, at.z + dz, barriers, this.opts!.ghost && !held)
+      if (next && held) {
+        // not out of the room: along the side of it, where that would be through an open door or off the end of what has no wall
+        const { b, l, r } = held
+        const [from, to] = [fromSite(b, v(at.x, at.z)), fromSite(b, v(next.x, next.z))]
+        const kept = stayIn(r.poly, from, to)
+        if (kept && kept !== to) {
+          const q = toSite(b, kept)
+          next = stepTo(this.p!, at, q.x, q.y, barriers)
+          if (next && !pointInPoly(fromSite(b, v(next.x, next.z)), r.poly)) next = undefined
+        } else if (!kept) next = undefined
+        if (next && next.levelId !== l.id) next = undefined
+      }
       if (!next) break
       at = next
     }
@@ -2122,6 +2234,7 @@ export class Viewer {
     if (o.mode === 'walk') this.walkOn(dt, o)
     else {
       this.swingOn(dt)
+      this.hug()
       this.orbit.update()
     }
     if (this.beacon && now < this.throbTill + 100) {

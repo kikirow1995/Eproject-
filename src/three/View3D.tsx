@@ -1,4 +1,4 @@
-import { Armchair, ArrowDown, ArrowUp, BrickWall, Camera, ClipboardPlus, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, SwatchBook, Trees, X } from 'lucide-react'
+import { Armchair, ArrowDown, ArrowUp, BrickWall, Camera, ClipboardPlus, DoorOpen, Ellipsis, Eye, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, SwatchBook, Trees, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { bbox, goingUp, levelPoints } from '../geom/geom'
 import { useRole } from '../account/state'
@@ -26,6 +26,8 @@ import { SIDEWAYS, useIsPhone, useOver, useScreen } from '../ui/kit'
 import { openWall } from './BackToWalk'
 import { watchOver } from './beside'
 import { Editing } from './Editing'
+import { CalmView } from './Calm'
+import { beginCalm, roomById, standOf, turnCalm } from './calm'
 import { MiniMap } from './MiniMap'
 import { PictureSheet } from './PictureSheet'
 import { ShowRound } from './ShowRound'
@@ -46,6 +48,7 @@ let lastGo: { nonce: number; target?: Target; project: ID } | undefined
 /** Whether somewhere has been asked for that has not been gone to yet. */
 const toGoTo = (u: UI, project: ID): boolean => !!u.target && u.teleportNonce > 0 && !(lastGo?.nonce === u.teleportNonce && lastGo.target === u.target && lastGo.project === project)
 const toShow = (u: UI): boolean => !!u.shot && u.shot.nonce !== lastShot
+const NONE = {}
 /** Somebody who has walked about once knows how it is done. */
 let walked = false
 
@@ -78,6 +81,12 @@ export function View3D() {
   const [hint, setHint] = useState(!walked)
   const walk = ui.mode === 'walk'
   const round = walk && !!ui.round
+  /** It is only being looked at, and what the view is held to. */
+  const { calm } = ui
+  const calmly = useMemo(() => {
+    const r = calm?.room ? roomById(p, calm.room)?.r : undefined
+    return calm && { held: calm.as === 'rooms', room: calm.room, stand: r && standOf(r), nonce: calm.nonce }
+  }, [calm, p])
   const ro = useStore(readOnly)
   const role = useRole()
   const measuring = ui.tool === 'measure'
@@ -85,7 +94,7 @@ export function View3D() {
   const free = ui.tool === 'select'
   /** To draw on a floor the view is cut away to it, and the walls are seen through; and what goes into a roof needs the roof there. On foot it is all as it stands. */
   const forced = walk ? undefined : ON_FLOOR.has(ui.tool) ? 'floor' : ON_ROOF.has(ui.tool) ? 'roof' : undefined
-  const layers = useMemo(() => (forced === 'floor' ? { ...ui.layers, allLevels: false, xray: true } : forced === 'roof' ? { ...ui.layers, allLevels: true, roof: true } : ui.layers), [ui.layers, forced])
+  const layers = useMemo(() => (calm ? { ...ui.layers, plain: true, xray: false, structure: false, ceilings: true, outside: true, ...(calm.as === 'rooms' && { allLevels: !walk, roof: true }) } : forced === 'floor' ? { ...ui.layers, allLevels: false, xray: true } : forced === 'roof' ? { ...ui.layers, allLevels: true, roof: true } : ui.layers), [ui.layers, forced, calm, walk])
   /** The job's own switches being worked: what is on, and which way each gang has been pressed. */
   const work = useMemo(() => {
     if (!ui.operate) return undefined
@@ -115,6 +124,7 @@ export function View3D() {
           if (on && choosing) dress(on)
           return choosing
         },
+        onDoor: (id) => void tapDoor(id),
         onPick: (sel) => {
           const st = useStore.getState()
           if (st.ui.operate) return operateAt(sel && 'id' in sel ? { t: sel.t, id: sel.id } : null)
@@ -184,8 +194,9 @@ export function View3D() {
       layers,
       whole: ui.layers.allLevels || forced === 'roof',
       site: ui.tool === 'site',
-      hidden: ui.hidden,
-      solo: ui.solo,
+      // what has been put out of sight of the wiring is fitted there all the same
+      hidden: calm ? NONE : ui.hidden,
+      solo: calm ? undefined : ui.solo,
       selection: ui.selection,
       target: aim,
       highlightCables: ui.highlightCables,
@@ -197,11 +208,12 @@ export function View3D() {
       measuring,
       floor,
       hold: goAsked || shotAsked,
-      pins: ui.looking?.at,
-      lights,
+      pins: calm ? undefined : ui.looking?.at,
+      lights: calm ? undefined : lights,
+      calm: calmly,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tries, seen, shelf, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site', ui.looking?.at, lights])
+  }, [tries, seen, shelf, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site', ui.looking?.at, lights, calmly])
 
   // somewhere asked for from outside — a search, an item's own panel: gone to once
   useEffect(() => {
@@ -352,6 +364,11 @@ export function View3D() {
     }
   }, [])
 
+  /** The room that whoever is walking is in. */
+  const standingIn = () => {
+    const at = walk ? useWalking.getState().pose : null
+    return at && curLevel ? roomAt(building, curLevel, at)?.id : undefined
+  }
   const takePicture = () => {
     const at = useWalking.getState().pose
     // the room being stood in, or what is being looked at from outside
@@ -394,6 +411,22 @@ export function View3D() {
   }
   const joyEnd = () => push(0, 0)
 
+  const stick = (
+    <div
+      ref={joy}
+      className="joystick"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        joyMove(e)
+      }}
+      onPointerMove={(e) => e.buttons && joyMove(e)}
+      onPointerUp={joyEnd}
+      onPointerCancel={joyEnd}
+    >
+      <div className="knob" ref={knob} />
+    </div>
+  )
+
   const tw = aim ? placeOf(p, aim)?.pos : undefined
   const finishes = surface && !ro && (walk || surface.sel === ui.selection) && (
     <button className="btn float" onClick={() => dress(surface.on)}>
@@ -420,9 +453,18 @@ export function View3D() {
       </div>
     )
 
+  // only looking: nothing over the view but the way back and the map. The view is the very same one, so it goes on from where it was
+  const view = <div ref={host} style={{ position: 'absolute', inset: 0 }} />
+  if (calm)
+    return (
+      <div className={`canvas-fill view3d ${walk ? 'walk' : ''}`}>
+        {view}
+        {curLevel && <CalmView p={p} calm={calm} walk={walk} b={building} l={curLevel} vw={open?.vw} stick={stick} />}
+      </div>
+    )
   return (
     <div className={`canvas-fill view3d ${walk ? 'walk' : ''}`}>
-      <div ref={host} style={{ position: 'absolute', inset: 0 }} />
+      {view}
       {walk && free && !dressing && !menu && <div className="crosshair" />}
       {walk && free && !dressing && !menu && !ui.layers.plain && <LookAt p={p} />}
       {open && <Editing key={open.n} vw={open.vw} walk={walk} />}
@@ -467,19 +509,7 @@ export function View3D() {
 
       {walk && (
         <>
-          <div
-            ref={joy}
-            className="joystick"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              joyMove(e)
-            }}
-            onPointerMove={(e) => e.buttons && joyMove(e)}
-            onPointerUp={joyEnd}
-            onPointerCancel={joyEnd}
-          >
-            <div className="knob" ref={knob} />
-          </div>
+          {stick}
           {curLevel && <MiniMap p={p} b={building} l={curLevel} target={tw} low={(!ui.looking && (!!ui.target || !!here)) || measuring} onGo={(x, z) => viewer.current?.moveTo(x, z)} />}
         </>
       )}
@@ -535,6 +565,11 @@ export function View3D() {
             </button>
           </>
         )}
+        {!ui.through && (
+          <button className="icon-btn" onClick={beginCalm} title="Just look: everything but the view is put away, and only doors can be pressed" aria-label="Just look">
+            <Eye size={18} />
+          </button>
+        )}
         {walk && (
           <button className="icon-btn" onClick={() => viewer.current?.goOutside()} title="Step outside and look back at the building" aria-label="Step outside">
             <Trees size={18} />
@@ -561,6 +596,7 @@ export function View3D() {
               {ro && !role && mayMake(p, ro, role) && <MoreRow icon={<ClipboardPlus size={17} />} label="New job" onClick={() => (setMore(false), void newJob())} />}
               <MoreRow icon={<PaintRoller size={17} />} label="As it will look" on={ui.layers.plain} onClick={() => (setMore(false), setLayers({ plain: !ui.layers.plain }))} />
               {p.assets.some(withFurniture) && <MoreRow icon={<Armchair size={17} />} label="Furniture" on={ui.layers.furniture} onClick={() => (setMore(false), chooseLayers({ furniture: !ui.layers.furniture }))} />}
+              {!ui.through && <MoreRow icon={<DoorOpen size={17} />} label="Room by room" onClick={() => (setMore(false), beginCalm(), turnCalm('rooms', standingIn()))} />}
               {walk && <MoreRow icon={<BrickWall size={17} />} label="What’s behind this wall" onClick={() => behind()} />}
               {ro && <MoreRow icon={<Ruler size={17} />} label="Tape measure" on={measuring} onClick={() => measure(!measuring)} />}
               {walk ? (

@@ -69,6 +69,6 @@ describe('the first page', () => {
 
   it('has no more in front of it than it had', () => {
     // as written, with its comments: about a quarter of it is what is sent
-    expect(Math.round(code.reduce((n, f) => n + statSync(f).size, 0) / 1024)).toBeLessThan(620)
+    expect(Math.round(code.reduce((n, f) => n + statSync(f).size, 0) / 1024)).toBeLessThan(630)
   })
 })

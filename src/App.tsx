@@ -269,7 +269,7 @@ function Inside() {
       if ((mod && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !mod && !e.altKey)) {
         const s = useStore.getState()
         // the Certiphase part finds its own things
-        if (s.ui.screen === 'certiphase') return
+        if (s.ui.screen === 'certiphase' || s.ui.calm) return
         // Find counts as a dialog itself, and the same keys put it away again
         if (!s.ready || (dialogOpen() && !s.ui.explorer)) return
         e.preventDefault()
@@ -280,7 +280,8 @@ function Inside() {
       const key = e.key.toLowerCase()
       if (!mod || typing || (key !== 'z' && key !== 'y')) return
       const s = useStore.getState()
-      if (s.ui.screen !== 'project' || !s.project) return
+      // with nothing but the view there, nobody would see what was taken back
+      if (s.ui.screen !== 'project' || !s.project || s.ui.calm) return
       e.preventDefault()
       if (key === 'y' || e.shiftKey) s.redo()
       else s.undo()

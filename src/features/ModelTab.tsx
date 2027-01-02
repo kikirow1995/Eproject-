@@ -160,6 +160,8 @@ export function ModelTab() {
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
       const st = useStore.getState()
       if (st.ui.screen !== 'project' || st.ui.tab !== 'model' || dialogOpen()) return
+      // while the 3D is only being looked at there are no tools
+      if (st.ui.calm && e.key !== 'Escape') return
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd' && !readOnly(st) && another(st.ui.selection)) return e.preventDefault()
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {

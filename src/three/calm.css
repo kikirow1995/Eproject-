@@ -1,0 +1,194 @@
+/* Nothing but the view: the rest of the app is put out of sight, not taken down. */
+html.calm .app {
+  display: block;
+}
+html.calm .app > :not(.main, [role='dialog'], :has([role='dialog'])),
+html.calm .main > :not(.workspace),
+html.calm .workspace > :not(.view3d) {
+  display: none !important;
+}
+html.calm .main {
+  height: 100%;
+  width: 100%;
+}
+html.calm .workspace {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.calm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 14px 0 12px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 17, 24, 0.58);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+}
+.calm-btn:hover {
+  background: rgba(12, 17, 24, 0.8);
+}
+.calm-btn.round {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  justify-content: center;
+}
+.calm-bar {
+  position: absolute;
+  z-index: 24;
+  left: calc(10px + env(safe-area-inset-left));
+  top: calc(10px + env(safe-area-inset-top));
+  display: flex;
+  gap: 8px;
+}
+.calm-side {
+  position: absolute;
+  z-index: 24;
+  right: calc(10px + env(safe-area-inset-right));
+  top: calc(10px + env(safe-area-inset-top));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html.calm .joystick {
+  left: calc(16px + env(safe-area-inset-left));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  opacity: 0.75;
+}
+
+.calm-map {
+  position: absolute;
+  z-index: 24;
+  right: calc(10px + env(safe-area-inset-right));
+  top: calc(10px + env(safe-area-inset-top));
+  width: min(330px, calc(50% - 10px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+}
+.calm-map.small {
+  width: 150px;
+  pointer-events: none;
+}
+.calm-map.small .calm-shut {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  pointer-events: auto;
+}
+.calm-map svg:not(.lucide) {
+  display: block;
+  width: 100%;
+  height: clamp(110px, 38dvh, 260px);
+}
+.calm-map.small > svg {
+  height: 130px;
+}
+.calm-map svg.pick {
+  cursor: pointer;
+}
+.calm-map .mini-name {
+  fill: var(--text);
+  font-weight: 700;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 0.12px;
+}
+.calm-here {
+  fill: color-mix(in srgb, var(--accent) 28%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  pointer-events: none;
+}
+.calm-head,
+.calm-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.calm-head {
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.calm-head select {
+  height: 34px;
+  flex: 1 1 100%;
+}
+.calm-head .btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.calm-head .icon-btn {
+  margin-left: auto;
+}
+.calm-levels {
+  display: flex;
+  gap: 2px;
+}
+.calm-levels button {
+  min-width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+.calm-levels button.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.calm-foot {
+  flex-wrap: wrap;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+}
+.calm-foot .grow {
+  min-width: 70px;
+}
+
+/* a phone held upright: the map goes under the two buttons, the whole way across */
+@media (max-width: 560px) and (min-aspect-ratio: 1/99) and (max-aspect-ratio: 1/1) {
+  .calm-map:not(.small) {
+    top: calc(58px + env(safe-area-inset-top));
+    width: min(330px, calc(100% - 20px));
+  }
+  .calm-map:not(.small) svg:not(.lucide) {
+    height: clamp(110px, 27dvh, 240px);
+  }
+  .calm-map.small {
+    top: calc(58px + env(safe-area-inset-top));
+    width: 120px;
+  }
+  .calm-map.small > svg {
+    height: 105px;
+  }
+}
+/* and on its side */
+@media (max-height: 460px) {
+  .calm-map:not(.small) {
+    width: min(300px, 46%);
+  }
+  .calm-map:not(.small) svg:not(.lucide) {
+    height: clamp(90px, 44dvh, 190px);
+  }
+}

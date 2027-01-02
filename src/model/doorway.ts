@@ -1,5 +1,5 @@
 // Opening and shutting a door. Whoever may change the job changes it there, and can take that back. For anybody else, and for whoever is
-// working the switches, it is on the screen only: how a door stands there is no more a part of the drawing than how a switch does.
+// working the switches or only looking, it is on the screen only: how a door stands there is no more a part of the drawing than how a switch does.
 // And what the tools for doors and windows have in hand.
 
 import { asStyle, howOpen, isGarageDoor, sizesOf } from './openstyles'
@@ -40,7 +40,7 @@ export const takesLike = (o: Opening): Partial<UI> => ({
 
 type Doors = Record<ID, number>
 /** The doors that have been opened or shut on the screen, while that is what counts. */
-const onScreen = (s: Parameters<typeof readOnly>[0] & { ui: { operate?: boolean; doors?: Doors } }): boolean => !!s.ui.operate || readOnly(s)
+const onScreen = (s: Parameters<typeof readOnly>[0] & { ui: { operate?: boolean; calm?: unknown; doors?: Doors } }): boolean => !!s.ui.operate || !!s.ui.calm || readOnly(s)
 export const useDoors = (): Doors | undefined => useStore((s) => (onScreen(s) ? s.ui.doors : undefined))
 
 const levels = new WeakMap<Level, { as: string; to: Level }>()

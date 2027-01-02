@@ -5,6 +5,7 @@
 import { putSceneAway } from '../features/scene'
 import { closeThings, menuUp } from '../features/things'
 import { putting } from '../model/atHand'
+import { leaveCalm } from '../model/calm'
 import { useStore, type UI } from '../model/store'
 import type { ID } from '../model/types'
 import { useTry } from '../try/state'
@@ -63,6 +64,8 @@ type Came = Partial<Pick<UI, 'tool' | 'selection' | 'diagram' | 'operate'>>
  */
 export function nextOnDrawing(came?: Came): (() => void) | undefined {
   const { ui, setUi, select } = useStore.getState()
+  // with nothing but the view there, that is all there is to come out of
+  if (ui.calm) return leaveCalm
   const hand = ui.tool === 'asset' && ui.placeLib && menuUp(ui) ? putting() : undefined
   // what is in hand is put down first, and then the menu that it came out of is put away
   if (hand) return () => hand.putDown(true)
@@ -133,9 +136,9 @@ export function startBack(): void {
     if (samePlace(here, places[at]) && places[at].as === as) return
     // the demo turns the pages itself
     if (document.documentElement.classList.contains('touring')) return void (places[at] = here)
-    // from scene to scene of a job, the view that each is looked at in is no page of its own
+    // from scene to scene of a job, and from room to room, the view that each is looked at in is no page of its own
     const drawing = (x: Place) => x.ui.screen === 'project' && x.ui.tab === 'model'
-    if (s.ui.through && drawing(here) && drawing(places[at]) && here.project === places[at].project && places[at].as === as) return void (places[at] = { ...here, came: places[at].came })
+    if ((s.ui.through || s.ui.calm) && drawing(here) && drawing(places[at]) && here.project === places[at].project && places[at].as === as) return void (places[at] = { ...here, came: places[at].came })
     places.length = at + 1
     places.push({ ...here, came: { tool: s.ui.tool, selection: s.ui.selection, diagram: s.ui.diagram, operate: s.ui.operate } })
     at++

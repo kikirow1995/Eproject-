@@ -45,6 +45,14 @@ export type RoomType =
   | 'outdoor'
   | 'other'
 
+/** Somewhere to stand in a room and look at it from: how far from the middle of its outline, the way that is looked, as an angle on the plan, and how far up (radians). */
+export interface Stand {
+  x: number
+  y: number
+  turn: number
+  tilt: number
+}
+
 export interface Room {
   id: ID
   name: string
@@ -77,6 +85,8 @@ export interface Room {
   roof?: Roof
   /** How it was before it was made of glass, for if its walls are made solid again: the windows that went then, and the doors that were put in for it. */
   had?: { windows: Opening[]; door?: Opening }
+  /** Where it is looked at from in going round the rooms in 3D, where somebody has chosen that. Undefined: its doorway. */
+  stand?: Stand
   /** The part from the library that it was put up as. Only for saying so: nothing is looked up there to draw it. */
   built?: ID
   notes?: string

@@ -149,6 +149,48 @@ export function roomView(p: Project, b: Building, l: Level, room: Room, barriers
   return best && spot(best.at, l.elevation, best.yaw, b, l)
 }
 
+/** What is on the other side of the doorway that a room is come into by, the likeliest first. */
+const WAY_THROUGH: RoomType[] = ['hall', 'landing', 'corridor', 'porch', 'stairs']
+/**
+ * In the doorway of a room, or as near in it as there is somewhere to stand, looking in: the one from the hall or the landing for choice, then
+ * from any other room, and then from outside. The front door is the way into the hall. Nothing, where there is no way in or nowhere to stand by it.
+ */
+export function atDoorway(p: Project, b: Building, l: Level, room: Room, barriers: Barrier[]): Spot | undefined {
+  if (b.grounds || room.poly.length < 3) return undefined
+  const way = inWay(p, b, l, barriers)
+  const screens = screening(way, l.elevation)
+  const inner = roomsIn(l.rooms, room).map((x) => x.poly)
+  const own = (q: Vec2) => pointInPoly(q, room.poly) && !inner.some((o) => pointInPoly(q, o))
+  const mid = toSite(b, inner.length ? clearMiddle(room.poly, inner) : centroid(room.poly))
+  const indoors = enclosedRooms(l)
+  const front = frontDoor(b)
+  let best: { at: Vec2; yaw: number } | undefined
+  let most = -Infinity
+  for (const w of levelWalls(l)) {
+    const d = norm(sub(w.b, w.a))
+    for (const { o } of openingsOnWall(l, w)) {
+      if (o.kind === 'window') continue
+      for (const side of [-1, 1]) {
+        const off = (k: number) => v(o.x - d.y * side * (w.thickness / 2 + k), o.y + d.x * side * (w.thickness / 2 + k))
+        if (!own(off(0.1))) continue
+        const from = indoors.find((r) => r.id !== room.id && pointInPoly(off(-w.thickness - 0.1), r.poly))
+        const rank = front?.door.id === o.id ? 1 : isGarageDoor(o) ? 4 : !from ? 3 : WAY_THROUGH.includes(from.type) ? 0 : 2
+        const at = [0.3, 0.45, 0.6, 0.8].map((k) => toSite(b, off(k))).find((q) => roomFor(p, b, l, q, way))
+        if (!at) continue
+        const yaw = lookFrom(at, Math.atan2(mid.x - at.x, mid.y - at.y), screens, 0.35)
+        // of two that are as good as each other, the one with more to be seen from it
+        let seen = 0
+        for (let i = -3; i <= 3; i++) seen += sight(at, facing(yaw + i * 0.2), screens, 8)
+        const worth = seen - rank * 1000
+        if (worth <= most) continue
+        most = worth
+        best = { at, yaw }
+      }
+    }
+  }
+  return best && spot(best.at, l.elevation, best.yaw, b, l)
+}
+
 /** The ways off from a thing that it may be looked at from, going by its front: the front itself, and then further and further round. */
 const ROUND = [[0, 0.6, -0.6], [1.2, -1.2, Math.PI / 2, -Math.PI / 2], [2.4, -2.4, Math.PI]]
 

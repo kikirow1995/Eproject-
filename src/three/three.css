@@ -498,9 +498,9 @@
   [data-short] .hud-more {
     right: 0;
     bottom: calc(100% + 8px);
-    max-height: calc(var(--room-h, 600px) - 176px);
+    max-height: calc(var(--room-h, 600px) - 214px);
     /* where there is not the room for them all, half of the next is seen: there are more to scroll to */
-    max-height: calc(round(down, var(--room-h, 600px) - 200px, 38px) + 24px);
+    max-height: calc(round(down, var(--room-h, 600px) - 236px, 38px) + 20px);
   }
   [data-short] .hud-row {
     min-height: 38px;
