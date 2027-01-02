@@ -11,6 +11,7 @@ import { LEVEL_NAME, minutesOf, type Slide, SORT_NAME, type Sort, SORTS, typedIn
 import { inWords, plural } from '../model/ops'
 import { useStore } from '../model/store'
 import { Chips, FindBox } from '../ui/Arrange'
+import { afterIt } from '../ui/caret'
 import { Empty, Modal, Seg } from '../ui/kit'
 import Cover from './Cover'
 import './learning.css'
@@ -154,6 +155,7 @@ function Answer({ x, again }: { x: One; again: () => void }) {
             maxLength={500}
             value={words}
             autoFocus
+            ref={afterIt}
             onChange={(e) => {
               begun.set(x.id, e.target.value)
               setWords(e.target.value)

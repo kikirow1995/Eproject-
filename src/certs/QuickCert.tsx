@@ -9,6 +9,7 @@ import { today } from '../model/ops'
 import { settingsOn } from '../model/company'
 import { useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
+import { typeOn } from '../ui/caret'
 import { Modal, useLayer, useScreen } from '../ui/kit'
 import { UndoRedo } from '../ui/Undo'
 import './certs.css'
@@ -21,7 +22,7 @@ import { certNo } from './numbering'
 import { AGAIN } from './once'
 import { WANTED, type At } from './parts'
 import { takesLetters } from './Presses'
-import { comeTo, FINE, finish, Here, hush, isAnswer, isEmpty, isTyping, saysNext, stops, type Foot, type Quick } from './QuickBits'
+import { comeTo, FINE, finish, goesOn, Here, hush, isAnswer, isEmpty, isTyping, pressedOn, stops, type Foot, type Quick } from './QuickBits'
 import { BoxesStep, LookStep, ResultStep, SignStep, StartsLine, WhoStep } from './QuickBoxes'
 import './quickcert.css'
 import { FoundStep, ListStep, TableStep } from './QuickLists'
@@ -313,7 +314,7 @@ export default function QuickCert({ cert, form, first, setCert: change, onClose,
       if (!was || !enter) flushSync(() => to.click())
       // one of several is put down, and there may be more of them: Enter on what is down already goes on
       if (several ? !was || !enter : was && !enter) return to.focus()
-    } else if (!enter || (!past && !isWritten(on) && on !== e.currentTarget) || (long && !!on.value && !ctrl)) return
+    } else if (!enter || (!past && !isWritten(on) && on !== e.currentTarget) || (long && !ctrl && !goesOn(on, e.shiftKey))) return
     e.preventDefault()
     const list = stops(e.currentTarget)
     const now = row ? row.querySelector<HTMLElement>('button[tabindex="0"]') : on
@@ -334,7 +335,7 @@ export default function QuickCert({ cert, form, first, setCert: change, onClose,
     if (!to) return next()
     finish()
     if (isAnswer(to) || to instanceof HTMLSelectElement) (document.activeElement as HTMLElement).blur()
-    else to.focus({ preventScroll: true })
+    else typeOn(to)
     to.scrollIntoView({ block: 'center' })
   }
   /**
@@ -436,7 +437,7 @@ export default function QuickCert({ cert, form, first, setCert: change, onClose,
             className="qk-room"
             tabIndex={-1}
             aria-label={step.title}
-            onPointerDownCapture={(e) => e.currentTarget.contains(e.target as Node) && saysNext(e.target)}
+            onPointerDownCapture={(e) => e.currentTarget.contains(e.target as Node) && pressedOn(e.target)}
             onKeyDown={keys}
             onFocus={(e) => setTyping(isWritten(e.target) && !(e.target instanceof HTMLSelectElement) && !window.matchMedia(FINE).matches)}
             onBlur={(e) => {

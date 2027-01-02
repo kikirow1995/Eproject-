@@ -5,6 +5,7 @@
 import { PenLine, Plus, Trash2 } from 'lucide-react'
 import { memo, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useProject } from '../model/store'
+import { typeOn } from '../ui/caret'
 import { Modal } from '../ui/kit'
 import { mayBeAbsent, type Absent } from './absent'
 import { onOneLine, toneOf, withUnit } from './answers'
@@ -252,7 +253,7 @@ function keys(e: KeyboardEvent<HTMLElement>, press: (no: string, key: string) =>
   if (!row || !(on instanceof HTMLButtonElement) || e.ctrlKey || e.metaKey || e.altKey) return
   // words straight after a cross from the mouse are what is wrong with it, and go in the box for that
   const words = e.key.length === 1 && !takesLetters(on) && row.querySelector('textarea')
-  if (words) return (e.stopPropagation(), words.focus())
+  if (words) return (e.stopPropagation(), typeOn(words, false))
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-no]')]
     const to = all[all.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)]

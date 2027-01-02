@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react'
 import { useStore } from '../model/store'
 import type { Certificate, Project, Settings } from '../model/types'
+import { typeOn } from '../ui/caret'
 import { answersOf, toneOf } from './answers'
 import type { SetCert } from './CertDialogs'
 import type { CheckRow } from './check'
@@ -88,9 +89,21 @@ export const isAnswer = (x: Element): x is HTMLButtonElement => x instanceof HTM
 /** Whether there is nothing in it yet. */
 export const isEmpty = (x: HTMLElement): boolean => (isAnswer(x) ? !x.closest('.outcomes')?.querySelector('[aria-pressed="true"]') : !(x as HTMLInputElement).value)
 /** Enter goes on to the next box here, so the key for it on a phone's own keyboard says so. It has to before the keyboard comes up. */
-export const saysNext = (x: unknown): void => {
+const saysNext = (x: unknown): void => {
   if (x instanceof HTMLInputElement && !x.enterKeyHint) x.enterKeyHint = 'next'
 }
+/** The box of several lines that was come to last, with what it said. */
+let cameTo: { box: Element; says: string } | undefined
+/** Somebody presses there themselves. */
+export const pressedOn = (x: unknown): void => {
+  cameTo = undefined
+  saysNext(x)
+}
+/**
+ * Whether Enter goes on from a box of several lines as it does from the rest: with nothing in it, or where it has been come to and left as
+ * it was. Whoever is writing in it means the next line, as with Shift.
+ */
+export const goesOn = (x: HTMLTextAreaElement, shift: boolean): boolean => !x.value || (!shift && cameTo?.box === x && cameTo.says === x.value && x.selectionStart === x.value.length)
 /**
  * To a box, or to a question. With a question it is that which has been come to, and none of its answers: a letter gives one,
  * or an arrow and Enter, and Enter by itself goes on. Somebody going through with Enter puts down nothing that they have not said.
@@ -99,25 +112,29 @@ export function comeTo(x: HTMLElement, still = false): void {
   const row = isAnswer(x) ? x.closest<HTMLElement>('.outcomes') : null
   if (row && isEmpty(x)) row.dataset.at = ''
   saysNext(x)
-  x.focus({ preventScroll: still })
+  typeOn(x, still)
+  cameTo = x instanceof HTMLTextAreaElement ? { box: x, says: x.value } : undefined
 }
-/** The first box with nothing in it, or at a desk the first question with no answer. On a phone only where the keyboard is up already, or it would come up over what is there to be pressed. `words`: only what is typed. */
-export function startIn(at: HTMLElement | null, typing: boolean, words = false): void {
+/** The first box with nothing in it, or at a desk the first question with no answer. On a phone only where the keyboard is up already, or it would come up over what is there to be pressed. `words`: only what is typed. Whether there was one. */
+export function startIn(at: HTMLElement | null, typing: boolean, words = false): boolean {
   const desk = window.matchMedia(FINE).matches
-  if (!at || (!typing && !desk)) return
+  if (!at || (!typing && !desk)) return false
   const to = stops(at).find((x) => isEmpty(x) && ((desk && !words) || x instanceof HTMLInputElement || x instanceof HTMLTextAreaElement))
-  if (!to) return
+  if (!to) return false
   comeTo(to, true)
   to.scrollIntoView({ block: 'nearest' })
+  return true
 }
 
 /** In a sheet as on the page: Enter goes to the next box, and from the last of them on. With Ctrl it goes on at once. */
 export function enterOn(e: ReactKey<HTMLElement>, on: () => void): void {
   const from = e.target
-  if (e.key !== 'Enter' || e.repeat || e.nativeEvent.isComposing || e.altKey || !(from instanceof HTMLInputElement || from instanceof HTMLSelectElement)) return
+  const ctrl = e.ctrlKey || e.metaKey
+  if (e.key !== 'Enter' || e.repeat || e.nativeEvent.isComposing || e.altKey) return
+  if (!(from instanceof HTMLInputElement || from instanceof HTMLSelectElement || (from instanceof HTMLTextAreaElement && (ctrl || goesOn(from, e.shiftKey))))) return
   e.preventDefault()
   const list = stops(e.currentTarget)
-  const to = e.ctrlKey || e.metaKey ? undefined : list[list.indexOf(from) + 1]
+  const to = ctrl ? undefined : list[list.indexOf(from) + 1]
   if (to) comeTo(to)
   else on()
 }

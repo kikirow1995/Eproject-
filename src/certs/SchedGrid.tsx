@@ -7,6 +7,7 @@ import { ArrowDownToLine, ChevronDown, ChevronRight, CopyPlus, Plus, Trash2 } fr
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
+import { typeOn } from '../ui/caret'
 import { useIsPhone, useScreen } from '../ui/kit'
 import { answersOf, isFact, isPressed, mayBeToday, onOneLine, toneOf } from './answers'
 import './certs.css'
@@ -348,7 +349,7 @@ export function SchedGrid(props: {
     const box = root.current?.querySelector<HTMLElement>(`[data-pos="${r}:${c}"]`)
     const el = box?.matches('input,select,textarea,button') ? box : box?.querySelector<HTMLElement>('[tabindex="0"]')
     if (!el) return false
-    el.focus()
+    typeOn(el, false)
     if (el instanceof HTMLInputElement) el.select()
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     return true

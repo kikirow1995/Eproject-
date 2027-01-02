@@ -10,6 +10,7 @@ import { settingsOn } from '../model/company'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
 import { useKept } from '../platform/kept'
+import { typeOn } from '../ui/caret'
 import { confirmDialog, fmtDate, NumInput, PHONE, useIsPhone, useScreen } from '../ui/kit'
 import { Logo } from '../ui/Company'
 import { soon, twice } from '../ui/lazy'
@@ -295,7 +296,7 @@ function flash(mark: string, section: string, want?: string, again: readonly num
   void el.offsetWidth
   el.classList.add('cx-flash')
   window.setTimeout(() => el.classList.remove('cx-flash'), 1700)
-  input?.focus({ preventScroll: true })
+  typeOn(input)
 }
 
 export function CertEditor({ id }: { id: ID }) {

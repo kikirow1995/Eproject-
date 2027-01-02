@@ -268,9 +268,11 @@ export function Secret({ label, value, set, known, hint }: { label: string; valu
     </Field>
   )
 }
+/** The cursor goes after what is in a box of more than one line already. Left to the browser it would go before it. */
+const afterIt = (el: Element | null) => void (el instanceof HTMLTextAreaElement && el.setSelectionRange(el.value.length, el.value.length))
 export const Area = ({ label, hint, bad, optional, value, set, rows = 3, placeholder, autoFocus, disabled }: WithLabel & { value: string; set: (v: string) => void; rows?: number; placeholder?: string; autoFocus?: boolean; disabled?: boolean }) => (
   <Field label={label} hint={hint} bad={bad} optional={optional}>
-    {(id) => <textarea id={id} className="cp-input" rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus} disabled={disabled} onChange={(e) => set(e.target.value)} />}
+    {(id) => <textarea id={id} className="cp-input" rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus} ref={autoFocus ? afterIt : undefined} disabled={disabled} onChange={(e) => set(e.target.value)} />}
   </Field>
 )
 export const Choose = <T extends string>({ label, hint, bad, optional, value, set, options, small }: WithLabel & { value: T; set: (v: T) => void; options: [T, string][]; small?: boolean }) => (
@@ -491,6 +493,7 @@ export function Sheet({ title, children, foot, wide, mid, more, onClose, form, l
     // on a phone the keyboard is not brought up until it is asked for
     const first = el.querySelector<HTMLElement>('[autofocus]') ?? (matchMedia('(pointer: fine)').matches ? el.querySelector<HTMLElement>('.cp-sheet-body input:not([type="file"], [type="date"], [type="time"], [type="range"], [type="color"], .cp-step input, :disabled), .cp-sheet-body textarea:not(:disabled)') : null)
     ;(first ?? el).focus({ preventScroll: true })
+    afterIt(first)
     return () => was?.focus?.({ preventScroll: true })
   }, [])
   // where the page has lost its place, such as after what was pressed has gone, Escape still closes what is on top

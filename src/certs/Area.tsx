@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from '../model/store'
+import { typeOn } from '../ui/caret'
 import './certs.css'
 import { remember, suggest } from './phrases'
 
@@ -31,7 +32,7 @@ export function Area(props: { id?: string; value: string; onChange: (v: string) 
   const start = useRef('')
   const hits = open && list ? suggest(list, props.value) : []
   useEffect(() => {
-    if (props.start) box.current?.focus()
+    if (props.start) typeOn(box.current, false)
   }, [props.start])
   return (
     <>

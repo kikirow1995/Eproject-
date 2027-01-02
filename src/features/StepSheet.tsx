@@ -10,6 +10,7 @@ import { uid } from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
 import type { ExplainStep, Mark } from '../model/types'
 import { putPicture } from '../platform/pictures'
+import { typeOn } from '../ui/caret'
 import { Modal } from '../ui/kit'
 import { dropShot, finishExplaining, keepStep, useShot } from './explaining'
 import { MarkPad, useStepPicture } from './Marks'
@@ -30,7 +31,7 @@ function Body({ src, s, said, set }: { src: string | null | undefined; s: Pick<E
   const fresh = !said.words.trim() || ways.some((x) => x.says === said.words)
   // with a keyboard there to type on, straight to it. On a phone one would come up over the picture
   useEffect(() => {
-    if (window.matchMedia('(pointer: fine)').matches) words.current?.focus({ preventScroll: true })
+    if (window.matchMedia('(pointer: fine)').matches) typeOn(words.current)
   }, [])
   return (
     <div className="step-work">

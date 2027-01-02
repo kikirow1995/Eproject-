@@ -8,6 +8,7 @@ import { buildIndex, find, type Found } from '../model/search'
 import { shareFor } from '../model/share'
 import { readOnly, useProject, useStore, type Target } from '../model/store'
 import type { About, ID, Note, NoteKind, NoteOn } from '../model/types'
+import { afterIt } from '../ui/caret'
 import { Field, Modal, Toggle, confirmDialog, fmtDate } from '../ui/kit'
 import { today } from '../model/ops'
 import { addDays } from '../model/quote'
@@ -374,7 +375,7 @@ export function Remarks({ on, alone, onMoved }: { on: About; alone?: boolean; on
   return (
     <div className="col" style={{ gap: 4, marginTop: 6 }} data-edit>
       <Field label="Remarks">
-        <textarea rows={alone ? 5 : 2} value={text} autoFocus={alone} onFocus={() => setWriting(true)} onBlur={() => setWriting(false)} onChange={(e) => act().mutate((d) => setRemark(d, on, e.target.value), `rm${on.t}${on.id ?? ''}`)} />
+        <textarea rows={alone ? 5 : 2} value={text} autoFocus={alone} ref={alone ? afterIt : undefined} onFocus={() => setWriting(true)} onBlur={() => setWriting(false)} onChange={(e) => act().mutate((d) => setRemark(d, on, e.target.value), `rm${on.t}${on.id ?? ''}`)} />
       </Field>
       <div className="row wrap" style={{ gap: 6 }}>
         <span className="tiny muted grow">

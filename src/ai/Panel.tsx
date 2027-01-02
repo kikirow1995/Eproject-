@@ -11,6 +11,7 @@ import { sorry } from '../account/api'
 import { useAccount } from '../account/state'
 import { idleFor } from '../platform/beside'
 import { useTry } from '../try/state'
+import { typeOn } from '../ui/caret'
 import { fmtDate, useScreen } from '../ui/kit'
 import './ai.css'
 import { KIND } from './Choose'
@@ -447,7 +448,7 @@ function Box({ parts }: { parts: Parts }) {
   const fine = window.matchMedia('(pointer: fine)').matches
   useEffect(() => {
     // on a laptop there is nothing else to press first. On a phone the keyboard would come up over it
-    if (fine && idleFor() < 3000 && !under()) area.current?.focus({ preventScroll: true })
+    if (fine && idleFor() < 3000 && !under()) typeOn(area.current)
   }, [fine, under])
   if (can?.may === false) return <p className="ai-shut">The AI is not switched on for your account. Ask whoever set the app up for you.</p>
   if (can?.why) return <Shut onLimit={parts.onLimit} />
@@ -611,7 +612,7 @@ function Chats({ onOpen }: { onOpen: () => void }) {
             }}
           >
             {/* eslint-disable-next-line jsx-a11y/no-autofocus -- it has just been asked for */}
-            <input autoFocus value={naming.title} maxLength={120} aria-label="What to call it" onChange={(e) => setNaming({ id: c.id, title: e.target.value })} onBlur={() => void name()} />
+            <input autoFocus value={naming.title} maxLength={120} aria-label="What to call it" onChange={(e) => setNaming({ id: c.id, title: e.target.value })} onBlur={() => void name()} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setNaming(undefined))} />
           </form>
         ) : (
           <div key={c.id} className={`ai-chat ${c.id === chat ? 'on' : ''}`}>

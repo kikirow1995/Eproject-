@@ -16,7 +16,7 @@ import { earlierOn, samePlace } from './life'
 import { certNo } from './numbering'
 import { colKey, saved } from './phrases'
 import { offered, tidy, workedOut } from './quick'
-import { Big, comeTo, enterOn, FINE, finish, isTyping, More, PressRow, ReadBox, saysNext, several, startIn, told, useFoot, useQuick, type Press } from './QuickBits'
+import { Big, comeTo, enterOn, FINE, finish, isTyping, More, pressedOn, PressRow, ReadBox, several, startIn, told, useFoot, useQuick, type Press } from './QuickBits'
 import { AT_THE_BOARD } from './quickOffers'
 import { boardGaps, detailGaps, inWords, type Step } from './quickSteps'
 import { blank, BOARD_FIELDS, boards, isExpectedIn, isSpare, newBoard, notHere, str, typed, type BoardSched, type Row } from './schema'
@@ -275,17 +275,24 @@ function CircuitSheet({ at, onAt, onAgain, onClose }: { at: Spot; onAt: (at: Spo
   // each is begun from the top of it, with its name ready to be typed for whoever is typing
   const sheet = useRef<HTMLDivElement>(null)
   const typing = useRef(false)
+  const went = useRef(false)
   useLayoutEffect(() => {
     const el = sheet.current
+    const desk = window.matchMedia(FINE).matches
     el?.closest('.modal-body')?.scrollTo({ top: 0 })
     const name = twin ? el?.querySelector<HTMLInputElement>('[data-box$=":desc"] input') : undefined
-    if (!name || (!typing.current && !window.matchMedia(FINE).matches)) return startIn(el, typing.current)
-    comeTo(name, true)
-    name.select()
+    if (name && (typing.current || desk)) {
+      comeTo(name, true)
+      name.select()
+    } else if (!startIn(el, typing.current) && went.current && desk) {
+      // all of it is there: for whoever is going through them with Enter the next press goes on again, and the last one is done with
+      el?.closest('.modal')?.querySelector<HTMLElement>(more ? '.qk-onto' : '.qk-shut')?.focus({ preventScroll: true })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- each time another one is come to
   }, [at.b, at.r])
   const onward = () => {
     typing.current = isTyping()
+    went.current = true
     if (more) onAt({ ...at, r: at.r + 1 })
     else onAgain()
   }
@@ -310,13 +317,13 @@ function CircuitSheet({ at, onAt, onAgain, onClose }: { at: Spot; onAt: (at: Spo
           <button type="button" className="btn qk-onto" onPointerDown={(e) => e.preventDefault()} onClick={onward}>
             <span className="ellipsis">{more ? `Next: ${inWords(called(b.circuits[at.r + 1]))}` : 'One more like it'}</span>
           </button>
-          <button type="button" className="btn primary" onClick={onClose}>
+          <button type="button" className="btn primary qk-shut" onClick={onClose}>
             <Check size={16} /> Done
           </button>
         </>
       }
     >
-      <div ref={sheet} key={at.r} className="cx-root qk-reads" onPointerDownCapture={(e) => saysNext(e.target)} onKeyDown={(e) => enterOn(e, onward)}>
+      <div ref={sheet} key={at.r} className="cx-root qk-reads" onPointerDownCapture={(e) => pressedOn(e.target)} onKeyDown={(e) => enterOn(e, onward)}>
         {box('no', 'Number', undefined, { presses: [] })}
         {box('desc', 'What it is', undefined, { wide: true, presses: came.naming || blank(r.desc) ? NAMES : [], onPress: name, say: came.usual ? USUAL_IN : undefined })}
         {!isSpare(r) && (
@@ -387,7 +394,7 @@ function BoardSheet({ i, onClose }: { i: number; onClose: () => void }) {
         </>
       }
     >
-      <div className="cx-root qk-reads" onPointerDownCapture={(e) => saysNext(e.target)} onKeyDown={(e) => enterOn(e, onClose)}>
+      <div className="cx-root qk-reads" onPointerDownCapture={(e) => pressedOn(e.target)} onKeyDown={(e) => enterOn(e, onClose)}>
         {BOARD_FIELDS.filter((f) => !READ_HERE.has(f.id) && (!f.quiet || !blank(b.f[f.id]))).map((f) => (
           <BoardBox key={f.id} i={i} id={f.id} />
         ))}

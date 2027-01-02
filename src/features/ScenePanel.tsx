@@ -10,6 +10,7 @@ import { firstOn, legBetween, litCalled, litOf, panelBox, panelFor, panelFrom, p
 import { jobCalled } from '../model/shown'
 import { readOnly, useProject, useStore, useUi, type UI } from '../model/store'
 import type { Explain, ExplainStep, Lit, ScenePhoto } from '../model/types'
+import { typeOn } from '../ui/caret'
 import { followDrag } from '../ui/floating'
 import { dialogOpen } from '../ui/kit'
 import { addScenePhotos, backToScene, canChange, change, closeJob, dropScene, finishExplaining, goThrough, keepScene, nextScene, putPanel, putRight, sendExplain, setLit, takeThisView, tick } from './explaining'
@@ -325,7 +326,7 @@ function Body({ e, s, making }: { e: Explain; s: ExplainStep; making: boolean })
   const shots: ScenePhoto[] = [...(drawn ? [{ id: s.pic, w: s.w, h: s.h, marks: s.marks }] : []), ...(s.photos ?? [])]
   // with a keyboard there to type on, straight to it. On a phone one would come up over the drawing
   useEffect(() => {
-    if (making && useScene.getState().fresh === s.id && window.matchMedia('(pointer: fine)').matches) words.current?.focus({ preventScroll: true })
+    if (making && useScene.getState().fresh === s.id && window.matchMedia('(pointer: fine)').matches) typeOn(words.current)
   }, [making, s.id])
   return (
     <div className="scene-body">
