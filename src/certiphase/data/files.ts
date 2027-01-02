@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react'
 import type { Held } from '../host'
-import type { All, Filed, FileKind, ID } from '../model/types'
+import type { All, Filed, FileKind, ID, Todo } from '../model/types'
 import { Refused } from './backend'
 import { newId, refusal, type Who } from './rules'
 import { act, add, clearOut, inTime, lookedAt, readKept, theHost, theKept, unheard, useCp } from './store'
@@ -58,8 +58,9 @@ export async function shrink(file: Blob): Promise<{ full: Blob; small: Blob }> {
 }
 
 /** Whose it is, which is also where it is kept. */
-export type Where = { job_id: ID } | { staff_id: ID } | { all: true } | { boss: true }
-const folder = (w: Where) => ('job_id' in w ? `jobs/${w.job_id}` : 'staff_id' in w ? `staff/${w.staff_id}` : 'all' in w ? 'team/all' : 'boss/papers')
+export type Where = { job_id: ID } | { staff_id: ID; todo?: Pick<Todo, 'id' | 'private'> } | { all: true } | { boss: true }
+/** A photo for a private task has a place of its own: the creator can open anything that is kept under somebody's name. */
+const folder = (w: Where) => ('job_id' in w ? `jobs/${w.job_id}` : 'staff_id' in w && w.todo?.private ? `tasks/${w.todo.id}` : 'staff_id' in w ? `staff/${w.staff_id}` : 'all' in w ? 'team/all' : 'boss/papers')
 const endOf = (type: string, name: string) => (type === 'application/pdf' ? 'pdf' : (/\.([a-z0-9]{2,5})$/i.exec(name)?.[1].toLowerCase() ?? 'bin'))
 
 /** Keep a file here and put it on the list to be sent, without a line about it anywhere. Where it went. */
@@ -131,7 +132,7 @@ export async function addFile(file: Blob | Ready, where: Where, kind: FileKind, 
   const { type, size } = full
   const path = await putBlob(to, full, small ? 'jpg' : endOf(type, name))
   const thumb = small ? await putBlob(to, small) : null
-  return add('files', { job_id: 'job_id' in where ? where.job_id : null, staff_id: 'staff_id' in where ? where.staff_id : null, kind, path, thumb, name: name.slice(0, 200), type, size, caption: more.caption ?? '', hidden: more.hidden ?? 'boss' in where, must_read: more.must_read ?? false, ...(more.for_id ? { for_id: more.for_id } : {}) })
+  return add('files', { job_id: 'job_id' in where ? where.job_id : null, staff_id: 'staff_id' in where ? where.staff_id : null, kind, path, thumb, name: name.slice(0, 200), type, size, caption: more.caption ?? '', hidden: more.hidden ?? 'boss' in where, must_read: more.must_read ?? false, ...(more.for_id ? { for_id: more.for_id } : {}), ...('staff_id' in where && where.todo ? { todo_id: where.todo.id } : {}) })
 }
 
 /** Whether something that is not theirs to change goes by it: an expense or an invoice that has been approved, or somebody else's certificate. That would be left without it, and they could not put it back. */
@@ -236,16 +237,19 @@ export function letGo(): void {
 /** Whether this device has somewhere to send a file to from here, as a phone does. */
 export const canShare = (file = new File([''], 'a.pdf', { type: 'application/pdf' })): boolean => !theHost().save && window.top === window.self && matchMedia('(pointer: coarse)').matches && !!navigator.canShare?.({ files: [file] })
 /** Hand a file over: the phone's own Share sheet where there is one, and a download everywhere else. `text`: what to say with it, where it is sent from that sheet. */
-export async function handOver(blob: Blob, name: string, title = name, text?: string): Promise<void> {
+export async function handOver(blob: Blob, name: string, title = name, text?: string): Promise<boolean> {
   const own = theHost().save
-  if (own) return own(blob, name)
+  if (own) {
+    await own(blob, name)
+    return true
+  }
   const file = new File([blob], name, { type: blob.type || 'application/octet-stream' })
   if (canShare(file)) {
     try {
       await navigator.share({ files: [file], title, ...(text ? { text } : {}) })
-      return
+      return true
     } catch (e) {
-      if ((e as Error).name === 'AbortError') return
+      if ((e as Error).name === 'AbortError') return false
     }
   }
   const a = document.createElement('a')
@@ -255,6 +259,7 @@ export async function handOver(blob: Blob, name: string, title = name, text?: st
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+  return true
 }
 export async function openFile(f: Pick<Filed, 'path' | 'name' | 'type'>): Promise<void> {
   await handOver(await blobOf(f.path), f.name || `Certiphase.${endOf(f.type, f.path)}`)

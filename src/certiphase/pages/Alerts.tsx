@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { readAlerts } from '../data/acts'
 import { theHost, useCp, useMe, useRows } from '../data/store'
 import { spanOf } from '../model/checks'
-import { turnsNow } from '../model/todos'
+import { canChange, turnsNow } from '../model/todos'
 import type { Alert } from '../model/types'
 import { ago, dayOf, today } from '../model/when'
 import { Btn, cls, Empty, Sheet, useSome } from '../ui/kit'
@@ -54,7 +54,7 @@ function follow(a: Alert, boss: boolean): void {
     const m = ref ? (all.dones[ref] ?? all.passes[ref]) : undefined
     const t = ref ? all.todos[m?.todo_id ?? ref] : undefined
     const due = t && (m?.due_on ?? turnsNow(all, t, me, today())[0]?.due)
-    if (t && boss && !m) open(<TodoSheet id={t.id} />)
+    if (t && !m && !t.private && canChange(all, t, me)) open(<TodoSheet id={t.id} />)
     else if (t && due) open(<TurnSheet todo={t.id} who={m?.staff_id ?? me} due={due} />)
     return
   }

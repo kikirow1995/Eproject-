@@ -6,7 +6,7 @@ import type { ID, Table, Tables } from '../../certiphase/model/types'
 import { addDays, monday, today } from '../../certiphase/model/when'
 import type { Place } from '../../certiphase/ui/nav'
 import type { Task } from '../tasks'
-import { ALEX, SAM, TOM, team } from './now'
+import { ALEX, JESS, SAM, TOM, team } from './now'
 
 export { forget } from './now'
 
@@ -171,6 +171,16 @@ const SAMS: Said[] = [
     worked: () => all([any('dones', (d, was) => !was && d.staff_id === SAM && d.said === 'done'), 'The task has not been sent as completed.'], [told(ALEX, 'task'), NOT_TOLD]),
   },
   {
+    id: 'private', part: 'What you have been asked', name: 'Keep a task to yourself, then share it', at: { page: 'tasks' },
+    say: 'Press New task and write one. Nobody else can see it, not even Alex. Open it, press Share and choose somebody: they can see it from then on, and do it for you. Stop sharing puts it back to being only yours.',
+    worked: () => all([any('todos', (t) => t.private && t.by_id === SAM), 'There is no new private task.'], [any('todos', (t) => t.private && t.by_id === SAM && t.staff.length), 'It has not been shared with anybody.']),
+  },
+  {
+    id: 'below', part: 'What you have been asked', name: 'Sign off a task you gave to somebody below you', at: { page: 'tasks' },
+    say: 'Jess reports to Sam, so Sam can send her tasks. She says that the test leads are labelled: under To sign off, press it, read what she did and sign it off or return it.',
+    worked: () => all([any('passes', (p) => p.by_id === SAM), 'Nothing has been signed off or returned.'], [told(JESS, 'task'), NOT_TOLD]),
+  },
+  {
     id: 'measure', part: 'What you have been asked', name: 'Mark part of a bonus as done', at: { page: 'bonus' },
     say: 'Under Van and site standards, press Tools tested and tagged and say that it is completed. It counts once Alex has signed it off.',
     worked: () => all([any('answers', (a, was) => a.staff_id === SAM && a.said === 'done' && was?.said !== 'done'), 'Nothing more has been marked as completed.'], [told(ALEX, 'measure'), NOT_TOLD]),
@@ -229,13 +239,18 @@ const ALEXS: Said[] = [
     worked: () => all([any('jobs', (_, was) => !was), 'There is no new job.'], [any('clients', (_, was) => !was), 'There is no new client.']),
   },
   {
+    id: 'done', part: 'Jobs', name: 'Put in a job that is done already, and invoice it', at: { page: 'jobs' },
+    say: 'Press Already completed, and say what was done, who it was for, the day, the hours, the materials and the price. It gets a job number and is completed from the start, with nothing in the calendar. Save and invoice goes straight on to the invoice.',
+    worked: () => all([any('jobs', (j, was) => !was && j.status === 'finished'), 'No job has been put in as completed.'], [any('money', (m, was) => !was && m.invoiced_on && team.world!.all.jobs[m.id]?.status === 'finished'), 'It has not been invoiced.']),
+  },
+  {
     id: 'give', part: 'Jobs', name: 'Give a waiting job a day', at: { page: 'calendar' },
-    say: 'Drag a job from Unscheduled jobs on to a day, or press it and choose who and when. They are told, and it is in their calendar.',
+    say: 'Press Unscheduled to see the jobs that wait. Drag one on to a day, or press it and choose who and when. They are told, and it is in their calendar.',
     worked: () => all([any('visits', (v, was) => !was && waited(v)), 'No waiting job has been given a day.'], [any('visits', (v, was) => !was && v.job_id && any('alerts', (a) => a.kind === 'booked' && a.ref === v.id)), NOT_TOLD]),
   },
   {
     id: 'move', part: 'Jobs', name: 'Move a visit to another day', at: { page: 'calendar' },
-    say: 'Drag a visit to another day or person, or press it and change the date. Whoever it is for is told.',
+    say: 'Drag a visit to another time, day or person, or press it and change the date. With a finger, hold it for a moment first. Whoever it is for is told.',
     worked: () => all([any('visits', moved), 'No visit has been moved.'], [any('visits', (v, was) => moved(v, was) && any('alerts', (a) => a.kind === 'booked' && a.ref === v.id)), NOT_TOLD]),
   },
   {
@@ -270,6 +285,11 @@ const ALEXS: Said[] = [
     id: 'invoice', part: 'Money', name: 'Invoice a finished job, and be paid', at: () => ({ page: 'job', id: (finished().find((j) => !team.world?.all.money[j.id]?.invoiced_on) ?? finished()[0])?.id, tab: 'money' }),
     say: 'Press Mark as invoiced, then Mark as paid and put in what came. The job says what is still owed.',
     worked: () => all([any('money', (m, was) => m.invoiced_on && !was?.invoiced_on), 'No job has been invoiced.'], [any('payments', (_, was) => !was), 'No payment has been put down.']),
+  },
+  {
+    id: 'quote', part: 'Money', name: 'Write a quote, and make a job of it', at: { page: 'documents' },
+    say: 'Press New document, then Quote. Choose a client or put in a new one there, and say what it is for and what each part costs. Open makes the PDF and Send sends it. When the client says yes, press Accepted: create job. It becomes a job at that price.',
+    worked: () => all([any('quotes', (_, was) => !was), 'There is no new quote.'], [any('quotes', (q) => q.state === 'accepted' && q.job_id), 'No quote has been accepted yet.']),
   },
   {
     id: 'send', part: 'Money', name: 'Make an invoice to send', at: () => ({ page: 'job', id: unpaid()?.id, tab: 'money' }), press: true,
@@ -329,6 +349,11 @@ const ALEXS: Said[] = [
     worked: () => all([[team.was, team.world].some((w) => w && [...Object.keys(w.all.staff), ...w.there.keys()].some((id) => opens(team.world, id) !== opened(id))), 'Nobody’s access has been changed.']),
   },
   {
+    id: 'ranks', part: 'People', name: 'Say who reports to whom', at: { page: 'team' },
+    say: 'Under Who reports to whom, press a name and choose who they report to. Whoever is above somebody can send them tasks, and sign those off.',
+    worked: () => all([any('staff', (s, was) => was && s.above !== was.above), 'Nobody reports to anybody else than before.']),
+  },
+  {
     id: 'pay', part: 'People', name: 'Change what somebody is paid', at: { page: 'person', id: SAM, tab: 'details' },
     say: 'Under Pay, press New rate and choose the day that it is from. What was worked before that day stays at the old one.',
     worked: () => all([any('rates', (r, was) => (was ? r.from_on !== was.from_on || r.hour_pence !== was.hour_pence || r.cost_pence !== was.cost_pence : r.hour_pence + r.cost_pence > 0)), 'Nobody’s pay has been changed.']),
@@ -337,12 +362,17 @@ const ALEXS: Said[] = [
   {
     id: 'task', part: 'Tasks and bonuses', name: 'Send somebody a task', at: { page: 'tasks' },
     say: 'Press New task, say what it is, who it is for and when. They are told, and it is on their dashboard.',
-    worked: () => all([any('todos', (_, was) => !was), 'There is no new task.'], [any('todos', (t, was) => !was && (t.staff.join() === ALEX || any('alerts', (a) => a.kind === 'task' && a.ref === t.id))), NOT_TOLD]),
+    worked: () => all([any('todos', (t, was) => !was && t.by_id === ALEX && !t.private), 'There is no new task.'], [any('todos', (t, was) => !was && t.by_id === ALEX && (t.staff.join() === ALEX || any('alerts', (a) => a.kind === 'task' && a.ref === t.id))), NOT_TOLD]),
+  },
+  {
+    id: 'private', part: 'Tasks and bonuses', name: 'Keep a task private, or share it', at: { page: 'tasks' },
+    say: 'Press New task, and under who it is for choose Private. Nobody else can see it. Share, on the task, lets in whoever you choose, and it can be changed or stopped later.',
+    worked: () => all([any('todos', (t) => t.private && t.by_id === ALEX), 'There is no new private task.']),
   },
   {
     id: 'pass', part: 'Tasks and bonuses', name: 'Sign a task off', at: { page: 'tasks' },
     say: 'Tom has sent a photo of the van. Under To sign off, press it, look at the photo and sign it off or return it.',
-    worked: () => all([any('passes', (p, was) => p.passed !== was?.passed || p.reply !== was?.reply), 'Nothing has been signed off or returned.']),
+    worked: () => all([any('passes', (p, was) => p.by_id === ALEX && (p.passed !== was?.passed || p.reply !== was?.reply)), 'Nothing has been signed off or returned.']),
   },
   {
     id: 'scheme', part: 'Tasks and bonuses', name: 'Set up a bonus', at: { page: 'bonus' },

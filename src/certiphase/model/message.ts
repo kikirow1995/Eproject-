@@ -2,16 +2,16 @@
 // whatever the phone or the computer sends its messages with.
 
 import { bankLines, type Invoice } from './invoice'
-import { certName, isDone, isLive, oneLine, placeOf } from './jobs'
+import { certName, isDone, isLive, midway, oneLine, placeOf } from './jobs'
 import { penceSaid } from './money'
-import type { Cert, Choices, Client, Day, Job, Paying, Visit } from './types'
+import type { Cert, Choices, Client, Day, Job, Paying, Quote, Visit } from './types'
 import { dayOf, full, long, timeOf, today } from './when'
 
-export type Message = 'booked' | 'moved' | 'coming' | 'late' | 'done' | 'invoice' | 'remind' | 'paid' | 'retest' | 'own'
+export type Message = 'booked' | 'moved' | 'coming' | 'late' | 'done' | 'quote' | 'invoice' | 'remind' | 'paid' | 'retest' | 'own'
 /** What each goes by in the list. */
 export const MESSAGE: Record<Message, string> = {
   booked: 'Appointment confirmed', moved: 'Appointment changed', coming: 'On my way', late: 'Running late', done: 'Work completed',
-  invoice: 'Invoice', remind: 'Payment reminder', paid: 'Payment received', retest: 'Retest due', own: 'Blank message',
+  quote: 'Quote', invoice: 'Invoice', remind: 'Payment reminder', paid: 'Payment received', retest: 'Retest due', own: 'Blank message',
 }
 /** The ones that say when somebody will be there. */
 export const TIMED: readonly Message[] = ['coming', 'late']
@@ -38,7 +38,7 @@ export function peopleOf(j: Pick<Job, 'site' | 'address' | 'postcode' | 'contact
   return [site, client].filter((x) => x !== undefined)
 }
 /** Money is for whoever pays. Everything else is for whoever is there. */
-export const goesTo = (m: Message, people: readonly Person[]): Person | undefined => (m === 'invoice' || m === 'remind' || m === 'paid' || m === 'retest' ? (people.find((p) => p.who === 'client') ?? people[0]) : (people.find((p) => p.phone) ?? people[0]))
+export const goesTo = (m: Message, people: readonly Person[]): Person | undefined => (m === 'quote' || m === 'invoice' || m === 'remind' || m === 'paid' || m === 'retest' ? (people.find((p) => p.who === 'client') ?? people[0]) : (people.find((p) => p.phone) ?? people[0]))
 
 // ── what it says ──
 
@@ -58,6 +58,7 @@ export interface About {
   paid?: number
   pay?: Paying
   cert?: Pick<Cert, 'kind' | 'number' | 'next_on'>
+  quote?: Pick<Quote, 'number' | 'title' | 'until_on'> & { total: number; vat: number }
 }
 /** The time in so many minutes, to the nearest five. */
 export const timeIn = (mins: number, now = Date.now()): string => timeOf(new Date(Math.round((now + mins * 60000) / 300000) * 300000))
@@ -99,6 +100,10 @@ export function wordsFor(m: Message, x: About): { subject: string; words: string
       return { subject: about(MESSAGE.late), words: `${hello}${mine} I am running late and should now be with you at about ${soon}. I am sorry for the delay.` }
     case 'done':
       return { subject: about(MESSAGE.done), words: `${hello}the work${place(x) ? ` at ${place(x)}` : ''} is complete.${co ? ` Thank you for choosing ${co}.` : ' Thank you.'}${x.company.phone ? ` If anything is not as you expected, please call ${x.company.phone}.` : ''}` }
+    case 'quote': {
+      const q = x.quote
+      return { subject: `Quote ${q?.number ?? ''}${from}`, words: `${hello}here is quote ${q?.number ?? ''}${from}${q?.title.trim() ? ` for ${midway(q.title.trim())}` : ''}. It comes to ${penceSaid(q?.total ?? 0)}${q?.vat ? ', including VAT' : ''}${q?.until_on ? `, and is valid until ${full(q.until_on)}` : ''}. To go ahead, please reply to this message.${ask} Thank you.` }
+    }
     case 'invoice':
       return { subject: `Invoice ${i?.number ?? number}${from}`, words: `${hello}invoice ${i?.number ?? number}${from} is for ${penceSaid(i?.left ?? 0)}${due && ` and ${due}`}.${bankSaid(x)} Thank you.` }
     case 'remind':

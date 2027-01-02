@@ -59,6 +59,8 @@ function from<M, P extends object>(of: Piece<M>, pick: (m: M) => ComponentType<P
   }
 }
 export const page = <M>(of: Piece<M>, pick: (m: M) => ComponentType): ComponentType => from(of, pick, false)
+/** Something on a page that is in another piece than the page is. */
+export const part = <M, P extends object>(of: Piece<M>, pick: (m: M) => ComponentType<P>): FunctionComponent<P> => from(of, pick, false)
 export const sheet = <M, P extends object>(of: Piece<M>, pick: (m: M) => ComponentType<P>): FunctionComponent<P> => from(of, pick, true)
 
 const idle = () => new Promise<void>((done) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 60)))

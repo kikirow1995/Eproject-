@@ -40,6 +40,7 @@ const bosses: Ai = {
   Spent: lazy(() => twice(() => import('./Spent')).catch(() => ({ default: () => null }))),
   people: {
     give: async (a: Account, app: App, on: boolean) => (await people()).give(a, app, on),
+    giveAll: async (list: readonly Account[], on: boolean) => (await people()).giveAll(list, on),
     For: lazy(() => people().then((m) => ({ default: m.For }))),
     All: lazy(() => people().then((m) => ({ default: m.All }))),
   },

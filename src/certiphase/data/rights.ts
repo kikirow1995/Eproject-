@@ -3,7 +3,9 @@
 // it does anything for them; and so does the company that is made up to try things in, where the database would let it come to nothing
 // without a word.
 
-import type { All, ID, Table } from '../model/types'
+import { below } from '../model/ranks'
+import { isFor } from '../model/todos'
+import type { All, ID, Table, Todo } from '../model/types'
 import type { Op } from './rules'
 
 /** What the rules look at in a row, whichever list it is in. */
@@ -16,8 +18,11 @@ interface One {
   staff?: ID[]
   state?: string
   hidden?: boolean
+  private?: boolean
+  todo_id?: ID | null
 }
 interface Asked {
+  all: All
   op: Op
   me: ID
   /** What is to be different. */
@@ -39,6 +44,13 @@ const loose: Rule = ({ now, on }) => !now.job_id || on(now)
 const alone = (r: One, me: ID) => r.staff?.length === 1 && r.staff[0] === me
 const theirFile: Rule = ({ was, on, me }) => was.by_id === me && (on(was) || was.staff_id === me)
 
+/** The task that something is said of. */
+const taskOf = (x: Asked): Todo | undefined => x.all.todos[x.now.todo_id ?? '']
+const shared = (x: Asked) => taskOf(x)?.private && isFor(x.all, taskOf(x)!, x.me)
+const judged: Rule = (x) => taskOf(x)?.by_id === x.me
+/** To somebody below them, or to nobody at all. Whoever has been moved since keeps what they were sent. */
+const sendable: Rule = ({ all, was, now, me }) => now.by_id === me && (!!now.private || (!!now.staff?.length && now.staff.every((s) => s === me || below(all, me).has(s) || (!was.private && !!was.staff?.includes(s)))))
+
 export const CREW: Partial<Record<Table, Partial<Record<Op['do'], Rule>>>> = {
   staff: { set: self },
   people: { set: self },
@@ -57,7 +69,10 @@ export const CREW: Partial<Record<Table, Partial<Record<Op['do'], Rule>>>> = {
   quals: { add: own, set: own, del: own },
   costs: { add: (x) => own(x) && loose(x), set: (x) => own(x) && loose(x) && open(x.was), del: (x) => own(x) && open(x.was) },
   answers: { add: own, set: own, del: own },
-  dones: { add: own, set: own, del: own },
+  // what they have asked for themselves, of those below them or of nobody, is theirs to change. Anybody who is in on a private one can do it
+  todos: { add: sendable, set: (x) => x.was.by_id === x.me && sendable(x), del: ({ was, me }) => was.by_id === me },
+  dones: { add: own, set: (x) => x.now.staff_id === x.me && (x.was.staff_id === x.me || !!shared(x)), del: own },
+  passes: { add: judged, set: judged, del: judged },
   handovers: { set: own },
   alerts: { set: ({ was, me }) => was.to_id === me, del: ({ was, me }) => was.to_id === me },
   // anybody can say what is wrong with a van. The rest about it is not theirs to change
@@ -72,7 +87,7 @@ export function mayDo(all: All, op: Op, me: ID): boolean {
   if (!had && op.do !== 'add') return true
   const was: One = had ?? {}
   const row: One = op.do === 'del' ? {} : op.row
-  const x: Asked = { op, me, row, was, now: { by_id: me, ...was, ...row }, on: (r) => !!r.job_id && !!all.jobs[r.job_id]?.staff.includes(me) }
+  const x: Asked = { all, op, me, row, was, now: { by_id: me, ...was, ...row }, on: (r) => !!r.job_id && !!all.jobs[r.job_id]?.staff.includes(me) }
   // the same mark, put in on another device already
   const how = had && op.do === 'add' && CREW[op.t]?.set ? 'set' : op.do
   return !!CREW[op.t]?.[how]?.(x)

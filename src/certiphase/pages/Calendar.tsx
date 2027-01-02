@@ -1,54 +1,65 @@
-// Who is where, and when. The creator has everybody's, and can pick a job up and put it down on another day or
-// another person. Everybody else has their own.
+// Who is where, and when: a day, a week or a month of it, or a list. The creator has everybody's, side by side, and can pick a job up and
+// put it down at another time, on another day or on another person. Everybody else has their own. A press on an empty part of a day puts
+// something in there.
 
-import { Ban, CalendarPlus, Check, ChevronLeft, ChevronRight, Clock, Download, GripVertical, Plus, RotateCcw } from 'lucide-react'
+import { CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, Clock, Download, GripVertical, Inbox, PanelRightClose, Plus, UserRoundX, Users } from 'lucide-react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
-import { book, clashes, move, movedTo, unbook, usual } from '../data/acts'
+import { book, changeVisit, clashes, move, movedTo, unbook, usual } from '../data/acts'
 import { handOver } from '../data/files'
 import { ics } from '../data/ics'
-import { choicesNow, listOf, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
+import { remember, remembered } from '../data/kv'
+import { listOf, useChoices, useCp, useMe, useRows } from '../data/store'
 import { daysOff } from '../model/holidays'
-import { byNewest, goesAhead, isDone, isLive, nextVisit, placeOf, town, clientOf } from '../model/jobs'
+import { byNewest, goesAhead, nextVisit, placeOf, town, clientOf } from '../model/jobs'
 import { LEAVE, offOn } from '../model/leave'
-import type { All, Day, ID, Job, Staff, Visit } from '../model/types'
-import { addDays, addMonths, at, brief, clock, dateOf, dayOf, isOn, lastOn, long, minutes, monday, month, monthOf, near, short, timeOf, timesOn, timesSaid, today, weekday, weekOf } from '../model/when'
+import type { All, Day, ID, Job, Leave, Staff, Visit } from '../model/types'
+import { addDays, addMonths, at, brief, dateOf, dayOf, isOn, lastOn, long, minutes, monday, month, monthOf, near, short, timeOf, today, weekday, weekOf } from '../model/when'
 import { Tag, useWidth } from '../ui/brand'
 import { Btn, Card, cls, colourOf, Empty, Face, firstName, oneOf, Pill, Seg, useNow } from '../ui/kit'
 import { useAtNow } from '../ui/atnow'
-import { grab } from '../ui/drag'
+import { type Dropped, grab } from '../ui/drag'
+import { Block, type Column, hint, Hours, timeIn } from '../ui/hours'
 import { VisitRow } from '../ui/jobbits'
 import { go, open, say, turn, useNav } from '../ui/nav'
 import { isAsking, onDates, RequestCard, RequestedEntry, RequestSheet, useRequested } from '../ui/requested'
 import { BookIn } from './BookIn'
 import { LeaveSheet } from './Leave'
 
-type View = 'day' | 'week' | 'month'
+type View = 'day' | 'week' | 'month' | 'list'
+const VIEWS: [View, string][] = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['list', 'List']]
 /** What customers have requested, or have been offered, by the date. */
 type Dates = ReturnType<typeof onDates>
 const NO_DATES: Dates = new Map()
+/** How many days a list has in it, before it is asked for more. */
+const LISTED = 28
 const weekName = (d: Day) => {
   const [a, z] = [monday(d), addDays(monday(d), 6)]
   return a.slice(0, 7) === z.slice(0, 7) ? `${dateOf(a).getDate()} to ${dateOf(z).getDate()} ${month(z)}` : `${brief(a)} to ${brief(z)} ${z.slice(0, 4)}`
 }
-const step = (v: View, d: Day, n: 1 | -1): Day => (v === 'day' ? addDays(d, n) : v === 'week' ? addDays(d, n * 7) : addMonths(d, n))
+const step = (v: View, d: Day, n: 1 | -1): Day => (v === 'day' ? addDays(d, n) : v === 'month' ? addMonths(d, n) : addDays(d, n * 7))
 const onDay = (visits: Visit[], d: Day) => visits.filter((v) => isOn(v, d)).sort((a, b) => Number(b.all_day) - Number(a.all_day) || (a.starts < b.starts ? -1 : 1))
 /** The same for a month, where there is only room for something that goes past midnight on the day that it starts. */
 const inCell = (visits: Visit[], d: Day) => onDay(visits, d).filter((v) => lastOn(v.starts, v.ends) >= d)
+/** Nobody has been put on it yet. */
+const NOBODY = '*'
+const isOf = (v: Visit, who: ID) => (who === NOBODY ? !v.staff.length : v.staff.includes(who))
+/** With only one person's to look at, each job has a colour of its own, and the same one on each of its days. */
+const jobTint = (v: Visit) => (v.job_id ? `var(--p${[...v.job_id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % 8})` : 'var(--ink-3)')
 
 /** "Boxing Day", without which day it is in place of. */
 const brieflyOff = (name: string) => name.split(' (')[0]
 
-function Bar({ view, day, views, children }: { view: View; day: Day; views: [View, ReactNode][]; children?: ReactNode }) {
+function Bar({ view, day, children }: { view: View; day: Day; children?: ReactNode }) {
   return (
     <div className="cp-cal-head">
       <div className="cp-row tight">
         <Btn small icon="Previous" onClick={() => turn({ day: step(view, day, -1) })}><ChevronLeft size={17} /></Btn>
-        <Btn small className={cls('cp-to-now', day === today() && 'here')} onClick={() => turn({ day: today() })}>Today</Btn>
+        <Btn small onClick={() => turn({ day: today() })}>Today</Btn>
         <Btn small icon="Next" onClick={() => turn({ day: step(view, day, 1) })}><ChevronRight size={17} /></Btn>
       </div>
-      <h1 className="cp-h" aria-live="polite">{view === 'day' ? long(day) : view === 'week' ? weekName(day) : month(day)}</h1>
+      <h1 className="cp-h" aria-live="polite">{view === 'day' ? long(day) : view === 'week' ? weekName(day) : view === 'month' ? month(day) : day === today() ? 'From today' : `From ${brief(day)}`}</h1>
       <div className="cp-row cp-cal-tools">
-        <Seg label="Calendar view" value={view} set={(tab) => turn({ tab })} options={views} />
+        <Seg label="Calendar view" value={view} set={(tab) => turn({ tab })} options={VIEWS} />
         {children}
       </div>
     </div>
@@ -69,12 +80,7 @@ function Strip({ day, busy, off }: { day: Day; busy: (d: Day) => number; off: (d
   )
 }
 
-export function Calendar() {
-  const me = useMe()
-  return me.boss ? <Everybody /> : <Own />
-}
-
-// ── the creator's ──
+// ── moving things about ──
 
 /** Put it down on a day, and on somebody. */
 function putDown(v: Visit, day: Day, to?: ID, from?: ID, time?: string) {
@@ -96,96 +102,173 @@ function bookOn(j: Job, day: Day, who: ID, time?: string) {
   const id = book({ job_id: j.id, starts, ends, staff: [who] })
   say(`${j.number} scheduled for ${short(day)}${bump ? `. Note: ${firstName(useCp.getState().all.staff[who])} is ${bump.why}` : ''}`, { name: 'Undo', act: () => unbook([id], j) })
 }
-/** What came down on a cell: "visit <id> <from>" or "job <id>". */
-const landed = (what: { v?: Visit; from?: ID; j?: Job }) => ({ to, el, left }: { to: string; el: HTMLElement; left: number }) => {
+/** What came down on a day: a visit, or a job that had none. Where the day is drawn by the hour, at the time that it came down at. */
+const landed = (what: { v?: Visit; from?: ID; j?: Job }) => ({ to, el, top }: Dropped) => {
   const [who, day, line] = to.split('|')
-  let time: string | undefined
-  if (line) {
-    const [a, z] = line.split('-').map(Number)
-    const r = el.getBoundingClientRect()
-    time = clock(Math.min(z - 15, Math.max(a, Math.round((a + ((left - r.left) / r.width) * (z - a)) / 15) * 15)))
-  }
-  if (what.v) putDown(what.v, day, who === '*' ? undefined : who, what.from, time)
+  const time = line ? timeIn(el, line, top) : undefined
+  if (what.v) putDown(what.v, day, who === NOBODY ? undefined : who, what.from, time)
   else if (what.j) {
-    if (who === '*') open(<BookIn job={what.j.id} day={day} />)
+    if (who === NOBODY) open(<BookIn job={what.j.id} day={day} start={time} />)
     else bookOn(what.j, day, who, time)
   }
 }
+/** When it ends, put right on the calendar itself. */
+function endAt(v: Visit, time: string) {
+  const ends = at(dayOf(v.ends), time)
+  const bump = clashes(v.staff, v.starts, ends, v.id)
+  const back = changeVisit(v, { ends })
+  say(bump.length ? `Now until ${time}. Note: ${firstName(useCp.getState().all.staff[bump[0].staff])} is ${bump[0].why}` : `Now until ${time}`, { name: 'Undo', act: back })
+}
+/** The hours that they usually work on a day, where it is one of theirs. */
+function worksOn(who: ID | undefined, d: Day, off: Map<Day, unknown>): [number, number] | undefined {
+  const u = usual(who)
+  return u.days.includes(weekday(d)) && !off.has(d) ? [minutes(u.start), minutes(u.end)] : undefined
+}
 
-function Everybody() {
+// ── the page ──
+
+export function Calendar() {
+  const me = useMe()
+  const { boss } = me
   const all = useCp((s) => s.all)
   const staff = useRows('staff')
+  const choices = useChoices()
   const at_ = useNav((s) => s.at)
   const [ref, w] = useWidth<HTMLDivElement>()
   const small = w > 0 && w < 700
   const day = at_.day ?? today()
-  const view = oneOf<View>(at_.tab, ['day', 'week', 'month'], small ? 'day' : 'week')
-  const [hide, setHide] = useState<ID[]>([])
+  const view = oneOf<View>(at_.tab, VIEWS.map(([v]) => v), small ? 'day' : 'week')
+  /** Only these are shown. None of them: everybody is. */
+  const [only, setOnly] = useState<ID[]>([])
+  const [byHour, setByHour] = useState(() => remembered('cp-cal-hours') === '1')
+  const [late, setLate] = useState(false)
+  const [listed, setListed] = useState(LISTED)
+  const days = weekOf(day)
+  const [from, to] = view === 'week' ? [days[0], days[6]] : view === 'list' ? [day, addDays(day, listed - 1)] : [day, day]
+  const off = useMemo(() => daysOff(view === 'day' ? days[0] : from, view === 'day' ? days[6] : to, choices), [view, days[0], from, to, choices]) // eslint-disable-line react-hooks/exhaustive-deps -- the week is all there is in `days`
+  const every = useMemo(() => listOf(all, 'visits').filter((v) => boss || v.staff.includes(me.id)), [all, boss, me.id])
   // somebody who has left is there, and first, for as long as they are booked for something, or nobody would see that somebody else has to go
-  const booked = useMemo(() => {
-    const [from, to] = view === 'week' ? [monday(day), addDays(monday(day), 6)] : [day, day]
-    return new Set(listOf(all, 'visits').filter((v) => v.kind !== 'own' && dayOf(v.starts) <= to && lastOn(v.starts, v.ends) >= from).flatMap((v) => v.staff))
-  }, [all, view, day])
-  const team = useMemo(() => staff.filter((s) => s.active || booked.has(s.id)).sort((a, b) => Number(a.active) - Number(b.active) || Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff, booked])
-  const shown = team.filter((s) => !hide.includes(s.id))
+  const booked = useMemo(() => new Set(every.filter((v) => v.kind !== 'own' && dayOf(v.starts) <= to && lastOn(v.starts, v.ends) >= from).flatMap((v) => v.staff)), [every, from, to])
+  const team = useMemo(() => (boss ? staff.filter((s) => s.active || booked.has(s.id)) : staff.filter((s) => s.id === me.id)).sort((a, b) => Number(a.active) - Number(b.active) || Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff, booked, boss, me.id])
+  const picked = only.filter((id) => team.some((s) => s.id === id))
+  const shown = picked.length ? team.filter((s) => picked.includes(s.id)) : team
+  const visits = useMemo(() => (picked.length ? every.filter((v) => v.staff.some((s) => picked.includes(s))) : every), [every, picked.join()]) // eslint-disable-line react-hooks/exhaustive-deps -- who they are is all there is in `picked`
   const requested = useRequested()
-  const dates = useMemo(() => onDates(requested), [requested])
-  const asking = requested.filter((r) => isAsking(r) && r.dated)
-  const visits = useMemo(() => listOf(all, 'visits').filter((v) => v.staff.some((s) => !hide.includes(s))), [all, hide])
-  const tray = useMemo(() => {
+  const dates = useMemo(() => (boss ? onDates(requested) : NO_DATES), [requested, boss])
+  const asking = boss ? requested.filter((r) => isAsking(r) && r.dated) : []
+  const jobs = useMemo(() => {
+    if (!boss) return []
     const now = new Date().toISOString()
     return listOf(all, 'jobs').filter((j) => (j.status === 'new' || j.status === 'unfinished') && !nextVisit(listOf(all, 'visits'), j.id, now)).sort((a, b) => Number(b.urgent) - Number(a.urgent) || (a.due_on ?? '9').localeCompare(b.due_on ?? '9') || byNewest(b, a))
-  }, [all])
-  // somebody who came for the jobs that wait: a small screen may have the days first, and is taken to them. Only once, and when the page has been started at its top
-  const waiting = useRef<HTMLElement>(null)
+  }, [all, boss])
+  const waiting = jobs.length + asking.length
+  // somebody who came for the jobs that wait is taken to them. Only once, and when the page has been started at its top
+  const tray = useRef<HTMLElement>(null)
   const sought = useRef(at_.id === 'waiting')
+  const [out, setOut] = useState(sought.current)
+  const [aside, setAside] = useState(() => remembered('cp-cal-tray'))
+  // on a smaller laptop the days have the room, until they are asked for
+  const roomy = w >= 940
+  const side = aside ? aside === '1' : w >= 1090 || out
+  const setSide = (on: boolean) => (setAside(on ? '1' : '0'), remember('cp-cal-tray', on ? '1' : '0'))
   useEffect(() => {
-    if (!small || !sought.current) return
+    if (!w || !sought.current) return
     sought.current = false
-    requestAnimationFrame(() => waiting.current?.scrollIntoView({ block: 'center' }))
-  }, [small])
+    requestAnimationFrame(() => tray.current?.scrollIntoView({ block: 'nearest' }))
+  }, [w])
+  const beside = roomy && side && waiting > 0
+  const alone = shown.length === 1
+  const tint = (v: Visit, c?: Column) => (!v.job_id || (!v.staff.length && !alone) ? 'var(--ink-3)' : alone ? jobTint(v) : colourOf(all.staff[c?.who && c.who !== NOBODY ? c.who : v.staff[0]]))
+  const press = (v: Visit) => (boss || !v.job_id ? open(<BookIn was={v} />) : go('job', { id: v.job_id }))
+  const add = (d: Day, who?: ID, start?: string) => open(<BookIn day={d} start={start} staff={boss ? (who && who !== NOBODY ? [who] : alone ? [shown[0].id] : undefined) : undefined} />)
+  const save = () => {
+    const ahead = every.filter((v) => dayOf(v.ends) >= today() && goesAhead(v, all.jobs))
+    if (!ahead.length) return say('There are no upcoming visits to export.')
+    void handOver(ics(all, ahead), 'Certiphase calendar.ics')
+  }
+  const people = boss && team.length > 1
+  const is = { all, day, visits, team: shown, dates, off, tint, press, add, boss, small, alone }
   return (
-    <div className="cp-page wide" ref={ref}>
-      <Bar view={view} day={day} views={[['day', 'Day'], ['week', 'Week'], ['month', 'Month']]}>
-        <Btn small as="lead" onClick={() => open(<BookIn day={day < today() ? today() : day} />)}>
-          <CalendarPlus size={16} />
-          Schedule visit
+    <div className="cp-page wide cp-calendar" ref={ref}>
+      <Bar view={view} day={day}>
+        {!boss && <Btn small icon="Export to phone calendar" onClick={save}><Download size={16} /></Btn>}
+        <Btn small as="lead" icon={small ? (boss ? 'Schedule visit' : 'Add calendar entry') : undefined} onClick={() => add(view !== 'month' && day < today() && boss ? today() : day)}>
+          {boss && !small ? <CalendarPlus size={16} /> : <Plus size={17} />}
+          {!small && (boss ? 'Schedule visit' : 'Add entry')}
         </Btn>
       </Bar>
-      {team.length > 1 && (
-        <div className="cp-chips line" role="group" aria-label="Employees shown">
-          {team.map((s) => {
-            const on = !hide.includes(s.id)
-            return (
-              <button key={s.id} type="button" className="cp-chip person cp-whose" aria-pressed={on} onClick={() => setHide(on ? [...hide, s.id] : hide.filter((x) => x !== s.id))}>
-                <Face who={s.id} size="s" />
-                {firstName(s)}
-              </button>
-            )
-          })}
+      {(people || (waiting > 0 && !beside)) && (
+        <div className="cp-cal-who">
+          {waiting > 0 && !beside && (
+            <button type="button" className="cp-chip cp-cal-wait" aria-pressed={out && !roomy} aria-expanded={out && !roomy} onClick={() => (roomy ? setSide(true) : setOut(!out))}>
+              <Inbox size={15} />
+              {asking.length ? 'To schedule' : 'Unscheduled'} <b className="cp-num">{waiting}</b>
+            </button>
+          )}
+          {people && (
+            <div className="cp-chips line" role="group" aria-label="Employees shown">
+              <button type="button" className="cp-chip" aria-pressed={!picked.length} onClick={() => setOnly([])}><Users size={15} />Everyone</button>
+              {team.map((s) => (
+                <button key={s.id} type="button" className="cp-chip person" aria-pressed={picked.includes(s.id)} onClick={() => setOnly(picked.includes(s.id) ? picked.filter((x) => x !== s.id) : [...picked, s.id])}>
+                  <Face who={s.id} size="s" />
+                  {firstName(s)}
+                </button>
+              ))}
+            </div>
+          )}
+          {view === 'week' && shown.length > 1 && !small && <WeekBy on={byHour} set={(on) => (setByHour(on), remember('cp-cal-hours', on ? '1' : '0'))} />}
         </div>
       )}
-      <div className={cls('cp-cal', !small && tray.length + asking.length > 0 && 'with-tray')}>
-        {small && <Tray jobs={tray} requested={asking} small box={waiting} />}
-        {view === 'week' && <Week all={all} team={shown} day={day} visits={visits} dates={dates} />}
-        {view === 'day' && (small ? <DayList all={all} team={shown} day={day} visits={visits} dates={dates} /> : <DayLines all={all} team={shown} day={day} dates={dates} />)}
-        {view === 'month' && <Month all={all} day={day} visits={visits} small={small} dates={dates} />}
-        {!small && tray.length + asking.length > 0 && <Tray jobs={tray} requested={asking} />}
+      <div className={cls('cp-cal', beside && 'with-tray')}>
+        {waiting > 0 && !roomy && out && <Tray jobs={jobs} requested={asking} small box={tray} />}
+        <div className="cp-cal-main">
+          {view === 'day' && small && <Strip day={day} busy={(d) => onDay(visits, d).length + (dates.get(d)?.length ?? 0)} off={(d) => (alone ? !worksOn(shown[0].id, d, off) : weekday(d) > 5 || off.has(d))} />}
+          {view === 'day' && <DayHours {...is} late={late} />}
+          {view === 'week' && (alone || byHour ? <WeekHours {...is} late={late} /> : <WeekPeople {...is} />)}
+          {(view === 'day' || (view === 'week' && (alone || byHour))) && <button type="button" className="cp-cal-late" onClick={() => setLate(!late)}><CalendarClock size={14} />{late ? 'Show working hours only' : 'Show all 24 hours'}</button>}
+          {view === 'month' && <Month {...is} />}
+          {view === 'list' && <Listed {...is} days={listed} more={() => setListed(listed + LISTED)} />}
+        </div>
+        {beside && <Tray jobs={jobs} requested={asking} box={tray} hide={() => setSide(false)} />}
       </div>
     </div>
   )
 }
+/** What each of the ways to look at it is given. */
+interface Is {
+  all: All
+  day: Day
+  visits: Visit[]
+  /** Whose there are to see. */
+  team: Staff[]
+  dates: Dates
+  off: Map<Day, { name: string }>
+  tint: (v: Visit, c?: Column) => string
+  press: (v: Visit) => void
+  add: (d: Day, who?: ID, start?: string) => void
+  boss: boolean
+  small: boolean
+  /** Only one person's. */
+  alone: boolean
+}
+/** A week of several people: a line for each of them, or all of them by the hour. */
+const WeekBy = ({ on, set }: { on: boolean; set: (on: boolean) => void }) => (
+  <Seg label="Week shown by" value={on ? 'hour' : 'person'} set={(v) => set(v === 'hour')} options={[['person', <><Users size={15} />By person</>], ['hour', <><Clock size={15} />By time</>]]} />
+)
 
 /** What customers have requested, and the jobs nobody is booked in for. */
-function Tray({ jobs, requested, small, box }: { jobs: Job[]; requested: ReturnType<typeof useRequested>; small?: boolean; box?: RefObject<HTMLElement | null> }) {
+function Tray({ jobs, requested, small, box, hide }: { jobs: Job[]; requested: ReturnType<typeof useRequested>; small?: boolean; box?: RefObject<HTMLElement | null>; hide?: () => void }) {
   const clients = useCp((s) => s.all.clients)
   if (!jobs.length && !requested.length) return null
   const name = requested.length ? 'To schedule' : 'Unscheduled'
   return (
     <aside ref={box} className={cls('cp-tray', small && 'mini')} aria-label={requested.length ? 'Requests and unscheduled jobs' : 'Unscheduled jobs'}>
-      <h2 className="cp-h sm">
-        {name} <span className="cp-3 cp-num">{jobs.length + requested.length}</span>
-      </h2>
+      {!small && (
+        <h2 className="cp-h sm">
+          <span className="cp-grow">{name} <span className="cp-3 cp-num">{jobs.length + requested.length}</span></span>
+          {hide && <Btn small as="plain" icon="Hide" onClick={hide}><PanelRightClose size={17} /></Btn>}
+        </h2>
+      )}
       {!small && <p className="cp-2 cp-sm">{requested.length ? 'Select a request to answer it. ' : ''}{jobs.length ? 'Drag a job onto the calendar, or select it to schedule.' : ''}</p>}
       <div>
         {requested.map((r) => <RequestCard key={r.id} r={r} press={() => open(<RequestSheet id={r.id} />)} />)}
@@ -203,7 +286,7 @@ function Tray({ jobs, requested, small, box }: { jobs: Job[]; requested: ReturnT
             </>
           )
           return (
-            <button key={j.id} type="button" className="cp-tray-job" onClick={() => open(<BookIn job={j.id} />)} onPointerDown={(e) => grab(e, { ghost: <div className="cp-tray-job">{card}</div>, drop: landed({ j }) })}>
+            <button key={j.id} type="button" className="cp-tray-job" onClick={() => open(<BookIn job={j.id} />)} onPointerDown={(e) => grab(e, { ghost: <div className="cp-tray-job">{card}</div>, drop: landed({ j }), over: hint })}>
               {card}
             </button>
           )
@@ -213,194 +296,139 @@ function Tray({ jobs, requested, small, box }: { jobs: Job[]; requested: ReturnT
   )
 }
 
-/** Something in a cell. */
-function Entry({ v, all, from, who, day }: { v: Visit; all: All; from?: ID; who?: boolean; day: Day }) {
-  const [starts, ends] = timesOn(v, day)
-  const late = starts === 'Until'
-  const j = v.job_id ? all.jobs[v.job_id] : undefined
-  const c = clientOf(j, all.clients)
-  const s = all.staff[from ?? v.staff[0]]
-  const Icon = !goesAhead(v, all.jobs) ? Ban : j && isDone(j) ? Check : j?.status === 'going' ? Clock : j?.status === 'unfinished' ? RotateCcw : undefined
-  const words = (
+// ── a day and a week, by the hour ──
+
+/** Somebody who is off, or has asked to be. */
+const Away = ({ l, who }: { l: Leave; who?: Staff }) => (
+  <button type="button" className={cls('cp-away', l.kind === 'sick' && 'sick', l.state === 'asked' && 'asked')} onClick={() => open(<LeaveSheet id={l.id} />)}>
+    {who && `${firstName(who)}: `}{l.state === 'asked' ? 'Leave requested' : LEAVE[l.kind].name}
+  </button>
+)
+const Asked = ({ dates, day }: { dates: Dates; day: Day }) => dates.get(day)?.map((x) => <RequestedEntry key={x.r.id + x.s.half} small {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)
+/** What anybody has asked to have off as well, which is not agreed yet. */
+const awayOn = (all: All, day: Day, who: (id: ID) => boolean) => {
+  const some = listOf(all, 'leave').filter((l) => who(l.staff_id))
+  return [...offOn(some, day), ...some.filter((l) => l.state === 'asked' && l.from_on <= day && l.to_on >= day)]
+}
+const drops = (boss: boolean) => (boss ? { drop: (v: Visit, c: Column) => landed({ v, from: c.who === NOBODY ? undefined : c.who }), longer: endAt } : {})
+
+/** One day, with everybody side by side. */
+function DayHours({ all, day, visits, team, dates, off, tint, press, add, boss, small, alone, late }: Is & { late: boolean }) {
+  const here = onDay(visits, day)
+  const nobody = boss && here.some((v) => !v.staff.length)
+  const columns = [...team.map((s): ID => s.id), ...(nobody ? [NOBODY] : [])].map((who): Column => {
+    const s = all.staff[who]
+    const theirs = here.filter((v) => isOf(v, who))
+    const whole = [...awayOn(all, day, (id) => id === who).map((l) => <Away key={l.id} l={l} />), ...theirs.filter((v) => v.all_day).map((v) => <Block key={v.id} v={v} day={day} tint={tint(v)} press={press} line />)]
+    return {
+      key: who, day, who, visits: theirs, shut: !!s && !s.active, works: worksOn(s && who, day, off), top: whole.length ? whole : undefined,
+      head: alone ? undefined : s ? (
+        <button type="button" className={cls('cp-hrs-person', !s.active && 'former')} onClick={() => go('person', { id: who })}>
+          <Face who={who} size="s" /><span className="cp-cut">{firstName(s)}</span>{!s.active && <small>Former</small>}
+        </button>
+      ) : <span className="cp-hrs-person"><UserRoundX size={18} className="cp-3" /><span className="cp-cut">Nobody yet</span></span>,
+    }
+  })
+  return (
     <>
-      <span className="cp-ev-time cp-num">
-        <span>{v.all_day ? 'All day' : <>{starts}{late ? ` ${ends}` : <span className="cp-ev-to"> to {ends}</span>}</>}</span>
-        {Icon && <Icon size={14} />}
-      </span>
-      <b className="cp-cut2">{j ? j.title : v.title || 'Other'}</b>
-      {j && <span className="cp-cut2 cp-ev-who">{[c?.name, town(placeOf(j, c))].filter(Boolean).join(', ')}</span>}
-      {who && v.staff.length > 0 && <span className="cp-cut cp-ev-who">{v.staff.map((x) => firstName(all.staff[x])).join(', ')}</span>}
+      {(dates.has(day) || off.has(day)) && (
+        <div className="cp-cal-notes">
+          {off.has(day) && <Pill look="line">{off.get(day)!.name}</Pill>}
+          <Asked dates={dates} day={day} />
+        </div>
+      )}
+      <Hours columns={columns} show={`day ${day}`} all={late} least={small ? 104 : 118} tint={tint} who press={press} add={(c, time) => add(day, c.who, time)} {...drops(boss)} />
     </>
   )
-  const look = cls('cp-ev', j && !isLive(j) && 'done', j?.status === 'going' && 'going', !j && 'other')
-  const style = { '--who': colourOf(s) } as CSSProperties
-  return (
-    <button type="button" className={look} style={style} onClick={() => open(<BookIn was={v} />)} onPointerDown={(e) => grab(e, { ghost: <div className={look} style={style}>{words}</div>, drop: landed({ v, from }) })}>
-      {words}
-    </button>
-  )
+}
+/** A week by the hour: of one person, or of everybody at once. */
+function WeekHours({ all, day, visits, team, dates, off, tint, press, add, boss, small, alone, late }: Is & { late: boolean }) {
+  const columns = weekOf(day).map((d): Column => {
+    const here = onDay(visits, d)
+    const works = alone ? worksOn(team[0].id, d, off) : weekday(d) > 5 || off.has(d) ? undefined : worksOn(undefined, d, off)
+    const away = awayOn(all, d, (id) => team.some((s) => s.id === id))
+    const whole = [
+      ...(off.has(d) ? [<span key="off" className="cp-hrs-off cp-cut" title={off.get(d)!.name}>{brieflyOff(off.get(d)!.name)}</span>] : []),
+      ...away.map((l) => <Away key={l.id} l={l} who={alone ? undefined : all.staff[l.staff_id]} />),
+      ...here.filter((v) => v.all_day).map((v) => <Block key={v.id} v={v} day={d} tint={tint(v)} press={press} line />),
+      ...(dates.has(d) ? [<Asked key="asked" dates={dates} day={d} />] : []),
+    ]
+    return {
+      key: d, day: d, visits: here, works, top: whole.length ? whole : undefined, thin: !works && !here.length && !whole.length,
+      head: (
+        <button type="button" className="cp-hrs-day" aria-label={long(d)} onClick={() => turn({ tab: 'day', day: d })}>
+          <span>{short(d).slice(0, 3)}</span><b>{Number(d.slice(8))}</b>
+        </button>
+      ),
+    }
+  })
+  return <Hours columns={columns} show={`week ${columns[0].day}`} all={late} least={small ? 78 : 92} tint={tint} who={!alone || !boss} press={press} add={(c, time) => add(c.day, undefined, time)} {...drops(boss)} />
 }
 
-function Week({ all, team, day, visits, dates }: { all: All; team: Staff[]; day: Day; visits: Visit[]; dates: Dates }) {
-  const choices = useChoices()
+/** A week of several people, with a line for each. */
+function WeekPeople({ all, team, day, visits, dates, off, tint, press, add, small }: Is) {
   const me = useMe()
   const days = weekOf(day)
-  const off = daysOff(days[0], days[6], choices)
-  const leave = listOf(all, 'leave')
+  const nobody = visits.some((v) => !v.staff.length && days.some((d) => isOn(v, d)))
   // the weekend is only given room when something is on
   const thin = (d: Day) => weekday(d) > 5 && !onDay(visits, d).length && !dates.has(d)
   const box = useAtNow(days[0])
+  const rows = [...team.map((s): ID => s.id), ...(nobody ? [NOBODY] : [])]
   return (
     <div className="cp-cal-wrap" data-sideways ref={box}>
-      <div className="cp-grid" style={{ gridTemplateColumns: `var(--side) ${days.map((d) => (thin(d) ? 'minmax(54px, 0.4fr)' : 'minmax(var(--day), 1fr)')).join(' ')}` }}>
+      <div className="cp-grid" style={{ gridTemplateColumns: `var(--side) ${days.map((d) => (thin(d) ? 'minmax(46px, 0.4fr)' : 'minmax(var(--day), 1fr)')).join(' ')}`, minWidth: `calc(var(--side) + ${days.map((d) => (thin(d) ? '46px' : 'var(--day)')).join(' + ')})` }}>
         <div className="cp-corner" data-names />
         {days.map((d) => (
-          <button key={d} type="button" className={cls('cp-day-head', d === today() && 'now', off.has(d) && 'shut')} onClick={() => turn({ tab: 'day', day: d })}>
+          <button key={d} type="button" className={cls('cp-hrs-day', d === today() && 'now')} aria-label={long(d)} onClick={() => turn({ tab: 'day', day: d })}>
             <span>{short(d).slice(0, 3)}</span>
             <b>{Number(d.slice(8))}</b>
             {off.has(d) && <em className="cp-cut" title={off.get(d)!.name}>{brieflyOff(off.get(d)!.name)}</em>}
           </button>
         ))}
-        {team.map((s) => (
-          <Row key={s.id} s={s} all={all} days={days} visits={visits} off={off} away={leave.filter((l) => l.staff_id === s.id)} dates={s.id === me.id ? dates : NO_DATES} />
-        ))}
-      </div>
-    </div>
-  )
-}
-/** Whose row it is. */
-const Whose = ({ s }: { s: Staff }) => (
-  <button type="button" className={cls('cp-side', !s.active && 'former')} onClick={() => go('person', { id: s.id })}>
-    <Face who={s.id} />
-    <span className="cp-cut">{firstName(s)}</span>
-    {!s.active && <small>Former</small>}
-  </button>
-)
-function Row({ s, all, days, visits, off, away, dates }: { s: Staff; all: All; days: Day[]; visits: Visit[]; off: Map<Day, unknown>; away: ReturnType<typeof offOn>; dates: Dates }) {
-  const theirs = visits.filter((v) => v.staff.includes(s.id))
-  const usually = all.people[s.id]?.days ?? [1, 2, 3, 4, 5]
-  return (
-    <>
-      <Whose s={s} />
-      {days.map((d) => {
-        const here = onDay(theirs, d)
-        const l = offOn(away, d)[0] ?? away.find((x) => x.state === 'asked' && x.from_on <= d && x.to_on >= d)
-        return (
-          <div key={d} className={cls('cp-cell', d === today() && 'now', (!usually.includes(weekday(d)) || off.has(d)) && 'off')} data-drop={s.active ? `${s.id}|${d}` : undefined}>
-            {l && (
-              <button type="button" className={cls('cp-away', l.kind === 'sick' && 'sick', l.state === 'asked' && 'asked')} onClick={() => open(<LeaveSheet id={l.id} />)}>
-                {l.state === 'asked' ? 'Leave requested' : LEAVE[l.kind].name}
-              </button>
-            )}
-            {here.map((v) => <Entry key={v.id} v={v} all={all} from={s.id} day={d} />)}
-            {dates.get(d)?.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}
-            {s.active && (
-              <button type="button" className="cp-cell-add" aria-label={`Schedule a visit for ${firstName(s)} on ${long(d)}`} onClick={() => open(<BookIn day={d} staff={[s.id]} />)}>
-                <Plus size={16} />
-              </button>
-            )}
-          </div>
-        )
-      })}
-    </>
-  )
-}
-
-/** One day, with a line of hours for each of them. */
-function DayLines({ all, team, day, dates }: { all: All; team: Staff[]; day: Day; dates: Dates }) {
-  const now = useNow()
-  const rows = team.map((s) => ({ s, here: onDay(listOf(all, 'visits').filter((v) => v.staff.includes(s.id)), day), l: offOn(listOf(all, 'leave'), day).find((l) => l.staff_id === s.id) }))
-  const mins = (v: Visit): [number, number] => [v.all_day || dayOf(v.starts) < day ? 0 : minutes(timeOf(v.starts)), v.all_day || dayOf(v.ends) > day ? 1440 : minutes(timeOf(v.ends))]
-  const each = rows.flatMap((r) => r.here.filter((v) => !v.all_day).map(mins))
-  const from = Math.min(7 * 60, ...each.map((x) => Math.floor(x[0] / 60) * 60))
-  const to = Math.max(18 * 60, ...each.map((x) => Math.ceil(x[1] / 60) * 60))
-  const pc = (m: number) => `${((Math.min(to, Math.max(from, m)) - from) / (to - from)) * 100}%`
-  const at_ = day === today() ? minutes(timeOf(new Date(now))) : -1
-  const marks = Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from + i * 60)
-  // a night in it makes for a long day, and every hour would run into the next
-  const each_ = Math.ceil((marks.length - 1) / 11)
-  return (
-    <div className="cp-cal-wrap" data-sideways>
-      {dates.has(day) && <div className="cp-day-asked">{dates.get(day)!.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}</div>}
-      <div className="cp-day">
-        <div className="cp-day-hours" aria-hidden="true">
-          {marks.slice(0, -1).filter((_, i) => i % each_ === 0).map((m) => <span key={m} style={{ left: pc(m) }}>{clock(m)}</span>)}
-        </div>
-        {rows.map(({ s, here, l }) => {
-          // two at once go one under the other
-          const lanes: number[] = []
-          const at = here.map((v) => {
-            const [a, z] = mins(v)
-            let k = lanes.findIndex((end) => end <= a)
-            if (k < 0) k = lanes.push(0) - 1
-            lanes[k] = z
-            return k
-          })
-          return (
-            <div className="cp-day-row" key={s.id}>
-              <Whose s={s} />
-              <div className="cp-day-track" data-drop={s.active ? `${s.id}|${day}|${from}-${to}` : undefined} style={{ minHeight: Math.max(1, lanes.length) * 90 + 8 }} onDoubleClick={(e) => {
-                if (e.target !== e.currentTarget || !s.active) return
-                const r = e.currentTarget.getBoundingClientRect()
-                open(<BookIn day={day} staff={[s.id]} start={clock(Math.min(1410, Math.round((from + ((e.clientX - r.left) / r.width) * (to - from)) / 30) * 30))} />)
-              }}>
-                {marks.map((m) => <i key={m} style={{ left: pc(m) }} />)}
-                {here.map((v, i) => {
-                  const [a, z] = mins(v)
-                  // a short one has not the room for all of its words
-                  const full = `${v.all_day ? 'All day' : timesSaid(v)}, ${(v.job_id && all.jobs[v.job_id]?.title) || v.title || 'Other'}`
-                  return (
-                    <div key={v.id} title={full} className="cp-day-ev" style={{ left: pc(a), width: `calc(${pc(z)} - ${pc(a)} - 3px)`, top: at[i] * 90 + 4 }}>
-                      <Entry v={v} all={all} from={s.id} day={day} />
-                    </div>
-                  )
-                })}
-                {l && <button type="button" className={cls('cp-away', l.kind === 'sick' && 'sick')} onClick={() => open(<LeaveSheet id={l.id} />)}>{LEAVE[l.kind].name}</button>}
-                {!here.length && !l && s.active && <button type="button" className="cp-day-none" onClick={() => open(<BookIn day={day} staff={[s.id]} />)}><Plus size={15} />Schedule visit</button>}
-                {at_ >= from && at_ <= to && <u style={{ left: pc(at_) }} />}
-              </div>
-            </div>
-          )
+        {rows.map((who) => {
+          const s = all.staff[who]
+          const theirs = visits.filter((v) => isOf(v, who))
+          return [
+            <Whose key={who} s={s} />,
+            ...days.map((d) => {
+              const open_ = !s || s.active
+              return (
+                <div key={who + d} className={cls('cp-cell', d === today() && 'now', s && !worksOn(who, d, off) && 'off')} data-drop={open_ ? `${who}|${d}` : undefined} onClick={(e) => e.target === e.currentTarget && open_ && add(d, who)}>
+                  {awayOn(all, d, (id) => id === who).map((l) => <Away key={l.id} l={l} />)}
+                  {onDay(theirs, d).map((v) => <Block key={v.id} v={v} day={d} tint={tint(v, { who } as Column)} mine={who} who press={press} flow drop={landed({ v, from: s && who })} />)}
+                  {who === me.id && dates.get(d)?.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}
+                  {open_ && !thin(d) && (
+                    <button type="button" className="cp-cell-add" aria-label={`Schedule a visit${s ? ` for ${firstName(s)}` : ''} on ${long(d)}`} onClick={() => add(d, who)}>
+                      <Plus size={small ? 15 : 16} />
+                    </button>
+                  )}
+                </div>
+              )
+            }),
+          ]
         })}
       </div>
     </div>
   )
 }
-/** The same on a phone: everybody, one under the other. */
-function DayList({ all, team, day, visits, dates }: { all: All; team: Staff[]; day: Day; visits: Visit[]; dates: Dates }) {
-  const off = daysOff(monday(day), addDays(monday(day), 6), choicesNow())
-  const nowISO = new Date(useNow()).toISOString()
-  return (
-    <>
-      <Strip day={day} busy={(d) => onDay(visits, d).length + (dates.get(d)?.length ?? 0)} off={(d) => weekday(d) > 5 || off.has(d)} />
-      {dates.has(day) && <div className="cp-day-asked">{dates.get(day)!.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}</div>}
-      {off.has(day) && <div><Pill look="line">{off.get(day)!.name}</Pill></div>}
-      {team.map((s) => {
-        const here = onDay(visits.filter((v) => v.staff.includes(s.id)), day)
-        const l = offOn(listOf(all, 'leave'), day).find((x) => x.staff_id === s.id)
-        return (
-          <Card key={s.id} className="none">
-            <div className="cp-row" style={{ padding: '12px 10px 10px 16px' }}>
-              <Face who={s.id} />
-              <span className="cp-b cp-grow">{firstName(s)}</span>
-              {l && <button type="button" onClick={() => open(<LeaveSheet id={l.id} />)}><Pill look={l.kind === 'sick' ? 'bad' : 'on'}>{LEAVE[l.kind].name}</Pill></button>}
-              {s.active ? <Btn small as="plain" icon={`Schedule a visit for ${firstName(s)}`} onClick={() => open(<BookIn day={day} staff={[s.id]} />)}><Plus size={17} /></Btn> : <Pill look="bad">Former employee</Pill>}
-            </div>
-            {here.length > 0 && <div className="cp-list" style={{ borderTop: '1px solid var(--line)' }}>{here.map((v) => <VisitRow key={v.id} v={v} day={day} now={nowISO} press={() => open(<BookIn was={v} />)} />)}</div>}
-          </Card>
-        )
-      })}
-    </>
-  )
-}
+/** Whose row it is. */
+const Whose = ({ s }: { s?: Staff }) => s ? (
+  <button type="button" className={cls('cp-side', !s.active && 'former')} onClick={() => go('person', { id: s.id })}>
+    <Face who={s.id} />
+    <span className="cp-cut">{firstName(s)}</span>
+    {!s.active && <small>Former</small>}
+  </button>
+) : <div className="cp-side"><UserRoundX size={20} className="cp-3" /><span>Nobody yet</span></div>
 
-function Month({ all, day, visits, small, dates = NO_DATES }: { all: All; day: Day; visits: Visit[]; small: boolean; dates?: Dates }) {
-  const me = useMe()
+// ── a month ──
+
+function Month({ all, day, visits, small, team, dates, tint, press, add, boss, alone }: Is) {
   const choices = useChoices()
   const weeks = monthOf(day)
   const off = daysOff(weeks[0][0], weeks.at(-1)![6], choices)
-  const leave = listOf(all, 'leave').filter((l) => l.state === 'agreed')
+  const leave = listOf(all, 'leave').filter((l) => l.state === 'agreed' && team.some((s) => s.id === l.staff_id))
   const nowISO = new Date().toISOString()
+  const most = small ? 3 : 4
   return (
     <>
       <div className={cls('cp-month-grid', small && 'mini')}>
@@ -408,24 +436,26 @@ function Month({ all, day, visits, small, dates = NO_DATES }: { all: All; day: D
         {weeks.flat().map((d) => {
           const here = inCell(visits, d)
           const away = offOn(leave, d)
-          const press = () => turn(small ? { day: d } : { tab: me.boss ? 'day' : 'week', day: d })
+          const see = () => turn(small ? { day: d } : { tab: 'day', day: d })
           return (
-            <div key={d} data-drop={me.boss ? `*|${d}` : undefined} className={cls('cp-month-cell', d.slice(0, 7) !== day.slice(0, 7) && 'out', d === today() && 'now', (weekday(d) > 5 || off.has(d)) && 'off', small && d === day && 'sel')} onClick={small ? press : undefined}>
-              <button type="button" className="cp-month-day" onClick={press} aria-label={`${long(d)}: ${here.length} ${here.length === 1 ? 'visit' : 'visits'}`}>
+            <div key={d} data-drop={boss ? `${NOBODY}|${d}` : undefined} className={cls('cp-month-cell', d.slice(0, 7) !== day.slice(0, 7) && 'out', d === today() && 'now', (weekday(d) > 5 || off.has(d)) && 'off', small && d === day && 'sel')} onClick={small ? see : (e) => e.target === e.currentTarget && add(d)}>
+              <button type="button" className="cp-month-day" onClick={see} aria-label={`${long(d)}: ${here.length} ${here.length === 1 ? 'visit' : 'visits'}`}>
                 <b>{Number(d.slice(8))}</b>
                 {!small && off.has(d) && <span className="cp-cut" title={off.get(d)!.name}>{brieflyOff(off.get(d)!.name)}</span>}
               </button>
               {small ? (
-                <span className="cp-month-dots">
-                  {here.slice(0, 4).map((v) => <u key={v.id} style={{ '--who': colourOf(all.staff[v.staff[0]]) } as CSSProperties} />)}
+                <span className="cp-month-bars">
+                  {away.length > 0 && <u className="away" />}
+                  {here.slice(0, most).map((v) => <u key={v.id} style={{ '--who': tint(v) } as CSSProperties} />)}
                   {dates.has(d) && <u className="asked" />}
+                  {here.length > most && <i>+{here.length - most}</i>}
                 </span>
               ) : (
                 <>
-                  {away.length > 0 && <span className="cp-month-away cp-cut">{me.boss ? away.map((l) => firstName(all.staff[l.staff_id])).join(', ') : LEAVE[away[0].kind].name}{me.boss && ' on leave'}</span>}
-                  {here.slice(0, 4).map((v) => <Small key={v.id} v={v} all={all} />)}
-                  {dates.get(d)?.map((x) => <RequestedEntry key={x.r.id + x.s.half} small {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}
-                  {here.length > 4 && <button type="button" className="cp-month-more" onClick={press}>{here.length - 4} more</button>}
+                  {away.length > 0 && <span className="cp-month-away cp-cut" title={away.map((l) => `${firstName(all.staff[l.staff_id])}: ${LEAVE[l.kind].name}`).join('\n')}>{alone ? LEAVE[away[0].kind].name : `${away.map((l) => firstName(all.staff[l.staff_id])).join(', ')} off`}</span>}
+                  {here.slice(0, most).map((v) => <Block key={v.id} v={v} day={d} tint={tint(v)} press={press} line drop={boss ? landed({ v }) : undefined} />)}
+                  <Asked dates={dates} day={d} />
+                  {here.length > most && <button type="button" className="cp-month-more" onClick={see}>{here.length - most} more</button>}
                 </>
               )}
             </div>
@@ -433,113 +463,47 @@ function Month({ all, day, visits, small, dates = NO_DATES }: { all: All; day: D
         })}
       </div>
       {small && (
-        <Card className="none" title={near(day)} more={<span className="cp-3 cp-sm">{brief(day)}</span>}>
-          {dates.has(day) && <div className="cp-day-asked" style={{ padding: '0 16px 12px' }}>{dates.get(day)!.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}</div>}
-          {onDay(visits, day).length ? <div className="cp-list">{onDay(visits, day).map((v) => <VisitRow key={v.id} v={v} day={day} who={me.boss} now={nowISO} press={() => (me.boss ? open(<BookIn was={v} />) : v.job_id ? go('job', { id: v.job_id }) : open(<BookIn was={v} />))} />)}</div> : <Empty title={off.get(day)?.name ?? 'No visits scheduled'} />}
+        <Card className="none" title={<>{near(day)} <span className="cp-3 cp-sm" style={{ fontWeight: 400 }}>{brief(day)}</span></>} more={<Btn small onClick={() => add(day)}><Plus size={16} />Add</Btn>}>
+          <OfDay all={all} day={day} visits={visits} team={team} dates={dates} off={off} tint={tint} press={press} alone={alone} now={nowISO} />
         </Card>
       )}
     </>
   )
 }
-/** Why nobody has to go, where that is so. */
-const notGoing = (v: Visit, all: All): string | undefined => (goesAhead(v, all.jobs) ? undefined : all.jobs[v.job_id!].status === 'cancelled' ? 'Cancelled' : 'Job completed before this visit')
-function Small({ v, all }: { v: Visit; all: All }) {
-  const me = useMe()
-  const j = v.job_id ? all.jobs[v.job_id] : undefined
-  const not = notGoing(v, all)
-  const words = (
+/** All that is on for a day, one under the other. */
+function OfDay({ all, day, visits, team, dates, off, tint, press, alone, now }: Pick<Is, 'all' | 'day' | 'visits' | 'team' | 'dates' | 'off' | 'tint' | 'press' | 'alone'> & { now: string }) {
+  const here = onDay(visits, day)
+  const away = awayOn(all, day, (id) => team.some((s) => s.id === id))
+  if (!here.length && !away.length && !dates.has(day)) return <Empty title={off.get(day)?.name ?? 'Nothing scheduled'} />
+  return (
     <>
-      {!v.all_day && <span className="cp-num">{timeOf(v.starts)}</span>}
-      <b className="cp-cut">{j ? j.title : v.title}</b>
+      {(away.length > 0 || dates.has(day)) && <div className="cp-cal-notes in">{away.map((l) => <Away key={l.id} l={l} who={alone ? undefined : all.staff[l.staff_id]} />)}<Asked dates={dates} day={day} /></div>}
+      {here.length > 0 && <div className="cp-list">{here.map((v) => <VisitRow key={v.id} v={v} day={day} who={!alone} now={now} tint={tint(v)} press={() => press(v)} />)}</div>}
     </>
   )
-  const style = { '--who': colourOf(all.staff[v.staff[0]]) } as CSSProperties
-  return (
-    <button type="button" className={cls('cp-month-ev', j && !isLive(j) && 'done')} style={style} title={`${v.staff.map((s) => firstName(all.staff[s])).join(', ')}: ${j ? `${j.number} ${j.title}${not ? `, ${not.toLowerCase()}` : ''}` : v.title}`} onClick={() => (me.boss || !j ? open(<BookIn was={v} />) : go('job', { id: j.id }))} onPointerDown={me.boss ? (e) => grab(e, { ghost: <div className="cp-month-ev" style={style}>{words}</div>, drop: landed({ v }) }) : undefined}>
-      {words}
-    </button>
-  )
 }
 
-// ── everybody else's: their own ──
+// ── a list ──
 
-function Own() {
-  const me = useMe()
-  const all = useCp((s) => s.all)
-  const at_ = useNav((s) => s.at)
-  const choices = useChoices()
-  const p = useRow('people', me.id)
-  const [ref, w] = useWidth<HTMLDivElement>()
-  const small = w > 0 && w < 860
-  const day = at_.day ?? today()
-  const view = at_.tab === 'month' ? 'month' : 'week'
-  const visits = useMemo(() => listOf(all, 'visits').filter((v) => v.staff.includes(me.id)), [all, me.id])
-  const days = weekOf(day)
-  const off = daysOff(days[0], days[6], choices)
-  const leave = listOf(all, 'leave').filter((l) => l.staff_id === me.id)
+/** What is to come, by the day, with nothing said of a day that has nothing. */
+function Listed({ days, more, ...is }: Is & { days: number; more: () => void }) {
+  const { all, day, visits, team, dates, off, add } = is
   const nowISO = new Date(useNow()).toISOString()
-  const usually = p?.days ?? [1, 2, 3, 4, 5]
-  const save = () => {
-    const ahead = visits.filter((v) => dayOf(v.ends) >= today() && goesAhead(v, all.jobs))
-    if (!ahead.length) return say('There are no upcoming visits to export.')
-    void handOver(ics(all, ahead), 'Certiphase calendar.ics')
-  }
-  const press = (v: Visit) => (v.job_id ? go('job', { id: v.job_id }) : open(<BookIn was={v} />))
-  const list = small ? [day, ...days.filter((d) => d > day)] : days
+  const some = Array.from({ length: days }, (_, i) => addDays(day, i)).filter((d) => d === today() || dates.has(d) || off.has(d) || onDay(visits, d).length || awayOn(all, d, (id) => team.some((s) => s.id === id)).length)
   return (
-    <div className="cp-page wide" ref={ref}>
-      <Bar view={view} day={day} views={[['week', 'Week'], ['month', 'Month']]}>
-        <Btn small icon="Export to phone calendar" onClick={save}><Download size={16} /></Btn>
-        <Btn small as="lead" icon={small ? 'Add calendar entry' : undefined} onClick={() => open(<BookIn day={day} />)}><Plus size={16} />{!small && 'Add entry'}</Btn>
-      </Bar>
-      {view === 'month' ? (
-        <Month all={all} day={day} visits={visits} small={small} />
-      ) : (
-        <>
-          {small && <Strip day={day} busy={(d) => onDay(visits, d).length} off={(d) => !usually.includes(weekday(d)) || off.has(d)} />}
-          <div className={small ? 'cp-col' : 'cp-own-week'}>
-            {list.map((d) => {
-              const here = onDay(visits, d)
-              const l = offOn(leave, d)[0]
-              const shut = off.get(d)
-              if (small && d !== day && !here.length && !l && !shut) return null
-              return (
-                <Card key={d} className={cls('none', d === today() && 'cp-is-today', !here.length && (!usually.includes(weekday(d)) || !!shut) && 'cp-faint')}>
-                  <div className="cp-row far" style={{ padding: '12px 16px 10px' }}>
-                    <h2 className="cp-h sm">{small ? near(d) : short(d)}</h2>
-                    {small && <span className="cp-3 cp-sm">{brief(d)}</span>}
-                  </div>
-                  {(l || shut) && <div style={{ padding: '0 16px 12px' }}><Pill look={l?.kind === 'sick' ? 'bad' : l ? 'on' : 'line'}>{l ? LEAVE[l.kind].name : small ? shut!.name : brieflyOff(shut!.name)}</Pill></div>}
-                  {here.length > 0 ? (
-                    small ? (
-                      <div className="cp-list" style={{ borderTop: '1px solid var(--line)' }}>{here.map((v) => <VisitRow key={v.id} v={v} day={d} now={nowISO} press={() => press(v)} />)}</div>
-                    ) : (
-                      <div className="cp-col tight" style={{ padding: '0 10px 12px' }}>{here.map((v) => <OwnEntry key={v.id} v={v} all={all} day={d} press={() => press(v)} />)}</div>
-                    )
-                  ) : (
-                    !l && !shut && <p className="cp-3 cp-sm" style={{ padding: '0 16px 16px' }}>{usually.includes(weekday(d)) ? 'No visits scheduled' : 'Non-working day'}</p>
-                  )}
-                </Card>
-              )
-            })}
+    <div className="cp-cal-list">
+      {some.map((d) => (
+        <section key={d} className={cls(d === today() && 'now')}>
+          <div className="cp-row">
+            <h2 className="cp-grow"><button type="button" onClick={() => turn({ tab: 'day', day: d })}><b>{near(d)}</b> <span className="cp-3">{near(d) === short(d) ? '' : brief(d)}</span></button></h2>
+            {off.has(d) && <Pill look="line">{brieflyOff(off.get(d)!.name)}</Pill>}
+            <Btn small as="plain" icon={`Add to ${long(d)}`} onClick={() => add(d)}><Plus size={17} /></Btn>
           </div>
-        </>
-      )}
+          {(!off.has(d) || onDay(visits, d).length > 0) && <div className="cp-card none"><OfDay {...is} day={d} now={nowISO} /></div>}
+        </section>
+      ))}
+      {some.length < 2 && !visits.some((v) => isOn(v, day)) && <p className="cp-2">Nothing else is scheduled before {brief(addDays(day, days))}.</p>}
+      <div><Btn onClick={more}>Show four more weeks</Btn></div>
     </div>
-  )
-}
-function OwnEntry({ v, all, day, press }: { v: Visit; all: All; day: Day; press: () => void }) {
-  const j = v.job_id ? all.jobs[v.job_id] : undefined
-  const c = clientOf(j, all.clients)
-  const mate = v.staff.filter((s) => s !== useCp.getState().me.id)
-  const not = notGoing(v, all)
-  return (
-    <button type="button" className={cls('cp-ev', j && !isLive(j) && 'done', j?.status === 'going' && 'going', !j && 'other')} style={{ '--who': j ? colourOf(all.staff[useCp.getState().me.id]) : 'var(--line-2)' } as CSSProperties} onClick={press}>
-      <span className="cp-ev-time cp-num">{v.all_day ? 'All day' : timesSaid(v, day)}</span>
-      <b>{j ? j.title : v.title}</b>
-      {not && <span className="cp-ev-who">{not}</span>}
-      {j && <span className="cp-ev-who">{[c?.name, town(placeOf(j, c))].filter(Boolean).join(', ')}</span>}
-      {mate.length > 0 && <span className="cp-ev-who">With {mate.map((s) => firstName(all.staff[s])).join(' and ')}</span>}
-    </button>
   )
 }

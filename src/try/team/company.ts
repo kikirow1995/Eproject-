@@ -14,8 +14,9 @@ import { type Feedback, placed } from '../../certiphase/model/feedback'
 import { daysOff } from '../../certiphase/model/holidays'
 import { nextNumber } from '../../certiphase/model/jobs'
 import { measure } from '../../certiphase/model/measure'
+import { holdsTo, quoteNumber } from '../../certiphase/model/quote'
 import { turnId } from '../../certiphase/model/todos'
-import { type Client, type Day, type FileKind, type HandedItem, type ID, type Leave, nothing, type Row, type Status, type Table, type Tables, type Todo, type Visit } from '../../certiphase/model/types'
+import { type Client, type Day, type FileKind, type HandedItem, type ID, type Leave, nothing, type Quote, type Row, type Status, type Table, type Tables, type Todo, type Visit } from '../../certiphase/model/types'
 import { addDays, addMonths, at, brief, dayOf, daysBetween, firstOf, lastOf, monday, month, timeOf, weekday } from '../../certiphase/model/when'
 import type { World } from './backend'
 import { ALEX, JESS, no, PRIYA, SAM, TOM } from './now'
@@ -127,7 +128,7 @@ export function company(now = new Date()): World {
     [JESS, 'Jess Byrne', 'Apprentice, third year', 4, 1180, 1500, 820, { kin_name: 'Maura Byrne', kin_phone: '01632 960 323', kin_is: 'Mum' }],
   ]
   for (const [i, [id, name, title, colour, hour, cost, here, more]] of people.entries()) {
-    put('staff', { id, name, title, phone: `01632 960 11${i}`, colour, boss: id === ALEX }, back(here))
+    put('staff', { id, name, title, phone: `01632 960 11${i}`, colour, boss: id === ALEX, above: id === JESS ? SAM : null }, back(here))
     put('people', { id, email: `${name.split(' ')[0].toLowerCase()}@carter.example`, started_on: addDays(day0, -here), days: [1, 2, 3, 4, 5], day_start: '08:00:00', day_end: '16:30:00', break_mins: 30, leave_days: 28, ...more }, back(here))
     put('pay', { id, hour_pence: hour, cost_pence: cost, shown: id !== JESS }, back(here))
     // what they are paid now is from their last rise, and what they had before it from when they began. Jess went up a year of her apprenticeship in the middle of a month
@@ -438,6 +439,13 @@ export function company(now = new Date()): World {
   const todo = (x: Partial<Todo>) => put('todos', { by_id: ALEX, ...x }, back(30))
   const van = todo({ title: 'Clean and restock the van', about: 'Photograph the load area and the cab.', staff: [SAM, TOM], every: 'week', starts_on: addDays(day0, -14) })
   todo({ title: 'Book the ladder inspection', about: '', staff: [PRIYA], photo: false, starts_on: addDays(day0, 9) })
+  // what nobody else sees, unless it has been shared with them
+  todo({ title: 'Quotes for a bigger store', about: 'Two or three to look at, with the rent and the rates.', staff: [PRIYA], private: true, photo: false, told: true, starts_on: addDays(day0, 6) })
+  todo({ title: 'Renew the van insurance', private: true, photo: false, starts_on: addDays(day0, 3) })
+  todo({ title: 'Book the 18th Edition course', private: true, photo: false, starts_on: addDays(day0, 4), by_id: SAM })
+  // and one that somebody has sent to the person below them
+  const label = todo({ title: 'Label the test leads', about: 'Each of them, with the date.', staff: [JESS], photo: false, told: true, starts_on: addDays(day0, -1), by_id: SAM })
+  put('dones', { id: turnId('done', all.todos[label], JESS, addDays(day0, -1)), todo_id: label, staff_id: JESS, due_on: addDays(day0, -1), said: 'done', note: 'All eight done, and two new crocodile clips fitted', said_at: back(1, '15:20') }, back(1, '15:20'))
   const did_ = (who: ID, ago: number, note: string) => {
     const due_on = addDays(day0, -ago)
     const id = turnId('done', all.todos[van], who, due_on)
@@ -502,5 +510,15 @@ export function company(now = new Date()): World {
     [MORGAN, { name: 'Morgan Price', email: 'morgan@price.example', kind: 'customer', ours: false, company: '', open: true }],
     [NINA, { name: 'Nina Spark', email: 'nina@spark.example', kind: 'engineer', ours: false, company: 'Spark & Co', open: true }],
   ])
+
+  // ── quotes: one that waits for an answer, one that is still being written, and one that came to nothing ──
+  const line = (words: string, qty: number, pence: number) => ({ id: next(), words, qty, pence })
+  const quoted = (client: number, ago: number, x: Partial<Quote>) => {
+    const made_on = addDays(day0, -ago)
+    put('quotes', { number: quoteNumber(rows(all.quotes), made_on), client_id: clients[client], vat_rate: 20, made_on, until_on: holdsTo(made_on), by_id: ALEX, ...x }, back(ago, '18:10'))
+  }
+  quoted(3, 41, { title: 'Two more sockets in the store', lines: [line('Double sockets in metal boxes, fitted', 2, 9500)], state: 'declined', sent_on: addDays(day0, -41), decided_on: addDays(day0, -30) })
+  quoted(0, 6, { title: 'Garden lighting', about: 'Along the path and round the patio, switched from the kitchen.', lines: [line('Spike lights, fitted', 8, 4500), line('Armoured cable, laid and connected', 30, 850), line('Discount for both areas at once', 1, -4000)], terms: 'The ground is to be clear on the day that we start.', state: 'sent', sent_on: addDays(day0, -5) })
+  quoted(1, 1, { title: 'Consumer unit replacement', lines: [line('New consumer unit with RCBOs, fitted and tested', 1, 64000)], state: 'draft' })
   return { all, there, waiting: new Set(), files: new Map(), feedback }
 }

@@ -42,10 +42,10 @@ describe('somebody who works there', () => {
     expect(text).not.toContain(others().number)
   })
   it('is told what is for their manager', async () => {
-    for (const what of ['clients', 'client', 'bills', 'money']) expect(await a.run('cp_read', { what, of: 'Patel' })).toMatchObject({ wrong: true, text: expect.stringMatching(/Only their manager/) })
+    for (const what of ['clients', 'client', 'bills', 'money', 'quotes']) expect(await a.run('cp_read', { what, of: 'Patel' })).toMatchObject({ wrong: true, text: expect.stringMatching(/Only their manager/) })
     expect((await a.run('cp_read', { what: 'hours', who: 'Priya' })).text).toMatch(/only see their own/)
-    for (const [tool, x] of [['cp_client', { do: 'new', name: 'X' }], ['cp_money', { do: 'payment', job: theirs().number, pounds: 1 }], ['cp_post', { do: 'new', title: 'X', text: 'X' }]] as const) expect(await a.run(tool, x)).toMatchObject({ wrong: true, text: expect.stringMatching(/only the creator/) })
-    for (const [tool, x] of [['cp_hours', { do: 'approve', who: 'Sam' }], ['cp_leave', { do: 'approve', id: 'l:1' }], ['cp_task', { do: 'new', title: 'X', who: ['me'] }], ['cp_kit', { do: 'new', name: 'X' }], ['cp_cost', { do: 'approve', id: 'e:1' }]] as const) expect(await a.run(tool, x)).toMatchObject({ wrong: true, text: expect.stringMatching(/do is one of/) })
+    for (const [tool, x] of [['cp_client', { do: 'new', name: 'X' }], ['cp_money', { do: 'payment', job: theirs().number, pounds: 1 }], ['cp_post', { do: 'new', title: 'X', text: 'X' }], ['cp_quote', { do: 'new', title: 'X' }]] as const) expect(await a.run(tool, x)).toMatchObject({ wrong: true, text: expect.stringMatching(/only the creator/) })
+    for (const [tool, x] of [['cp_hours', { do: 'approve', who: 'Sam' }], ['cp_leave', { do: 'approve', id: 'l:1' }], ['cp_kit', { do: 'new', name: 'X' }], ['cp_cost', { do: 'approve', id: 'e:1' }]] as const) expect(await a.run(tool, x)).toMatchObject({ wrong: true, text: expect.stringMatching(/do is one of/) })
     expect(a.state().queue).toEqual([])
   })
   it('only has jobs that they are on', async () => {
@@ -139,11 +139,39 @@ describe('somebody who works there', () => {
     expect(told.wrong, told.text).toBeFalsy()
     expect(onJob(a.all().notes, j.id).find((n) => n.text === 'Key under the pot')!.hidden).toBe(false)
   })
+  it('has private tasks of their own, shared with whoever they say', async () => {
+    const put = await a.run('cp_task', { do: 'new', title: 'Ask about a van rack', who: ['me'] })
+    expect(put.wrong, put.text).toBeFalsy()
+    const is = () => Object.values(a.all().todos).find((t) => t.title === 'Ask about a van rack')!
+    expect(is()).toMatchObject({ private: true, staff: [], by_id: a.me.id })
+    await a.run('cp_task', { do: 'change', id: refIn(put, 'k'), share: ['Tom'] })
+    expect(is().staff).toEqual([a.person('Tom')])
+    expect((await a.run('cp_read', { what: 'tasks' })).text).toMatch(/Ask about a van rack .*private, shared with Tom/)
+    expect((await a.run('cp_task', { do: 'done', id: refIn(put, 'k'), note: 'Asked, and it is ordered' })).text).toMatch(/^Done: .*Completed/)
+    await a.undo()
+    expect(is()).toBeUndefined()
+  })
+  it('gives tasks to whoever reports to them and to nobody else, and signs them off', async () => {
+    expect((await a.run('cp_task', { do: 'new', title: 'Sweep the unit', who: ['Priya'] })).text).toMatch(/Priya Shah does not report to them.*can give one to Jess/)
+    const put = await a.run('cp_task', { do: 'new', title: 'Sweep the unit', who: ['Jess'] })
+    expect(put.wrong, put.text).toBeFalsy()
+    expect(Object.values(a.world.all.todos).find((t) => t.title === 'Sweep the unit')).toMatchObject({ by_id: a.me.id, staff: [a.person('Jess')], private: false, told: true })
+    const list = await a.run('cp_read', { what: 'tasks' })
+    expect(list.text).toMatch(/Waiting for them to sign off:\n- k:\w+ Label the test leads · Jess/)
+    const id = refIn(list, 'k')
+    expect((await a.run('cp_task', { do: 'sign_off', id })).text).toMatch(/^Signed off/)
+    const { toSignOff } = await import('../../certiphase/model/todos')
+    expect(toSignOff(a.all(), a.me.id)).toEqual([])
+    // what the creator asked of them is not theirs to sign off or to change
+    const van = Object.values(a.all().todos).find((t) => t.title === 'Clean and restock the van')!
+    for (const x of ['sign_off', 'change', 'remove']) expect((await a.run('cp_task', { do: x, id: `k:${van.id.slice(-6)}`, title: 'X' })).text).toMatch(/asked for Clean and restock the van/)
+  })
   it('answers a task with a photo, asks for a day off and reports a fault', async () => {
     const list = await a.run('cp_read', { what: 'tasks' })
-    expect((await a.run('cp_task', { do: 'done', id: refIn(list, 'k') })).text).toMatch(/asks for a photo/)
+    const van = /(k:\w+) Clean and restock the van/.exec(list.text)![1]
+    expect((await a.run('cp_task', { do: 'done', id: van })).text).toMatch(/asks for a photo/)
     a.send('van')
-    expect((await a.run('cp_task', { do: 'done', id: refIn(list, 'k'), photos: [1] })).wrong).toBeFalsy()
+    expect((await a.run('cp_task', { do: 'done', id: van, photos: [1] })).text).toMatch(/^Sent to Alex/)
     const off = await a.run('cp_leave', { do: 'ask', kind: 'holiday', from: day(40), to: day(44), anyway: true })
     expect(off.wrong, off.text).toBeFalsy()
     expect(Object.values(a.all().leave).filter((l) => l.from_on === day(40))).toMatchObject([{ state: 'asked', staff_id: a.me.id }])

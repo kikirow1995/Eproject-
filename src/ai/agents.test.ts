@@ -59,8 +59,10 @@ describe('what Claude is told', () => {
   it('tells those who work for the company of nothing that is only the creator’s', () => {
     expect(AGENTS.employee.system).not.toMatch(/claude code|supabase|github|\*\*(Financials|Activity|Clients|Employees|App access|Timesheets|Bonuses|Supplier invoices|Expenses|Reports|Documents|Settings|Job archive|Expected income)\*\*/i)
     expect(AGENTS.employee.tools.map((t) => t.name)).not.toEqual(expect.arrayContaining(['cp_money']))
-    for (const n of ['cp_client', 'cp_money', 'cp_post']) expect([n, AGENTS.employee.tools.some((t) => t.name === n), AGENTS.boss.tools.some((t) => t.name === n)]).toEqual([n, false, true])
-    expect(JSON.stringify(AGENTS.employee.tools)).not.toMatch(/record_only|approve\b.*ids|private|markup|hourly/)
+    for (const n of ['cp_client', 'cp_money', 'cp_post', 'cp_quote']) expect([n, AGENTS.employee.tools.some((t) => t.name === n), AGENTS.boss.tools.some((t) => t.name === n)]).toEqual([n, false, true])
+    expect(JSON.stringify(AGENTS.employee.tools)).not.toMatch(/record_only|approve\b.*ids|markup|hourly|cp_quote/)
+    // what is private is a task of their own, and never a note of the creator’s
+    expect(AGENTS.employee.tools.filter((t) => /private/.test(JSON.stringify(t))).map((t) => t.name)).toEqual(['cp_read', 'cp_task'])
   })
   it('leaves it to their electrician to tell a customer whether what is there is as it should be', () => {
     expect(AGENTS.customer.system).toMatch(/electrics are as they should be is for their electrician to say/)

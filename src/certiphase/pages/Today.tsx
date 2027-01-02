@@ -1,6 +1,6 @@
 // The dashboard for somebody who works here: clocking in and out, what is on today, and how they are doing.
 
-import { CalendarDays, CalendarOff, Camera, CheckCheck, ChevronRight, CircleAlert, ClipboardCheck, Clock, FileText, Gauge, IdCard, LogOut, NotebookPen, Package, ReceiptText, Replace, Stethoscope } from 'lucide-react'
+import { CalendarDays, CalendarOff, Camera, CheckCheck, ChevronRight, CircleAlert, ClipboardCheck, Clock, FileText, Gauge, IdCard, ListTodo, LogOut, NotebookPen, Package, ReceiptText, Replace, Stethoscope } from 'lucide-react'
 import { useMemo } from 'react'
 import { balanceOf, clockOn, useOn, usual } from '../data/acts'
 import { listOf, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
@@ -13,9 +13,10 @@ import { pounds } from '../model/money'
 import { TIME_KIND } from '../model/choices'
 import type { Job, Post, Visit } from '../model/types'
 import { addDays, between, brief, dayOf, daysBetween, isOn, long, monday, near, running, saying, span, timeOf, timesSaid, today, weekOf } from '../model/when'
+import { toSignOff } from '../model/todos'
 import { dueOf } from '../model/whereabouts'
 import { BonusTrack, iconOf, scoreOf, Stars, toGo, useDoing } from '../ui/bonusbits'
-import { Btn, Card, cls, Empty, Head, Item, Name, Pill, useNow, useSome } from '../ui/kit'
+import { Btn, Card, cls, Empty, firstName, Head, Item, Name, Pill, useNow, useSome } from '../ui/kit'
 import { useClientOf, VisitRow, Ways } from '../ui/jobbits'
 import { go, open } from '../ui/nav'
 import { OnPhoneOnce } from '../ui/OnPhone'
@@ -23,7 +24,7 @@ import { haveRead } from '../ui/reading'
 import { AddNote, AskLeave, ClockOff, ClockOnTo, KitSheet, leftOver, openWrap, PhotosFor, ReceiptForm } from './later'
 import { DailyMeasures, Marks } from './Measures'
 import { FeedbackCard } from './Feedback'
-import { MyTasks, Needed } from './Tasks'
+import { MyTasks, Needed, TurnSheet } from './Tasks'
 
 export function Today() {
   const me = useMe()
@@ -56,7 +57,7 @@ export function Today() {
         <div className="cp-col">
           <Reminders />
           <DailyMeasures />
-          <MyTasks />
+          <MyTasks always />
           <Card className="none" title="Today’s schedule" more={<Btn small as="plain" onClick={() => go('calendar')}>Open calendar<ChevronRight size={15} /></Btn>}>
             {todays.length ? (
               <div className="cp-list">
@@ -183,6 +184,9 @@ function Reminders() {
   }
   const seen = new Set(listOf(all, 'seen').filter((s) => s.staff_id === me.id).map((s) => s.what))
   for (const f of listOf(all, 'files')) if (f.must_read && !f.job_id && !seen.has(f.id)) list.push({ key: f.id, icon: FileText, words: `Read and acknowledge: ${f.name.replace(/\.\w+$/, '')}`, under: 'Company document', act: () => go('me', { tab: 'papers' }) })
+  // from those below them, and whoever they have shared a task with
+  const tasks = toSignOff(all, me.id, day)
+  if (tasks.length) list.unshift({ key: 'tasks', icon: ListTodo, words: `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} to sign off`, under: `${tasks[0].todo.title}${tasks.length === 1 ? `, ${firstName(all.staff[tasks[0].who])}` : ` and ${tasks.length - 1} more`}`, act: () => (tasks.length === 1 ? open(<TurnSheet todo={tasks[0].todo.id} who={tasks[0].who} due={tasks[0].due} />) : go('tasks')) })
   if (handedOf(all, me.id).state === 'waiting') list.unshift({ key: 'handed', icon: ClipboardCheck, words: 'Check and sign your equipment list', under: 'Everything that you have been given', act: () => go('kit') })
   const [shown, more] = useSome(list, 5)
   if (!list.length) return null

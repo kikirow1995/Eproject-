@@ -1,9 +1,9 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Package, Plus, PoundSterling, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileText, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Package, Plus, PoundSterling, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, Suspense, useMemo } from 'react'
 import { decideLeave, wayOf } from '../data/acts'
-import { listOf, theHost, useChoices, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { listOf, theHost, useChoices, useCp, useFull, useHas, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { isOwn } from '../model/bonus'
 import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
@@ -29,7 +29,7 @@ import { useOverdue } from '../ui/owing'
 import { RenewalRow, useRenewals } from '../ui/renewals'
 import { accept, isAsking, RequestSheet, suitName, useRequested } from '../ui/requested'
 import { useTraining } from '../ui/training'
-import { AddPerson, BookIn, KitSheet, LeaveSheet, MessageSheet, NewJob, StuckSheet } from './later'
+import { AddPerson, BookIn, KitSheet, LeaveSheet, MessageSheet, NewDocument, NewJob, StuckSheet } from './later'
 import { DailyMeasures, MeasureSheet } from './Measures'
 import { BonusCard } from './Today'
 import { MyTasks, TodoSheet, TurnSheet } from './Tasks'
@@ -40,15 +40,20 @@ export function BossHome() {
   const hands = team.filter((s) => !s.boss)
   const Cost = theHost().ai?.Spent
   const [full, newest, hourly, latest] = [useFull(), useNewest(), useHourly(), useLatest()]
+  const [tasks, quotes] = [useHas('own_tasks'), useHas('quotes')]
   // how far it has been brought up to date is known once it has answered
   const heard = useCp((s) => !!s.heard)
-  const wants = !heard ? '' : !full ? 'The job archive, customer payments, linked clients and bonus measures need' : !newest ? 'Tasks and signed equipment lists need' : !hourly ? 'Jobs charged at an hourly rate plus materials need' : !latest ? 'Pay rates that start on a chosen day, private client notes and VAT on expenses need' : ''
+  const wants = !heard ? '' : !full ? 'The job archive, customer payments, linked clients and bonus measures need' : !newest ? 'Tasks and signed equipment lists need' : !hourly ? 'Jobs charged at an hourly rate plus materials need' : !latest ? 'Pay rates that start on a chosen day, private client notes and VAT on expenses need' : !tasks || !quotes ? 'Private tasks, who reports to whom, and quotes made here need' : ''
   return (
     <div className="cp-page">
       <Head title="Dashboard" under={long(today())}>
         <Btn onClick={() => open(<BookIn />)}>
           <CalendarPlus size={16} />
           Schedule
+        </Btn>
+        <Btn onClick={() => open(<NewDocument />)}>
+          <FileText size={16} />
+          <span className="cp-wide-only">New document</span><span className="cp-phone-only">Document</span>
         </Btn>
         <Btn onClick={() => open(<NewJob />)} as="lead">
           <Plus size={16} />
@@ -164,10 +169,10 @@ function Waiting() {
         key: 'marks', icon: ListChecks, words: `${n(marks.length, 'measure', 'measures')} to sign off`, under: `${marks[0].s.check.name}${marks.length === 1 ? `, ${firstName(all.staff[marks[0].who])}` : ` and ${marks.length - 1} more`}`,
         act: () => (marks.length === 1 ? open(<MeasureSheet bonus={marks[0].b.id} check={marks[0].s.check.id} who={marks[0].who} p={spanOf(marks[0].b, marks[0].s.check.id, marks[0].from)} />) : go('bonus', { tab: 'now' })),
       })
-    const tasks = toSignOff(all, day)
+    const tasks = toSignOff(all, me, day)
     if (tasks.length) out.push({ key: 'tasks', icon: ListTodo, words: `${n(tasks.length, 'task', 'tasks')} to sign off`, under: `${tasks[0].todo.title}${tasks.length === 1 ? `, ${firstName(all.staff[tasks[0].who])}` : ` and ${tasks.length - 1} more`}`, act: () => (tasks.length === 1 ? open(<TurnSheet todo={tasks[0].todo.id} who={tasks[0].who} due={tasks[0].due} />) : go('tasks')) })
     // the creator's own are in a list of their own
-    const late = overdue(all, day).filter((t) => t.who !== me)
+    const late = overdue(all, me, day).filter((t) => t.who !== me)
     if (late.length) out.push({ key: 'late', icon: ListTodo, look: 'var(--bad)', words: `${n(late.length, 'task is', 'tasks are')} overdue`, under: `${late[0].todo.title}, ${firstName(all.staff[late[0].who])}${late.length > 1 ? ` and ${late.length - 1} more` : ''}`, act: () => (late.length === 1 ? open(<TodoSheet id={late[0].todo.id} />) : go('tasks')) })
     const lists = listOf(all, 'staff').filter((s) => s.active).map((s) => ({ s, is: handedOf(all, s.id) }))
     for (const { s, is } of lists) if (is.state === 'query') out.push({ key: is.now!.id, icon: ClipboardCheck, look: 'var(--bad)', words: `${firstName(s)} has a query about their equipment list`, under: is.now!.query, act: () => go('person', { id: s.id, tab: 'kit' }) })

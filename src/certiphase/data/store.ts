@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import type { Host } from '../host'
 import { choicesOf } from '../model/choices'
-import { type All, type Choices, type Day, HOURLY, HOURLY_IN, type ID, LATER, LATER_IN, LATEST, LATEST_IN, type Measure, type Moment, NEWEST, nothing, type Row, type Settings, type Since, SINCE_IN, type Staff, type Table, TABLES, type Tables } from '../model/types'
+import { type All, type Choices, type Day, HOURLY, HOURLY_IN, type ID, LATER, LATER_IN, LATEST, LATEST_IN, type Measure, type Moment, NEWEST, nothing, type Row, type Settings, type Since, SINCE_ALL, SINCE_IN, type Staff, type Table, TABLES, type Tables } from '../model/types'
 import { type Account, Away, NotOnTeam, NotSetUp, Refused } from './backend'
 import { dayNumber, type Opened, staying } from './keep'
 import { inMemory, keepForGood, type Kept, onDevice } from './kv'
@@ -414,7 +414,7 @@ export async function clearOut(short = false): Promise<void> {
 }
 
 const DAY = 86400000
-/** Once a day. On the creator's own, those that were deleted are cleared out of the storage as well. */
+/** Once a day. On the creator's own, those that were deleted are cleared out of the storage as well, and on everybody's the ones for their private tasks, which only they can find. */
 async function tidy(): Promise<void> {
   const [to, mine] = [kv, turn]
   const last = await to.get<number>('tidied')
@@ -423,13 +423,17 @@ async function tidy(): Promise<void> {
   await clearOut()
   if (mine !== turn) return
   await to.set('tidied', Date.now())
-  if (useCp.getState().me.boss) await host.backend.tidy()
+  const { me, has } = useCp.getState()
+  if (me.boss || has.includes('own_tasks')) await host.backend.tidy()
 }
 
 /** What the account has a place for. One that has not been brought up to date goes without what came later. Nothing, if that is all there was. */
 function older(o: Change): Change | undefined {
   const { full, newest, hourly, latest, has } = useCp.getState()
-  if ((!full && LATER.includes(o.t)) || (!newest && NEWEST.includes(o.t)) || (!hourly && HOURLY.includes(o.t)) || (!latest && LATEST.includes(o.t))) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
+  const came = SINCE_ALL[o.t]
+  // without a place to say that it is private, everybody would be sent it
+  const bare = o.t === 'todos' && o.do !== 'del' && !!o.row.private && !has.includes('own_tasks')
+  if (bare || (came && !has.includes(came)) || (!full && LATER.includes(o.t)) || (!newest && NEWEST.includes(o.t)) || (!hourly && HOURLY.includes(o.t)) || (!latest && LATEST.includes(o.t))) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
   const off = [...((!full && LATER_IN[o.t]) || []), ...((!hourly && HOURLY_IN[o.t]) || []), ...((!latest && LATEST_IN[o.t]) || []), ...(Object.entries(SINCE_IN[o.t] ?? {}) as [Since, readonly string[]][]).flatMap(([k, those]) => (has.includes(k) ? [] : those)), ...(PRICED[o.t] ? ['untold'] : [])]
   if (o.do === 'del' || !off.some((k) => k in o.row)) return o
   const row = Object.fromEntries(Object.entries(o.row).filter(([k]) => !off.includes(k)))

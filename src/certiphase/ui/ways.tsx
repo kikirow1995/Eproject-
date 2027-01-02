@@ -1,6 +1,6 @@
 // Where everything is: the pages there are for the creator, and for everybody else.
 
-import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
+import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FileText, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, Settings, Sparkles, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import { useWaiting } from '../data/feedback'
 import { stop, theHost, useCp } from '../data/store'
 import { naming, toGo } from '../data/waiting'
@@ -44,6 +44,7 @@ const BOSS: Group[] = [
     ways: [
       { page: 'team', name: 'Employees', icon: Users, has: ['person'] },
       { page: 'access', name: 'App access', icon: AppWindow },
+      { page: 'ai', name: 'AI for employees', icon: Sparkles, also: 'artificial intelligence claude assistant switch on off' },
       { page: 'times', name: 'Timesheets', icon: Clock, count: 'times' },
       { page: 'leave', name: 'Leave', icon: CalendarOff, count: 'leave' },
       { page: 'bonus', name: 'Bonuses', icon: Target, count: 'bonus' },
@@ -53,6 +54,7 @@ const BOSS: Group[] = [
   {
     name: 'Finance',
     ways: [
+      { page: 'documents', name: 'Quotes & invoices', icon: FileText, also: 'documents quote invoice estimate job report new document' },
       { page: 'bills', name: 'Supplier invoices', icon: ReceiptText, count: 'bills' },
       { page: 'costs', name: 'Expenses', icon: Wallet, count: 'costs' },
       { page: 'reports', name: 'Reports', icon: ChartColumn },
@@ -102,10 +104,18 @@ const REST: Group[] = [
     ],
   },
 ]
-/** Where the app around the section has no lessons there is no page for them, and it is named nowhere. */
-const without = (all: Group[]) => all.map((g) => ({ ...g, ways: g.ways.filter((w) => w.page !== 'training') }))
-const [BARE_BOSS, BARE_REST] = [without(BOSS), without(REST)]
-export const waysFor = (boss: boolean): Group[] => (theHost()?.training ? (boss ? BOSS : REST) : boss ? BARE_BOSS : BARE_REST)
+/** Where the app around the section has no lessons, or no AI, there is no page for it, and it is named nowhere. The same list each time. */
+const made = new Map<string, Group[]>()
+export function waysFor(boss: boolean): Group[] {
+  const host = theHost() as ReturnType<typeof theHost> | undefined
+  const not = [!host?.training && 'training', !host?.ai?.people && 'ai']
+  const key = `${boss} ${not.join()}`
+  const had = made.get(key)
+  if (had) return had
+  const is = (boss ? BOSS : REST).map((g) => ({ ...g, ways: g.ways.filter((w) => !not.includes(w.page)) }))
+  made.set(key, is)
+  return is
+}
 /** Along the bottom of a phone, with the button for adding things in the middle. */
 export const phoneWays = (boss: boolean): (Way | null)[] => {
   const w = waysFor(boss)[0].ways

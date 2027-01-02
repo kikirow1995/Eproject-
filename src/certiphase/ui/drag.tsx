@@ -13,11 +13,12 @@ export interface Dropped {
   /** What was written on the place it was let go over: its data-drop. */
   to: string
   el: HTMLElement
-  /** Where its left edge came down, on the screen. */
+  /** Where its top left corner came down, on the screen. */
   left: number
+  top: number
 }
 /** Give this the press on something that can be picked up. A plain press on it still does what it did. */
-export function grab(e: React.PointerEvent<HTMLElement>, o: { ghost: ReactNode; drop: (d: Dropped) => void }): void {
+export function grab(e: React.PointerEvent<HTMLElement>, o: { ghost: ReactNode; drop: (d: Dropped) => void; /** Told where it would come down, for as long as it is held. Nothing: not over anywhere. */ over?: (d?: Dropped) => void }): void {
   if (e.button || !e.isPrimary) return
   const from = e.currentTarget
   const root = from.closest<HTMLElement>('.cp')
@@ -76,7 +77,9 @@ export function grab(e: React.PointerEvent<HTMLElement>, o: { ghost: ReactNode; 
     spot = { x: last.x - by.x - all.left, y: last.y - by.y - all.top }
     place()
     look()
+    o.over?.(down(over))
   }
+  const down = (el: HTMLElement | null): Dropped | undefined => (el?.dataset.drop ? { to: el.dataset.drop, el, left: last.x - by.x, top: last.y - by.y } : undefined)
   const hold = (t: Event) => on && t.cancelable && t.preventDefault()
   const up = (m: PointerEvent) => {
     if (m.pointerId !== e.pointerId) return
@@ -88,7 +91,8 @@ export function grab(e: React.PointerEvent<HTMLElement>, o: { ghost: ReactNode; 
     const swallow = (c: MouseEvent) => (c.stopPropagation(), c.preventDefault())
     addEventListener('click', swallow, { capture: true, once: true })
     setTimeout(() => removeEventListener('click', swallow, true), 60)
-    if (to?.dataset.drop) o.drop({ to: to.dataset.drop, el: to, left: last.x - by.x })
+    const came = down(to)
+    if (came) o.drop(came)
   }
   const key = (k: KeyboardEvent) => k.key === 'Escape' && done()
   function done() {
@@ -96,6 +100,7 @@ export function grab(e: React.PointerEvent<HTMLElement>, o: { ghost: ReactNode; 
     cancelAnimationFrame(roll)
     on = false
     over?.classList.remove('over')
+    o.over?.()
     from.classList.remove('cp-held')
     root!.classList.remove('cp-dragging')
     useHeld.setState({ ghost: undefined })

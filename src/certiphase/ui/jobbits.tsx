@@ -20,7 +20,7 @@ export const Dotted = ({ of, by = ' ·' }: { of: (string | false | null | undefi
   return <>{some.map((x, i) => <Fragment key={i}>{i > 0 && ' '}<span className="cp-one">{x}{i < some.length - 1 && by}</span></Fragment>)}</>
 }
 
-export function JobRow({ job, press, more, when = true, theirs }: { job: Job; press?: () => void; more?: ReactNode; when?: boolean; /** On the client's own page, where their name and address need not be said again. */ theirs?: boolean }) {
+export function JobRow({ job, press, more, under, when = true, theirs }: { job: Job; press?: () => void; more?: ReactNode; /** Something else to say of it, on a line of its own. */ under?: ReactNode; when?: boolean; /** On the client's own page, where their name and address need not be said again. */ theirs?: boolean }) {
   const c = useClientOf(job)
   const visits = useRows('visits')
   const next = when && isLive(job) ? nextVisit(visits, job.id) : undefined
@@ -42,6 +42,7 @@ export function JobRow({ job, press, more, when = true, theirs }: { job: Job; pr
           {next && <>{dot}<span className="cp-3 cp-one">{near(dayOf(next.starts))} {next.all_day ? '' : timeOf(next.starts)}</span></>}
           {when && !next && isLive(job) && job.due_on && <>{dot}<span className={cls('cp-one', job.due_on < today() ? 'cp-late' : 'cp-3')}>Due {short(job.due_on)}</span></>}
         </span>
+        {under}
       </span>
       {more ?? (job.staff.length > 0 && <Faces who={job.staff} />)}
     </Item>
@@ -65,7 +66,7 @@ export function JobLine({ job, press }: { job: Job; press: () => void }) {
 }
 
 /** Something in somebody's day. `day`: which one, for something that has gone on past midnight. */
-export function VisitRow({ v, press, who, now, day }: { v: Visit; press: () => void; who?: boolean; now?: string; day?: Day }) {
+export function VisitRow({ v, press, who, now, day, tint }: { v: Visit; press: () => void; who?: boolean; now?: string; day?: Day; /** The colour that it has on the calendar. */ tint?: string }) {
   const job = useRow('jobs', v.job_id)
   const c = useClientOf(job)
   const over = now ? v.ends < now : false
@@ -79,7 +80,7 @@ export function VisitRow({ v, press, who, now, day }: { v: Visit; press: () => v
           </>
         )}
       </span>
-      <span className={cls('cp-visit-bar', job?.status === 'going' && 'on', job && !isLive(job) && 'done')} />
+      <span className={cls('cp-visit-bar', !tint && job?.status === 'going' && 'on', !tint && job && !isLive(job) && 'done')} style={tint ? { background: tint } : undefined} />
       <span className="cp-grow">
         <span className="cp-b cp-cut2">{job ? called(job, c) : v.title || VISIT_KIND[v.kind]}</span>
         <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>

@@ -32,6 +32,7 @@ import { HandedLink, HandedList } from './Handed'
 import { Mine } from './Leave'
 import { Marks } from './Measures'
 import { Rates } from './Rates'
+import { Reports } from './Ranks'
 import { Needed, TheirTasks } from './Tasks'
 import { Access, Reach } from './Team'
 
@@ -52,6 +53,7 @@ export function PersonPage() {
         <div className="cp-grow" style={{ flexBasis: 220 }}>
           <h1 className="cp-title">{s.name || 'Name not entered'}</h1>
           <div className="cp-2" style={{ marginTop: 2 }}>{s.title || (s.boss ? 'Creator' : 'No job title')}</div>
+          <Reports s={s} />
         </div>
         <div className="cp-btns">
           <Reach phone={s.phone} words />

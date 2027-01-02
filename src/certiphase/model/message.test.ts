@@ -42,6 +42,11 @@ describe('what is said to a customer', () => {
     // some of it was for the one before
     expect(say('paid', { invoice: { ...invoice, number: '27-0042-2', paid: 57600, left: 0 }, paid: 60000 })).toContain('thank you for your payment of £600.00. Invoice 27-0042-2 is now paid in full.')
   })
+  it('sends a quote, with what it comes to and how long it holds', () => {
+    const quote = { number: 'CQ-27-0001', title: 'Garden lighting', until_on: '2027-02-11', total: 57600, vat: 9600 }
+    expect(say('quote', { quote })).toBe('Hello Mrs A. Patel, here is quote CQ-27-0001 from Carter Electrical for garden lighting. It comes to £576.00, including VAT, and is valid until 11 Feb 2027. To go ahead, please reply to this message. If you have any questions, please call 01632 960123. Thank you.')
+    expect(say('quote', { quote: { ...quote, until_on: null, vat: 0 } })).toContain('It comes to £576.00. To go ahead')
+  })
   it('says that a certificate is to be renewed', () => {
     expect(say('retest', { cert: { kind: 'Electrical Installation Condition Report (EICR)', number: 'EICR-0012', next_on: '2027-03-14' } })).toMatch(/^Hello Mrs A\. Patel, your .*EICR.* for 12 Hill Road is due for renewal by 14 Mar 2027\. Would you like us to arrange it\? If you have any questions, please call 01632 960123\.$/)
     // one that it is too late for says so

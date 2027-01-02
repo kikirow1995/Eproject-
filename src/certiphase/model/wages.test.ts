@@ -10,7 +10,7 @@ const choices = { ...CHOICES, shut: [{ on: '2027-03-30', name: 'Stocktake', coun
 
 let n = 0
 const row = () => ({ id: `r${++n}`, created_at: '2027-01-01T09:00:00.000Z', updated_at: '' })
-const staff = (id: string, name: string, x: Partial<Staff> = {}): Staff => ({ ...row(), id, name, title: '', phone: '', colour: 0, photo: null, boss: false, active: true, ...x })
+const staff = (id: string, name: string, x: Partial<Staff> = {}): Staff => ({ ...row(), id, name, title: '', above: null, phone: '', colour: 0, photo: null, boss: false, active: true, ...x })
 const person = (id: string, x: Partial<Person> = {}): Person => ({ ...row(), id, email: '', started_on: null, left_on: null, days: [1, 2, 3, 4, 5], day_start: '08:00', day_end: '16:30', break_mins: 30, leave_days: 28, leave_extra: {}, address: '', postcode: '', kin_name: '', kin_phone: '', kin_is: '', sizes: {}, ...x })
 const time = (staff_id: string, day: string, from: string, to: string | null, break_mins: number, state: Time['state'] = 'agreed', ends = day): Time => ({ ...row(), staff_id, job_id: null, kind: 'job', starts: at(day, from), ends: to && at(ends, to), break_mins, outcome: null, note: '', state, query: '', agreed_by: null, agreed_at: null })
 const leave = (staff_id: string, kind: Leave['kind'], from_on: string, to_on: string, days: number | null, x: Partial<Leave> = {}): Leave => ({ ...row(), staff_id, kind, from_on, to_on, from_half: false, to_half: false, days, note: '', state: 'agreed', reply: '', decided_by: null, decided_at: null, file_id: null, ...x })

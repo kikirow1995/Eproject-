@@ -429,7 +429,9 @@ export function InvoiceSheet({ job, was }: { job: ID; was?: Charge }) {
     close()
     if (was) return say('Invoice updated', { name: 'Undo', act: change('charges', was.id, full_) })
     const id = addCharge({ job_id: job, ...full_ })
-    say('Invoice recorded', { name: 'Send invoice', act: () => open(<InvoicePaper job={job} charge={id} />) })
+    // it is there to be looked at and sent, which is what comes next
+    open(<InvoicePaper job={job} charge={id} />)
+    say('Invoice recorded', { name: 'Undo', act: () => (close(), del('charges', id)) })
   }
   return (
     <Sheet title={was ? `Invoice ${was.number}`.trim() : 'Record invoice'} more={j && j.number !== was?.number && <Tag>{j.number}</Tag>} foot={<Btn as="lead" big disabled={net < 0 || net + vat === 0} onClick={save}>{was ? 'Save' : `Record invoice for ${pounds(net + vat)}`}</Btn>}>

@@ -6,11 +6,12 @@ import { addFile } from '../data/files'
 import { add, change, del, listOf, set, useCp } from '../data/store'
 import { KIT_KIND } from '../model/choices'
 import { matches, onlyChanged } from '../model/jobs'
-import { EVERY, howOften, isOpen, isOver, isPressing, nextDue, peopleFor, toSignOff, type Turn, turnId, turnOn, turnsNow } from '../model/todos'
+import { theirs } from '../model/ranks'
+import { canChange, canSign, EVERY, howOften, isAlone, isOpen, isOver, isPressing, nextDue, peopleFor, toSignOff, type Turn, turnId, turnOn, turnsNow, wants } from '../model/todos'
 import type { All, Every, ID, Kit, KitKind, Post, Todo } from '../model/types'
 import { addDays, DAYS, today, weekday } from '../model/when'
 import type { Did, Doing } from './doing'
-import { clip, flat, kitLine, many, on, postLine, turnLine } from './lines'
+import { bits, clip, flat, keptSaid, kitLine, many, on, postLine, turnLine, wantSaid } from './lines'
 import { shows } from './made'
 import { pictures } from './pics'
 import { found, nameOf, namesOf, people, ref, the } from './refs'
@@ -22,8 +23,17 @@ const me = () => useCp.getState().me
 // ── tasks ──
 
 const EACH = Object.keys(EVERY) as Every[]
-const forWhom = (all: All, t: Todo): string => (t.staff.length ? (t.staff.join() === me().id ? 'themselves' : namesOf(all, t.staff)) : 'every employee')
-const todoLine = (all: All, t: Todo): string => `${ref(all, 'todos', t.id)} ${flat(t.title, 200)} · for ${forWhom(all, t)} · ${howOften(t)}, ${t.every === 'once' ? 'due' : 'first due'} ${on(t.starts_on)}${t.ends_on && t.every !== 'once' ? ` until ${on(t.ends_on)}` : ''}${t.photo ? ' · asks for a photo' : ''}${t.about ? ` · "${flat(t.about, 300)}"` : ''}`
+const EVERYBODY = /^(all|everybody|everyone|all employees|every employee)$/i
+const everyone = (x: Bag) => textsOf(x.who).some((w) => EVERYBODY.test(w))
+/** Private tasks, tasks from anybody but the creator, and what was done in words: an account that has not been brought up to date has none of it. */
+const able = () => useCp.getState().has.includes('own_tasks')
+const forWhom = (all: All, t: Todo): string => (isAlone(t) || t.staff.join() === me().id ? 'themselves' : t.private ? 'whoever is in on it' : t.staff.length ? namesOf(all, t.staff) : 'every employee')
+const todoLine = (all: All, t: Todo): string => bits(`${ref(all, 'todos', t.id)} ${flat(t.title, 200)}`, `for ${forWhom(all, t)}`, `${howOften(t)}, ${t.every === 'once' ? 'due' : 'first due'} ${on(t.starts_on)}${t.ends_on && t.every !== 'once' ? ` until ${on(t.ends_on)}` : ''}`, keptSaid(all, t), wantSaid(t), t.about && `"${flat(t.about, 300)}"`)
+/** One that they asked for themselves. The creator can change anybody's, other than one that is private. */
+function ofTheirs(all: All, v: unknown): Todo {
+  const t = the(all, v, 'todos', 'task')
+  return canChange(all, t, me().id) ? t : no(`${nameOf(all, t.by_id)} asked for ${t.title}, so only ${nameOf(all, t.by_id)} can change it. What can be done is to answer it, with done or not_done.`)
+}
 /** The time of it that is meant: the day that was said, or else whichever is waiting now. */
 function turnMeant(all: All, t: Todo, who: ID, d: string | undefined): Turn {
   if (!peopleFor(all, t).some((s) => s.id === who)) no(`${t.title} is not for ${who === me().id ? 'them' : nameOf(all, who)}.`)
@@ -37,28 +47,35 @@ function turnMeant(all: All, t: Todo, who: ID, d: string | undefined): Turn {
 async function answerIt(x: Bag, d: Doing, said: 'done' | 'not'): Promise<Did> {
   const all = d.all()
   const t = turnMeant(all, the(all, x.id, 'todos', 'task'), me().id, day(x.day, 'day'))
+  const self = me().id
   if (t.state === 'met') no('That one is over and done with already.')
+  if (t.todo.private && t.state === 'said' && t.who !== self) no(`${nameOf(all, t.who)} has said that it is done already${canSign(all, t.todo, self) ? ': sign it off, or send it back' : ''}.`)
   const id = t.done?.id ?? turnId('done', t.todo, t.who, t.due)
   const pics = await pictures(d, x.photos)
   const had = listOf(all, 'files').filter((f) => f.for_id === id).length
   if (said === 'done' && t.todo.photo && !had && !pics.length) no('That task asks for a photo of what was done. Ask them to send one here, and give it in photos.')
+  const words = text(x.note) ?? ''
+  if (said === 'done' && wants(t.todo) === 'told' && !had && !pics.length && !words) no('Ask what was done, and give it in note, or a photo of it in photos. It is kept with the task, for whoever signs it off.')
   for (const p of pics) {
-    const f = await addFile(p.blob, { staff_id: t.who }, 'photo', { for_id: id, name: t.todo.title.slice(0, 200), caption: p.of.note || p.of.label })
+    const f = await addFile(p.blob, { staff_id: t.todo.private ? self : t.who, todo: t.todo }, 'photo', { for_id: id, name: t.todo.title.slice(0, 200), caption: p.of.note || p.of.label })
     d.back(() => del('files', f))
   }
-  d.back(answer(t, said, text(x.note) ?? ''))
+  d.back(answer(t, said, words))
   const now = d.all()
-  const { boss } = me()
-  return { text: `${said === 'done' ? (boss ? 'Done' : 'Sent to their manager, to check and sign off') : boss ? 'Put down as not done' : 'Their manager has been told that it is not done'}: ${turnLine(now, turnOn(now, t.todo, t.who, t.due))}${pics.length ? `, with ${many(pics.length, 'photo')}` : ''}.`, did: `${said === 'done' ? 'Completed' : 'Not completed'}: ${t.todo.title}`, made: shows('tasks') }
+  // what they asked of themselves is over with. Anything else waits for whoever asked
+  const own = t.todo.by_id === self || (me().boss && !t.todo.private)
+  const to = nameOf(all, t.todo.by_id && all.staff[t.todo.by_id]?.active ? t.todo.by_id : listOf(all, 'staff').find((s) => s.boss)?.id)
+  return { text: `${said === 'done' ? (own ? 'Done' : `Sent to ${to}, to check and sign off`) : own ? 'Put down as not done' : `${to} has been told that it is not done`}: ${turnLine(now, turnOn(now, t.todo, t.who, t.due))}${pics.length ? `, with ${many(pics.length, 'photo')}` : ''}.`, did: `${said === 'done' ? 'Completed' : 'Not completed'}: ${t.todo.title}`, made: shows('tasks') }
 }
 function judge(x: Bag, d: Doing, right: boolean): Did {
   const all = d.all()
   const t = the(all, x.id, 'todos', 'task')
+  if (!canSign(all, t, me().id)) no(`${nameOf(all, t.by_id)} asked for ${t.title}, so it is for ${nameOf(all, t.by_id)} or the creator to sign off.`)
   const who = people(all, x.who)
   const on_ = day(x.day, 'day')
   const words = text(x.note) ?? ''
   if (!right && !words) no('Say what is not right, with note: they are told.')
-  const some = toSignOff(all).filter((y) => y.todo.id === t.id && (!who.length || who.includes(y.who)) && (!on_ || y.due === on_))
+  const some = [...toSignOff(all, me().id), ...toSignOff(all, me().id, today(), true)].filter((y) => y.todo.id === t.id && (!who.length || who.includes(y.who)) && (!on_ || y.due === on_))
   if (!some.length) no(`Nobody${who.length ? ` of ${namesOf(all, who)}` : ''} is waiting for ${t.title} to be signed off${on_ ? ` for ${on(on_)}` : ''}.`)
   if (some.length > 1 && !who.length) no(`More than one is waiting: ${some.map((y) => `${nameOf(all, y.who)}, ${on(y.due)}`).join('; ')}. Say whose, with who.`)
   for (const y of some) {
@@ -74,17 +91,29 @@ const WEEK = (v: unknown): number[] =>
     const named_ = DAYS.findIndex((y) => y.slice(0, 3).toLowerCase() === String(d).slice(0, 3).toLowerCase()) + 1
     return n >= 1 && n <= 7 ? n : named_ || no(`days is of 1 to 7, from Monday, and "${String(d)}" is not one.`)
   }))].sort()
-function setTask(x: Bag, d: Doing): Did {
+function setTask(x: Bag, d: Doing, was?: Todo): Did {
   const all = d.all()
-  const was = oneOf(x.do, ['new', 'change', 'end', 'done', 'not_done', 'sign_off', 'return'] as const, 'do') === 'change' ? the(all, x.id, 'todos', 'task') : undefined
+  const { id: self, boss } = me()
+  const has = able()
   const title = box(x, 'title') ?? was?.title ?? ''
   if (!title) no('A task needs a title.')
-  // one that was for everybody is so still, unless somebody is named. With nobody else there it is for themselves
-  const others = listOf(all, 'staff').some((s) => s.active && !s.boss)
-  if (!was && others && !named(x, 'who')) no('Say who it is for, with who: names, "me", or "everybody". Everybody that it is for is told.')
-  const staff = named(x, 'who') ? (textsOf(x.who).some((w) => /^(all|everybody|everyone|all employees|every employee)$/i.test(w)) ? [] : people(all, x.who)) : (was?.staff ?? (others ? [] : [me().id]))
-  if (!staff.length && !others) no('There are no employees for it to be for.')
-  const mine = staff.join() === me().id
+  const team = boss ? listOf(all, 'staff').filter((s) => s.active && !s.boss) : theirs(all, self)
+  // who is in on a private one, and who another is for
+  const shared = named(x, 'share') ? (textsOf(x.share).some((w) => EVERYBODY.test(w)) ? listOf(all, 'staff').filter((s) => s.active).map((s) => s.id) : people(all, x.share)) : undefined
+  const asked = named(x, 'who') ? (everyone(x) ? (boss ? [] : team.map((s) => s.id)) : people(all, x.who)) : undefined
+  const self_ = asked?.length === 1 && asked[0] === self
+  if (!has && (!boss || yes(x.private) || shared?.length)) no(boss ? 'A private task can be shared once their account system has been updated, with Set up accounts. Until then one for "me" alone is theirs.' : 'Tasks of their own can be made once the account system has been updated, which is for the creator to do.')
+  // there is nobody else for it to be for
+  const nobody = !team.length
+  if (!was && !asked && !shared && !yes(x.private) && !nobody) no(`Say who it is for, with who: names${boss ? ', "me", or "everybody"' : ' of those below them, or "me"'}. One for "me" is private. Everybody that it is for is told.`)
+  const hidden = has && (yes(x.private) ?? (shared ? true : asked ? self_ || (!!was?.private && !everyone(x)) : (was?.private ?? true)))
+  const staff = hidden ? [...new Set([...(shared ?? (asked && !self_ ? [] : (was?.private ? was.staff : []))), ...(asked ?? [])])].filter((s) => s !== self) : (asked ?? (was && !was.private ? was.staff : nobody ? [self] : no('Say who it is for, with who, if it is not to be private any more.')))
+  const mine = !hidden && staff.join() === self
+  if (!hidden && !staff.length && nobody) no('There are no employees for it to be for.')
+  if (!hidden && !boss) {
+    const not = staff.filter((s) => s !== self && !team.some((y) => y.id === s) && !(was && !was.private && was.staff.includes(s)))
+    if (not.length || !staff.length) no(`${not.length ? `${namesOf(all, not)} ${not.length === 1 ? 'does' : 'do'} not report to them` : 'Nobody reports to them'}, so they cannot give ${not.length === 1 ? 'that person' : 'anybody'} a task. ${team.length ? `They can give one to ${namesOf(all, team.map((s) => s.id))}. ` : ''}A private one can be shared with anybody, with share.`)
+  }
   const days = named(x, 'days') ? WEEK(x.days) : undefined
   const every = oneOf(x.every, EACH, 'every') ?? (days?.length ? 'days' : (was?.every ?? 'once'))
   const on_ = every === 'days' ? (days?.length ? days : was?.every === 'days' ? was.days : []) : []
@@ -96,9 +125,11 @@ function setTask(x: Bag, d: Doing): Did {
   const from = starts ?? (same ? was.starts_on : ((was && nextDue(all, was)) ?? today()))
   const ends = again ? (named(x, 'ends') ? (day(x.ends, 'ends') ?? null) : (was?.ends_on ?? null)) : null
   if (ends && ends < from) no('It would end before it starts.')
-  const row = { title, about: box(x, 'about') ?? was?.about ?? '', staff, every, days: on_, starts_on: from, ends_on: ends, photo: yes(x.photo) ?? was?.photo ?? !mine }
+  const alone = hidden && !staff.length
+  const photo = !alone && (yes(x.photo) ?? was?.photo ?? (!has && !mine))
+  const row = { title, about: box(x, 'about') ?? was?.about ?? '', staff, every, days: on_, starts_on: from, ends_on: ends, photo, ...(has ? { private: hidden, told: !photo && (alone || (was ? was.told || was.photo : true)) } : {}) }
   if (was) {
-    const to = onlyChanged(row, was, ['every', 'days', 'starts_on', 'ends_on'])
+    const to = onlyChanged<Partial<Todo>>(row, was, ['every', 'days', 'starts_on', 'ends_on'])
     if (!Object.keys(to).length) return { text: SAME }
     d.back(change('todos', was.id, to))
     const now = d.all()
@@ -108,18 +139,26 @@ function setTask(x: Bag, d: Doing): Did {
   d.back(() => del('todos', id))
   const now = d.all()
   const past = from < today() && !again ? ' That day has gone.' : every === 'days' && !on_.includes(weekday(from)) ? ` It is first due on ${on(nextDue(now, now.todos[id]) ?? from)}.` : ''
-  return { text: `${mine ? 'On their own list' : 'Given out, and whoever it is for has been told'}: ${todoLine(now, now.todos[id])}.${past}`, did: `Task for ${mine ? 'yourself' : forWhom(now, now.todos[id])}: ${title}`, made: shows('tasks', { id }) }
+  const how = alone || mine ? 'On their own list, where nobody else can see it' : hidden ? 'Shared, and whoever it is shared with has been told. Nobody else can see it' : 'Given out, and whoever it is for has been told'
+  return { text: `${how}: ${todoLine(now, now.todos[id])}.${past}`, did: `${hidden ? 'Private task' : `Task for ${mine ? 'yourself' : forWhom(now, now.todos[id])}`}: ${title}${hidden && staff.length ? `, shared with ${namesOf(now, staff)}` : ''}`, made: shows('tasks', { id }) }
 }
 export async function task(x: Bag, d: Doing): Promise<Did> {
-  const { boss } = me()
-  const todo = need(oneOf(x.do, boss ? (['new', 'change', 'end', 'done', 'not_done', 'sign_off', 'return'] as const) : (['done', 'not_done'] as const), 'do'), 'Say what to do.')
+  const todo = need(oneOf(x.do, ['new', 'change', 'end', 'remove', 'done', 'not_done', 'sign_off', 'return'] as const, 'do'), 'Say what to do.')
   if (todo === 'done' || todo === 'not_done') return answerIt(x, d, todo === 'done' ? 'done' : 'not')
   if (todo === 'sign_off' || todo === 'return') return judge(x, d, todo === 'sign_off')
-  if (todo !== 'end') return setTask(x, d)
+  if (todo === 'new') return setTask(x, d)
   const all = d.all()
-  const t = the(all, x.id, 'todos', 'task')
+  const t = ofTheirs(all, x.id)
+  if (todo === 'change') return setTask(x, d, t)
+  if (todo === 'remove') {
+    // the answers and the photos go with one, and those could not be put back
+    if ([...listOf(all, 'dones'), ...listOf(all, 'passes')].some((y) => y.todo_id === t.id)) no(`${t.title} has been answered, and what was said and shown for it would go as well. They can delete it themselves, on its page under Tasks${t.every === 'once' ? '' : ', or it can be ended, which keeps all of that'}.`)
+    del('todos', t.id)
+    d.back(() => void add('todos', t))
+    return { text: `Taken out: ${todoLine(all, t)}`, did: `Took out the task ${t.title}`, made: shows('tasks') }
+  }
   if (isOver(t)) return { text: `${t.title} has ended already.` }
-  if (t.every === 'once') no('That is only done once, so there is no next time to end. Take it out on its page if it is not wanted.')
+  if (t.every === 'once') no('That is only done once, so there is no next time to end. Use remove if it is not wanted.')
   set('todos', t.id, { ends_on: addDays(today(), -1) })
   d.back(() => set('todos', t.id, { ends_on: t.ends_on }))
   return { text: `${t.title} does not come round again. What was answered before is kept.`, did: `Ended the task ${t.title}`, made: shows('tasks', { id: t.id }) }
@@ -127,7 +166,6 @@ export async function task(x: Bag, d: Doing): Promise<Did> {
 
 // ── announcements ──
 
-const everyone = (x: Bag) => textsOf(x.who).some((w) => /^(all|everybody|everyone|all employees|every employee)$/i.test(w))
 export function post(x: Bag, d: Doing): Did {
   const all = d.all()
   const todo = need(oneOf(x.do, ['new', 'change', 'remove'] as const, 'do'), 'Say what to do.')

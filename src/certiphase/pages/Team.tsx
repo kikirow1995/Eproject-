@@ -1,6 +1,6 @@
 // The people who work here: the creator adds them, and each has a page of their own.
 
-import { AppWindow, Copy, KeyRound, MessageSquare, Phone, Send, Share2, UserPlus, UserRoundX } from 'lucide-react'
+import { AppWindow, Copy, KeyRound, MessageSquare, Phone, Send, Share2, Sparkles, UserPlus, UserRoundX } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { accounts, set, sync, theHost, useChoices, useCp, useMe, useRows } from '../data/store'
 import type { Account, Invited, Known } from '../data/backend'
@@ -14,6 +14,7 @@ import { Btn, Card, Empty, Face, Field, firstName, Head, Item, LinkBtn, Note, Pi
 import { DayBox } from '../ui/liveday'
 import { close, go, oops, open, say } from '../ui/nav'
 import { Switches } from './Access'
+import { MyTeam, Ranks } from './Ranks'
 
 const byName = (a: Staff, b: Staff) => Number(b.boss) - Number(a.boss) || a.name.localeCompare(b.name)
 
@@ -32,6 +33,12 @@ export function Team() {
               <AppWindow size={17} />
               App access
             </Btn>
+            {theHost().ai?.people && (
+              <Btn onClick={() => go('ai')}>
+                <Sparkles size={17} />
+                AI for employees
+              </Btn>
+            )}
             <Btn as="lead" onClick={() => open(<AddPerson />)}>
               <UserPlus size={17} />
               Add employee
@@ -39,6 +46,7 @@ export function Team() {
           </>
         )}
       </Head>
+      <MyTeam />
       <Card className="none">
         {me.boss && w > 760 ? (
           <div className="cp-table-wrap">
@@ -51,6 +59,7 @@ export function Team() {
           <div className="cp-list">{here.map((s) => (me.boss ? <Member key={s.id} s={s} /> : <Contact key={s.id} s={s} />))}</div>
         )}
       </Card>
+      <Ranks />
       {me.boss && here.length === 1 && (
         <Card>
           <Empty icon={<UserPlus />} title="No employees added">

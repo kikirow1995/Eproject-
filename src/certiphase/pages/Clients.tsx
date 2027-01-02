@@ -1,6 +1,6 @@
 // Who the work is for.
 
-import { Archive, ArchiveRestore, Building2, Download, MapPin, MessageSquare, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Building2, Download, FileText, MapPin, MessageSquare, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import { takeOut } from '../data/acts'
 import { csv } from '../data/csv'
@@ -21,7 +21,7 @@ import { drawerFor } from './Archive'
 import { Figure } from './BossHome'
 import { ClientForm, NewJob } from './JobForm'
 import { CertForm } from './CertForm'
-import { MessageSheet } from './later'
+import { DocsFor, MessageSheet, NewDocument } from './later'
 import { DrawnFor } from './Linked'
 
 export function Clients() {
@@ -150,6 +150,7 @@ export function ClientPage() {
       <Head always title={c.name} under={[CLIENT_KIND[c.kind], c.contact && `contact: ${c.contact}`].filter(Boolean).join(', ')}>
         <Btn onClick={() => open(<ClientForm was={c} />)}><Pencil size={16} />Edit</Btn>
         {filed > 0 && <Btn onClick={() => go('archive', drawerFor('client', c.id))}><Archive size={16} />Archive <span className="cp-3 cp-num">{filed}</span></Btn>}
+        <Btn onClick={() => open(<NewDocument client={c.id} />)}><FileText size={16} /><span className="cp-wide-only">New document</span><span className="cp-phone-only">Document</span></Btn>
         <Btn as="lead" onClick={() => open(<NewJob client={c.id} />)}><Plus size={17} />New job</Btn>
       </Head>
       <div className="cp-cols">
@@ -157,12 +158,13 @@ export function ClientPage() {
           <div className="cp-kpis three">
             <Figure name="Jobs" value={theirs.length} than={live.length ? `${live.length} open` : 'None open'} />
             <Figure name="Total value" value={poundsShort(worth)} than={theirs.length ? `Client since ${theirs.at(-1)!.created_at.slice(0, 4)}` : undefined} />
-            <Figure name="Outstanding" value={pounds(owed)} than={owed ? 'Awaiting payment' : 'No unpaid invoices'} />
+            <Figure name="Outstanding" value={pounds(owed)} than={owed ? 'Invoiced and not yet paid' : 'No unpaid invoices'} />
           </div>
           {live.length > 0 && <Card className="none" title="Open jobs"><Rows list={live} /></Card>}
           <Card className="none" title="Job history">
             {past.length ? <Rows list={past} end={(j) => <span className="cp-b cp-num">{worthOf(all, j.id) ? pounds(worthOf(all, j.id)) : ''}</span>} /> : <Empty title="No completed jobs" />}
           </Card>
+          <DocsFor client={c.id} />
           <DrawnFor client={c} jobs={theirs} />
         </div>
         <div className="cp-col">

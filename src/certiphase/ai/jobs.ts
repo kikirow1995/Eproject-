@@ -1,25 +1,28 @@
 // Jobs, who they are for, and what is written up on them.
 
 import { onNow, setStatus, wrapUp } from '../data/acts'
-import { BLANK, type ClientDraft, dropClient, makeJob, type Priced, reprice, saveJob, startWith, UNPRICED } from '../data/doing'
+import { billNow, BLANK, type ClientDraft, dropClient, makeDone, makeJob, payNow, type Priced, reprice, saveJob, startWith, UNPRICED } from '../data/doing'
 import { addFile } from '../data/files'
 import { add, change, choicesNow, del, listOf, set, theHost, useCp } from '../data/store'
 import { bitsOf, isPutAway, missing } from '../model/archive'
 import { isHourly } from '../model/charge'
 import { CLIENT_KIND } from '../model/choices'
+import { LONGEST } from '../model/figures'
 import { leftOn, worked } from '../model/hours'
+import { invoicesAt } from '../model/invoice'
 import { asItStood, clientOf, inOneLine, nextVisit, onlyChanged, placeOf, plain, plainCode, STATUS, whoIs } from '../model/jobs'
+import { pounds } from '../model/money'
 import { renewalJob, renewals } from '../model/renewals'
 import { isPart, notTicked, toDo } from '../model/scenes'
 import { saysMore } from '../model/there'
 import type { All, Client, ClientKind, FileKind, ID, Job, Money, Status } from '../model/types'
-import { dayOf, span } from '../model/when'
+import { addDays, dayOf, span, today } from '../model/when'
 import type { Did, Doing } from './doing'
 import { bits, clip, flat, jobLine, many, moneySaid, noteLine, on, visitLine } from './lines'
 import { shows } from './made'
 import { pictures } from './pics'
-import { client as clientNamed, found, job as jobOf, jobNamed, jobWords, nameOf, namesOf, people, ref, the } from './refs'
-import { type Bag, bagOf, box, day, named, need, no, number, oneOf, pence, text, textsOf, yes } from './said'
+import { client as clientNamed, found, job as jobOf, jobNamed, jobWords, nameOf, namesOf, people, person, ref, the } from './refs'
+import { type Bag, bagOf, box, day, listOf as listSaid, named, need, no, number, oneOf, pence, text, textsOf, yes } from './said'
 import { capital, charged, keptOut, SAME, stopped, taken, unless, whenSaid } from './time'
 
 const me = () => useCp.getState().me
@@ -68,12 +71,12 @@ function alike(all: All, draft: ClientDraft, how: string): string[] {
   })
 }
 /** The same of the new client that a job is said to be for. */
-function mayBe(all: All, x: Bag): string[] {
+export function mayBe(all: All, x: Bag): string[] {
   const draft = { ...BLANK, ...clientSaid(bagOf(x.new_client)) }
   return draft.name && !theSame(all, draft) ? alike(all, draft, 'give them as client in place of new_client') : []
 }
 /** Who something is for: somebody who is there already, or somebody new. `said`: what there is to say about that. */
-function whoFor(x: Bag, d: Doing): { client: ClientDraft | ID | undefined; said: string } {
+export function whoFor(x: Bag, d: Doing): { client: ClientDraft | ID | undefined; said: string } {
   const all = d.all()
   const fresh = bagOf(x.new_client)
   const isNew = Object.values(fresh).some((v) => text(v) !== undefined)
@@ -200,6 +203,58 @@ function newJob(x: Bag, d: Doing): Did {
     },
     did: () => `New job ${is().number}, ${is().title}`,
     made: shows('job', { id: made.id }),
+  }
+}
+
+/** A job that was done before it was in here: completed from the start, with the hours and the materials that went into it, and invoiced there and then where that is wanted. */
+async function doneJob(x: Bag, d: Doing): Promise<Did> {
+  const all = d.all()
+  const [title, kind, about] = [text(x.title) ?? '', typeSaid(x) ?? '', text(x.about) ?? text(x.done) ?? '']
+  if (!title && !kind && !about) no('Say what was done, in about, or what the job is, in title.')
+  const on_ = day(x.day, 'day') ?? today()
+  if (on_ > today()) no('That day has not come yet. A job that is still to be done is put in with new.')
+  const own = text(x.number)
+  const other = own && isTaken(all, own)
+  if (other) no(`${own} is the number of another job: ${jobNamed(all, other.id)}. Leave number out, and it gets the next one.`)
+  const worked_ = listSaid(x.worked).map(bagOf).map((w) => {
+    const hours = need(number(w.hours, 'hours'), 'worked needs hours for each: how long they were there.')
+    if (hours <= 0 || hours * 60 > LONGEST) no(`hours is how long somebody worked that day, up to ${LONGEST / 60}.`)
+    const when = day(w.day, 'day') ?? on_
+    if (when > on_) no('Somebody cannot have worked on it after the day that it was finished.')
+    return { staff: text(w.who) ? person(all, w.who).id : me().id, on: when, mins: Math.round(hours * 60) }
+  })
+  const used = listSaid(x.used).map(bagOf).map((m) => {
+    const qty = number(m.qty, 'qty') ?? 1
+    const each = pence(m.price, 'price')
+    if (qty <= 0) no('qty is how many were used.')
+    return { name: need(text(m.name), 'Each of the materials needs a name.'), qty, unit: text(m.unit), pence: each ?? null }
+  })
+  const price = priceSaid(x.price, all)
+  // one that is in here already would be charged for twice
+  const like = listOf(all, 'jobs').filter((j) => title && plain(j.title) === plain(title) && j.status !== 'cancelled' && dayOf(j.finished_at ?? j.created_at) >= addDays(on_, -30) && (!text(x.client) || j.client_id === clientNamed(all, x.client).id))
+  unless(x, [...like.slice(0, 1).map((j) => `${jobWords(all, j)} (${STATUS[j.status].name}) is there already`), ...mayBe(all, x)])
+  keptOut(x, price, 'what the work is', title, about)
+  const pics = await pictures(d, x.photos)
+  const { client, said } = whoFor(x, d)
+  const failed: string[] = []
+  const done = await makeDone({
+    job: { ...(own ? { number: own } : {}), title: title || kind || about.split('\n')[0].slice(0, 80), kind, about: about === title ? '' : about, ...addressSaid(x), site: text(x.site) ?? '', contact: text(x.contact) ?? '', contact_phone: text(x.contact_phone) ?? '' },
+    client: client ?? null, price: { ...UNPRICED, ...price }, po_number: text(x.po), on: on_, hours: worked_, materials: used, photos: pics.map((p) => p.blob),
+  }, (e) => failed.push(e instanceof Error ? e.message : 'a photo could not be kept'))
+  d.back(done.back)
+  const bill = yes(x.invoice) ? billNow(done.id) : undefined
+  if (bill) d.back(bill.back)
+  const is = () => d.all().jobs[done.id]
+  return {
+    text: () => {
+      const now = d.all()
+      const m = now.money[done.id]
+      const missing_ = [!is().client_id && 'who it was for', !isHourly(m) && (m?.quote_pence ?? null) === null && 'a price', !worked_.length && 'anybody’s hours', !used.length && 'any materials'].filter(Boolean)
+      const inv = bill && invoicesAt(now, done.id, payNow().days).find((i) => i.charge === bill.charge)
+      return `Put in as completed on ${on(on_)}, with nothing in the calendar: ${jobLine(now, is())}.${said}${missing_.length ? ` Not put in: ${missing_.join(', ')}.` : ''}${failed.length ? ` A photo was not kept: ${failed[0]}.` : ''}${inv ? ` Invoice ${inv.number} is made for it: ${pounds(inv.total)} with any VAT, to be paid by ${on(inv.due)}. It has not been sent: the button under your answer opens the job, and Send invoice is there.` : yes(x.invoice) ? ' It was NOT invoiced, as there is nothing to charge yet: it needs a price, or an hourly rate with hours or materials.' : ''}`
+    },
+    did: () => `${is().number}, ${is().title}: completed${bill ? ' and invoiced' : ''}`,
+    made: shows('job', { id: done.id, tab: bill ? 'money' : undefined }),
   }
 }
 
@@ -345,10 +400,10 @@ function theirs(x: Bag, d: Doing): Did {
     did: () => (d.all().jobs[j.id].status !== status ? `Wrote up ${j.number}` : status === 'finished' ? `Completed ${j.number}` : `${j.number} needs a return visit`), made: shows('job', { id: j.id }),
   }
 }
-export function job(x: Bag, d: Doing): Did {
+export function job(x: Bag, d: Doing): Did | Promise<Did> {
   if (!me().boss) return theirs(x, d)
-  const todo = need(oneOf(x.do, ['new', 'change', 'status'] as const, 'do'), 'Say what to do.')
-  return todo === 'new' ? newJob(x, d) : todo === 'change' ? changeJob(x, d) : standJob(x, d)
+  const todo = need(oneOf(x.do, ['new', 'already_done', 'change', 'status'] as const, 'do'), 'Say what to do.')
+  return todo === 'already_done' ? doneJob(x, d) : todo === 'new' ? newJob(x, d) : todo === 'change' ? changeJob(x, d) : standJob(x, d)
 }
 
 // ── what is written up on one ──

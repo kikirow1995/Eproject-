@@ -1,35 +1,36 @@
 // All the jobs, as a list or on a board, and finding one.
 
-import { Archive, BriefcaseBusiness, Columns3, FileInput, List, Plus } from 'lucide-react'
+import { Archive, BriefcaseBusiness, CheckCheck, Columns3, FileInput, FileText, List, Plus } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { remember, remembered } from '../data/kv'
 import { add, del, listOf, theHost, useCp, useMe, useRows, useTeam } from '../data/store'
 import type { Drawn } from '../host'
-import { bitsOf } from '../model/archive'
 import { byFinished, called, clientOf, inOneList, inTurn, isDone, isLive, jobMatches, nextVisit, placeOf, STATUS, town, whoIs } from '../model/jobs'
-import { isHourly, sentFor, waitingFrom, worthOf } from '../model/charge'
-import { lateSaid } from '../model/invoice'
-import { balance, owed, pounds } from '../model/money'
+import { isHourly, sentFor, worthOf } from '../model/charge'
+import { owed, pounds } from '../model/money'
 import { cutTo, inOrder, jobOf, nameOf } from '../model/there'
 import type { All, ID, Job, Status } from '../model/types'
+import { neverInvoiced, type Unpaid, type Waits, WAITS } from '../model/unpaid'
 import { at as moment, dated, dayOf, full, month, near, short, timeOf, today } from '../model/when'
 import { Tag, useWidth } from '../ui/brand'
-import { Btn, Card, Choose, cls, Empty, Faces, Head, Note, oneOf, Pill, Search, Seg, Sheet, StatusPill, Tick, useSome } from '../ui/kit'
+import { Btn, Card, Chip, Choose, cls, Empty, Faces, Head, Note, oneOf, Pill, Search, Seg, Sheet, StatusPill, Tick, useSome } from '../ui/kit'
 import { grab } from '../ui/drag'
 import { JobRow } from '../ui/jobbits'
 import { useDrawn } from '../ui/linked'
 import { go, oops, open, say, turn, useNav, useShut } from '../ui/nav'
 import { useDues, useOverdue } from '../ui/owing'
+import { useUnpaid } from '../ui/income'
 import { putJob } from './BookIn'
 import { NewJob } from './JobForm'
+import { DoneJob, NewDocument } from './later'
 
-const WHICH = ['open', 'new', 'unfinished', 'finished', 'owed', 'all'] as const
+const WHICH = ['all', 'open', 'new', 'unfinished', 'finished', 'owed'] as const
 type Which = (typeof WHICH)[number]
-const isOwed = (all: All, j: Job) => !!all.money[j.id]?.invoiced_on && !all.money[j.id]?.paid_on
-const fits = (all: All, j: Job, w: Which): boolean => (w === 'open' ? isLive(j) : w === 'owed' ? isOwed(all, j) : w === 'all' ? true : j.status === w)
+const fits = (j: Job, w: Which, owed_: ReadonlyMap<ID, Unpaid>): boolean => (w === 'open' ? isLive(j) : w === 'owed' ? owed_.has(j.id) : w === 'all' ? true : j.status === w)
 /** The lists that are gone through for the money: what is still to be paid, and what has been completed and may not have been invoiced. */
 type For = 'owed' | 'finished'
-const dueOn = (all: All, j: Job): number => balance(all.money[j.id], bitsOf(all).payments.get(j.id) ?? [])
+/** Each part of what is still to be paid, as the dashboard has it. */
+const PART: Record<Waits, string> = { owed: 'Invoiced', ready: 'Not invoiced', going: 'Part done' }
 const SENT = { none: 'Not invoiced', part: 'Part invoiced', all: 'Invoiced' }
 const openFrom = (j: Job, list?: For) => go('job', { id: j.id, ...(list === 'owed' ? { tab: 'money' } : {}) })
 
@@ -52,27 +53,31 @@ function Every() {
   const [ref, w] = useWidth<HTMLDivElement>()
   const wide = w > 900
   const host = theHost()
-  const dues = useDues()
+  const unpaid = useUnpaid()
+  /** Only those at one point on the way to being paid, or the ones that were archived with no invoice. */
+  const [part, setPart] = useState<Waits | 'aside'>()
+  const aside = useMemo(() => new Map(neverInvoiced(all).map((x) => [x.job, x])), [all])
+  const from = part === 'aside' ? aside : unpaid
   const list = useMemo(() => {
-    const some = jobs.filter((j) => (find ? true : fits(all, j, which)) && (!who || j.staff.includes(who)) && jobMatches(find, j, clientOf(j, all.clients)))
+    const some = jobs.filter((j) => (find ? true : fits(j, which, from)) && (!who || j.staff.includes(who)) && jobMatches(find, j, clientOf(j, all.clients)))
     // whoever should have paid the longest ago is the first to be asked about it
     if (which === 'owed' && !find) {
-      const from = new Map(some.map((j) => [j.id, `${dues.get(j.id)?.due ?? '9999'} ${waitingFrom(all, j.id)} ${j.created_at}`]))
-      return some.sort((a, b) => (from.get(a.id)! < from.get(b.id)! ? -1 : 1))
+      const here = new Map(some.map((j) => [j.id, j]))
+      return [...from.values()].flatMap((x) => (here.has(x.job) && (!part || part === 'aside' || x.in[part] !== undefined) ? [here.get(x.job)!] : []))
     }
     return some.sort(inOneList)
-  }, [all, jobs, which, find, who, dues])
+  }, [all, jobs, which, find, who, from, part])
   const overdue = useOverdue()
   const late = which === 'owed' && !find ? overdue.reduce((s, x) => s + (list.some((j) => j.id === x.job) ? x.left : 0), 0) : 0
   const [shown, more] = useSome(list, 60)
-  const n = (x: Which) => jobs.filter((j) => fits(all, j, x)).length
-  const sum = useMemo(() => (which === 'all' || find ? 0 : list.reduce((s, j) => s + Number(which === 'owed' ? dueOn(all, j) : (worthOf(all, j.id) ?? 0)), 0)), [all, list, which, find])
+  const n = (x: Which) => jobs.filter((j) => fits(j, x, unpaid)).length
+  const sum = useMemo(() => (which === 'all' || find ? 0 : list.reduce((s, j) => s + Number(which === 'owed' ? (part && part !== 'aside' ? from.get(j.id)?.in[part] : from.get(j.id)?.pence) ?? 0 : (worthOf(all, j.id) ?? 0)), 0)), [all, list, which, find, from, part])
   const money = !find && (which === 'owed' || which === 'finished') ? which : undefined
   const show = (b: boolean) => {
     setBoard(b)
     remember('cp-jobs', b ? 'board' : 'list')
   }
-  const asBoard = wide && board && which === 'open' && !find
+  const asBoard = wide && board && (which === 'open' || which === 'all') && !find
   return (
     <div className={cls('cp-page', asBoard && 'wide')} ref={ref}>
       <Head title="Jobs">
@@ -83,6 +88,8 @@ function Every() {
           </Btn>
         )}
         <Btn onClick={() => go('archive')}><Archive size={16} />Archive</Btn>
+        <Btn onClick={() => open(<DoneJob />)}><CheckCheck size={16} />Already completed</Btn>
+        <Btn onClick={() => open(<NewDocument />)}><FileText size={16} /><span className="cp-wide-only">New document</span><span className="cp-phone-only">Document</span></Btn>
         <Btn as="lead" onClick={() => open(<NewJob />)}>
           <Plus size={17} />
           New job
@@ -94,7 +101,7 @@ function Every() {
           label="Job status"
           value={which}
           set={(tab) => turn({ tab })}
-          options={[['open', <>Open <N n={n('open')} /></>], ['new', <>Unscheduled <N n={n('new')} /></>], ['unfinished', <>Return visit <N n={n('unfinished')} /></>], ['finished', <>Completed <N n={n('finished')} /></>], ['owed', <>Awaiting payment <N n={n('owed')} /></>], ['all', 'All']]}
+          options={[['all', 'All'], ['open', <>Open <N n={n('open')} /></>], ['new', <>Unscheduled <N n={n('new')} /></>], ['unfinished', <>Return visit <N n={n('unfinished')} /></>], ['finished', <>Completed <N n={n('finished')} /></>], ['owed', <>Awaiting payment <N n={n('owed')} /></>]]}
         />
       )}
       <div className="cp-row wrap">
@@ -107,24 +114,25 @@ function Every() {
             {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </div>
-        {wide && which === 'open' && !find && (
+        {wide && (which === 'open' || which === 'all') && !find && (
           <div className="cp-end">
             <Seg label="View" value={board ? 'board' : 'list'} set={(v) => show(v === 'board')} options={[['list', <><List size={16} />List</>], ['board', <><Columns3 size={16} />Board</>]]} />
           </div>
         )}
       </div>
+      {which === 'owed' && !find && unpaid.size + aside.size > 0 && <Parts unpaid={unpaid} aside={aside.size} value={part} set={setPart} />}
       {asBoard ? (
-        <Board jobs={list} all={all} who={who} />
+        <Board jobs={list.filter(isLive)} all={all} who={who} />
       ) : list.length ? (
         <Card className="none">
-          {wide ? <JobTable jobs={shown} list={money} /> : <div className="cp-list">{shown.map((j) => <JobRow key={j.id} job={j} when={money !== 'owed'} press={() => openFrom(j, money)} more={money && <Sum job={j} list={money} />} />)}</div>}
+          {wide ? <JobTable jobs={shown} list={money} of={from} /> : <div className="cp-list">{shown.map((j) => <JobRow key={j.id} job={j} when={money !== 'owed'} under={money === 'owed' && <Why of={from.get(j.id)} />} press={() => openFrom(j, money)} more={money && <Sum job={j} list={money} of={unpaid.get(j.id)} />} />)}</div>}
           {more}
           {sum > 0 && <div className="cp-row far cp-foot"><span className="cp-2">{list.length} {list.length === 1 ? 'job' : 'jobs'}{late > 0 && <span className="cp-late">, {pounds(late)} overdue</span>}</span><span><span className="cp-2">{which === 'owed' ? 'Outstanding' : 'Total value'}</span> <b className="cp-b cp-num">{pounds(sum)}</b></span></div>}
         </Card>
       ) : (
         <Card>
-          <Empty icon={<BriefcaseBusiness />} title={find ? 'No jobs found' : which === 'open' ? 'No open jobs' : 'No jobs in this list'} more={find || which !== 'open' ? undefined : <Btn as="lead" onClick={() => open(<NewJob />)}><Plus size={16} />New job</Btn>}>
-            {find ? 'Try part of the job number, client name or postcode.' : which === 'open' ? 'Create a job and the next job number is assigned automatically.' : undefined}
+          <Empty icon={<BriefcaseBusiness />} title={find ? 'No jobs found' : which === 'open' ? 'No open jobs' : which === 'all' ? 'No jobs yet' : which === 'owed' ? 'Nothing to be paid for' : 'No jobs in this list'} more={find || (which !== 'open' && which !== 'all') ? undefined : <Btn as="lead" onClick={() => open(<NewJob />)}><Plus size={16} />New job</Btn>}>
+            {find ? 'Try part of the job number, client name or postcode.' : which === 'open' || which === 'all' ? 'Create a job and the next job number is assigned automatically.' : which === 'owed' ? 'Every job that has been completed or started is listed here until you mark it as paid, whether or not it has been invoiced.' : undefined}
           </Empty>
         </Card>
       )}
@@ -132,37 +140,51 @@ function Every() {
   )
 }
 /** At the end of a line on a phone. */
-function Sum({ job, list }: { job: Job; list: For }) {
+function Sum({ job, list, of }: { job: Job; list: For; of?: Unpaid }) {
   const all = useCp((s) => s.all)
-  const [due, worth, whole] = [dueOn(all, job), worthOf(all, job.id), owed(all.money[job.id])]
+  const worth = list === 'owed' ? of?.pence || null : worthOf(all, job.id)
   return (
     <span className="cp-num" style={{ textAlign: 'right' }}>
-      <b className="cp-b">{list === 'owed' ? pounds(due) : worth === null ? '–' : pounds(worth)}</b>
-      {list === 'owed' && due < whole && <Small>of {pounds(whole)}</Small>}
-      <Small>{list === 'owed' ? <Due job={job} short /> : SENT[sentFor(all, job.id)]}</Small>
+      <b className="cp-b">{worth === null ? '–' : pounds(worth)}</b>
+      <Small>{list === 'owed' ? <Whole job={job} of={of} /> : SENT[sentFor(all, job.id)]}</Small>
     </span>
   )
 }
-const Small = ({ children }: { children: ReactNode }) => <span className="cp-3 cp-sm" style={{ display: 'block' }}>{children}</span>
-/** When what is still to be paid on a job is due: in red, once that day has gone. */
-function Due({ job, short }: { job: Job; short?: boolean }) {
-  const all = useCp((s) => s.all)
-  const x = useDues().get(job.id)
-  // nothing is left to pay on it, and nobody has said that it is paid
-  if (!x) return <>Invoiced {dated(waitingFrom(all, job.id)!)}</>
-  const how = <span className={x.late > 0 ? 'cp-late' : undefined}>{lateSaid(x.late)}</span>
-  const told = x.reminded && <Small>Reminded {dated(x.reminded)}</Small>
-  return short ? <>{how}{told}</> : <>{dated(x.due)}<Small>{how}</Small>{told}</>
+/** What the invoice came to, where some of it has been paid. */
+function Whole({ job, of }: { job: Job; of?: Unpaid }) {
+  const whole = useCp((s) => owed(s.all.money[job.id]))
+  return of?.in.owed && of.in.owed < whole ? <>of {pounds(whole)}</> : null
 }
+/** Why it is in the list of what is still to be paid. */
+function Why({ of: x, number }: { of?: Unpaid; /** In the table, the number of the invoice goes with it, and each thing has a line of its own. */ number?: string }) {
+  const reminded = useDues().get(x?.job ?? '')?.reminded
+  if (!x) return null
+  if (number !== undefined) return <><span className={(x.late ?? 0) > 0 ? 'cp-late' : 'cp-2'}>{x.why}</span>{[x.also, number && `Invoice ${number}`, reminded && `Reminded ${dated(reminded)}`].filter(Boolean).map((w) => <Small key={String(w)}>{w}</Small>)}</>
+  return <span className={cls('cp-sm', (x.late ?? 0) > 0 ? 'cp-late' : 'cp-2')} style={{ display: 'block' }}>{x.why}{x.also && <span className="cp-3"> · {x.also}</span>}{reminded && <span className="cp-3"> · Reminded {dated(reminded)}</span>}</span>
+}
+/** What is still to come in, and how much of it is at each point on the way. Pressed, only those are shown. */
+function Parts({ unpaid, aside, value, set }: { unpaid: ReadonlyMap<ID, Unpaid>; /** How many were archived with no invoice. */ aside: number; value?: Waits | 'aside'; set: (v?: Waits | 'aside') => void }) {
+  const list = [...unpaid.values()]
+  return (
+    <div className="cp-chips" role="group" aria-label="Awaiting payment, by stage">
+      {WAITS.map((w) => {
+        const some = list.filter((x) => x.in[w] !== undefined)
+        return some.length > 0 && <Chip key={w} on={value === w} press={() => set(value === w ? undefined : w)}>{PART[w]} <span className="cp-3 cp-num">{some.length}</span> <b className="cp-num">{pounds(some.reduce((n, x) => n + (x.in[w] ?? 0), 0))}</b></Chip>
+      })}
+      {aside > 0 && <Chip on={value === 'aside'} press={() => set(value === 'aside' ? undefined : 'aside')}>Archived, no invoice <span className="cp-3 cp-num">{aside}</span></Chip>}
+    </div>
+  )
+}
+const Small = ({ children }: { children: ReactNode }) => <span className="cp-3 cp-sm" style={{ display: 'block' }}>{children}</span>
 /** The list where there is room for all of it: a line for each job. Employees are not shown what one is worth. */
-function JobTable({ jobs, list }: { jobs: Job[]; list?: For }) {
+function JobTable({ jobs, list, of: unpaid }: { jobs: Job[]; list?: For; of?: ReadonlyMap<ID, Unpaid> }) {
   const { boss } = useMe()
   const all = useCp((s) => s.all)
   const visits = useRows('visits')
   return (
     <div className="cp-table-wrap">
       <table className="cp-table cp-jobs">
-        <thead><tr><th>Job no.</th><th>Job</th><th>Client</th><th>Status</th><th>{list === 'owed' ? 'Payment due' : list ? 'Completed' : 'Next visit'}</th><th>{list === 'owed' ? 'Invoice no.' : 'Assigned'}</th>{boss && <th className="n">{list === 'owed' ? 'Outstanding' : 'Value'}</th>}</tr></thead>
+        <thead><tr><th>Job no.</th><th>Job</th><th>Client</th><th>Status</th><th>{list === 'owed' ? 'Why it is here' : list ? 'Completed' : 'Next visit'}</th>{list !== 'owed' && <th>Assigned</th>}{boss && <th className="n">{list === 'owed' ? 'Outstanding' : 'Value'}</th>}</tr></thead>
         <tbody>
           {jobs.map((j) => {
             const c = clientOf(j, all.clients)
@@ -170,7 +192,7 @@ function JobTable({ jobs, list }: { jobs: Job[]; list?: For }) {
             const worth = worthOf(all, j.id)
             const late = !!j.due_on && j.due_on < today() && isLive(j)
             const m = all.money[j.id]
-            const due = dueOn(all, j)
+            const x = list === 'owed' ? unpaid?.get(j.id) : undefined
             return (
               <tr key={j.id} className="press" onClick={() => openFrom(j, list)}>
                 <th><button type="button" className="cp-num" onClick={(e) => (e.stopPropagation(), openFrom(j, list))}>{j.number}</button></th>
@@ -178,15 +200,15 @@ function JobTable({ jobs, list }: { jobs: Job[]; list?: For }) {
                 <td className="cut"><span className="cp-cut2">{c?.name}</span></td>
                 <td><span className="cp-row tight"><StatusPill status={j.status} />{j.urgent && isLive(j) && <Pill look="bad">Urgent</Pill>}</span></td>
                 <td className={late && !list ? 'cp-late' : 'cp-2'}>
-                  {list === 'owed' ? <Due job={j} />
+                  {list === 'owed' ? <Why of={x} number={m?.invoice_number ?? ''} />
                     : list && j.finished_at ? dated(dayOf(j.finished_at))
                     : next ? `${near(dayOf(next.starts))}${next.all_day ? '' : `, ${timeOf(next.starts)}`}` : isDone(j) && j.finished_at ? `Completed ${dated(dayOf(j.finished_at))}` : isLive(j) && j.due_on ? `Due ${short(j.due_on)}` : '–'}
                 </td>
-                <td>{list === 'owed' ? <span className="cp-2 cp-cut" style={{ display: 'block', maxWidth: 130 }} title={m.invoice_number}>{m.invoice_number || '–'}</span> : <Faces who={j.staff} />}</td>
+                {list !== 'owed' && <td><Faces who={j.staff} /></td>}
                 {boss && (
                   <td className="n">
-                    {list === 'owed' ? pounds(due) : worth === null ? '–' : pounds(worth)}
-                    {list === 'owed' ? due < owed(m) && <Small>of {pounds(owed(m))}</Small> : list ? <Small>{SENT[sentFor(all, j.id)]}</Small> : isHourly(m) && isLive(j) && <Small>to date</Small>}
+                    {list === 'owed' ? (x?.pence ? pounds(x.pence) : '–') : worth === null ? '–' : pounds(worth)}
+                    {list === 'owed' ? <Small><Whole job={j} of={x} /></Small> : list ? <Small>{SENT[sentFor(all, j.id)]}</Small> : isHourly(m) && isLive(j) && <Small>to date</Small>}
                   </td>
                 )}
               </tr>

@@ -75,6 +75,16 @@ describe('the made-up AI of the company', () => {
     expect(Object.keys(w.all().jobs).length).toBe(n)
     expect((await say('undo that')).said).toBe('There is nothing here for me to take back.')
   })
+  it('writes a quote, puts in a job that was done, and keeps what somebody is to be reminded of to them', async () => {
+    w = await atWork('boss')
+    useNav.setState({ at: { page: 'home' } })
+    expect((await say('write a quote for Mrs Patel: garden lights, £450')).said).toMatch(/^Quote \*\*CQ-\d\d-\d{4}\*\* is made: Garden lights, for Mrs A\. Patel, at £450 before VAT\./)
+    expect((await say('I have already done a job for a new client, £380, invoice it')).said).toMatch(/is in as completed, for Mrs H\. Lind, and its invoice is made/)
+    w.stop()
+    w = await atWork('Sam')
+    expect((await say('Remind me to buy milk')).did).toEqual(['Private task: Buy milk'])
+    expect(Object.values(w.all().todos).find((t) => t.title === 'Buy milk')).toMatchObject({ private: true, staff: [], by_id: w.me.id })
+  })
   it('puts photos and receipts where they belong, and says that it cannot read them', async () => {
     w = await atWork('Sam')
     const j = on('Sam')
@@ -90,7 +100,7 @@ describe('the made-up AI of the company', () => {
   it('says what somebody cannot have done, and does none of it', async () => {
     w = await atWork('Sam')
     useNav.setState({ at: { page: 'job', id: on('Sam').id } })
-    for (const words of ['Put in a new job', 'What are we owed?', 'Put the price at £200', 'Book another visit to this job on Friday', 'Remind me to buy milk']) {
+    for (const words of ['Put in a new job', 'What are we owed?', 'Put the price at £200', 'Book another visit to this job on Friday', 'Write a quote for garden lights', 'I have already done a job']) {
       const r = await say(words)
       expect([words, /^Only whoever runs the company can /.test(r.said), r.did, r.wrong, r.way]).toEqual([words, true, [], [], false])
     }

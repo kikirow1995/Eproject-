@@ -35,7 +35,7 @@ export const SKILLS: readonly Skill[] = [
   { id: 'team_costs', name: 'Add materials, receipts and expenses', says: 'You still check and approve them.', side: 'certiphase', who: 'trade', tools: ['cp_cost'] },
   { id: 'team_calendar', name: 'Put their own entries in the calendar', says: 'Never a visit to a job.', side: 'certiphase', who: 'trade', tools: ['cp_visit'] },
   { id: 'team_leave', name: 'Request leave', says: 'You still approve it.', side: 'certiphase', who: 'trade', tools: ['cp_leave'] },
-  { id: 'team_tasks', name: 'Answer tasks and report faults', says: 'Faults with vehicles and equipment.', side: 'certiphase', who: 'trade', tools: ['cp_task', 'cp_kit'] },
+  { id: 'team_tasks', name: 'Do their tasks and report faults', says: 'Private tasks of their own, and tasks for those who report to them. Faults with vehicles and equipment.', side: 'certiphase', who: 'trade', tools: ['cp_task', 'cp_kit'] },
 ]
 /** What there is to switch for somebody of that kind. */
 export const skillsOf = (side: Side, who: Skill['who']): Skill[] => SKILLS.filter((s) => s.side === side && s.who === who)

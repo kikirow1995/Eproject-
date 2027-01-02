@@ -125,8 +125,11 @@ describe('the made-up company', () => {
       return Object.fromEntries(TABLES.map((t) => [t, Object.fromEntries((rows[t] ?? []).map((r) => [r.id, r]))])) as unknown as All
     }
     const boss = await has(ALEX)
-    // what somebody else has been told is theirs
-    for (const t of TABLES) if (t !== 'alerts') expect(Object.keys(boss[t]).length, t).toBe(Object.keys(all[t]).length)
+    // what somebody else has been told is theirs, and so is a task that they have kept to themselves: not even the creator is sent that
+    const own = Object.values(all.todos).filter((t) => t.private && t.by_id !== ALEX && !t.staff.includes(ALEX))
+    expect(own.length).toBeGreaterThan(0)
+    for (const t of own) expect(boss.todos[t.id]).toBeUndefined()
+    for (const t of TABLES) if (t !== 'alerts') expect(Object.keys(boss[t]).length, t).toBe(Object.keys(all[t]).length - (t === 'todos' ? own.length : 0))
     // there is some of each for the creator to see
     for (const t of ['money', 'rates', 'client_notes', 'withheld'] as Table[]) expect(Object.keys(all[t]).length, t).toBeGreaterThan(0)
     let kept = 0
@@ -177,6 +180,8 @@ describe('what somebody who works there may do', () => {
       .join('\n')
     const DOES = { insert: 'add', update: 'set', delete: 'del' } as const
     const theirs = [...sql.matchAll(/create policy "[^"]+" on public\.cp_(\w+) for (insert|update|delete) to authenticated/g)].map((m) => `${m[1]} ${DOES[m[2] as 'insert']}`)
+    // whoever asked for a task signs it off, or thinks better of it, under the one rule
+    if (/create policy "sign off what you asked for" on public\.cp_passes for all/.test(sql)) theirs.push('passes add', 'passes set', 'passes del')
     // a fault is reported through a function of its own
     expect([...new Set([...theirs, 'kit set'])].sort()).toEqual(Object.entries(CREW).flatMap(([t, how]) => Object.keys(how).map((d) => `${t} ${d}`)).sort())
     expect(theirs.length).toBeGreaterThan(35)

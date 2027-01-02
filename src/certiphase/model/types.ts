@@ -88,6 +88,8 @@ export interface Staff extends Row {
   photo: string | null
   boss: boolean
   active: boolean
+  /** Who they report to. Nobody: to the creator, who is above everybody. */
+  above: ID | null
 }
 
 export interface Person extends Row {
@@ -336,6 +338,8 @@ export interface Filed extends Row {
   must_read: boolean
   /** What somebody said about a measure, that this is a photo for. */
   for_id: ID | null
+  /** The task that it was taken for: whoever can see what is said of that can see this. */
+  todo_id: ID | null
   by_id: ID | null
 }
 
@@ -541,11 +545,15 @@ export interface Review extends Row {
 
 /** How often a task comes round. `days`: on certain days of the week. */
 export type Every = 'once' | 'days' | 'week' | 'fortnight' | 'month' | 'quarter' | 'year'
-/** Something the creator has asked somebody to do. (A Task is something to do on a job.) */
+/** Something that somebody has been asked to do, by the creator or by somebody else above them, or that is private. (A Task is something to do on a job.) */
 export interface Todo extends Row {
   title: string
   about: string
-  /** Who is to do it, each for themselves. With nobody in it, it is for every employee. */
+  /** Nobody can see it but whoever made it and those it is shared with, the creator included. It is one thing to do for all of them: whoever does it, it is done. */
+  private: boolean
+  /** Whoever does it is to say what was done, or to show it in a photo. */
+  told: boolean
+  /** Who is to do it, each for themselves. With nobody in it, it is for every employee. On a private one: who it is shared with, if anybody. */
   staff: ID[]
   every: Every
   days: number[]
@@ -562,6 +570,7 @@ export interface Todo extends Row {
   pence: number
   paid_by: PaidBy
   paid_how: string
+  /** Who asked for it, and signs it off. */
   by_id: ID | null
 }
 /** What somebody says about one of their tasks, for the day it is due. */
@@ -573,7 +582,7 @@ export interface Done extends Row {
   note: string
   said_at: Moment
 }
-/** The creator's sign-off, or that it has been sent back. */
+/** A sign-off, by whoever asked for it or by the creator, or that it has been sent back. */
 export interface Pass extends Row {
   todo_id: ID
   staff_id: ID
@@ -692,6 +701,41 @@ export interface Logged extends Row {
   returns: number | null
 }
 
+/** One line of a quote. */
+export interface QuoteLine {
+  id: ID
+  words: string
+  qty: number
+  /** What one of them is, before VAT. Less than nothing is a discount. */
+  pence: number
+}
+export type QuoteState = 'draft' | 'sent' | 'accepted' | 'declined'
+/** A price for a customer that is written here. Accepted, it becomes a job. Only the creator ever sees one. */
+export interface Quote extends Row {
+  number: string
+  client_id: ID | null
+  title: string
+  about: string
+  /** Where it is to be done. Empty: where the client is. */
+  address: string
+  postcode: string
+  lines: QuoteLine[]
+  /** As they are for a job (Money). */
+  vat_rate: number | null
+  reverse_rate: number | null
+  made_on: Day
+  /** The last day that the price holds. */
+  until_on: Day | null
+  terms: string
+  state: QuoteState
+  sent_on: Day | null
+  /** The day that it was accepted, or declined. */
+  decided_on: Day | null
+  /** The job that it became. */
+  job_id: ID | null
+  by_id: ID | null
+}
+
 /** Every table there is, by the name it has here. In the database each starts with cp_. */
 export interface Tables {
   settings: Settings
@@ -735,11 +779,12 @@ export interface Tables {
   costs: Cost
   alerts: Alert
   log: Logged
+  quotes: Quote
 }
 export type Table = keyof Tables
 export type All = { [T in Table]: Record<ID, Tables[T]> }
 
-export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'rates', 'clients', 'client_notes', 'jobs', 'money', 'payments', 'charges', 'tasks', 'scenes', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'withheld', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
+export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'rates', 'clients', 'client_notes', 'jobs', 'money', 'payments', 'charges', 'tasks', 'scenes', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'withheld', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log', 'quotes']
 /** The ones that came later. An account that has not been brought up to date has none of them, and nothing is sent to it for them. */
 export const LATER: Table[] = ['payments', 'links', 'answers', 'ticks']
 /** And the columns. */
@@ -753,8 +798,10 @@ export const HOURLY_IN: Partial<Record<Table, string[]>> = { money: ['basis', 'r
 export const LATEST: Table[] = ['rates', 'client_notes', 'withheld']
 export const LATEST_IN: Partial<Record<Table, string[]>> = { costs: ['vat_pence', 'paid_on'], bonuses: ['off_on'] }
 /** What has been added since: to a table, or as a table of its own. An account says by name which of these it has a place for (Pulled.has). */
-export type Since = 'record_only' | 'scenes' | 'invoices'
-export const SINCE: readonly Since[] = ['record_only', 'scenes', 'invoices']
+export type Since = 'record_only' | 'scenes' | 'invoices' | 'own_tasks' | 'ranks' | 'quotes'
+export const SINCE: readonly Since[] = ['record_only', 'scenes', 'invoices', 'own_tasks', 'ranks', 'quotes']
+/** The tables that came with one of them. */
+export const SINCE_ALL: Partial<Record<Table, Since>> = { quotes: 'quotes' }
 /** And the columns that came with each of them. */
 export const SINCE_IN: Partial<Record<Table, Partial<Record<Since, readonly string[]>>>> = {
   bills: { record_only: ['record_only'] },
@@ -762,6 +809,9 @@ export const SINCE_IN: Partial<Record<Table, Partial<Record<Since, readonly stri
   money: { invoices: ['due_on', 'invoice_words', 'reverse_rate', 'reminded_on', 'papers'] },
   charges: { invoices: ['due_on', 'words', 'reverse_rate', 'reminded_on'] },
   certs: { invoices: ['asked_on'] },
+  staff: { ranks: ['above'] },
+  todos: { own_tasks: ['private', 'told'] },
+  files: { own_tasks: ['todo_id'] },
 }
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 
