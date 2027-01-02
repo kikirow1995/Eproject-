@@ -14,6 +14,23 @@ export interface Row {
   updated_at: Moment
 }
 
+/** What an invoice has to say of the company that sends it, and how it is to be paid. */
+export interface Paying {
+  /** The name on the account, the bank that it is with, and its two numbers. */
+  name: string
+  bank: string
+  sort: string
+  account: string
+  /** How many days there are to pay one in. */
+  days: number
+  /** Empty: not registered for VAT. */
+  vat_no: string
+  /** Of a limited company. */
+  company_no: string
+  /** Anything else about paying, in the company's own words. */
+  words: string
+}
+
 /** Everything about how the company works that is not a number for a job. Whatever is missing is as in CHOICES. */
 export interface Choices {
   company: { name: string; phone: string; email: string; address: string; web: string }
@@ -49,6 +66,8 @@ export interface Choices {
   handed: string
   /** Where a customer can leave a review, to send them once a job is finished. */
   review: string
+  /** As much of it as has been put in here. The rest is as it is in EProject, for whoever has that as well (payOf in ./invoice). */
+  pay?: Partial<Paying>
 }
 
 export interface Settings extends Row {
@@ -174,6 +193,16 @@ export interface Money extends Row {
   paid_on: Day | null
   po_number: string
   notes: string
+  /** These are for an invoice at an agreed price. The day that it is to be paid by: nothing, where it goes by how long there usually is. */
+  due_on: Day | null
+  /** What it says that it is for. Empty: what the job is called. */
+  invoice_words: string
+  /** Out of a hundred: the VAT that the customer accounts for themselves (the reverse charge), which is not in what they pay. */
+  reverse_rate: number | null
+  /** The day that they were last reminded of it. */
+  reminded_on: Day | null
+  /** What was quoted and invoiced for it in EProject, by the ids of the quotes. A build there can be several jobs here, and each of these is only for one of them. */
+  papers: string[]
 }
 
 /** One invoice for a job that is charged by the hour: what was charged for the time, for the materials, and for anything else. All of it but the last before VAT. */
@@ -187,6 +216,11 @@ export interface Charge extends Row {
   other_pence: number
   other_for: string
   vat_pence: number
+  /** These four are as they are for one at an agreed price (Money). */
+  due_on: Day | null
+  words: string
+  reverse_rate: number | null
+  reminded_on: Day | null
   by_id: ID | null
 }
 
@@ -354,6 +388,8 @@ export interface Cert extends Row {
   eproject: string | null
   /** Another has been issued in its place. */
   superseded: boolean
+  /** The day that the client was last asked about having it done again. */
+  asked_on: Day | null
   by_id: ID | null
 }
 
@@ -717,9 +753,16 @@ export const HOURLY_IN: Partial<Record<Table, string[]>> = { money: ['basis', 'r
 export const LATEST: Table[] = ['rates', 'client_notes', 'withheld']
 export const LATEST_IN: Partial<Record<Table, string[]>> = { costs: ['vat_pence', 'paid_on'], bonuses: ['off_on'] }
 /** What has been added since: to a table, or as a table of its own. An account says by name which of these it has a place for (Pulled.has). */
-export type Since = 'record_only' | 'scenes'
-export const SINCE: readonly Since[] = ['record_only', 'scenes']
-export const SINCE_IN: Partial<Record<Table, readonly Since[]>> = { bills: ['record_only'], costs: ['record_only'] }
+export type Since = 'record_only' | 'scenes' | 'invoices'
+export const SINCE: readonly Since[] = ['record_only', 'scenes', 'invoices']
+/** And the columns that came with each of them. */
+export const SINCE_IN: Partial<Record<Table, Partial<Record<Since, readonly string[]>>>> = {
+  bills: { record_only: ['record_only'] },
+  costs: { record_only: ['record_only'] },
+  money: { invoices: ['due_on', 'invoice_words', 'reverse_rate', 'reminded_on', 'papers'] },
+  charges: { invoices: ['due_on', 'words', 'reverse_rate', 'reminded_on'] },
+  certs: { invoices: ['asked_on'] },
+}
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 
 /** How somebody has done: one of these for each person and thing measured, and one with nobody's name for the whole team. */

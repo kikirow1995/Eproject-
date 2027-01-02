@@ -5,13 +5,15 @@
 import type { JobSaid } from '../host'
 import { bitsOf } from '../model/archive'
 import { putAgainst, standingOf, startsKept } from '../model/charge'
+import { daysFor, type Invoice, payOf } from '../model/invoice'
 import { onlyChanged } from '../model/jobs'
 import { vatAt } from '../model/money'
 import { isPart } from '../model/scenes'
-import type { All, Bill, Client, CostKind, Day, ID, Job, Money } from '../model/types'
+import type { All, Bill, Charge, Client, CostKind, Day, ID, Job, Money, Paying } from '../model/types'
+import { addDays, daysBetween, today } from '../model/when'
 import { book, deleteJob } from './acts'
 import { addFile, type Ready, type Where } from './files'
-import { add, change, del, listOf, set, theHost, useCp } from './store'
+import { add, change, choicesNow, del, listOf, set, theHost, useCp } from './store'
 
 // ── who it is for ──
 
@@ -51,7 +53,7 @@ export function reprice(job: ID, x: Partial<Priced>): (() => void) | string {
   const back = change('money', job, x)
   if (x.basis !== 'hourly' || sent || !m.invoiced_on || !m.invoice_pence) return back
   const due = standingOf(useCp.getState().all, job)!.due
-  const first = { on_day: m.invoiced_on, number: m.invoice_number, ...putAgainst(Number(m.invoice_pence), due), vat_pence: Number(m.vat_pence ?? 0) }
+  const first = { on_day: m.invoiced_on, number: m.invoice_number, ...putAgainst(Number(m.invoice_pence), due), vat_pence: Number(m.vat_pence ?? 0), due_on: m.due_on, words: m.invoice_words, reverse_rate: m.reverse_rate, reminded_on: m.reminded_on }
   const id = add('charges', { job_id: job, ...first })
   return () => {
     del('charges', id)
@@ -60,23 +62,58 @@ export function reprice(job: ID, x: Partial<Priced>): (() => void) | string {
     set('money', job, { invoice_number: m.invoice_number, invoiced_on: m.invoiced_on, invoice_pence: m.invoice_pence, vat_pence: m.vat_pence, paid_on: m.paid_on })
   }
 }
-/** What goes down for a job at an agreed price that has nothing put in for its invoice yet: its own number, the price, and the VAT that has been set in EProject for what is charged there. */
-export function firstInvoice(job: Job): { row: Pick<Money, 'invoice_number' | 'invoice_pence'> & Partial<Pick<Money, 'vat_pence'>>; /** The rate of the VAT that was put to it. */ rate?: number } {
+/** How an invoice is to be paid, as it has been put in here or, without that, in EProject. */
+export const payNow = (): Paying => payOf(choicesNow(), theHost().eproject?.paying?.())
+/** The day that an invoice of that day is to be paid by: as long after it as this client had the last time, or as is usual. It is written down with the invoice, so that it stays as it was sent. */
+export function dueAfter(job: ID, on: Day): Day {
+  const { all } = useCp.getState()
+  return addDays(on, daysFor(all, all.jobs[job]?.client_id ?? null, payNow().days))
+}
+/** VAT that the customer accounts for themselves, where that is how it is done in EProject and there is none on the invoice. */
+export const usualReverse = (vat: number | null | undefined): Pick<Money, 'reverse_rate'> | object => {
+  const usual = theHost().eproject?.rates?.()
+  return !vat && usual?.own && usual.reverse ? { reverse_rate: usual.reverse } : {}
+}
+/** What goes down for a job at an agreed price that has nothing put in for its invoice yet: its own number, the price, the VAT that has been set in EProject for what is charged there, and when it is to be paid by. */
+export function firstInvoice(job: Job, on: Day = today()): { row: Pick<Money, 'invoice_number' | 'invoice_pence' | 'due_on'> & Partial<Pick<Money, 'vat_pence' | 'reverse_rate'>>; /** The rate of the VAT that was put to it. */ rate?: number } {
   const { all, full } = useCp.getState()
   const m = all.money[job.id]
   const usual = theHost().eproject?.rates?.()
   const pence = m?.invoice_pence ?? m?.quote_pence ?? null
   const rate = full && pence && (m?.vat_pence ?? null) === null && usual?.own && usual.vat_rate ? usual.vat_rate : undefined
-  return { row: { invoice_number: m?.invoice_number || job.number, invoice_pence: pence, ...(rate ? { vat_pence: vatAt(Number(pence), rate) } : {}) }, rate }
+  return { row: { invoice_number: m?.invoice_number || job.number, invoice_pence: pence, ...(rate ? { vat_pence: vatAt(Number(pence), rate) } : {}), due_on: dueAfter(job.id, on), ...usualReverse(rate ?? m?.vat_pence) }, rate }
 }
+/** All that is put down for an invoice at an agreed price. */
+type Billed = Partial<Pick<Money, 'invoice_number' | 'invoice_pence' | 'vat_pence' | 'due_on' | 'invoice_words' | 'reverse_rate' | 'reminded_on' | 'papers'>> & Pick<Money, 'invoiced_on'>
 /** Mark one at an agreed price as invoiced. `row`: what goes down for it. */
-export function invoiceIt(job: ID, row: Partial<Pick<Money, 'invoice_number' | 'invoice_pence' | 'vat_pence'>> & Pick<Money, 'invoiced_on'>): () => void {
+export function invoiceIt(job: ID, row: Billed): () => void {
   const m = useCp.getState().all.money[job]
-  const was = { invoiced_on: m?.invoiced_on ?? null, invoice_pence: m?.invoice_pence ?? null, invoice_number: m?.invoice_number ?? '', ...('vat_pence' in row ? { vat_pence: m?.vat_pence ?? null } : {}) }
+  const was = {
+    invoiced_on: m?.invoiced_on ?? null, invoice_pence: m?.invoice_pence ?? null, invoice_number: m?.invoice_number ?? '',
+    ...('vat_pence' in row ? { vat_pence: m?.vat_pence ?? null } : {}), ...('due_on' in row ? { due_on: m?.due_on ?? null } : {}), ...('reverse_rate' in row ? { reverse_rate: m?.reverse_rate ?? null } : {}),
+    ...(row.papers ? { papers: m?.papers ?? [] } : {}),
+  }
   if (m) set('money', job, row)
   else add('money', { id: job, ...row })
   return () => set('money', job, was)
 }
+/** The day that an invoice is to be paid by goes with the day on it: as long after it as it was. */
+export const moved = (was: Day | null | undefined, due: Day | null | undefined, on: Day): { due_on?: Day } => (was && due ? { due_on: addDays(due, daysBetween(was, on)) } : {})
+/** Put another date on the invoice of a job at an agreed price. With none it is not invoiced, and one that was not is now. */
+export function invoiceOn(job: Job, on: Day | null): void {
+  const m = useCp.getState().all.money[job.id]
+  const row = !on ? { due_on: null, reminded_on: null } : m?.invoiced_on ? moved(m.invoiced_on, m.due_on, on) : firstInvoice(job, on).row
+  if (m) set('money', job.id, { invoiced_on: on, ...row })
+  else add('money', { id: job.id, invoiced_on: on, ...row })
+}
+/** Note that whoever an invoice is for has been reminded of it today. Nothing, where that is down already. */
+export function remindedOf(x: Pick<Invoice, 'job' | 'charge' | 'reminded'>): (() => void) | undefined {
+  const reminded_on = today()
+  if (x.reminded === reminded_on) return undefined
+  return x.charge ? change('charges', x.charge, { reminded_on }) : change('money', x.job, { reminded_on })
+}
+/** One invoice of a job by the hour, with the day that it is to be paid by where none has been put. */
+export const addCharge = (row: Partial<Charge> & Pick<Charge, 'job_id' | 'on_day'>): ID => add('charges', { due_on: dueAfter(row.job_id, row.on_day), ...usualReverse(row.vat_pence), ...row })
 
 // ── a job ──
 

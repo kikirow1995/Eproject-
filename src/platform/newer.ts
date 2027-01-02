@@ -36,14 +36,24 @@ function newer(): void {
   if (canGo({ fresh, plain, open: somethingOpen(), last: last(), now: Date.now() })) void loadNewer()
 }
 
+/** On the first visit, what was fetched before anything could be kept is asked for once more: what does not come with the app is then kept as well (public/older.js). */
+export async function keepWhatCame(): Promise<void> {
+  for (const { name } of performance.getEntriesByType('resource')) {
+    if (name.startsWith(location.origin) && name.includes('/assets/') && !(await caches.match(name, { ignoreVary: true }))) await fetch(name)
+  }
+}
+
 export function watchForNewer(): void {
   // not inside another page, where nothing can be kept
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD || import.meta.env.MODE === 'embed' || window.top !== window.self) return
   for (const did of ['pointerdown', 'keydown']) window.addEventListener(did, () => (fresh = false), { capture: true, passive: true })
   // none before this one: it is the first visit, and there is nothing older to be newer than
   let had = !!navigator.serviceWorker.controller
+  // a browser only tells of the first 250 otherwise
+  if (!had) performance.setResourceTimingBufferSize?.(2000)
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (had) newer()
+    else void keepWhatCame().catch(() => undefined)
     had = true
   })
   window.addEventListener('load', () => {

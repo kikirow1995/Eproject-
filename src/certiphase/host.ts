@@ -5,7 +5,7 @@ import type { ComponentType } from 'react'
 import type { Account, Backend } from './data/backend'
 import type { App } from './model/access'
 import type { Training } from './model/training'
-import type { Client, Day, ID, Job, Scene, ScenePic } from './model/types'
+import type { Client, Day, ID, Job, Paying, Scene, ScenePic } from './model/types'
 
 /** What there is on a job in EProject, to be said on the one here. Only what there is anything of. */
 export interface OnIt {
@@ -55,7 +55,8 @@ export interface Paper {
   /** Before VAT. */
   net: number
   vat: number
-  /** Only for an invoice: what has been paid of it, and the quote that it asks for some of, before the last one asks for the rest. */
+  /** Only for an invoice: the day it is to be paid by, what has been paid of it, and the quote that it asks for some of, before the last one asks for the rest. */
+  due?: Day
   paid?: number
   of?: string
 }
@@ -184,6 +185,8 @@ export interface Rates {
   markup: number
   /** Out of a hundred. Nothing: not registered for VAT. */
   vat_rate: number | null
+  /** The rate of the VAT that the customer accounts for themselves, where that is how it is usually done: none is charged then. */
+  reverse?: number
   /** They have been set there, and are not only what it starts with. */
   own: boolean
 }
@@ -244,6 +247,8 @@ export interface Host {
     }
     /** What the company charges. Only for the creator. */
     rates?(): Rates | undefined
+    /** How its invoices there are to be paid: as much of it as has been put in. Only for the creator. */
+    paying?(): Partial<Paying>
     jobs(): Drawn[]
     /** Told when anything in that list has changed. */
     watch?(told: () => void): () => void

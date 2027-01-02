@@ -31,6 +31,8 @@ const samsJob = (): ID | undefined => {
 /** The next scene to be done of the job that was made on a build. */
 const drawn = () => rows('scenes').filter((s) => !s.done_at).sort((a, b) => a.sort - b.sort)[0] ?? rows('scenes')[0]
 const finished = () => rows('jobs').filter((j) => j.status === 'finished').sort((a, b) => ((a.finished_at ?? '') < (b.finished_at ?? '') ? 1 : -1))
+/** The one that has been waiting the longest to be paid, at an agreed price. */
+const unpaid = () => rows('money').filter((m) => m.invoiced_on && !m.paid_on && m.due_on).sort((a, b) => (a.due_on! < b.due_on! ? -1 : 1))[0]
 /** Sent back since, for another visit, or waiting for one from the start. */
 const sentBack = (job: ID | null): boolean => !!job && (team.was?.all.jobs[job]?.status === 'unfinished' || any('notes', (n, was) => !was && n.outcome === 'unfinished' && n.job_id === job))
 /** It had no day: since the start, or since it was put in a while ago. One that was given its day as it was put in was never waiting. */
@@ -88,6 +90,15 @@ const SAMS: Said[] = [
     id: 'materials', part: 'At work', name: 'Write down what was used', at: () => ({ page: 'job', id: samsJob(), tab: 'materials' }),
     say: 'Press Add material and say what it was and how many. It is in the cost of the job from then on.',
     worked: () => all([any('materials', (m, was) => !was && m.by_id === SAM), 'No new materials are down for a job.']),
+  },
+  {
+    id: 'came', part: 'At work', name: 'Say that what was needed has come', at: { page: 'materials', tab: 'needed' },
+    say: 'What is still to be bought for your jobs is here, the soonest first. Tick what you have picked up and press Mark as received.',
+    worked: () => all([any('materials', (m, was) => m.state === 'got' && (was?.state === 'needed' || was?.state === 'ordered')), 'Nothing that was needed has been marked as received.']),
+  },
+  {
+    id: 'coming', part: 'At work', name: 'Tell the customer that you are on the way', at: () => ({ page: 'job', id: samsJob() }), press: true,
+    say: 'Press Message, choose On my way and say how long you will be. The words are written for you, and you choose whether they go as a text, on WhatsApp or by email. Here it is as well to press Copy, as nobody has that number.',
   },
   {
     id: 'list', part: 'At work', name: 'Tick something off the job’s checklist', at: () => ({ page: 'job', id: samsJob() }),
@@ -234,8 +245,17 @@ const ALEXS: Said[] = [
   },
   {
     id: 'renew', part: 'Jobs', name: 'Make a job of a test that is due', at: { page: 'certs', tab: 'due' },
-    say: 'What is due again is here, the soonest first. Press Create job beside one: the client, the address and the date are filled in.',
+    say: 'What is due again is here, the soonest first. Press Create job beside one: the client, the address and the date are filled in, and from then on it says which job it is. The client can be asked first, with the message beside it.',
     worked: () => all([any('jobs', (j, was) => !was && j.kind === 'Inspection and test'), 'No test that is due has been made a job.']),
+  },
+  {
+    id: 'order', part: 'Jobs', name: 'Order what is needed for every job', at: { page: 'materials', tab: 'needed' },
+    say: 'Everything still to be bought is here, by job or by item. Send list writes it out for the supplier. Tick what you have ordered and press Mark as ordered.',
+    worked: () => all([any('materials', (m, was) => m.state === 'ordered' && was?.state === 'needed'), 'Nothing that is needed has been marked as ordered.']),
+  },
+  {
+    id: 'tell', part: 'Jobs', name: 'Tell a customer when you are coming', at: () => ({ page: 'job', id: rows('jobs').filter((j) => j.status === 'booked').at(-1)?.id }), press: true,
+    say: 'Press Message: the day, the time and the job number are in the words already. Another day, running late and work completed are there too. Here it is as well to press Copy, as nobody has that number.',
   },
   {
     id: 'archive', part: 'Jobs', name: 'Put a finished job away', at: () => ({ page: 'job', id: finished().at(-1)?.id }),
@@ -250,6 +270,15 @@ const ALEXS: Said[] = [
     id: 'invoice', part: 'Money', name: 'Invoice a finished job, and be paid', at: () => ({ page: 'job', id: (finished().find((j) => !team.world?.all.money[j.id]?.invoiced_on) ?? finished()[0])?.id, tab: 'money' }),
     say: 'Press Mark as invoiced, then Mark as paid and put in what came. The job says what is still owed.',
     worked: () => all([any('money', (m, was) => m.invoiced_on && !was?.invoiced_on), 'No job has been invoiced.'], [any('payments', (_, was) => !was), 'No payment has been put down.']),
+  },
+  {
+    id: 'send', part: 'Money', name: 'Make an invoice to send', at: () => ({ page: 'job', id: unpaid()?.id, tab: 'money' }), press: true,
+    say: 'Press Send invoice. It is a PDF with the bank details and the day it is due, which you can look at, change and send from your phone. What is on every invoice is in Settings, under Company.',
+  },
+  {
+    id: 'remind', part: 'Money', name: 'Remind somebody who is late paying', at: () => ({ page: 'job', id: unpaid()?.id, tab: 'money' }),
+    say: 'Press Remind. The words say what is owed, since when and how to pay it. Press Copy, and the invoice says that they were reminded today. All that are overdue are on the dashboard.',
+    worked: () => all([any('money', (m, was) => m.reminded_on && m.reminded_on !== was?.reminded_on) || any('charges', (c, was) => c.reminded_on && c.reminded_on !== was?.reminded_on), 'Nobody has been reminded.']),
   },
   {
     id: 'hourly', part: 'Money', name: 'Charge for a job by the hour', at: () => ({ page: 'job', id: rows('money').find((m) => m.basis === 'hourly')?.id, tab: 'money' }),

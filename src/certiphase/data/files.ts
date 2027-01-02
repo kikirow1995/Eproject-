@@ -233,14 +233,16 @@ export function letGo(): void {
   urls.clear()
 }
 
-/** Hand a file over: the phone's own Share sheet where there is one, and a download everywhere else. */
-export async function handOver(blob: Blob, name: string, title = name): Promise<void> {
+/** Whether this device has somewhere to send a file to from here, as a phone does. */
+export const canShare = (file = new File([''], 'a.pdf', { type: 'application/pdf' })): boolean => !theHost().save && window.top === window.self && matchMedia('(pointer: coarse)').matches && !!navigator.canShare?.({ files: [file] })
+/** Hand a file over: the phone's own Share sheet where there is one, and a download everywhere else. `text`: what to say with it, where it is sent from that sheet. */
+export async function handOver(blob: Blob, name: string, title = name, text?: string): Promise<void> {
   const own = theHost().save
   if (own) return own(blob, name)
   const file = new File([blob], name, { type: blob.type || 'application/octet-stream' })
-  if (window.top === window.self && matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+  if (canShare(file)) {
     try {
-      await navigator.share({ files: [file], title })
+      await navigator.share({ files: [file], title, ...(text ? { text } : {}) })
       return
     } catch (e) {
       if ((e as Error).name === 'AbortError') return

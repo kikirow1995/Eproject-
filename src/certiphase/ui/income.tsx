@@ -6,6 +6,7 @@ import { comingIn, type Step, STEPS } from '../model/charge'
 import { pounds } from '../model/money'
 import { IncomeSheet } from '../pages/later'
 import { open } from './nav'
+import { useOverdue } from './owing'
 
 /** The steps in words, from the first to the last. */
 export const STEP: Record<Step, string> = { agreed: 'Not started', going: 'In progress', ready: 'Ready to invoice', owed: 'Awaiting payment' }
@@ -25,6 +26,7 @@ export function useComing() {
 export function Income() {
   const is = useComing()
   const jobs = new Set(STEPS.flatMap((s) => is.at[s].map((x) => x.job))).size
+  const late = useOverdue().reduce((s, x) => s + x.left, 0)
   return (
     <section className="cp-income" aria-label="Expected income">
       <button type="button" className="cp-figure" onClick={() => open(<IncomeSheet />)}>
@@ -42,7 +44,7 @@ export function Income() {
           <button key={s} type="button" onClick={() => open(<IncomeSheet step={s} />)}>
             <span className="cp-sm cp-2"><i className={s} />{STEP[s]}</span>
             <b className="cp-b cp-num">{round(is.sum[s].pence)}</b>
-            <span className="cp-sm cp-3">{jobsSaid(is.at[s].length)}</span>
+            <span className="cp-sm cp-3">{jobsSaid(is.at[s].length)}{s === 'owed' && late > 0 && <span className="cp-late">, {round(late)} overdue</span>}</span>
           </button>
         ))}
       </div>

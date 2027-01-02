@@ -2,13 +2,14 @@
 // something done here: where a receipt and the prices of what is on it would both be added to a job, it is said.
 
 import { onNow, takeOut } from '../data/acts'
-import { firstInvoice, invoiceIt, keptAtFirst, mayKeep, type Paid, sameBill, saveReceipt, vatIn } from '../data/doing'
+import { addCharge, dueAfter, firstInvoice, invoiceIt, keptAtFirst, mayKeep, moved, type Paid, sameBill, saveReceipt, usualReverse, vatIn } from '../data/doing'
 import { addFile } from '../data/files'
 import { MORE_PAGES } from '../data/room'
 import { add, change, choicesNow, del, listOf, set, useCp } from '../data/store'
-import { bitsOf } from '../model/archive'
+import { bitsOf, isPutAway } from '../model/archive'
+import { WANTED } from '../model/buying'
 import { boughtFor, isHourly, nextFor, nextNumber, standingOf, sumOf, vatOn } from '../model/charge'
-import { COST_KIND } from '../model/choices'
+import { COST_KIND, MATERIAL_STATE } from '../model/choices'
 import { howMany, onlyChanged } from '../model/jobs'
 import { atRate, leftAfter, owed, pounds, rateOf, vatAt, vatOver } from '../model/money'
 import type { All, Bill, Cost, CostKind, ID, Job, Material, MaterialState, Money, PayWay } from '../model/types'
@@ -148,6 +149,40 @@ async function addExpense(x: Bag, d: Doing): Promise<Did> {
 
 // ── putting one of them right ──
 
+/** Several materials that stand another way now: ordered, or come. Anybody on the job can say so, whoever put them down. */
+function standNow(x: Bag, d: Doing): Did {
+  const all = d.all()
+  const state = need(oneOf(x.state, STATES, 'state'), 'Say how they stand now, with state. What else there is about one of them is changed with its reference in id.')
+  const some = textsOf(x.ids).map((v) => oneSaid(all, v, ['materials']).row as Material)
+  notShut(all, some)
+  const fresh = some.filter((m) => m.state !== state)
+  if (!fresh.length) return { text: SAME }
+  for (const m of fresh) d.back(change('materials', m.id, { state }))
+  const now = d.all()
+  return {
+    text: `${capital(MATERIAL_STATE[state])} now:\n${fresh.map((m) => `- ${materialLine(now, now.materials[m.id])}, on ${jobNamed(now, m.job_id)}, which was ${MATERIAL_STATE[m.state].toLowerCase()}`).join('\n')}${[...new Set(fresh.map((m) => m.job_id))].map((j) => charged(all, now, j)).join('')}`,
+    did: `${many(fresh.length, 'material')}: ${MATERIAL_STATE[state].toLowerCase()}`, made: wherever(fresh, state),
+  }
+}
+/** The same of several that are not there any more, such as what has gone back to the supplier. */
+function takeSome(x: Bag, d: Doing): Did {
+  const all = d.all()
+  const some = textsOf(x.ids).map((v) => oneSaid(all, v, ['materials']).row as Material)
+  notShut(all, some)
+  for (const row of some) mine({ t: 'materials', row })
+  for (const m of some) del('materials', m.id)
+  d.back(() => some.forEach((m) => void add('materials', m)))
+  const now = d.all()
+  return { text: `Taken out:\n${some.map((m) => `- ${materialLine(all, m)}, on ${jobNamed(all, m.job_id)}`).join('\n')}${[...new Set(some.map((m) => m.job_id))].map((j) => charged(all, now, j)).join('')}`, did: `Took out ${many(some.length, 'material')}`, made: wherever(some) }
+}
+/** What is on a job that has been put away is only the creator's to change. */
+function notShut(all: All, some: Material[]): void {
+  const shut = me().boss ? undefined : some.map((m) => all.jobs[m.job_id]).find(isPutAway)
+  if (shut) no(`${shut.number} has been archived, so only their manager can change what is on it.`)
+}
+/** The job that they are all on, or else the list of every job's. */
+const wherever = (some: Material[], state?: MaterialState): string => (new Set(some.map((m) => m.job_id)).size === 1 ? shows('job', { id: some[0].job_id, tab: 'materials' }) : shows('materials', { tab: WANTED.find((w) => w === state) }))
+
 type One = { t: 'materials'; row: Material } | { t: 'bills'; row: Bill } | { t: 'costs'; row: Cost }
 function oneSaid(all: All, v: unknown, only: ('materials' | 'bills' | 'costs')[] = ['materials', 'bills', 'costs']): One {
   const got = found(all, v, only) ?? no(text(v) ? `There is nothing ${String(v)} there. Read it again, and give its reference as it is there.` : 'Say which, with its reference in id.')
@@ -171,7 +206,7 @@ function vatWith(total: number, was: Bill): number {
 async function changeOne(x: Bag, d: Doing): Promise<Did> {
   const all = d.all()
   const o = oneSaid(all, x.id)
-  mine(o)
+  if (o.t !== 'materials') mine(o)
   const { boss } = me()
   const can = boss && useCp.getState().has.includes('record_only')
   const was = lineOf(all, o)
@@ -186,6 +221,9 @@ async function changeOne(x: Bag, d: Doing): Promise<Did> {
     if (items.length > 1) no('One of them at a time is changed: give the one, with what is different.')
     const to = onlyChanged(items.length ? itemSaid(items[0]) : itemSaid({ ...x, price: x.price ?? x.total }), o.row)
     if (to.name === '') no('It needs a name.')
+    notShut(all, [o.row])
+    // that it has been ordered or has come is for anybody who is on the job to say
+    if (Object.keys(to).some((k) => k !== 'state')) mine(o)
     return Object.keys(to).length ? done(change('materials', o.row.id, to)) : { text: SAME }
   }
   const j = named(x, 'job') ? (boughtOn(all, x.job)?.id ?? null) : undefined
@@ -271,7 +309,9 @@ export async function cost(x: Bag, d: Doing): Promise<Did> {
     const what = need(oneOf(x.what, ['materials', 'receipt', 'expense'] as const, 'what'), 'Say what it is, with what: materials, receipt or expense.')
     return what === 'materials' ? addMaterials(x, d) : what === 'receipt' ? addReceipt(x, d) : addExpense(x, d)
   }
-  if (todo === 'change') return changeOne(x, d)
+  const several = textsOf(x.ids).length > 0
+  if (todo === 'change') return several ? standNow(x, d) : changeOne(x, d)
+  if (todo === 'remove' && several) return takeSome(x, d)
   if (todo !== 'remove') return decideOn(x, d, todo)
   const all = d.all()
   const o = oneSaid(all, x.id)
@@ -295,6 +335,7 @@ const WAYS: PayWay[] = ['bank', 'card', 'cash', 'cheque', 'other']
 const stands = (all: All, j: Job): string => ` ${j.number} now: ${moneySaid(all, j)}.`
 /** What its one invoice comes to. VAT is only named where some was put to it. */
 const sumSaid = (m: Money): string => `${pounds(owed(m))}${Number(m.vat_pence) ? ' with VAT' : ', with no VAT put to it'}`
+const by = (due: string | null | undefined) => `to be paid by ${on(due)}`
 const taken = (all: All, j: ID, n: string, but?: ID) => listOf(all, 'charges').some((c) => c.job_id === j && c.id !== but && c.number.trim().toUpperCase() === n.trim().toUpperCase())
 
 function invoiceByHour(x: Bag, d: Doing, j: Job): Did {
@@ -311,12 +352,13 @@ function invoiceByHour(x: Bag, d: Doing, j: Job): Did {
   const others = listOf(all, 'charges').filter((c) => c.job_id === j.id)
   const number_ = text(x.number) ?? nextNumber(j.number, others)
   if (taken(all, j.id, number_)) no(`There is an invoice ${number_} on this job already.`)
-  const id = add('charges', { job_id: j.id, ...row, vat_pence: vat, other_for: row.other_pence ? (text(x.other_for) ?? '') : '', on_day: day(x.day, 'day') ?? today(), number: number_ })
+  const due_on = day(x.due, 'due')
+  const id = addCharge({ job_id: j.id, ...row, vat_pence: vat, other_for: row.other_pence ? (text(x.other_for) ?? '') : '', on_day: day(x.day, 'day') ?? today(), number: number_, words: box(x, 'words') ?? '', ...(due_on ? { due_on } : {}) })
   d.back(() => del('charges', id))
   const now = d.all()
   const left = could.labour + could.materials - row.labour_pence - row.material_pence
   return {
-    text: `Invoice written down, and nothing has been sent to anybody: ${chargeLine(now, now.charges[id])}.${left > 0 ? ` ${pounds(left)} before VAT is left for the next one.` : left < 0 ? ` That is ${pounds(-left)} more than the time and materials put down on it.` : ''}${is.bare.length ? ` No price has been put to ${is.bare.map((p) => p.name).join(', ')}, so nothing is charged for that.` : ''}${is.running.length ? ' Somebody is still clocked in to it, and that time is not on it.' : ''}${stands(now, j)}`,
+    text: `Invoice written down, and nothing has been sent to anybody: ${chargeLine(now, now.charges[id])}, ${by(now.charges[id].due_on)}.${left > 0 ? ` ${pounds(left)} before VAT is left for the next one.` : left < 0 ? ` That is ${pounds(-left)} more than the time and materials put down on it.` : ''}${is.bare.length ? ` No price has been put to ${is.bare.map((p) => p.name).join(', ')}, so nothing is charged for that.` : ''}${is.running.length ? ' Somebody is still clocked in to it, and that time is not on it.' : ''}${stands(now, j)}`,
     did: `Invoice ${number_} for ${pounds(net + vat)}`, made: shows('job', { id: j.id, tab: 'money' }),
   }
 }
@@ -333,12 +375,16 @@ function invoice(x: Bag, d: Doing): Did {
   const said = amount(x.vat, 'vat')
   const at = rate ?? rateOf(m)
   const vat = said ?? (at === undefined ? undefined : vatAt(Number(sum), at))
-  const way = invoiceIt(j.id, { invoice_number: text(x.number) ?? row.invoice_number, invoice_pence: sum, ...(vat === undefined ? {} : { vat_pence: vat }), invoiced_on: day(x.day, 'day') ?? today() })
+  const invoiced_on = day(x.day, 'day') ?? today()
+  const way = invoiceIt(j.id, {
+    invoice_number: text(x.number) ?? row.invoice_number, invoice_pence: sum, ...(vat === undefined ? {} : { vat_pence: vat }), invoiced_on, due_on: day(x.due, 'due') ?? dueAfter(j.id, invoiced_on),
+    ...usualReverse(vat ?? m?.vat_pence), ...(named(x, 'words') ? { invoice_words: box(x, 'words')! } : {}),
+  })
   d.back(way)
   const now = d.all()
   const is = now.money[j.id]
   return {
-    text: `Invoice written down, and nothing has been sent to anybody: number ${is.invoice_number}, ${on(is.invoiced_on)}, ${pounds(is.invoice_pence)}${is.vat_pence === null ? ' with no VAT put to it: say so, in case there should be' : ` and ${pounds(is.vat_pence)} VAT, ${pounds(owed(is))} in all`}.${stands(now, j)}`,
+    text: `Invoice written down, and nothing has been sent to anybody: number ${is.invoice_number}, ${on(is.invoiced_on)}, ${pounds(is.invoice_pence)}${is.vat_pence === null ? ' with no VAT put to it: say so, in case there should be' : ` and ${pounds(is.vat_pence)} VAT, ${pounds(owed(is))} in all`}, ${by(is.due_on)}.${stands(now, j)}`,
     did: `Invoice ${is.invoice_number} for ${pounds(owed(is))}`, made: shows('job', { id: j.id, tab: 'money' }),
   }
 }
@@ -375,17 +421,18 @@ function changeMoney(x: Bag, d: Doing): Did {
   const all = d.all()
   const { t, id } = which(all, x)
   const on_ = day(x.day, 'day')
+  const due = day(x.due, 'due')
   const vat = amount(x.vat, 'vat')
   if (t === 'money') {
     const [m, j] = [all.money[id], all.jobs[id]]
     const sum = amount(x.pounds, 'pounds')
     const rate = rateOf(m)
     if (sum !== undefined && vat === undefined && Number(m.vat_pence ?? 0) > 0 && rate === undefined) no('Say how much VAT there is on it now, with vat: it is not at one of the usual rates.')
-    const to = onlyChanged({ ...(sum === undefined ? {} : { invoice_pence: sum, ...(rate === undefined ? {} : { vat_pence: vatAt(sum, rate) }) }), ...(vat === undefined ? {} : { vat_pence: vat }), ...(text(x.number) ? { invoice_number: text(x.number)! } : {}), ...(on_ ? { invoiced_on: on_ } : {}) }, m)
+    const to = onlyChanged({ ...(sum === undefined ? {} : { invoice_pence: sum, ...(rate === undefined ? {} : { vat_pence: vatAt(sum, rate) }) }), ...(vat === undefined ? {} : { vat_pence: vat }), ...(text(x.number) ? { invoice_number: text(x.number)! } : {}), ...(on_ ? { invoiced_on: on_, ...moved(m.invoiced_on, m.due_on, on_) } : {}), ...(due ? { due_on: due } : {}), ...(named(x, 'words') ? { invoice_words: box(x, 'words')! } : {}) }, m)
     if (!Object.keys(to).length) return { text: SAME }
     d.back(change('money', id, to))
     const is = d.all().money[id]
-    return { text: `Changed. The invoice was number ${m.invoice_number}, ${on(m.invoiced_on)}, ${sumSaid(m)}. It is now number ${is.invoice_number}, ${on(is.invoiced_on)}, ${pounds(is.invoice_pence)} and ${pounds(is.vat_pence)} VAT, ${pounds(owed(is))} in all.${stands(d.all(), j)}`, did: `Changed invoice ${is.invoice_number} to ${pounds(owed(is))}`, made: shows('job', { id, tab: 'money' }) }
+    return { text: `Changed. The invoice was number ${m.invoice_number}, ${on(m.invoiced_on)}, ${sumSaid(m)}. It is now number ${is.invoice_number}, ${on(is.invoiced_on)}, ${pounds(is.invoice_pence)} and ${pounds(is.vat_pence)} VAT, ${pounds(owed(is))} in all${is.due_on ? `, ${by(is.due_on)}` : ''}.${stands(d.all(), j)}`, did: `Changed invoice ${is.invoice_number} to ${pounds(owed(is))}`, made: shows('job', { id, tab: 'money' }) }
   }
   if (t === 'payments') {
     const p = all.payments[id]
@@ -404,18 +451,18 @@ function changeMoney(x: Bag, d: Doing): Did {
   if (net < 0 || net + tax === 0) no('That would leave nothing to pay. To take the invoice out, remove it.')
   const number_ = text(x.number)
   if (number_ && taken(all, j.id, number_, id)) no(`There is an invoice ${number_} on this job already.`)
-  const to = onlyChanged({ ...row, vat_pence: tax, ...(number_ ? { number: number_ } : {}), ...(on_ ? { on_day: on_ } : {}), ...(named(x, 'other_for') ? { other_for: box(x, 'other_for')! } : {}) }, c)
+  const to = onlyChanged({ ...row, vat_pence: tax, ...(number_ ? { number: number_ } : {}), ...(on_ ? { on_day: on_, ...moved(c.on_day, c.due_on, on_) } : {}), ...(due ? { due_on: due } : {}), ...(named(x, 'other_for') ? { other_for: box(x, 'other_for')! } : {}), ...(named(x, 'words') ? { words: box(x, 'words')! } : {}) }, c)
   if (!Object.keys(to).length) return { text: SAME }
   d.back(change('charges', id, to))
   const now = d.all()
-  return { text: `Changed. It was: ${chargeLine(all, c)}\nIt is now: ${chargeLine(now, now.charges[id])}.${stands(now, j)}`, did: `Changed invoice ${now.charges[id].number} to ${pounds(net + tax)}`, made: shows('job', { id: j.id, tab: 'money' }) }
+  return { text: `Changed. It was: ${chargeLine(all, c)}${c.due_on ? `, ${by(c.due_on)}` : ''}\nIt is now: ${chargeLine(now, now.charges[id])}${now.charges[id].due_on ? `, ${by(now.charges[id].due_on)}` : ''}.${stands(now, j)}`, did: `Changed invoice ${now.charges[id].number} to ${pounds(net + tax)}`, made: shows('job', { id: j.id, tab: 'money' }) }
 }
 function removeMoney(x: Bag, d: Doing): Did {
   const all = d.all()
   const { t, id } = which(all, x)
   if (t === 'money') {
     const [m, j] = [all.money[id], all.jobs[id]]
-    const way = change('money', id, { invoiced_on: null, invoice_number: '', invoice_pence: null, vat_pence: null })
+    const way = change('money', id, { invoiced_on: null, invoice_number: '', invoice_pence: null, vat_pence: null, due_on: null, invoice_words: '', reverse_rate: null, reminded_on: null })
     // taking the invoice away can take the day that it was paid as well
     d.back(() => (way(), set('money', id, { paid_on: m.paid_on })))
     return { text: `The invoice is taken out: it was number ${m.invoice_number}, ${on(m.invoiced_on)}, ${sumSaid(m)}. Payments that were written down are kept.${stands(d.all(), j)}`, did: `Took out the invoice of ${j.number}`, made: shows('job', { id, tab: 'money' }) }

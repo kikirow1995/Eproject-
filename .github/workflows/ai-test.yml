@@ -1,8 +1,8 @@
 name: Try the AI for real
 
-# Has the real Claude answer questions, do some paperwork, make furniture and finishes that the app has not got, write a lesson, build a made-up house from photos
-# and from a floor plan, help a customer and read a fuse board, in a copy of the whole app that is put up here for the purpose and gone again
-# afterwards. Nothing of the live app is touched, and the assistants it uses are its own. It costs a few dollars of the credit at Anthropic
+# Has the real Claude answer questions, do some paperwork, make a job on a build scene by scene, make furniture and finishes that the app has not got, write a lesson,
+# build a made-up house from photos and from a floor plan, help a customer, read a fuse board, and run a made-up company for the one it belongs to and for somebody who
+# works there, in a copy of the whole app that is put up here for the purpose and gone again afterwards. Nothing of the live app is touched, and the assistants it uses are its own. It costs a few dollars of the credit at Anthropic
 # each time, so it is only ever run by hand: Actions → Try the AI for real → Run workflow. What was asked and answered is in its log,
 # which anybody can read: it is all made up.
 on:
@@ -12,7 +12,7 @@ on:
         description: What to try
         type: choice
         default: ask
-        options: [ask, papers, make, lesson, photos, plan, customer, board, everything]
+        options: [ask, papers, jobs, make, lesson, photos, plan, customer, board, team, staff, newest, everything]
 
 permissions:
   contents: read
@@ -49,7 +49,11 @@ jobs:
           [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::There is no ANTHROPIC_API_KEY under Settings → Secrets and variables → Actions"; exit 1; }
           node supabase/board/setup.mjs "$RUNNER_TEMP/ai"
           echo "ids=$(grep -v '^ANTHROPIC_API_KEY=' "$RUNNER_TEMP/ai" | paste -sd ' ')" >> "$GITHUB_OUTPUT"
-          if [ "$WHAT" = everything ]; then echo 'parts=["ask","papers","make","lesson","photos","plan","customer","board"]'; else echo "parts=[\"$WHAT\"]"; fi >> "$GITHUB_OUTPUT"
+          case "$WHAT" in
+            everything) echo 'parts=["ask","papers","jobs","make","lesson","photos","plan","customer","board","team","staff"]' ;;
+            newest) echo 'parts=["jobs","team","staff"]' ;;
+            *) echo "parts=[\"$WHAT\"]" ;;
+          esac >> "$GITHUB_OUTPUT"
           rm "$RUNNER_TEMP/ai"
 
   go:

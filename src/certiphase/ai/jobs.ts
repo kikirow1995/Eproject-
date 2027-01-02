@@ -9,6 +9,7 @@ import { isHourly } from '../model/charge'
 import { CLIENT_KIND } from '../model/choices'
 import { leftOn, worked } from '../model/hours'
 import { asItStood, clientOf, inOneLine, nextVisit, onlyChanged, placeOf, plain, plainCode, STATUS, whoIs } from '../model/jobs'
+import { renewalJob, renewals } from '../model/renewals'
 import { isPart, notTicked, toDo } from '../model/scenes'
 import { saysMore } from '../model/there'
 import type { All, Client, ClientKind, FileKind, ID, Job, Money, Status } from '../model/types'
@@ -17,7 +18,7 @@ import type { Did, Doing } from './doing'
 import { bits, clip, flat, jobLine, many, moneySaid, noteLine, on, visitLine } from './lines'
 import { shows } from './made'
 import { pictures } from './pics'
-import { client as clientNamed, found, job as jobOf, jobNamed, nameOf, namesOf, people, ref, the } from './refs'
+import { client as clientNamed, found, job as jobOf, jobNamed, jobWords, nameOf, namesOf, people, ref, the } from './refs'
 import { type Bag, bagOf, box, day, named, need, no, number, oneOf, pence, text, textsOf, yes } from './said'
 import { capital, charged, SAME, stopped, taken, unless, whenSaid } from './time'
 
@@ -154,7 +155,12 @@ function blanks(all: All, j: Job): string {
 
 function newJob(x: Bag, d: Doing): Did {
   const all = d.all()
-  const [title, kind] = [text(x.title) ?? '', typeSaid(x) ?? '']
+  // what is due again: the place, and who it is for, are those of the certificate
+  const cert = text(x.cert) ? the(all, x.cert, 'certs', 'certificate') : undefined
+  const was = all.jobs[cert?.job_id ?? '']
+  const like: Partial<Job> = cert ? renewalJob(cert, was) : {}
+  const there = cert && renewals(all).find((r) => r.c.id === cert.id)?.job
+  const [title, kind] = [text(x.title) ?? like.title ?? '', typeSaid(x) ?? like.kind ?? '']
   if (!title && !kind) no('A job needs a title, or one of their types.')
   const own = text(x.number)
   const other = own && isTaken(all, own)
@@ -168,16 +174,16 @@ function newJob(x: Bag, d: Doing): Did {
   const who = going.length ? going : staff
   if (booked && !who.length) no('Say who the visit is for, with who or staff. Nobody can be told of it otherwise.')
   const when = booked ? whenSaid(v, who, { hours: hours ?? null } as Job) : []
-  unless(x, [...taken(all, who, when), ...mayBe(all, x)])
+  unless(x, [...(there ? [`${jobWords(all, there)} (${STATUS[there.status].name}) is there for that certificate already`] : []), ...taken(all, who, when), ...mayBe(all, x)])
   const { client, said } = whoFor(x, d)
   const price = priceSaid(x.price, all)
   const list = textsOf(x.checklist)
   const made = makeJob({
     job: {
-      ...(own ? { number: own } : {}), title: title || kind, kind, about: text(x.about) ?? '', access: text(x.access) ?? '', due_on: day(x.due, 'due') ?? null, urgent: !!yes(x.urgent), staff, hours: hours || null,
-      ...addressSaid(x), site: text(x.site) ?? '', contact: text(x.contact) ?? '', contact_phone: text(x.contact_phone) ?? '',
+      ...(own ? { number: own } : {}), title: title || kind, kind, about: [like.about, text(x.about)].filter(Boolean).join('\n'), access: text(x.access) ?? like.access ?? '', due_on: day(x.due, 'due') ?? like.due_on ?? null, urgent: !!yes(x.urgent), staff, hours: hours || null,
+      address: like.address ?? '', postcode: like.postcode ?? '', ...addressSaid(x), site: text(x.site) ?? like.site ?? '', contact: text(x.contact) ?? like.contact ?? '', contact_phone: text(x.contact_phone) ?? like.contact_phone ?? '',
     },
-    client: client ?? null, price: { ...UNPRICED, ...price }, checklist: list.length ? list : choicesNow().tasks, visits: when.map((w) => ({ ...w, staff: who })),
+    client: client ?? was?.client_id ?? cert?.client_id ?? null, price: { ...UNPRICED, ...price }, checklist: list.length ? list : choicesNow().tasks, visits: when.map((w) => ({ ...w, staff: who })),
   })
   d.back(made.back)
   const po = text(x.po)

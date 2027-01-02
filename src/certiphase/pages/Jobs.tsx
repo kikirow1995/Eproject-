@@ -8,16 +8,18 @@ import type { Drawn } from '../host'
 import { bitsOf } from '../model/archive'
 import { byFinished, called, clientOf, inOneList, inTurn, isDone, isLive, jobMatches, nextVisit, placeOf, STATUS, town, whoIs } from '../model/jobs'
 import { isHourly, sentFor, waitingFrom, worthOf } from '../model/charge'
+import { lateSaid } from '../model/invoice'
 import { balance, owed, pounds } from '../model/money'
 import { cutTo, inOrder, jobOf, nameOf } from '../model/there'
 import type { All, ID, Job, Status } from '../model/types'
-import { at as moment, dated, dayOf, daysBetween, full, month, near, short, timeOf, today } from '../model/when'
+import { at as moment, dated, dayOf, full, month, near, short, timeOf, today } from '../model/when'
 import { Tag, useWidth } from '../ui/brand'
 import { Btn, Card, Choose, cls, Empty, Faces, Head, Note, oneOf, Pill, Search, Seg, Sheet, StatusPill, Tick, useSome } from '../ui/kit'
 import { grab } from '../ui/drag'
 import { JobRow } from '../ui/jobbits'
 import { useDrawn } from '../ui/linked'
 import { go, oops, open, say, turn, useNav, useShut } from '../ui/nav'
+import { useDues, useOverdue } from '../ui/owing'
 import { putJob } from './BookIn'
 import { NewJob } from './JobForm'
 
@@ -50,15 +52,18 @@ function Every() {
   const [ref, w] = useWidth<HTMLDivElement>()
   const wide = w > 900
   const host = theHost()
+  const dues = useDues()
   const list = useMemo(() => {
     const some = jobs.filter((j) => (find ? true : fits(all, j, which)) && (!who || j.staff.includes(who)) && jobMatches(find, j, clientOf(j, all.clients)))
-    // whoever has had an invoice the longest is the first to be asked about it
+    // whoever should have paid the longest ago is the first to be asked about it
     if (which === 'owed' && !find) {
-      const from = new Map(some.map((j) => [j.id, `${waitingFrom(all, j.id)} ${j.created_at}`]))
+      const from = new Map(some.map((j) => [j.id, `${dues.get(j.id)?.due ?? '9999'} ${waitingFrom(all, j.id)} ${j.created_at}`]))
       return some.sort((a, b) => (from.get(a.id)! < from.get(b.id)! ? -1 : 1))
     }
     return some.sort(inOneList)
-  }, [all, jobs, which, find, who])
+  }, [all, jobs, which, find, who, dues])
+  const overdue = useOverdue()
+  const late = which === 'owed' && !find ? overdue.reduce((s, x) => s + (list.some((j) => j.id === x.job) ? x.left : 0), 0) : 0
   const [shown, more] = useSome(list, 60)
   const n = (x: Which) => jobs.filter((j) => fits(all, j, x)).length
   const sum = useMemo(() => (which === 'all' || find ? 0 : list.reduce((s, j) => s + Number(which === 'owed' ? dueOn(all, j) : (worthOf(all, j.id) ?? 0)), 0)), [all, list, which, find])
@@ -114,7 +119,7 @@ function Every() {
         <Card className="none">
           {wide ? <JobTable jobs={shown} list={money} /> : <div className="cp-list">{shown.map((j) => <JobRow key={j.id} job={j} when={money !== 'owed'} press={() => openFrom(j, money)} more={money && <Sum job={j} list={money} />} />)}</div>}
           {more}
-          {sum > 0 && <div className="cp-row far cp-foot"><span className="cp-2">{list.length} {list.length === 1 ? 'job' : 'jobs'}</span><span><span className="cp-2">{which === 'owed' ? 'Outstanding' : 'Total value'}</span> <b className="cp-b cp-num">{pounds(sum)}</b></span></div>}
+          {sum > 0 && <div className="cp-row far cp-foot"><span className="cp-2">{list.length} {list.length === 1 ? 'job' : 'jobs'}{late > 0 && <span className="cp-late">, {pounds(late)} overdue</span>}</span><span><span className="cp-2">{which === 'owed' ? 'Outstanding' : 'Total value'}</span> <b className="cp-b cp-num">{pounds(sum)}</b></span></div>}
         </Card>
       ) : (
         <Card>
@@ -134,12 +139,21 @@ function Sum({ job, list }: { job: Job; list: For }) {
     <span className="cp-num" style={{ textAlign: 'right' }}>
       <b className="cp-b">{list === 'owed' ? pounds(due) : worth === null ? '–' : pounds(worth)}</b>
       {list === 'owed' && due < whole && <Small>of {pounds(whole)}</Small>}
-      <Small>{list === 'owed' ? `Invoiced ${dated(waitingFrom(all, job.id)!)}` : SENT[sentFor(all, job.id)]}</Small>
+      <Small>{list === 'owed' ? <Due job={job} short /> : SENT[sentFor(all, job.id)]}</Small>
     </span>
   )
 }
 const Small = ({ children }: { children: ReactNode }) => <span className="cp-3 cp-sm" style={{ display: 'block' }}>{children}</span>
-const daysAgo = (n: number) => (n < 0 ? undefined : n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
+/** When what is still to be paid on a job is due: in red, once that day has gone. */
+function Due({ job, short }: { job: Job; short?: boolean }) {
+  const all = useCp((s) => s.all)
+  const x = useDues().get(job.id)
+  // nothing is left to pay on it, and nobody has said that it is paid
+  if (!x) return <>Invoiced {dated(waitingFrom(all, job.id)!)}</>
+  const how = <span className={x.late > 0 ? 'cp-late' : undefined}>{lateSaid(x.late)}</span>
+  const told = x.reminded && <Small>Reminded {dated(x.reminded)}</Small>
+  return short ? <>{how}{told}</> : <>{dated(x.due)}<Small>{how}</Small>{told}</>
+}
 /** The list where there is room for all of it: a line for each job. Employees are not shown what one is worth. */
 function JobTable({ jobs, list }: { jobs: Job[]; list?: For }) {
   const { boss } = useMe()
@@ -148,7 +162,7 @@ function JobTable({ jobs, list }: { jobs: Job[]; list?: For }) {
   return (
     <div className="cp-table-wrap">
       <table className="cp-table cp-jobs">
-        <thead><tr><th>Job no.</th><th>Job</th><th>Client</th><th>Status</th><th>{list === 'owed' ? 'Invoiced' : list ? 'Completed' : 'Next visit'}</th><th>{list === 'owed' ? 'Invoice no.' : 'Assigned'}</th>{boss && <th className="n">{list === 'owed' ? 'Outstanding' : 'Value'}</th>}</tr></thead>
+        <thead><tr><th>Job no.</th><th>Job</th><th>Client</th><th>Status</th><th>{list === 'owed' ? 'Payment due' : list ? 'Completed' : 'Next visit'}</th><th>{list === 'owed' ? 'Invoice no.' : 'Assigned'}</th>{boss && <th className="n">{list === 'owed' ? 'Outstanding' : 'Value'}</th>}</tr></thead>
         <tbody>
           {jobs.map((j) => {
             const c = clientOf(j, all.clients)
@@ -164,7 +178,7 @@ function JobTable({ jobs, list }: { jobs: Job[]; list?: For }) {
                 <td className="cut"><span className="cp-cut2">{c?.name}</span></td>
                 <td><span className="cp-row tight"><StatusPill status={j.status} />{j.urgent && isLive(j) && <Pill look="bad">Urgent</Pill>}</span></td>
                 <td className={late && !list ? 'cp-late' : 'cp-2'}>
-                  {list === 'owed' ? <>{dated(waitingFrom(all, j.id)!)}<Small>{daysAgo(daysBetween(waitingFrom(all, j.id)!, today()))}</Small></>
+                  {list === 'owed' ? <Due job={j} />
                     : list && j.finished_at ? dated(dayOf(j.finished_at))
                     : next ? `${near(dayOf(next.starts))}${next.all_day ? '' : `, ${timeOf(next.starts)}`}` : isDone(j) && j.finished_at ? `Completed ${dated(dayOf(j.finished_at))}` : isLive(j) && j.due_on ? `Due ${short(j.due_on)}` : '–'}
                 </td>

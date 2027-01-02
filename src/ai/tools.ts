@@ -54,19 +54,18 @@ export interface Told {
 }
 
 const st = () => useStore.getState()
-const NO_JOB = 'There is no build open. Start one with builds { do: "new", name }, or open one with builds { do: "open", id }.'
+/** Nothing is open to do it to. A customer has only the builds that they have been sent, and starts none. */
+const noneOpen = () => no(`There is no build open. ${useAccount.getState().me?.role === 'customer' ? 'Open the one that they mean with builds { do: "open", id }: list has the ids.' : 'Start one with builds { do: "new", name }, or open one with builds { do: "open", id }.'}`)
 /** Why nothing can be changed on the job that is open. */
 const locked = () => no(lookedAt(st()) ? 'This is one of the app’s own examples, and it is only being looked at, so nothing on it can be changed. They can press “Keep a copy” in the strip over it, and then it can be.' : 'This build can be looked at but not changed: it is a copy they were sent.')
 const no = (words: string): Told => ({ text: words, wrong: true })
 /** What was asked for was about one job, and that is not the one that is open: nothing is done to the other. `of`: the job that it was about, where there was one. */
 export const notHere = (of: string | undefined): Told =>
-  no(
-    st().project
-      ? 'NOT done: they have opened another build since they asked for this, and this was about the one that was open before. Do nothing to the one that is open now. Stop here, and tell them to open the build again and say "carry on" if they still want it.'
-      : of
-        ? 'NOT done: they have closed the build that this was about. Stop here, and tell them to open it again and say "carry on" if they still want it.'
-        : NO_JOB,
-  )
+  st().project
+    ? no('NOT done: they have opened another build since they asked for this, and this was about the one that was open before. Do nothing to the one that is open now. Stop here, and tell them to open the build again and say "carry on" if they still want it.')
+    : of
+      ? no('NOT done: they have closed the build that this was about. Stop here, and tell them to open it again and say "carry on" if they still want it.')
+      : noneOpen()
 /** They have gone to another job while something was waited for. */
 const left = (p: Project) => st().project?.id !== p.id
 
@@ -80,7 +79,7 @@ type Run = (x: Bag, p: Project | null) => Told | Promise<Told>
 // ───────────────────────── Reading ─────────────────────────
 
 const read_build: Run = async (x, p) => {
-  if (!p) return no(NO_JOB)
+  if (!p) return noneOpen()
   // what is out of the library is told of by its name
   if (usesOf(p).size) await loadShelf()
   const { settings } = st()
@@ -158,7 +157,7 @@ const work_out: Run = (x) => ({ text: workSum(x), did: 'Worked it out' })
 // ───────────────────────── Seeing ─────────────────────────
 
 const see: Run = async (x, p) => {
-  if (!p) return no(NO_JOB)
+  if (!p) return noneOpen()
   if (p.only) return no('Nothing is drawn on this build: there is nothing to look at.')
   const got = await look(p, x)
   // what came up may be of the job that they have opened since
@@ -168,7 +167,7 @@ const see: Run = async (x, p) => {
 }
 
 const display: Run = (x, p) => {
-  if (!p) return no(NO_JOB)
+  if (!p) return noneOpen()
   const { text: words, there } = show(p, x)
   return there ? { text: words, did: 'Showed you' } : no(words)
 }
@@ -221,7 +220,7 @@ const MOST_WRONG = 14
 const wrongOn = (p: Project): Fault[] => lotsOn(p).on.filter(isWrong)
 
 const build: Run = async (x, p) => {
-  if (!p) return no(NO_JOB)
+  if (!p) return noneOpen()
   if (readOnly(st())) return locked()
   const { usual } = st().settings
   const mine = madeNow()
@@ -277,7 +276,7 @@ const build: Run = async (x, p) => {
 }
 
 const change: Run = async (x, was0) => {
-  if (!was0) return no(NO_JOB)
+  if (!was0) return noneOpen()
   if (readOnly(st())) return locked()
   let got: Changed | undefined
   // what a chair is, and how much room it takes up, is known when the furniture has come
@@ -314,7 +313,7 @@ const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x)
 const CODES: readonly string[] = ['C1', 'C2', 'C3', 'FI'] satisfies ObsCode[]
 
 const note: Run = (x, p) => {
-  if (!p) return no(NO_JOB)
+  if (!p) return noneOpen()
   if (readOnly(st())) return locked()
   const words = text(x.text)
   if (!words) return no('Say what the note is to say.')
@@ -348,7 +347,7 @@ const note: Run = (x, p) => {
 }
 
 const undo: Run = (_x, p) => {
-  if (!p) return no(NO_JOB)
+  if (!p) return noneOpen()
   if (!st().past.length) return no('There is nothing to undo.')
   st().undo()
   return { text: 'The last step has been undone.', did: 'Undid the last step', changed: true }
@@ -357,12 +356,12 @@ const undo: Run = (_x, p) => {
 // ───────────────────────── Papers ─────────────────────────
 
 const cert: Run = (x, p) => {
-  if (!p) return no(NO_JOB)
+  if (!p) return noneOpen()
   const said = certificate(p, x, readOnly(st()) ? locked().text : undefined)
   return { ...said, text: cut(said.text) }
 }
 
-const price: Run = (x, p) => (p ? quote(p, x, readOnly(st()) ? locked().text : undefined) : no(NO_JOB))
+const price: Run = (x, p) => (p ? quote(p, x, readOnly(st()) ? locked().text : undefined) : noneOpen())
 
 // ───────────────────────── Jobs and pages ─────────────────────────
 
@@ -394,7 +393,7 @@ const builds: Run = async (x, p) => {
 }
 
 /** The work that wants doing on the build that is open, shown scene by scene. What does it is fetched when it is first wanted. */
-const jobs: Run = async (x, p) => (p ? (await import('./jobs')).jobs(x, p) : no(NO_JOB))
+const jobs: Run = async (x, p) => (p ? (await import('./jobs')).jobs(x, p) : noneOpen())
 
 const open_page: Run = async (x, p) => {
   if (!text(x.page)) return no('Say which page.')

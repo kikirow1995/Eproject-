@@ -4,17 +4,21 @@
 import { addFile, ready, type Ready } from '../../certiphase/data/files'
 import { sendFeedback } from '../../certiphase/data/feedback'
 import { agreeAll, book, clockOff, clockOn, decideLeave, move, onNow, readAlerts, sawIt, sendWeek, wrapUp } from '../../certiphase/data/acts'
+import { addCharge, invoiceOn, makeJob, payNow, remindedOf, UNPRICED } from '../../certiphase/data/doing'
 import { newId } from '../../certiphase/data/rules'
 import { add, choicesNow, listOf, set, sync, theHost, useCp } from '../../certiphase/data/store'
 import { READY_MADE } from '../../certiphase/model/bonus'
+import { byJob } from '../../certiphase/model/buying'
 import { boughtFor, nextFor, nextNumber, standingOf, vatOn } from '../../certiphase/model/charge'
 import { markOf, waitingFor } from '../../certiphase/model/checks'
 import { deviceNow, placed } from '../../certiphase/model/feedback'
 import { timesFor } from '../../certiphase/model/figures'
 import { fromKit, handedOf } from '../../certiphase/model/handed'
 import { worked } from '../../certiphase/model/hours'
+import { invoicesAt, overdue } from '../../certiphase/model/invoice'
 import { balance } from '../../certiphase/model/money'
 import { ratesOf } from '../../certiphase/model/rates'
+import { renewalJob, renewals } from '../../certiphase/model/renewals'
 import { toSignOff, turnId, turnsNow } from '../../certiphase/model/todos'
 import type { ID, Job, Table, Tables } from '../../certiphase/model/types'
 import { addDays, addMonths, at, dayOf, monday, today, weekday } from '../../certiphase/model/when'
@@ -57,6 +61,7 @@ const DOES: Record<string, () => unknown> = {
   'employee/photo': async () => addFile(await picture('wall'), { job_id: samsJob().id }, 'during'),
   'employee/note': () => add('notes', { job_id: samsJob().id, text: 'The customer would like a call the evening before.', hidden: false }),
   'employee/materials': () => add('materials', { job_id: samsJob().id, name: 'Double socket, white', code: 'SKT-2W', qty: 4, unit: 'each', pence: 310, state: 'used' }),
+  'employee/came': () => set('materials', the(rows('materials').find((m) => (m.state === 'needed' || m.state === 'ordered') && all().jobs[m.job_id]), 'material that is needed on a job of Sam’s').id, { state: 'got' }),
   'employee/list'() {
     const job = samsJob()
     const left = rows('tasks').find((t) => t.job_id === job.id && !t.done_at)
@@ -150,9 +155,14 @@ const DOES: Record<string, () => unknown> = {
     book({ job_id: j.id, starts: at(ahead(9), '08:00'), ends: at(ahead(9), '12:00'), staff: j.staff })
   },
   'certiphase/renew'() {
-    const c = the(rows('certs').filter((x) => x.next_on && !x.superseded && /EICR/.test(x.kind)).sort((a, b) => (a.next_on! < b.next_on! ? -1 : 1))[0], 'certificate that is due again')
-    const { site = '', address = '', postcode = '', contact = '', contact_phone = '', access = '', client_id = c.client_id } = all().jobs[c.job_id ?? ''] ?? {}
-    add('jobs', { title: 'EICR renewal', kind: 'Inspection and test', client_id, about: '', due_on: c.next_on, urgent: false, staff: [], site, address, postcode, contact, contact_phone, access })
+    const { c, was } = the(renewals(all()).find((x) => !x.job), 'certificate that is due again')
+    const { id } = makeJob({ job: renewalJob(c, was), client: was?.client_id ?? c.client_id, price: UNPRICED, checklist: choicesNow().tasks, visits: [] })
+    if (renewals(all()).find((x) => x.c.id === c.id)?.job?.id !== id) throw new Error('The certificate does not say that there is a job for it.')
+  },
+  'certiphase/order'() {
+    const some = the(byJob(all(), 'needed', new Date().toISOString())[0], 'material that is needed').list
+    for (const m of some) set('materials', m.id, { state: 'ordered' })
+    if (!byJob(all(), 'ordered', new Date().toISOString()).some((x) => x.job.id === some[0].job_id)) throw new Error('They are not in the list of what is on order.')
   },
   async 'certiphase/file'() {
     const { jobFile } = await import('../../certiphase/data/jobfile')
@@ -161,9 +171,17 @@ const DOES: Record<string, () => unknown> = {
   },
   'certiphase/invoice'() {
     const j = the(finished().find((x) => all().money[x.id]?.quote_pence && !all().money[x.id].invoiced_on), 'finished job to invoice')
-    const pence = all().money[j.id].quote_pence!
-    set('money', j.id, { invoiced_on: today(), invoice_pence: pence, invoice_number: j.number, vat_pence: Math.round(pence / 5) })
+    invoiceOn(j, today())
+    if (!all().money[j.id].due_on) throw new Error('It does not say by when it is to be paid.')
     add('payments', { job_id: j.id, on_day: today(), pence: balance(all().money[j.id], []), how: 'bank', note: '' })
+  },
+  async 'certiphase/remind'() {
+    const late = the(overdue(all(), payNow().days, today())[0], 'invoice that is overdue')
+    const x = the(invoicesAt(all(), late.job, payNow().days).find((i) => i.charge === late.charge), 'invoice')
+    const { invoicePdf } = await import('../../certiphase/data/invoice')
+    const { blob, name } = await invoicePdf(x, payNow())
+    if (blob.size < 2000 || !name.includes(x.number)) throw new Error('The invoice did not come out as a PDF.')
+    the(remindedOf(x), 'reminder that has not been sent today')
   },
   'certiphase/hourly'() {
     const id = the(rows('money').find((m) => m.basis === 'hourly'), 'job that is charged by the hour').id
@@ -171,7 +189,7 @@ const DOES: Record<string, () => unknown> = {
     const some = nextFor(due)
     const net = some.labour + some.materials
     if (!net) throw new Error('There is nothing left to charge for on it.')
-    add('charges', { job_id: id, labour_pence: some.labour, material_pence: some.materials, other_pence: 0, vat_pence: vatOn(net, terms), other_for: '', on_day: today(), number: nextNumber(all().jobs[id].number, rows('charges').filter((c) => c.job_id === id)) })
+    addCharge({ job_id: id, labour_pence: some.labour, material_pence: some.materials, other_pence: 0, vat_pence: vatOn(net, terms), other_for: '', on_day: today(), number: nextNumber(all().jobs[id].number, rows('charges').filter((c) => c.job_id === id)) })
   },
   'certiphase/right'() {
     const t = the(rows('times').find((x) => x.ends && worked(x) > 1 && finished().some((j) => j.id === x.job_id)), 'hours on a finished job')

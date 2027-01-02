@@ -1,6 +1,6 @@
 // Who the work is for.
 
-import { Archive, ArchiveRestore, Building2, Download, Mail, MapPin, MessageSquare, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Building2, Download, MapPin, MessageSquare, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import { takeOut } from '../data/acts'
 import { csv } from '../data/csv'
@@ -8,7 +8,7 @@ import { add, change, set, useCp, useFull, useLatest, useRow, useRows } from '..
 import { bitsOf, isPutAway } from '../model/archive'
 import { worthOf } from '../model/charge'
 import { CLIENT_KIND } from '../model/choices'
-import { byNewest, callTo, inOneLine, inOneList, isDone, isLive, mapTo, matches, oneLine, textTo } from '../model/jobs'
+import { byNewest, callTo, inOneLine, inOneList, isDone, isLive, mapTo, matches, oneLine } from '../model/jobs'
 import { balance, pounds, poundsShort } from '../model/money'
 import type { Cert, Client, ClientKind, ID, Job } from '../model/types'
 import { addDays, today, full } from '../model/when'
@@ -21,6 +21,7 @@ import { drawerFor } from './Archive'
 import { Figure } from './BossHome'
 import { ClientForm, NewJob } from './JobForm'
 import { CertForm } from './CertForm'
+import { MessageSheet } from './later'
 import { DrawnFor } from './Linked'
 
 export function Clients() {
@@ -176,8 +177,7 @@ export function ClientPage() {
               </dl>
               <div className="cp-btns">
                 {c.phone && <LinkBtn small href={callTo(c.phone)}><Phone size={16} />Call</LinkBtn>}
-                {c.phone && <LinkBtn small href={textTo(c.phone)}><MessageSquare size={16} />Text</LinkBtn>}
-                {c.email && <LinkBtn small href={`mailto:${c.email}`}><Mail size={16} />Email</LinkBtn>}
+                {(c.phone || c.phone2 || c.email) && <Btn small onClick={() => open(<MessageSheet client={c.id} />)}><MessageSquare size={16} />Message</Btn>}
                 {oneLine(c) && <LinkBtn small href={mapTo(c)} target="_blank" rel="noreferrer"><MapPin size={16} />Map</LinkBtn>}
               </div>
             </div>

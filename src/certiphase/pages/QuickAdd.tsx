@@ -1,6 +1,6 @@
 // Adding something new, and searching for anything there is.
 
-import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, Clock, FileBadge, FilePlus, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
+import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, Clock, FileBadge, FilePlus, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
 import { type ReactNode, useDeferredValue, useMemo, useState } from 'react'
 import { listOf, useCp, useMe, useNewest } from '../data/store'
 import { archive, findIn, isPutAway } from '../model/archive'
@@ -11,7 +11,7 @@ import { Dotted, JobLine } from '../ui/jobbits'
 import { Face, Item, Search, Sheet } from '../ui/kit'
 import { close, go, open, type Page } from '../ui/nav'
 import { waysFor } from '../ui/ways'
-import { AddPerson, AskLeave, BookIn, CertForm, ClientForm, CostForm, GiveAward, NewJob, PhotosFor, PostForm, ReceiptForm, TimeForm } from './later'
+import { AddPerson, AskLeave, BookIn, CertForm, ClientForm, CostForm, GiveAward, MaterialForm, NewJob, PhotosFor, PostForm, ReceiptForm, TimeForm } from './later'
 import { GiveFeedback } from './Feedback'
 import { TodoForm } from './Tasks'
 
@@ -26,6 +26,7 @@ export function QuickAdd() {
         ['Client', Briefcase, () => <ClientForm done={(id) => go('client', { id })} />],
         ['Job photos', Camera, () => <PhotosFor />],
         ['Receipt or supplier invoice', ReceiptText, () => <ReceiptForm />],
+        ['Material required', Package, () => <MaterialForm as="needed" />],
         ['Certificate', FileBadge, () => <CertForm />],
         ['Timesheet entry', Clock, () => <TimeForm />],
         ['Leave', CalendarOff, () => <AskLeave />],
@@ -37,6 +38,7 @@ export function QuickAdd() {
     : [
         ['Job photos', Camera, () => <PhotosFor />],
         ['Receipt or supplier invoice', ReceiptText, () => <ReceiptForm />],
+        ['Material required', Package, () => <MaterialForm as="needed" />],
         ['Certificate', FileBadge, () => <CertForm />],
         ['Mileage or other expense', Wallet, () => <CostForm />],
         ['Timesheet entry', Clock, () => <TimeForm />],

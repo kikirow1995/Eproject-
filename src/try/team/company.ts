@@ -7,6 +7,7 @@
 
 import { asFiled, whole } from '../../certiphase/data/rules'
 import { amount, periodOf, resultFor } from '../../certiphase/model/bonus'
+import { standingOf } from '../../certiphase/model/charge'
 import { markOf } from '../../certiphase/model/checks'
 import { CHOICES, choicesOf } from '../../certiphase/model/choices'
 import { type Feedback, placed } from '../../certiphase/model/feedback'
@@ -107,7 +108,7 @@ export function company(now = new Date()): World {
 
   const settings = put('settings', {
     job_next: 212, job_restart: false,
-    data: { company: { name: 'Carter Electrical', phone: '01632 960 100', email: 'office@carter.example', address: 'Unit 3, Station Yard\nWestbury', web: '' }, suppliers: SUPPLIERS, tasks: [], review: 'https://reviews.example/carter-electrical' },
+    data: { company: { name: 'Carter Electrical', phone: '01632 960 100', email: 'office@carter.example', address: 'Unit 3, Station Yard\nWestbury', web: '' }, suppliers: SUPPLIERS, tasks: [], review: 'https://reviews.example/carter-electrical', pay: { name: 'Carter Electrical', bank: 'Example Bank', sort: '00-00-00', account: '12345678', vat_no: 'GB 123 4567 89' } },
   }, back(400))
   const choices = choicesOf(all.settings[settings])
   const number = (when: string) => {
@@ -202,7 +203,10 @@ export function company(now = new Date()): World {
       due_on: addDays(dayOf(end), roll() < 0.12 ? -1 : Math.floor(roll() * 4)), hours: sort.days * 8, staff: crew, returns: again ? 1 : 0, finished_at: done ? end : null, finished_by: done ? lead : null, closed_at: shut ? past(at(addDays(dayOf(end), 2), '17:30')) : null, by_id: ALEX,
     }, asked)
     all.jobs[id].updated_at = past(over ? end : start)
-    put('money', { id, quote_pence: pence, ...(shut ? { invoice_number: `INV-${1300 + i}`, invoice_pence: pence, invoiced_on: addDays(dayOf(end), 2), paid_on: dayOf(end) < addDays(day0, -24) ? addDays(dayOf(end), 16) : null } : {}) }, asked)
+    // they have a fortnight to pay in, and most do. The odd one has to be asked
+    const slow = i % 9 === 4
+    const [due_on, came] = [addDays(dayOf(end), 16), addDays(dayOf(end), slow ? 31 : 12)]
+    put('money', { id, quote_pence: pence, ...(shut ? { invoice_number: `INV-${1300 + i}`, invoice_pence: pence, invoiced_on: addDays(dayOf(end), 2), due_on, paid_on: came < day0 ? came : null, reminded_on: slow && addDays(due_on, 7) < day0 ? addDays(due_on, 7) : null } : {}) }, asked)
     log(id, ALEX, 'made', '', asked)
     for (const [k, s] of slots.entries()) {
       const [a, z] = [at(s.day, s.start), at(s.day, s.end)]
@@ -450,9 +454,25 @@ export function company(now = new Date()): World {
   // ── one that is charged by the hour, with its first visit invoiced ──
   const worked = new Set(rows(all.times).filter((t) => t.ends).map((t) => t.job_id))
   const hourly = rows(all.jobs).find((j) => (j.status === 'unfinished' || j.status === 'going') && worked.has(j.id)) ?? rows(all.jobs).find((j) => j.status === 'finished')!
-  const invoice = { on_day: addDays(day0, -1), number: hourly.number, labour_pence: 4500, vat_pence: 900 }
-  put('charges', { job_id: hourly.id, ...invoice, by_id: ALEX }, back(1, '17:00'))
-  Object.assign(all.money[hourly.id], { basis: 'hourly', quote_pence: null, rate_pence: 4500, markup: 15, vat_rate: 20, invoice_pence: 4500, vat_pence: 900, invoiced_on: invoice.on_day, invoice_number: invoice.number, paid_on: null })
+  Object.assign(all.money[hourly.id], { basis: 'hourly', quote_pence: null, rate_pence: 4500, markup: 15, vat_rate: 20, paid_on: null })
+  const called = addDays(rows(all.times).filter((t) => t.job_id === hourly.id).map((t) => dayOf(t.starts)).sort()[0], -3)
+  put('times', { staff_id: ALEX, job_id: hourly.id, kind: 'job', starts: at(called, '17:30'), ends: at(called, '19:30'), note: 'Made safe, and the rest looked over', state: 'agreed', agreed_by: ALEX, agreed_at: at(called, '19:35') }, at(called, '17:30'))
+  put('materials', { job_id: hourly.id, name: 'RCBO, 32 A, type B, 30 mA', code: 'RB32', qty: 1, unit: 'each', pence: 1480, state: 'used', by_id: ALEX }, at(called, '19:30'))
+  const visit = standingOf(all, hourly.id)!.days[0]
+  const vat_pence = Math.round((visit.labour + visit.materials) / 5)
+  const invoice = { on_day: addDays(called, 1), number: hourly.number, vat_pence, due_on: addDays(called, 15) }
+  put('charges', { job_id: hourly.id, ...invoice, labour_pence: visit.labour, material_pence: visit.materials, by_id: ALEX }, at(invoice.on_day, '17:00'))
+  Object.assign(all.money[hourly.id], { invoice_pence: visit.labour + visit.materials, vat_pence, invoiced_on: invoice.on_day, invoice_number: invoice.number })
+
+  // ── materials ──
+  // what is still to be bought for the jobs ahead, what is on its way, and what was over from one that is finished
+  const from_ = (id: ID) => rows(all.visits).filter((v) => v.job_id === id).map((v) => v.starts).sort()[0]
+  const parts = (j: { title: string }) => SORTS.find((s) => s.title === j.title)?.parts ?? []
+  const coming = rows(all.jobs).filter((j) => j.status === 'booked' && parts(j).length).sort((a, b) => (from_(a.id) < from_(b.id) ? -1 : 1))
+  for (const [i, j] of [...coming.filter((j) => j.staff.includes(SAM)).slice(0, 2), ...coming.filter((j) => !j.staff.includes(SAM)).slice(0, 4)].entries())
+    for (const [k, [name, code, qty, unit, pence]] of parts(j).entries()) put('materials', { job_id: j.id, name, code, qty, unit, pence: k % 4 === 3 ? null : pence, state: i % 3 === 2 ? 'ordered' : 'needed', by_id: i === 1 ? j.staff[0] : ALEX }, past(back(1, '16:20')))
+  const over = rows(all.jobs).find((j) => j.status === 'finished' && j.staff.includes(SAM)) ?? rows(all.jobs).find((j) => j.status === 'finished')
+  if (over) put('materials', { job_id: over.id, name: 'Double socket, white', code: 'SKT-2W', qty: 3, unit: 'each', pence: 320, state: 'spare', by_id: over.staff[0] }, past(back(1, '16:40')))
 
   // ── expenses ──
   const cost = (staff_id: ID, kind: Tables['costs']['kind'], ago: number, pence: number, state: Tables['costs']['state'], note: string, more: Partial<Tables['costs']> = {}) => put('costs', { staff_id, kind, on_day: addDays(day0, -ago), pence, note, state, decided_at: state === 'asked' ? null : back(ago - 1), ...more }, back(ago, '17:10'))

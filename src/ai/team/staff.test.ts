@@ -17,7 +17,7 @@ const others = () => Object.values(a.world.all.jobs).find((j) => j.status === 'b
 describe('somebody who works there', () => {
   it('has no more than is theirs read out', async () => {
     const all: string[] = []
-    for (const what of ['today', 'jobs', 'calendar', 'hours', 'certificates', 'tasks', 'leave', 'notices', 'documents', 'equipment', 'people']) {
+    for (const what of ['today', 'jobs', 'calendar', 'hours', 'certificates', 'tasks', 'materials', 'leave', 'notices', 'documents', 'equipment', 'people']) {
       const told = await a.run('cp_read', { what })
       expect(told.wrong, `${what}: ${told.text}`).toBeFalsy()
       expect(told.text, what).not.toMatch(/undefined|NaN|\[object|Invalid/)
@@ -109,6 +109,19 @@ describe('somebody who works there', () => {
     expect((await a.run('cp_visit', { do: 'add', job: theirs().number, day: day(9) })).text).toMatch(/Only their manager/)
     const work = Object.values(a.all().visits).find((v) => v.job_id && v.starts > new Date().toISOString())!
     expect((await a.run('cp_visit', { do: 'change', id: `v:${work.id.slice(-6)}`, day: day(10) })).wrong).toBe(true)
+  })
+  it('says that what somebody else put down has come, and changes nothing else about it', async () => {
+    const theirs = Object.values(a.all().materials).find((m) => m.state === 'needed' && m.by_id !== a.me.id)!
+    const id = `m:${theirs.id.slice(-6)}`
+    expect((await a.run('cp_cost', { do: 'change', id, items: [{ qty: 50 }] })).text).toMatch(/not theirs to change/)
+    expect((await a.run('cp_cost', { do: 'remove', ids: [id] })).text).toMatch(/not theirs to change/)
+    const told = await a.run('cp_cost', { do: 'change', ids: [id], state: 'got' })
+    expect(told.wrong, told.text).toBeFalsy()
+    expect(a.all().materials[theirs.id]).toMatchObject({ state: 'got', qty: theirs.qty })
+    // what it cost is still for the office to know
+    expect(told.text).not.toMatch(/£/)
+    await a.undo()
+    expect(a.all().materials[theirs.id].state).toBe('needed')
   })
   it('sends in a receipt and miles to be approved, and keeps photos', async () => {
     const j = theirs()

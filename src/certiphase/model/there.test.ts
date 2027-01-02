@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Drawn, Paper } from '../host'
-import { couldBe, cutTo, drawnFor, inOrder, jobOf, nameOf, onItSaid, saysMore, toldOf } from './there'
+import { couldBe, cutTo, drawnFor, inOrder, jobOf, nameOf, onItSaid, papersFor, saysMore, toldOf } from './there'
 import type { Charge, Client, Job, Money, Payment } from './types'
 
 const NOW = '2027-02-10'
-const money = (x: Partial<Money> = {}): Money => ({ id: 'job', created_at: '', updated_at: '', basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '', ...x })
+const money = (x: Partial<Money> = {}): Money => ({ id: 'job', created_at: '', updated_at: '', basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '', due_on: null, invoice_words: '', reverse_rate: null, reminded_on: null, papers: [], ...x })
 const quote = (x: Partial<Paper> = {}): Paper => ({ id: 'q1', kind: 'quote', number: 'Q0031', title: 'Kitchen rewire', step: 'accepted', on: '2027-02-01', net: 124000, vat: 24800, ...x })
 const invoice = (x: Partial<Paper> = {}): Paper => ({ ...quote(), id: 'q1:invoice', kind: 'invoice', number: 'INV0044', step: 'sent', on: '2027-02-05', ...x })
-const charge = (x: Partial<Charge>): Charge => ({ id: 'c1', created_at: '', updated_at: '', job_id: 'job', on_day: '2027-02-05', number: '', labour_pence: 0, material_pence: 0, other_pence: 0, other_for: '', vat_pence: 0, by_id: null, ...x })
+const charge = (x: Partial<Charge>): Charge => ({ id: 'c1', created_at: '', updated_at: '', job_id: 'job', on_day: '2027-02-05', number: '', labour_pence: 0, material_pence: 0, other_pence: 0, other_for: '', vat_pence: 0, due_on: null, words: '', reverse_rate: null, reminded_on: null, by_id: null, ...x })
 const payment = (pence: number): Payment => ({ id: `p${pence}`, created_at: '', updated_at: '', job_id: 'job', on_day: '2027-02-06', pence, how: 'bank', note: '' }) as Payment
 const told = (papers: Paper[], m?: Money, charges: Charge[] = [], payments: Payment[] = []) => toldOf(papers, { money: m, charges, payments }, NOW)
 /** What each line says and offers. */
@@ -178,5 +178,67 @@ describe('a payment', () => {
   })
   it('is not offered before the invoice is', () => {
     expect(told(paid, money({ quote_pence: 124000 })).map((t) => t.does)).toEqual([undefined, 'invoice'])
+  })
+})
+
+describe('one project that is several jobs here', () => {
+  const at = (id: string, x: Partial<Job> = {}) => ({ id, number: `CP-${id}`, title: id, eproject: 'build', status: 'going', created_at: `2027-01-0${id.length}`, ...x }) as Job
+  const [a, b] = [at('a'), at('bb')]
+  const extra = quote({ id: 'q3', number: 'Q0033', title: 'Garden lights', net: 20000, vat: 4000 })
+  const both = [quote(), extra]
+  const on = (papers: Paper[], job: Job, m: Record<string, Partial<Money>> = {}, charges: Charge[] = [], jobs: Job[] = [a, b]) =>
+    papersFor(papers, job, { jobs: Object.fromEntries(jobs.map((j) => [j.id, j])), money: Object.fromEntries(Object.entries(m).map(([id, x]) => [id, money({ id, ...x })])), charges: Object.fromEntries(charges.map((c) => [c.id, c])), payments: {} }, NOW)
+  const said = (list: ReturnType<typeof on>) => list.map((t) => [t.number, t.net, t.does ?? (t.same ? 'same' : ''), t.other?.job.id ?? ''])
+
+  it('is as it was where there is only the one', () => {
+    expect(said(on(both, a, {}, [], [a]))).toEqual([['Q0031, Q0033', 144000, 'price', '']])
+    // one that was cancelled is nobody's, and nor is a job on another project
+    expect(said(on(both, a, {}, [], [a, at('bb', { status: 'cancelled' }), at('ccc', { eproject: 'other' })]))).toEqual([['Q0031, Q0033', 144000, 'price', '']])
+    expect(on(both, a, {}, [], [a])[0].papers).toEqual(['q1', 'q3'])
+  })
+  it('offers each of what has been quoted by itself, as they need not be for the same job', () => {
+    expect(said(on(both, a))).toEqual([['Q0031', 124000, 'price', ''], ['Q0033', 20000, 'price', '']])
+    expect(new Set(on(both, a).map((t) => t.key)).size).toBe(2)
+    expect(on(both, a).map((t) => t.papers)).toEqual([['q1'], ['q3']])
+  })
+  it('says which job one is on, in place of offering it for another as well', () => {
+    const had = { a: { quote_pence: 124000, papers: ['q1'] } }
+    expect(said(on(both, a, had))).toEqual([['Q0031', 124000, 'same', ''], ['Q0033', 20000, 'add', '']])
+    expect(said(on(both, b, had))).toEqual([['Q0031', 124000, 'move', 'a'], ['Q0033', 20000, 'price', '']])
+  })
+  it('knows one by what it comes to where it was put down before that was kept, and each only once', () => {
+    expect(said(on(both, b, { a: { quote_pence: 124000 } }))).toEqual([['Q0031', 124000, 'move', 'a'], ['Q0033', 20000, 'price', '']])
+    // all of it was for the one job
+    expect(said(on(both, b, { a: { quote_pence: 144000 } }))).toEqual([['Q0031', 124000, 'move', 'a'], ['Q0033', 20000, 'move', 'a']])
+    // two that come to the same are one each
+    const twins = [quote(), quote({ id: 'q3', number: 'Q0033' })]
+    const each = { a: { quote_pence: 124000 }, bb: { quote_pence: 124000 } }
+    expect([said(on(twins, a, each)), said(on(twins, b, each))]).toEqual([[['Q0031', 124000, 'same', ''], ['Q0033', 124000, 'move', 'bb']], [['Q0033', 124000, 'same', ''], ['Q0031', 124000, 'move', 'a']]])
+  })
+  it('says what would be left on the other job, and leaves one that has been invoiced there alone', () => {
+    const had = { a: { quote_pence: 144000, papers: ['q1', 'q3'] } }
+    const [one] = on(both, b, had)
+    expect([one.other?.papers, one.other?.price, one.agreed, one.papers]).toEqual([['q3'], 20000, true, ['q1']])
+    expect(on([quote()], b, { a: { quote_pence: 124000, papers: ['q1'] } })[0].other).toMatchObject({ papers: [], price: null })
+    // a price that has been changed since by hand is never less than nothing
+    expect(on([quote()], b, { a: { quote_pence: 90000, papers: ['q1'] } })[0].other).toMatchObject({ price: null })
+    expect(said(on([quote(), invoice()], b, { a: { quote_pence: 124000, papers: ['q1'], invoiced_on: '2027-02-05', invoice_pence: 124000, vat_pence: 24800 } }))).toEqual([['Q0031', 124000, '', 'a']])
+  })
+  it('has the invoices of a job go with its quote, and none of another’s', () => {
+    const theirs = invoice({ id: 'q3:invoice', number: 'INV0050', net: 20000, vat: 4000 })
+    const had = { a: { quote_pence: 124000, papers: ['q1'] }, bb: { quote_pence: 20000, papers: ['q3'] } }
+    expect(said(on([...both, invoice(), theirs], a, had))).toEqual([['Q0031', 124000, 'same', ''], ['INV0044', 124000, 'invoice', ''], ['Q0033', 20000, 'move', 'bb']])
+    expect(said(on([...both, invoice(), theirs], b, had))).toEqual([['Q0033', 20000, 'same', ''], ['INV0050', 20000, 'invoice', ''], ['Q0031', 124000, 'move', 'a']])
+  })
+  it('takes one more invoice at a time for a job by the hour, and not the ones that are on another', () => {
+    const two = [invoice({ id: 'x:invoice', number: 'INV0044', net: 9000, vat: 1800 }), invoice({ id: 'y:invoice', number: 'INV0050', net: 5000, vat: 1000 })]
+    const hourly = { basis: 'hourly' as const, rate_pence: 4500, vat_rate: 20 }
+    const has = [charge({ id: 'c1', job_id: 'a', number: 'INV0044', labour_pence: 9000, vat_pence: 1800 })]
+    expect(said(on(two, a, { a: hourly, bb: hourly }, has))).toEqual([['INV0044', 9000, 'same', ''], ['INV0050', 5000, 'invoice', '']])
+    expect(said(on(two, b, { a: hourly, bb: hourly }, has))).toEqual([['INV0044', 9000, '', 'a'], ['INV0050', 5000, 'invoice', '']])
+    expect(on(two, a, { a: hourly, bb: hourly }, has)[1].papers).toEqual(['x', 'y'])
+  })
+  it('goes on saying what has only been sent, which is nobody’s yet', () => {
+    expect(said(on([quote({ step: 'sent' })], b, { a: { quote_pence: 124000 } }))).toEqual([['Q0031', 124000, '', '']])
   })
 })

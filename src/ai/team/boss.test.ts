@@ -86,6 +86,39 @@ describe('a new job', () => {
   })
 })
 
+describe('a certificate that is due again', () => {
+  it('has its job made from it, once', async () => {
+    const list = await a.run('cp_read', { what: 'certificates' })
+    const line = list.text.split('\n').find((x) => x.includes('PAT-0217'))!
+    expect(line).toMatch(/due again .*, which has gone .*no job for it yet$/)
+    expect((await a.run('cp_read', { what: 'today' })).text).toMatch(/Certificates due again within two months or overdue[^\n]*\n- f:[^\n]*PAT-0217/)
+    const cert = refIn({ text: line } as never, 'f')
+    const told = await a.run('cp_job', { do: 'new', cert, about: 'Two floors this time.' })
+    expect(told.wrong, told.text).toBeFalsy()
+    const c = Object.values(a.all().certs).find((x) => x.number === 'PAT-0217')!
+    const made = jobs().find((j) => j.about.includes('PAT-0217'))!
+    expect(made).toMatchObject({ title: 'PAT test report renewal', kind: 'Inspection and test', client_id: c.client_id, due_on: c.next_on, status: 'new' })
+    expect(made.about).toMatch(/^Renewal of certificate PAT-0217, issued .*\.\nTwo floors this time\.$/)
+    // it is not asked about any more, and there is no second one unless they say so
+    expect((await a.run('cp_read', { what: 'certificates', words: 'PAT-0217' })).text).toContain(`${made.number} is the job for it, with no visit yet`)
+    expect((await a.run('cp_read', { what: 'today' })).text).not.toContain('PAT-0217')
+    const again = await a.run('cp_job', { do: 'new', cert })
+    expect(again.text).toMatch(/NOT done\..*is there for that certificate already/)
+    expect(jobs().filter((j) => j.about.includes('PAT-0217')).length).toBe(1)
+    await a.undo()
+    expect(jobs().some((j) => j.about.includes('PAT-0217'))).toBe(false)
+  })
+  it('goes by what was said, where that is something else', async () => {
+    const cert = refIn(await a.run('cp_read', { what: 'certificates', words: 'EICR-0102' }), 'f')
+    await a.run('cp_job', { do: 'new', cert, title: 'Full EICR, unit 6', due: day(10), price: { pounds: 480 }, visit: { day: day(5), start: '08:00', end: '12:00' }, staff: ['Priya'], anyway: true })
+    const made = jobs().find((j) => j.about.includes('EICR-0102'))!
+    expect(made).toMatchObject({ title: 'Full EICR, unit 6', due_on: day(10), status: 'booked' })
+    expect(a.all().money[made.id].quote_pence).toBe(48000)
+    expect((await a.run('cp_read', { what: 'certificates', words: 'EICR-0102' })).text).toMatch(new RegExp(`${made.number} is the job for it, `))
+    await a.undo()
+  })
+})
+
 describe('a job that is there', () => {
   it('has only what was said changed on it', async () => {
     const was = jobs().find((j) => j.number === 'CP-26-0392')!
@@ -145,11 +178,12 @@ describe('the calendar and hours', () => {
   })
   it('puts right hours that are there and does not add to them', async () => {
     const j = hourly()
-    const mine = () => onJob(a.all().times, j.id).filter((t) => t.staff_id === a.me.id)
-    const put = await a.run('cp_hours', { do: 'add', job: HOURLY, hours: 10, day: day(-3) })
+    const had = new Set(Object.keys(a.all().times))
+    const mine = () => onJob(a.all().times, j.id).filter((t) => t.staff_id === a.me.id && !had.has(t.id))
+    const put = await a.run('cp_hours', { do: 'add', job: HOURLY, hours: 10, day: day(-2) })
     expect(put.wrong, put.text).toBeFalsy()
     expect(put.text).toMatch(/now comes to £/)
-    const again = await a.run('cp_hours', { do: 'add', job: HOURLY, hours: 6, day: day(-3) })
+    const again = await a.run('cp_hours', { do: 'add', job: HOURLY, hours: 6, day: day(-2) })
     expect(again.text).toMatch(/they have 10 h on CP-26-0365 Lounge downlights that day already.*change that one in place of this/)
     expect(mine().length).toBe(1)
     const right = await a.run('cp_hours', { do: 'change', id: refIn(put, 'h'), hours: 6 })
@@ -229,6 +263,31 @@ describe('what was bought and spent', () => {
     expect(counts.wrong, counts.text).toBeFalsy()
     expect(onJob(a.all().bills, j.id)[0].record_only).toBe(false)
   })
+  it('reads what is still to be bought for every job, and marks several of them in one go', async () => {
+    const told = await a.run('cp_read', { what: 'materials' })
+    expect(told.text).toMatch(/^Required, \d+ materials, £[\d.,]+ before VAT:\nCP-/)
+    for (const part of [/\nOn order, \d+ materials/, /\nTo return, 1 material/, /next visit (today|tomorrow|[A-Z])/]) expect(told.text).toMatch(part)
+    const needed = Object.values(a.all().materials).filter((m) => m.state === 'needed')
+    const one = await a.run('cp_read', { what: 'materials', state: 'Required', words: 'battery pack' })
+    const ids = [...one.text.matchAll(/m:[0-9a-f-]{6,}/g)].map((m) => m[0])
+    expect(ids.length).toBe(needed.filter((m) => /battery pack/.test(m.name)).length)
+    expect(ids.length).toBeGreaterThan(1)
+    const put = await a.run('cp_cost', { do: 'change', ids, state: 'ordered' })
+    expect(put.wrong, put.text).toBeFalsy()
+    expect(put.text).toMatch(/^On order now:/)
+    expect(put.did).toBe(`${ids.length} materials: on order`)
+    expect(Object.values(a.all().materials).filter((m) => m.state === 'needed').length).toBe(needed.length - ids.length)
+    expect((await a.run('cp_cost', { do: 'change', ids, state: 'ordered' })).text).toMatch(/Nothing about it was different/)
+    await a.undo()
+    expect(Object.values(a.all().materials).filter((m) => m.state === 'needed').map((m) => m.id)).toEqual(needed.map((m) => m.id))
+    // what has gone back to the supplier is not on the job any more
+    const spare = refIn(await a.run('cp_read', { what: 'materials', state: 'To return' }), 'm')
+    expect((await a.run('cp_cost', { do: 'remove', ids: [spare] })).text).toMatch(/^Taken out:/)
+    expect((await a.run('cp_read', { what: 'materials', state: 'To return' })).text).toBe('There are none like that.')
+    await a.undo()
+    expect((await a.run('cp_read', { what: 'materials', state: 'To return' })).text).toContain(spare)
+    expect((await a.run('cp_cost', { do: 'change', ids })).text).toMatch(/NOT done\. Say how they stand now/)
+  })
   it('prices miles at the company’s rate, and approves what somebody claimed', async () => {
     const told = await a.run('cp_cost', { do: 'add', what: 'expense', kind: 'mileage', miles: 40, job: 'none', note: 'To the wholesaler' })
     expect(Object.values(a.all().costs).find((c) => c.note === 'To the wholesaler')).toMatchObject({ pence: 1800, miles: 40, job_id: null, state: 'agreed', staff_id: a.me.id })
@@ -261,6 +320,16 @@ describe('money', () => {
     await a.undo()
     expect(standingOf(a.all(), j.id)!.due).toEqual(due)
     expect(a.all().money[j.id].paid_on).toBeNull()
+  })
+  it('says by when an invoice is to be paid, and what it is for', async () => {
+    const j = jobs().find((x) => x.status === 'finished' && a.all().money[x.id]?.basis === 'price' && !a.all().money[x.id].invoiced_on)!
+    const told = await a.run('cp_money', { do: 'invoice', job: j.number, due: day(30), words: 'Two double sockets in the garage' })
+    expect(a.all().money[j.id]).toMatchObject({ invoiced_on: day(0), due_on: day(30), invoice_words: 'Two double sockets in the garage' })
+    expect(told.text).toMatch(/to be paid by/)
+    await a.run('cp_money', { do: 'change', id: 'invoice', job: j.number, due: day(7) })
+    expect(a.all().money[j.id].due_on).toBe(day(7))
+    await a.undo()
+    expect(a.all().money[j.id].invoiced_on).toBeNull()
   })
   it('invoices an agreed price once', async () => {
     const j = jobs().find((x) => x.status === 'finished' && a.all().money[x.id]?.basis === 'price' && !a.all().money[x.id].invoiced_on)!
@@ -322,7 +391,7 @@ describe('people', () => {
 
 describe('what it is told of', () => {
   it('can be read, every page of it', async () => {
-    for (const what of ['today', 'jobs', 'calendar', 'hours', 'clients', 'certificates', 'tasks', 'bills', 'expenses', 'money', 'leave', 'notices', 'documents', 'equipment', 'people']) {
+    for (const what of ['today', 'jobs', 'calendar', 'hours', 'clients', 'certificates', 'tasks', 'materials', 'bills', 'expenses', 'money', 'leave', 'notices', 'documents', 'equipment', 'people']) {
       const told = await a.run('cp_read', { what })
       expect(told.wrong, `${what}: ${told.text}`).toBeFalsy()
       expect(told.text.length, what).toBeGreaterThan(20)

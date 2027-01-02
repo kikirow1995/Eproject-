@@ -576,7 +576,7 @@ const sam2 = await as(sam.email, sam.id)
   await sam.set(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`, { record_only: false, note: 'Again' })
   is('or undo what the creator chose', sql(`select record_only, note from cp_bills where job_id = '${j.id}' and by_id = '${sam.id}'`), 't|Again')
   await boss.del(`cp_bills?job_id=eq.${j.id}&by_id=eq.${sam.id}`)
-  is('the app is told that there is a place for it', (await sam.rpc('cp_pull')).data.has, ['record_only', 'scenes'])
+  is('the app is told that there is a place for it', (await sam.rpc('cp_pull')).data.has, ['record_only', 'scenes', 'invoices'])
   await boss.set(`cp_bills?id=eq.${b.id}`, { record_only: false })
   await boss.set(`cp_costs?id=eq.${own.id}`, { record_only: false })
   is('and it can be added again', worth(), 13500 + 7130 + 1149 + 2300)
@@ -612,6 +612,48 @@ const sam2 = await as(sam.email, sam.id)
   await boss.del(`cp_times?id=eq.${t.id}`)
   await boss.del(`cp_jobs?id=eq.${j.id}`)
   is('they go with the job', sql(`select count(*) from cp_charges where job_id = '${j.id}'`), '0')
+}
+
+// ── invoices that are sent ──
+{
+  const j = (await boss.add('cp_jobs', { title: 'Two sockets', client_id: client.id, staff: [sam.id] })).data[0]
+  const SEEN = 'due_on,invoice_words,reverse_rate,reminded_on,papers'
+  const money = async () => (await boss.get(`cp_money?id=eq.${j.id}&select=${SEEN}`)).data[0]
+  // what an app from before this sends
+  await boss.add('cp_money', { id: j.id, quote_pence: 24000, invoice_pence: 24000, vat_pence: 4800, invoiced_on: today(-20) })
+  is('one from before says nothing of when it is to be paid', await money(), { due_on: null, invoice_words: '', reverse_rate: null, reminded_on: null, papers: [] })
+  const whole = { due_on: today(-6), invoice_words: 'Two double sockets, and the chasing out for them', reverse_rate: 20, reminded_on: today(-2), papers: ['q1', 'q1:invoice'] }
+  is('it has the day that it is due, what it is for and the rest', (await boss.set(`cp_money?id=eq.${j.id}`, whole)).rows, 1)
+  is('and keeps them', await money(), whole)
+  await boss.set(`cp_money?id=eq.${j.id}`, { note: 'Rang them', invoice_pence: 25000 })
+  is('whatever an app that knows nothing of them changes', await money(), whole)
+  is('within reason', [
+    (await boss.set(`cp_money?id=eq.${j.id}`, { invoice_words: 'x'.repeat(2001) })).ok,
+    (await boss.set(`cp_money?id=eq.${j.id}`, { reverse_rate: 101 })).ok,
+    (await boss.set(`cp_money?id=eq.${j.id}`, { reverse_rate: -1 })).ok,
+    (await boss.set(`cp_money?id=eq.${j.id}`, { papers: Array.from({ length: 201 }, (_, i) => `q${i}`) })).ok,
+    (await boss.set(`cp_money?id=eq.${j.id}`, { due_on: 'soon' })).ok,
+  ], [false, false, false, false, false])
+  const fetched = async (who, t) => (await who.rpc('cp_pull', { only_these: [t] })).data.rows[t]
+  is('they come with everything else that is fetched', (await fetched(boss, 'money')).filter((m) => m.id === j.id).map((m) => [m.due_on, m.invoice_words, Number(m.reverse_rate), m.reminded_on, m.papers]), [Object.values(whole)])
+  is('and not to an employee on the job, who cannot change them', [await fetched(sam2, 'money'), (await sam2.set(`cp_money?id=eq.${j.id}`, { due_on: today(30) })).rows, (await money()).due_on], [undefined, 0, today(-6)])
+  await boss.del(`cp_money?id=eq.${j.id}`)
+  // and each of several, on a job by the hour
+  await boss.add('cp_money', { id: j.id, basis: 'hourly', rate_pence: 4500, markup: 15, vat_rate: 20 })
+  const one = (await boss.add('cp_charges', { job_id: j.id, on_day: today(-3), number: `${j.number}-1`, labour_pence: 9000, vat_pence: 1800 })).data[0]
+  const two = (await boss.add('cp_charges', { job_id: j.id, on_day: today(-1), number: `${j.number}-2`, labour_pence: 4500, due_on: today(13), words: 'The second visit', reverse_rate: 20, reminded_on: today() })).data[0]
+  const charge = async (x) => (await boss.get(`cp_charges?id=eq.${x.id}&select=due_on,words,reverse_rate,reminded_on`)).data[0]
+  is('each of several has its own', [await charge(one), await charge(two)], [{ due_on: null, words: '', reverse_rate: null, reminded_on: null }, { due_on: today(13), words: 'The second visit', reverse_rate: 20, reminded_on: today() }])
+  await boss.set(`cp_charges?id=eq.${one.id}`, { due_on: today(4), reminded_on: today() })
+  is('and being reminded of one changes nothing of what has been invoiced', (await boss.get(`cp_money?id=eq.${j.id}&select=invoice_pence,vat_pence,invoiced_on,due_on`)).data, [{ invoice_pence: 13500, vat_pence: 1800, invoiced_on: today(-1), due_on: null }])
+  is('within reason, those as well', [(await boss.set(`cp_charges?id=eq.${two.id}`, { words: 'x'.repeat(2001) })).ok, (await boss.set(`cp_charges?id=eq.${two.id}`, { reverse_rate: 101 })).ok], [false, false])
+  is('an employee has none of them', [await fetched(sam2, 'charges'), (await sam2.set(`cp_charges?id=eq.${two.id}`, { words: 'Free' })).rows], [undefined, 0])
+  // when somebody was asked about a certificate that is due again
+  const c = (await boss.add('cp_certs', { job_id: j.id, kind: 'EICR', number: 'E-90', next_on: today(20) })).data[0]
+  is('nobody has been asked about a certificate until they have', c.asked_on ?? (await boss.get(`cp_certs?id=eq.${c.id}&select=asked_on`)).data[0].asked_on, null)
+  await boss.set(`cp_certs?id=eq.${c.id}`, { asked_on: today() })
+  is('and the day that they were is kept', (await fetched(boss, 'certs')).find((x) => x.id === c.id)?.asked_on, today())
+  await boss.del(`cp_jobs?id=eq.${j.id}`)
 }
 
 // ── the archive ──
@@ -1040,7 +1082,7 @@ const longAgo = (t, key, columns, by) => sql(`set session_replication_role = rep
   is('they are told, and so is the creator', [await news(sam, one1), await news(ben, one1), await news(mat, one1), await news(boss, one1)], [[`You have been assigned to ${made.number}`], [`You have been assigned to ${made.number}`], [], [`New job from Mat: ${made.number}`]])
   is('it has both of its scenes, in turn', await rows('e1', 'step,sort,called,say,words,view,pic,w,h,done_at,closed_at'), [1, 2].map((n) => ({ step: `s${n}`, sort: n, called: 'Do part 1', say: n === 1 ? 'Key is with the neighbour' : '', words: `Do part ${n}. Then tidy up.`, view: 'plan', pic: `jobs/${creators}/p${n}-${run}`, w: 4, h: 3, done_at: null, closed_at: null })))
   is('whoever is on it has them, and nobody else', [(await sam.get(`cp_scenes?job_id=eq.${one1}&select=id`)).rows, (await jo.get(`cp_scenes?job_id=eq.${one1}&select=id`)).rows, (await amy.get('cp_scenes?select=id')).rows, (await una.get('cp_scenes?select=id')).rows, (await outsider.get('cp_scenes?select=id')).rows, (await customer.get('cp_scenes?select=id')).rows, (await call('/rest/v1/cp_scenes?select=id')).ok], [2, 0, 0, 0, 0, 0, false])
-  is('they come with everything else that is on a job', [(await pull(sam, 'scenes')).filter((x) => x.job_id === one1).length, (await sam.rpc('cp_pull')).data.has], [2, ['record_only', 'scenes']])
+  is('they come with everything else that is on a job', [(await pull(sam, 'scenes')).filter((x) => x.job_id === one1).length, (await sam.rpc('cp_pull')).data.has], [2, ['record_only', 'scenes', 'invoices']])
   is('saved again as it is, nothing is sent again', [await save(mat, but('e1', (e) => ({ ...e, folder: 'Kitchen' }))), (await pull(sam, 'scenes', new Date(Date.now() + 1000).toISOString())).length], [true, 0])
 
   // the pictures

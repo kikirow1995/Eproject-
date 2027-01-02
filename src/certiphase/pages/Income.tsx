@@ -9,6 +9,7 @@ import { Card, Empty, Item, Sheet } from '../ui/kit'
 import { jobsSaid, STEP, useComing } from '../ui/income'
 import { Dotted } from '../ui/jobbits'
 import { close, go } from '../ui/nav'
+import { Late, useDues } from '../ui/owing'
 
 /** What each of them is, under its name. */
 const WHAT: Record<Step, string> = {
@@ -23,6 +24,7 @@ const LIST: Partial<Record<Step, string>> = { ready: 'finished', owed: 'owed' }
 export function IncomeSheet({ step }: { step?: Step }) {
   const all = useCp((s) => s.all)
   const is = useComing()
+  const dues = useDues()
   const bare = Object.values(all.jobs).filter((j) => (isLive(j) || j.status === 'finished') && !isHourly(all.money[j.id]) && worthOf(all, j.id) === null).sort((a, b) => (a.number < b.number ? 1 : -1))
   const to = (id: ID) => (close(), go('job', { id, tab: 'money' }))
   const line = (id: ID) => {
@@ -52,6 +54,7 @@ export function IncomeSheet({ step }: { step?: Step }) {
                   <span style={{ textAlign: 'right' }}>
                     <b className="cp-b cp-num">{pounds(x.pence)}</b>
                     {x.vat > 0 && <span className="cp-3 cp-sm cp-num" style={{ display: 'block' }}>{pounds(x.pence - x.vat)} before VAT</span>}
+                    {s === 'owed' && dues.has(x.job) && <span style={{ display: 'block' }}><Late late={dues.get(x.job)!.late} /></span>}
                   </span>
                 </Item>
               ))}

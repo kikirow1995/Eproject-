@@ -1,6 +1,6 @@
 // Where everything is: the pages there are for the creator, and for everybody else.
 
-import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
+import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import { useWaiting } from '../data/feedback'
 import { stop, theHost, useCp } from '../data/store'
 import { naming, toGo } from '../data/waiting'
@@ -33,6 +33,7 @@ const BOSS: Group[] = [
       { page: 'calendar', name: 'Calendar', icon: CalendarDays },
       { page: 'jobs', name: 'Jobs', icon: BriefcaseBusiness, has: ['job'], count: 'jobs' },
       { page: 'tasks', name: 'Tasks', icon: ListTodo, count: 'tasks' },
+      { page: 'materials', name: 'Materials', icon: Package, also: 'parts stock buy order required shopping list wholesaler' },
       { page: 'archive', name: 'Job archive', icon: Archive },
       { page: 'clients', name: 'Clients', icon: UserRound, has: ['client'] },
       { page: 'certs', name: 'Certificates', icon: FileBadge },
@@ -76,6 +77,7 @@ const REST: Group[] = [
       { page: 'calendar', name: 'Calendar', icon: CalendarDays },
       { page: 'jobs', name: 'Jobs', icon: BriefcaseBusiness, has: ['job'] },
       { page: 'tasks', name: 'Tasks', icon: ListTodo, count: 'tasks' },
+      { page: 'materials', name: 'Materials', icon: Package, also: 'parts stock buy order required shopping list wholesaler' },
       { page: 'times', name: 'Timesheet', icon: Clock, count: 'times' },
       { page: 'certs', name: 'Certificates', icon: FileBadge },
       { page: 'training', name: 'Training', icon: GraduationCap, also: 'lessons courses learning' },

@@ -31,7 +31,7 @@ export const papersFrom = (lines: readonly PaperLine[]): Paper[] =>
     const i = x.invoice
     if (!i) return x.direct ? [] : [quote]
     const due = pence(i.net ?? x.net ?? x.total)
-    const bill: Paper = { id: `${x.id}:invoice`, kind: 'invoice', number: i.no, title: x.title, step: i.step, on: day(i.date), net: due, vat: pence(i.total ?? x.total) - due, ...(i.paid ? { paid: pence(i.paid) } : {}), ...(x.of ? { of: x.of } : {}) }
+    const bill: Paper = { id: `${x.id}:invoice`, kind: 'invoice', number: i.no, title: x.title, step: i.step, on: day(i.date), net: due, vat: pence(i.total ?? x.total) - due, ...(day(i.due) ? { due: day(i.due)! } : {}), ...(i.paid ? { paid: pence(i.paid) } : {}), ...(x.of ? { of: x.of } : {}) }
     return x.direct ? [bill] : [quote, bill]
   })
 /** Whether a line was made before the figures without VAT were kept with it. */

@@ -1,15 +1,17 @@
-// Everything there is about a job, to keep outside the app: a full record as a PDF, and with it every photo,
-// certificate, invoice and paper, in folders. Only the creator has this, as it has the money in it.
+// Everything there is about a job, to keep outside the app: a full record as a PDF, its invoices, and with them every photo,
+// certificate, receipt and paper, in folders. Only the creator has this, as it has the money in it.
 
 import { bitsOf } from '../model/archive'
+import { invoicesAt, payOf } from '../model/invoice'
 import { called, certName, clientOf } from '../model/jobs'
 import { originalOf } from '../model/own'
 import { thereAt, worksOf } from '../model/scenes'
 import type { Filed, FileKind, ID } from '../model/types'
 import { dayOf } from '../model/when'
 import { blobOf } from './files'
+import { invoicePdf } from './invoice'
 import { jobRecord } from './report'
-import { useCp } from './store'
+import { choicesNow, theHost, useCp } from './store'
 import { apart, fileName, type Packed, zip } from './zip'
 
 const FOLDER: Partial<Record<FileKind, [folder: string, name: string]>> = {
@@ -67,10 +69,13 @@ export async function jobFile(id: ID, step: (done: number, of: number) => void =
   const j = all.jobs[id]
   const top = fileName([j.number, clientOf(j, all.clients)?.name, called(j)].filter(Boolean).join(' - '), 110)
   const files = filesOf(id)
+  const pay = payOf(choicesNow(), theHost().eproject?.paying?.())
+  const bills = invoicesAt(all, id, pay.days)
+  const of = files.length + bills.length + 1
   const got: Packed[] = []
   const lost: string[] = []
   let done = 0
-  step(0, files.length + 1)
+  step(0, of)
   // a few at a time, so that a phone is not asked to hold them all twice over
   const line = [...files]
   await Promise.all(
@@ -81,13 +86,19 @@ export async function jobFile(id: ID, step: (done: number, of: number) => void =
         } catch {
           lost.push(x.name)
         }
-        step(++done, files.length + 1)
+        step(++done, of)
       }
     }),
   )
+  const names = new Set<string>()
+  for (const x of bills) {
+    const made = await invoicePdf(x, pay, !!x.charge)
+    got.push({ name: `${top}/${apart(names, `Invoices/${fileName(made.name.replace(/\.pdf$/, ''))}.pdf`)}`, blob: made.blob, at: new Date() })
+    step(++done, of)
+  }
   const record = await jobRecord(id)
   const missed: Packed[] = lost.length ? [{ name: `${top}/Files not included.txt`, blob: new Blob([`These files could not be downloaded when this copy was made. They are still in the app.\r\n\r\n${lost.join('\r\n')}\r\n`], { type: 'text/plain' }) }] : []
   const blob = await zip([{ name: `${top}/Job record.pdf`, blob: record.blob }, ...got.sort((a, b) => (a.name < b.name ? -1 : 1)), ...missed])
-  step(files.length + 1, files.length + 1)
+  step(of, of)
   return { blob, name: `${top} ${dayOf(new Date().toISOString())}.zip`, files: got.length + 1, lost }
 }

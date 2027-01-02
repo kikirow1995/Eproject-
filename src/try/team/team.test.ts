@@ -153,9 +153,13 @@ describe('the made-up company', () => {
     const [sams, alexs] = [backendFor(world, { id: SAM, boss: false }, () => false), backendFor(world, { id: ALEX, boss: true }, () => false)]
     const s = Object.values(world.all.settings)[0]
     const theirs = async () => (await sams.pull()).rows.materials!.filter((m) => m.by_id !== SAM).map((m) => m.pence)
-    expect(await theirs()).toEqual([undefined])
+    // how many there are goes by which jobs they are on that day
+    const before = await theirs()
+    expect([before.length > 0, before.every((p) => p === undefined)]).toEqual([true, true])
     await alexs.send({ id: '1', do: 'set', t: 'settings', key: s.id, row: { data: { ...s.data, costs_seen: true } } })
-    expect(await theirs()).toEqual([6450])
+    const after = await theirs()
+    expect(after).toContain(6450)
+    expect([after.length, after.every((p) => typeof p === 'number')]).toEqual([before.length, true])
     expect((await sams.pull()).rows.money).toBeUndefined()
   })
 
@@ -194,7 +198,7 @@ describe('what there is to try in it', () => {
     }
     expect(TEAM_TASKS.filter((t) => t.run).map((t) => t.id).sort()).toEqual([...CAN].sort())
     // whatever is not told by looking has to be pressed, or says for itself when it goes wrong
-    expect(TEAM_TASKS.filter((t) => !t.worked).map((t) => t.id)).toEqual(['employee/find', 'certiphase/file', 'certiphase/income', 'certiphase/reports', 'certiphase/wages', 'certiphase/training', 'certiphase/find'])
+    expect(TEAM_TASKS.filter((t) => !t.worked).map((t) => t.id)).toEqual(['employee/coming', 'employee/find', 'certiphase/tell', 'certiphase/file', 'certiphase/send', 'certiphase/income', 'certiphase/reports', 'certiphase/wages', 'certiphase/training', 'certiphase/find'])
   })
   it('has not gone through before anybody has been there', () => {
     for (const t of TEAM_TASKS) if (t.worked) expect(t.worked(NONE, NONE), t.id).toMatch(/^[A-Z].*\.$/)

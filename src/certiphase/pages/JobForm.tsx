@@ -4,17 +4,19 @@ import { Check, Copy, Plus, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { clashes, usual } from '../data/acts'
 import { BLANK, type ClientDraft, makeJob, type Priced, saveJob as doSaveJob, UNPRICED } from '../data/doing'
-import { add, change, del, set, theHost, useChoices, useCp, useRow, useRows, useSettings, useTeam } from '../data/store'
+import { add, change, del, set, theHost, useChoices, useCp, useMe, useRow, useRows, useSettings, useTeam } from '../data/store'
 import { CLIENT_KIND } from '../model/choices'
-import { inOneLine, matches, nextNumber, onlyChanged, plainName, textTo, whatsappTo } from '../model/jobs'
+import { inOneLine, matches, nextNumber, onlyChanged, plainName } from '../model/jobs'
+import { goesTo, peopleOf, wordsFor } from '../model/message'
 import { isPart } from '../model/scenes'
 import { saysMore } from '../model/there'
 import type { Client, ClientKind, ID, Job } from '../model/types'
-import { addDays, at, dayOf, endsAt, long, nextDay, short, timeOf, today } from '../model/when'
-import { Area, Btn, Card, Chip, Choose, cls, Field, firstName, LinkBtn, Note, numberIn, Sheet, Text, Tick, Toggle, Who } from '../ui/kit'
+import { addDays, at, dayOf, endsAt, nextDay, short, timeOf, today } from '../model/when'
+import { Area, Btn, Card, Chip, Choose, cls, Field, firstName, Note, numberIn, Sheet, Text, Tick, Toggle, Who } from '../ui/kit'
 import { Dotted } from '../ui/jobbits'
 import { useDrawn } from '../ui/linked'
 import { close, go, oops, open, say } from '../ui/nav'
+import { SendBy } from '../ui/send'
 import { Pricing } from './Charges'
 import { BookIn } from './later'
 
@@ -272,10 +274,12 @@ const SiteFields = ({ x, put }: { x: Pick<Job, 'site' | 'address' | 'postcode' |
 function Made({ id, meant }: { id: ID; meant?: { starts: string; ends: string } }) {
   const j = useRow('jobs', id)
   const c = useRow('clients', j?.client_id)
-  const choices = useChoices()
+  const { company } = useChoices()
+  const me = useMe()
   const v = useRows('visits').find((x) => x.job_id === id)
   if (!j) return null
-  const words = `Hello${c?.contact || c?.kind === 'home' ? ` ${c?.contact || c?.name}` : ''}, your ${v ? 'appointment' : 'job'} with ${choices.company.name} is ${v ? `confirmed for ${long(dayOf(v.starts))}` : 'booked'}. Your job number is ${j.number}.${choices.company.phone ? ` If you have any questions, please call ${choices.company.phone}.` : ''}`
+  const to = goesTo('booked', peopleOf(j, c))
+  const { subject, words } = wordsFor('booked', { company, me: me.name, to, job: j, client: c, visit: v })
   return (
     <Sheet mid title="Job created" foot={<Btn as="lead" onClick={close}>Done</Btn>}>
       <div className="cp-row" style={{ gap: 14 }}>
@@ -293,13 +297,10 @@ function Made({ id, meant }: { id: ID; meant?: { starts: string; ends: string } 
           Not scheduled: nobody is assigned for {short(dayOf(meant.starts))}, {timeOf(meant.starts)} to {timeOf(meant.ends)}.
         </Note>
       )}
-      {c?.phone && (
+      {to && (to.phone || to.email) && (
         <div className="cp-field">
-          <span className="cp-label">Send confirmation to client</span>
-          <div className="cp-btns">
-            <LinkBtn href={`${textTo(c.phone)}?&body=${encodeURIComponent(words)}`}>Text message</LinkBtn>
-            <LinkBtn href={`${whatsappTo(c.phone)}?text=${encodeURIComponent(words)}`} target="_blank" rel="noreferrer">WhatsApp</LinkBtn>
-          </div>
+          <span className="cp-label">Send confirmation to {to.name || 'the site contact'}</span>
+          <div className="cp-btns"><SendBy small to={to} subject={subject} words={words} /></div>
         </div>
       )}
     </Sheet>

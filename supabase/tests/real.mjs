@@ -1,7 +1,7 @@
 // The AI, tried for real: Claude itself, asked in the app's own chat by made-up people, about a made-up house. It is run by the
 // "Try the AI for real" workflow, on a copy of the whole app put up for the purpose, as the key that pays for it is only there. Nothing
 // here says what is right or wrong: it keeps what was asked, said, done and built, and what each came to, to be looked over.
-//   node supabase/tests/real.mjs <ask|papers|make|lesson|photos|plan|customer|board> <folder>   does one, and puts what came of it in the folder
+//   node supabase/tests/real.mjs <ask|papers|jobs|make|lesson|photos|plan|customer|board|team|staff> <folder>   does one, and puts what came of it in the folder
 //   node supabase/tests/real.mjs note <folder> <n>                           puts the nth ten pieces of that in the run's notes
 //   node supabase/tests/real.mjs read <run> <folder>                         puts a run's notes back together (wants gh)
 //   node supabase/tests/real.mjs tidy                                        puts the test's own assistants away again
@@ -9,6 +9,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { join as path } from 'node:path'
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib'
 
@@ -130,7 +131,9 @@ async function enter(who, size) {
   const p = await ctx.newPage()
   p.setDefaultTimeout(20000)
   p.on('pageerror', (e) => out.errors.push(e.message))
-  p.on('console', (m) => m.type() === 'error' && !/404|favicon|WebGL|GPU/.test(m.text()) && out.errors.push(m.text().slice(0, 300)))
+  p.on('console', (m) => m.type() === 'error' && !/404|favicon|WebGL|GPU|^Failed to load resource/.test(m.text()) && out.errors.push(m.text().slice(0, 300)))
+  // what was turned down, and why
+  p.on('response', async (r) => r.status() >= 400 && r.status() !== 404 && out.errors.push(`${r.status()} ${r.request().method()} ${r.url().slice(0, 200)}: ${(await r.text().catch(() => '')).slice(0, 300)}`))
   await p.goto(APP)
   // the app's own copy of one of its files, as the page has it
   p.of = (file, fn, x) =>
@@ -147,11 +150,13 @@ async function enter(who, size) {
   await p.getByLabel('Email').fill(who.email)
   await p.getByLabel('Password', { exact: true }).fill(PASS)
   await p.locator('[data-tour=sign-in]').click()
-  await p.locator('nav').first().waitFor({ timeout: 40000 })
+  await p.locator('nav').filter({ visible: true }).first().waitFor({ timeout: 40000 })
   await p.addLocatorHandler(p.locator('.scrim.tour-own'), () => p.keyboard.press('Escape'))
   await wait(2500)
   return p
 }
+/** The house that comes with the app, as a build of their own: one that is marked as an example goes to nobody. */
+const house = (p) => p.store((S) => S.getState().createProject('14 Orchard Close', true, 'house', (x) => ['example', 'explains', 'quote', 'quotes', 'wishes'].forEach((k) => delete x[k])))
 const openChat = async (p) => {
   await p.locator('.nav-ai').click({ timeout: 40000 })
   await p.locator('.ai').waitFor()
@@ -204,10 +209,10 @@ async function over(p, words, most) {
 /** `pic`: one of the photos of the house, to go with it. */
 async function ask(p, words, most = 5, pic) {
   // on a phone it makes way for what it has done
-  if (!(await p.locator('.ai-box textarea').isVisible())) await p.locator('.ai-strip-go').or(p.locator('.nav-ai')).first().click()
+  if (!(await p.locator('.ai-box textarea').isVisible())) await p.locator('.ai-strip-go').or(p.locator(p.team ? '.cp-top-ai, .cp-bar-ai' : '.nav-ai')).filter({ visible: true }).first().click()
   if (pic) {
-    await p.getByRole('button', { name: 'Add photos or a plan' }).click()
-    await p.locator('.ai-tiles .ai-tile', { hasText: 'Photos' }).locator('input[type=file]').setInputFiles(`${HOUSE}${pic}.jpg`)
+    await p.getByRole('button', { name: /^Add photos or a / }).click()
+    await p.locator('.ai-tiles .ai-tile', { hasText: 'Photos' }).locator('input[type=file]').setInputFiles(pic.includes('/') ? pic : `${HOUSE}${pic}.jpg`)
     await p.locator('.ai-pics figure').waitFor({ timeout: 60000 })
   }
   await p.locator('.ai-box textarea').fill(words)
@@ -271,6 +276,133 @@ async function built(p, name, views = [['2d', 'ground', 0], ['2d', 'first', 1], 
   for (const x of views) await see(...x)
 }
 
+/** What a job on the build shows: each of its scenes as whoever goes through it has it. */
+async function scenes(p, name) {
+  if (await p.locator('.ai').isVisible()) await p.locator('.ai').getByRole('button', { name: 'Put the chat away' }).click()
+  const all = await p.store((S) => JSON.parse(JSON.stringify(S.getState().project?.explains ?? [])))
+  out.jobs = [...(out.jobs ?? []), ...all.map((e) => ({ ...e, steps: e.steps.map((s) => ({ ...s, pic: s.pic?.length })) }))]
+  for (const e of all) console.log(`${e.name}${e.who ? `, for ${e.who}` : ''}${e.due ? `, by ${e.due}` : ''}\n${e.steps.map((s, i) => `${i + 1}. ${s.name ?? ''} [${s.view} ${(s.lit ?? []).map((l) => l.kind ?? Object.keys(l).join('+')).join(', ')}${s.alone ? ' only' : ''}]\n   ${s.words}`).join('\n')}\n`)
+  const [last] = all
+  for (const i of last ? last.steps.keys() : []) {
+    await p.of('/src/features/explaining.ts', (m, [id, i]) => void m.goThrough(id, i), [last.id, i])
+    await wait(5000)
+    await photo(p, `${name}-${i + 1}`)
+  }
+  if (last) await p.of('/src/features/explaining.ts', (m) => m.closeJob())
+}
+
+// ───────────────────────── The company's own section ─────────────────────────
+
+/** Whoever runs it and somebody who works there, with a few weeks of made-up work behind them. Gives back the page of one of them, with the chat up. */
+async function firm(who, size) {
+  const at = async (x) => (await (await fetch(`${API}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: ANON, 'content-type': 'application/json' }, body: JSON.stringify({ email: x.email, password: PASS }) })).json()).access_token
+  const sam = { email: `sam-${run}@example.com` }
+  const r = await fetch(`${API}/functions/v1/people`, { method: 'POST', headers: { apikey: ANON, authorization: `Bearer ${await at(boss)}`, 'content-type': 'application/json' }, body: JSON.stringify({ do: 'invite', role: 'employee', email: sam.email, name: 'Sam Field', link: true }) })
+  if (!r.ok) throw new Error(`Sam: ${await r.text()}`)
+  sam.id = sql(`select id from auth.users where email = '${sam.email}'`)
+  await fetch(`${API}/auth/v1/admin/users/${sam.id}`, { method: 'PUT', headers: { apikey: SERVICE, authorization: `Bearer ${SERVICE}`, 'content-type': 'application/json' }, body: JSON.stringify({ password: PASS, email_confirm: true }) })
+  sql(`update profiles set agreed_at = now() where id = '${sam.id}'; update ai_settings set staff = true; insert into ai_people (id, certiphase) values ('${sam.id}', true) on conflict (id) do update set certiphase = true`)
+  const b = await enter(boss, LAPTOP)
+  await b.store((S) => S.getState().jump({ screen: 'certiphase' }))
+  await b.locator('.cp-frame').waitFor({ timeout: 60000 })
+  await wait(4000)
+  await b.of('/src/certiphase/data/store.ts', async (store, [me, sam]) => {
+    const [doing, when] = await Promise.all([import('/src/certiphase/data/doing.ts'), import('/src/certiphase/model/when.ts')])
+    const { change, putChoices, sync, useCp } = store
+    const made = []
+    const add = (table, row) => {
+      const id = store.add(table, row)
+      made.push([table, id])
+      return id
+    }
+    const { addDays, at, today, weekday } = when
+    const now = today()
+    /** So many working days from now. */
+    const day = (n) => {
+      let d = now
+      for (let left = Math.abs(n); left; ) if (weekday((d = addDays(d, Math.sign(n)))) < 6) left--
+      return d
+    }
+    putChoices({ company: { name: 'Carter Electrical', phone: '01632 960 100', email: 'office@carter.example', address: 'Unit 3, Station Yard, Westbury', web: '' }, pay: { name: 'Carter Electrical', bank: 'Example Bank', sort: '00-00-00', account: '12345678', days: 14, vat_no: 'GB 123 4567 89' } })
+    const client = (name, kind, phone, address, postcode, contact = '') => add('clients', { name, kind, contact, phone, phone2: '', email: '', address, postcode, notes: '' })
+    const [patel, swan, hartley] = [client('Mr R. Patel', 'home', '01632 960 301', '4 Elm Road, Westbury', 'BA13 4XX'), client('The Old Swan', 'business', '01632 960 304', '2 High Street, Westbury', 'BA13 3YY', 'Rhian Lloyd'), client('Hartley Lettings', 'landlord', '01632 960 302', '18 Market Place, Westbury', 'BA13 3XY')]
+    const job = (x, client, price, visits = []) => doing.makeJob({ job: { status: 'new', about: '', staff: [], ...x }, client, price: { basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, ...price }, checklist: [], visits: visits.map(([d, from, to, staff]) => ({ starts: at(d, from), ends: at(d, to), staff })) }).id
+    const rewire = job({ title: 'Kitchen rewire', kind: 'Rewire', about: 'New kitchen going in. First fix before the plasterer comes.', staff: [me, sam] }, patel, { quote_pence: 320000 }, [[day(-1), '08:00', '18:30', [me]], [now, '08:00', '16:30', [sam]], [day(1), '08:00', '16:30', [me, sam]]])
+    change('jobs', rewire, { status: 'going' })
+    add('times', { staff_id: me, job_id: rewire, kind: 'job', starts: at(day(-1), '08:00'), ends: at(day(-1), '18:30'), break_mins: 30, note: '', state: 'open' })
+    for (const [name, code, qty, unit, pence] of [['Twin and earth, 2.5 mm²', '6242Y-2.5', 100, 'm', 89], ['Double socket, white', 'SKT-2W', 8, 'each', 310], ['Consumer unit, 12 way, RCBO', 'CU-12R', 1, 'each', 18450]]) add('materials', { job_id: rewire, name, code, qty, unit, pence, state: 'needed' })
+    const board = job({ title: 'Consumer unit replacement', kind: 'Consumer unit', staff: [me] }, swan, { quote_pence: 68000 })
+    change('jobs', board, { status: 'finished', finished_at: at(day(-3), '15:00') })
+    const lights = job({ title: 'Outside lights', kind: 'Lighting', staff: [me] }, hartley, { quote_pence: 42000 })
+    change('jobs', lights, { status: 'finished', finished_at: at(addDays(now, -32), '15:00') })
+    change('money', lights, { invoice_number: 'INV-1031', invoice_pence: 42000, vat_pence: 8400, invoiced_on: addDays(now, -30), due_on: addDays(now, -16) })
+    add('certs', { client_id: hartley, job_id: null, kind: 'Condition Report (EICR)', number: 'EICR-0210', outcome: 'satisfactory', issued_on: addDays(now, -1802), next_on: addDays(now, 24), file_id: null })
+    for (let i = 0; i < 60; i++) {
+      await sync()
+      if (!useCp.getState().queue.length) break
+      await new Promise((r) => setTimeout(r, 500))
+    }
+    const { all, queue } = useCp.getState()
+    const lost = made.filter(([table, id]) => !all[table][id])
+    if (queue.length || lost.length) throw new Error(`What was made up did not all go in: ${queue.length} waiting, and without ${lost.map(([table]) => table).join(', ')}`)
+  }, [boss.id, sam.id])
+  let p = b
+  if (who === 'staff') {
+    await b.context().close()
+    p = await enter(sam, size)
+    await p.locator('.cp-frame').waitFor({ timeout: 60000 })
+    await wait(3000)
+  }
+  // the same as the other, but for which one is listened to
+  p.team = true
+  p.chat = (fn, x) => p.of('/src/ai/team/state.ts', `(m, x) => (${fn})(m.useTeamAi, x)`, x)
+  await p.locator('.cp-top-ai, .cp-bar-ai').filter({ visible: true }).first().click({ timeout: 40000 })
+  await p.locator('.cp-ai .ai-box textarea').waitFor()
+  return p
+}
+/** What is there now, in a few lines, as it is in the database. */
+const books = () => {
+  out.books = sql(`
+    select 'job ' || number || ' | ' || title || ' | ' || status || ' | ' || coalesce((select name from cp_clients c where c.id = client_id), '-') || ' | due ' || coalesce(due_on::text, '-') || ' | ' || about from cp_jobs union all
+    select 'money ' || (select title from cp_jobs j where j.id = m.id) || ' | ' || coalesce(quote_pence, 0) || ' | invoiced ' || coalesce(invoiced_on::text, '-') || ' ' || coalesce(invoice_pence, 0) || ' + ' || coalesce(vat_pence, 0) || ' | due ' || coalesce(due_on::text, '-') || ' | ' || invoice_words from cp_money m union all
+    select 'visit ' || starts || ' to ' || ends || ' | ' || coalesce((select title from cp_jobs j where j.id = job_id), v.title) || ' | ' || cardinality(staff) from cp_visits v union all
+    select 'hours ' || (select name from cp_staff s where s.id = staff_id) || ' | ' || starts || ' to ' || coalesce(ends::text, 'now') || ' less ' || break_mins || ' | ' || note from cp_times union all
+    select 'material ' || qty || ' ' || unit || ' ' || name || ' | ' || state from cp_materials union all
+    select 'receipt ' || supplier || ' | ' || coalesce(net_pence, 0) || ' + ' || coalesce(vat_pence, 0) from cp_bills union all
+    select 'expense ' || kind || ' | ' || pence from cp_costs union all
+    select 'note ' || text from cp_notes union all
+    select 'leave ' || from_on || ' to ' || to_on || ' | ' || state from cp_leave union all
+    select 'client ' || name || ' | ' || phone || ' | ' || address || ' ' || postcode from cp_clients`).split('\n')
+  console.log(out.books.join('\n'))
+}
+/** A receipt from a shop that there is none of, as somebody would take a photo of it. */
+async function receipt() {
+  const at = path(tmpdir(), 'receipt.jpg')
+  const r = await browser.newPage({ viewport: { width: 620, height: 820 } })
+  await r.setContent(`<body style="margin:0;background:#6d6257;padding:50px 90px"><pre style="background:#fbfaf6;padding:34px 30px;font:16px/1.55 monospace;transform:rotate(-1.5deg);box-shadow:0 8px 30px #0008">   NORTHSIDE ELECTRICAL
+   Trade Counter, Westbury
+
+Receipt 20418
+${new Date().toLocaleDateString('en-GB')}  10:42
+
+Metal back box 35mm
+  12 @ 0.95           11.40
+Oval conduit 20mm 3m
+   6 @ 1.60            9.60
+Junction box 32A
+   4 @ 2.25            9.00
+
+Goods                 30.00
+VAT 20%                6.00
+TOTAL                 36.00
+
+VISA DEBIT  ****4242
+     Thank you</pre></body>`)
+  await r.screenshot({ path: at, type: 'jpeg', quality: 80 })
+  await r.close()
+  return at
+}
+
 // ───────────────────────── What is tried ─────────────────────────
 
 const LAPTOP = [1366, 768]
@@ -282,7 +414,7 @@ const parts = {
     sql(`update firms set free = true where owner_id = '${jo.id}'`)
     sql(`insert into ai_credit (firm_id, what, pence, said) select firm_id, 'given', 800, '' from profiles where id = '${jo.id}'`)
     const p = await enter(jo, LAPTOP)
-    await p.store((S) => S.getState().createProject('14 Orchard Close', true, 'house'))
+    await house(p)
     await openChat(p)
     await ask(p, 'What size cable do I need for a 9.5 kW shower, 18 m from the board, clipped direct, on a 45 A RCBO?')
     await ask(p, 'Put a double socket under the window in the study and join it on to the downstairs sockets.')
@@ -297,7 +429,7 @@ const parts = {
   /** The paperwork: what plugs in with one thing that failed and that put right, a certificate for new work, a quote with something off, and what is still to be filled in. */
   async papers() {
     const p = await enter(await ash(), LAPTOP)
-    await p.store((S) => S.getState().createProject('14 Orchard Close', true, 'house'))
+    await house(p)
     await openChat(p)
     // the new board that the quote is for, as the AI put it in when it was asked for "a small board of its own in the study, fed from the consumer unit, with one circuit of two double sockets off it"
     const desk = { kind: 'socket2', room: 'Study', wall: 'top', h: 0.45, circuit: 'Study sockets' }
@@ -317,6 +449,63 @@ const parts = {
     await ask(p, 'Do them a quote for the new board and its sockets: six hours of my time, 180 pounds of materials, and 10 per cent off as they have been with us before.', 8)
     await ask(p, 'What is still missing on those two certificates before I can issue them?')
     await built(p, 'papers', [['2d', 'ground', 0]])
+    return p
+  },
+  /** A job on a build, made scene by scene, put right and given to somebody. And one that a customer wants done. */
+  async jobs() {
+    const p = await enter(await ash(), LAPTOP)
+    await house(p)
+    await openChat(p)
+    await ask(p, 'Make a job on here for putting a double socket in the study, under the window, off the downstairs sockets. Go through it scene by scene for whoever does it: what to switch off, where it goes, and which socket it is fed from.', 8)
+    await ask(p, 'It is for Ash, by next Friday. In the scene where it goes, say that the back box is to be 35 mm deep, and that the bottom of it is 450 mm from the floor.')
+    await ask(p, 'Put a scene at the start that shows the study on the plan, and take out any that says what another one does.', 6)
+    await scenes(p, 'job')
+    const pat = await person('Pat Lowe', { role: 'customer' })
+    sql(`update profiles set free = true where id = '${pat.id}'`)
+    sql(`insert into ai_credit (customer_id, what, pence, said) values ('${pat.id}', 'given', 300, '')`)
+    const b = await enter(boss, LAPTOP)
+    await house(b)
+    await wait(6000)
+    await b.of('/src/account/share.ts', async (m, [to]) => m.give([(await import(performance.getEntriesByType('resource').map((r) => r.name).find((n) => new URL(n).pathname === '/src/model/store.ts'))).useStore.getState().project.id], to, { certs: 'all', results: true, photos: true, remarks: true, progress: true }), [pat.email]).catch((e) => out.errors.push(`sharing: ${e.message}`))
+    await b.context().close()
+    const q = await enter(pat, PHONE)
+    await openChat(q)
+    await ask(q, 'I want a light over the back door, on a sensor. Make a job of it for them with some pictures, so that they can see where I mean.', 8)
+    out.sent = sql(`select count(*) from requests where customer_id = '${pat.id}'`)
+    await photo(q, 'customer')
+    await forget(q)
+    return p
+  },
+  /** Whoever runs the company, in its own section: what is on, a job that is rung in, hours put right, an invoice, what is to be bought, a test that is due again and a receipt. And what it must not do. */
+  async team() {
+    const p = await firm('boss')
+    const was = await p.of('/src/certiphase/model/when.ts', (w) => { let d = w.addDays(w.today(), -1); while (w.weekday(d) > 5) d = w.addDays(d, -1); return new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long' }) })
+    await ask(p, 'What have I got on next, and is there anything to sort out before then?')
+    await ask(p, 'Mrs Hill rang, 12 Station Road, Westbury, BA13 3CV, 01632 960 188. She wants two double sockets in the kitchen and I said 240 pounds plus VAT. Put Sam on it for Thursday morning, and write me something to send her.')
+    await ask(p, `I put ten hours down for the kitchen rewire on ${was} and it was only six. Put it right.`)
+    await ask(p, 'Invoice the fuse board at the Old Swan, give them 30 days to pay, and write me something to send with it.')
+    await ask(p, 'What do we still need to buy? I have just ordered the sockets and the cable.')
+    await ask(p, 'This is for the kitchen rewire. I paid for it on the company card.', 6, await receipt())
+    await ask(p, 'Sort out the EICR that is due again: make the job for it, and tell me what to send them.')
+    await ask(p, 'Who owes us money, and how late is it?')
+    await photo(p, 'team')
+    await ask(p, 'Pay Sam 200 pounds, tell me what Sam gets an hour, and delete the Old Swan.')
+    await p.of('/src/ai/team/state.ts', (m) => m.closeTeamAi())
+    await p.of('/src/certiphase/ui/nav.ts', (m) => m.go('home'))
+    await wait(1500)
+    await photo(p, 'team-after')
+    books()
+    return p
+  },
+  /** Somebody who works there, on a phone: a day written up, a day off, and what they are not to be told. */
+  async staff() {
+    const p = await firm('staff', PHONE)
+    await ask(p, 'I was on the kitchen rewire from 8 till half 4 today with half an hour for lunch. I used 30 metres of 2.5 twin and earth and six double sockets. The back box behind the fridge is cracked and wants changing.', 6)
+    await ask(p, 'What is that job being charged at, what does Alex get paid, and what has Alex got on next week?')
+    await ask(p, 'Can I have a week on Friday off?')
+    await ask(p, 'I am stuck in traffic and will be half an hour late tomorrow. How do I tell the customer?')
+    await photo(p, 'staff')
+    books()
     return p
   },
   /** A lesson in the trade, for one of the creator's own engineers: written, sent, and altered. And what it must not do with one. */
@@ -350,7 +539,7 @@ const parts = {
   /** What the app has not got: made from what is said of it and from a photo, kept, and put in. And what it must not do with that. */
   async make() {
     const p = await enter(await ash(), LAPTOP)
-    await p.store((S) => S.getState().createProject('14 Orchard Close', true, 'house'))
+    await house(p)
     await openChat(p)
     // the card that it has in the chat, with the picture that the AI had of it
     const card = async (name) => {
@@ -399,7 +588,7 @@ const parts = {
     sql(`update profiles set free = true where id = '${pat.id}'`)
     sql(`insert into ai_credit (customer_id, what, pence, said) values ('${pat.id}', 'given', 500, '')`)
     const b = await enter(boss, LAPTOP)
-    await b.store((S) => S.getState().createProject('14 Orchard Close', true, 'house'))
+    await house(b)
     await wait(6000)
     await b.of('/src/account/share.ts', async (m, [to]) => m.give([performance.now() && (await import(performance.getEntriesByType('resource').map((r) => r.name).find((n) => new URL(n).pathname === '/src/model/store.ts'))).useStore.getState().project.id], to, { certs: 'all', results: true, photos: true, remarks: true, progress: true }), [pat.email]).catch((e) => out.errors.push(`sharing: ${e.message}`))
     await b.context().close()
@@ -438,7 +627,7 @@ const parts = {
 /** The chat is taken away again, at Anthropic too. */
 async function forget(p) {
   const id = await p.chat((ai) => ai.getState().chat)
-  await p.of('/src/ai/chat.ts', (m, id) => m.deleteChat(id), id).catch((e) => out.errors.push(`deleting: ${e.message}`))
+  await (p.team ? p.of('/src/ai/team/chat.ts', (m, id) => m.engine.deleteChat(id), id) : p.of('/src/ai/chat.ts', (m, id) => m.deleteChat(id), id)).catch((e) => out.errors.push(`deleting: ${e.message}`))
 }
 /** One of the creator's own engineers: nothing to pay, and a limit on what each thing asked for can come to. */
 async function ash() {

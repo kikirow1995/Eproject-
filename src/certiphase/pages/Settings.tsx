@@ -3,8 +3,7 @@
 
 import { Copy, Plus, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import { set, theHost, useChoices, useCp, useLatest, useMe, useRows, useSettings } from '../data/store'
-import { choicesOf } from '../model/choices'
+import { putChoices, set, theHost, useChoices, useLatest, useMe, useRows, useSettings } from '../data/store'
 import { bankHolidays, closures, ofClosure } from '../model/holidays'
 import { nextAt, numberAt } from '../model/jobs'
 import type { Choices, Settings } from '../model/types'
@@ -13,19 +12,16 @@ import { Tag } from '../ui/brand'
 import { Dotted } from '../ui/jobbits'
 import { Btn, Card, Choose, Empty, Field, Head, Item, Live, oneOf, Seg, Stepper, Text, Toggle, WorkDays } from '../ui/kit'
 import { go, say, turn, useNav } from '../ui/nav'
+import { PayBoxes } from '../ui/payboxes'
 import { useNight } from '../ui/ways'
 import { LinkCard } from './Linked'
 
 const TABS = ['company', 'numbers', 'day', 'lists'] as const
-/** Change some of what is chosen, and leave the rest as it is at the time: an Undo can come after something else has been changed. */
-function usePut(): [Choices, (x: Partial<Choices> | ((now: Choices) => Partial<Choices>)) => void, Settings | undefined] {
+/** What is chosen, and the way to change some of it. */
+function usePut(): [Choices, typeof putChoices, Settings | undefined] {
   const s = useSettings()
   const c = useChoices()
-  const put = (x: Partial<Choices> | ((now: Choices) => Partial<Choices>)) => {
-    const now = useCp.getState().all.settings[s?.id ?? '']
-    if (now) set('settings', now.id, { data: { ...now.data, ...(typeof x === 'function' ? x(choicesOf(now)) : x) } })
-  }
-  return [c, put, s]
+  return [c, putChoices, s]
 }
 const Line = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
   <label className="cp-field">
@@ -60,15 +56,18 @@ function Company() {
   const co = (k: keyof Choices['company']) => ({ value: c.company[k], save: (v: string) => put({ company: { ...c.company, [k]: v } }) })
   return (
     <div className="cp-cols even">
-      <Card title="Company details">
-        <div className="cp-col">
-          <Line label="Company name"><Live {...co('name')} /></Line>
-          <div className="cp-two"><Line label="Phone"><Live type="tel" {...co('phone')} /></Line><Line label="Email"><Live type="email" {...co('email')} /></Line></div>
-          <Line label="Address"><Live area {...co('address')} /></Line>
-          <Line label="Website"><Live {...co('web')} /></Line>
-          <p className="cp-hint">Shown on job reports and customer messages.</p>
-        </div>
-      </Card>
+      <div className="cp-col">
+        <Card title="Company details">
+          <div className="cp-col">
+            <Line label="Company name"><Live {...co('name')} /></Line>
+            <div className="cp-two"><Line label="Phone"><Live type="tel" {...co('phone')} /></Line><Line label="Email"><Live type="email" {...co('email')} /></Line></div>
+            <Line label="Address"><Live area {...co('address')} /></Line>
+            <Line label="Website"><Live {...co('web')} /></Line>
+            <p className="cp-hint">Shown on invoices, job reports and customer messages.</p>
+          </div>
+        </Card>
+        <Card title="Invoices"><PayBoxes /></Card>
+      </div>
       <div className="cp-col">
         <LinkCard />
         <Card title="Customer reviews">

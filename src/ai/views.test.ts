@@ -3,9 +3,9 @@
 import { describe, expect, it } from 'vitest'
 import { faceFor, frame, onFace } from '../model/faces'
 import { buildDemo } from '../model/demo'
-import { pointInPoly, roomForItem, v } from '../geom/geom'
+import { interiorPoint, pointInPoly, roomForItem, v } from '../geom/geom'
 import { pointKind } from '../model/catalog'
-import type { Lit, Project } from '../model/types'
+import type { Level, Lit, Project, Vec2 } from '../model/types'
 import { lookAt, sees, spotsOf, type Look } from './views'
 
 const p = buildDemo()
@@ -97,6 +97,38 @@ describe('a scene', () => {
       return [got.eye[0] - got.to[0], got.eye[2] - got.to[2]]
     }
     expect([way('left')[0] < 0, way('right')[0] > 0, way('top')[1] < 0, way('bottom')[1] > 0]).toEqual([true, true, true, true])
+  })
+  it('has no wall in the way in 3D, of a thing or of the middle of a room', () => {
+    /** How far the top of the walls comes up over the line from there to whoever looks: more than nothing, and it is behind one. */
+    const behind = (q: Project, l: Level, at: Vec2 & { h: number }, { from }: Look): number => {
+      if (from?.mode !== '3d') throw new Error('not in 3D')
+      const [x, z] = [from.eye[0] - from.to[0], from.eye[2] - from.to[2]]
+      const way = Math.atan2(z, x) - (q.buildings.find((b) => b.levels.includes(l))!.rotation * Math.PI) / 180
+      const [d, up] = [v(Math.cos(way), Math.sin(way)), (from.eye[1] - from.to[1]) / Math.hypot(x, z)]
+      let most = -Infinity
+      for (const { open, poly } of l.rooms)
+        for (const [i, a] of open ? [] : poly.entries()) {
+          const b = poly[(i + 1) % poly.length]
+          const s = v(b.x - a.x, b.y - a.y)
+          const k = d.x * s.y - d.y * s.x
+          const off = ((a.x - at.x) * s.y - (a.y - at.y) * s.x) / k
+          const along = ((a.x - at.x) * d.y - (a.y - at.y) * d.x) / k
+          if (off > 0.1 && along >= 0 && along <= 1) most = Math.max(most, l.height - at.h - off * up)
+        }
+      return most
+    }
+    for (const turned of [0, 35]) {
+      const q: Project = structuredClone(p)
+      for (const b of q.buildings) b.rotation = turned
+      for (const b of q.buildings) for (const l of b.grounds ? [] : b.levels) {
+        for (const r of l.rooms) expect(behind(q, l, { ...interiorPoint(r.poly), h: 0 }, look(lookAt(q, [], { view: '3d', at: { b, l, r } }))), `${turned} ${r.name}`).toBeLessThanOrEqual(0)
+        for (const x of q.points.filter((y) => y.levelId === l.id)) {
+          const [s] = spotsOf(q, [thing(x.id)])
+          const at = s.wall ? { h: s.h, x: s.x + Math.cos(s.angle) * 0.06, y: s.y + Math.sin(s.angle) * 0.06 } : s
+          expect(behind(q, l, at, look(lookAt(q, [thing(x.id)], { view: '3d' }))), `${turned} ${x.kind} ${x.x},${x.y}`).toBeLessThanOrEqual(0)
+        }
+      }
+    }
   })
   it('goes by where a building is stood, and which way it is turned', () => {
     const q: Project = structuredClone(p)

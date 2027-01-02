@@ -430,7 +430,7 @@ async function tidy(): Promise<void> {
 function older(o: Change): Change | undefined {
   const { full, newest, hourly, latest, has } = useCp.getState()
   if ((!full && LATER.includes(o.t)) || (!newest && NEWEST.includes(o.t)) || (!hourly && HOURLY.includes(o.t)) || (!latest && LATEST.includes(o.t))) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
-  const off = [...((!full && LATER_IN[o.t]) || []), ...((!hourly && HOURLY_IN[o.t]) || []), ...((!latest && LATEST_IN[o.t]) || []), ...(SINCE_IN[o.t] ?? []).filter((k) => !has.includes(k)), ...(PRICED[o.t] ? ['untold'] : [])]
+  const off = [...((!full && LATER_IN[o.t]) || []), ...((!hourly && HOURLY_IN[o.t]) || []), ...((!latest && LATEST_IN[o.t]) || []), ...(Object.entries(SINCE_IN[o.t] ?? {}) as [Since, readonly string[]][]).flatMap(([k, those]) => (has.includes(k) ? [] : those)), ...(PRICED[o.t] ? ['untold'] : [])]
   if (o.do === 'del' || !off.some((k) => k in o.row)) return o
   const row = Object.fromEntries(Object.entries(o.row).filter(([k]) => !off.includes(k)))
   return o.do === 'set' && !Object.keys(row).length ? undefined : { ...o, row }
@@ -615,6 +615,11 @@ const choices = (s: Settings | undefined): Choices => (had.from === s ? had.are 
 export const useSettings = (): Settings | undefined => useRows('settings')[0]
 export const useChoices = (): Choices => choices(useSettings())
 export const choicesNow = (): Choices => choices(settingsNow())
+/** Change some of what is chosen, and leave the rest as it is at the time: an Undo can come after something else has been changed. */
+export function putChoices(x: Partial<Choices> | ((now: Choices) => Partial<Choices>)): void {
+  const now = settingsNow()
+  if (now) set('settings', now.id, { data: { ...now.data, ...(typeof x === 'function' ? x(choicesOf(now)) : x) } })
+}
 
 export const accounts = (): Promise<Account[]> => host.backend.accounts()
 export const measuresOf = (from: Day, to: Day): Promise<Measure[]> => host.backend.measures(from, to)

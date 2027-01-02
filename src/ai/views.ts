@@ -2,7 +2,7 @@
 // above and in front of it in 3D, or stood in the room with it in sight. Sums only, so that it can be tested.
 
 import { findLevel } from '../elec/routes'
-import { bbox, centroid, dist, fromSite, levelPoints, pointInPoly, roomForItem, toSite, v } from '../geom/geom'
+import { bbox, centroid, dist, fromSite, interiorPoint, levelPoints, pointInPoly, roomForItem, toSite, v } from '../geom/geom'
 import { pointKind } from '../model/catalog'
 import { faceAngle, faceAt, faceFor, frame, onFace, roomSides, type WallFace } from '../model/faces'
 import { cablesOf, planOf, spotOfPlace } from '../model/scenes'
@@ -158,18 +158,17 @@ function wallUnder(p: Project, lit: readonly Lit[], its: readonly Spot[], r?: Ro
   return undefined
 }
 
-/** How far it is from something on a wall to what is across from that, or as much of that as matters. */
-function clearOf(l: Level, q: Spot): number {
-  const n = v(Math.cos(q.angle), Math.sin(q.angle))
-  const at = (k: number) => v(q.x + n.x * k, q.y + n.y * k)
-  const r = l.rooms.find((x) => !x.open && pointInPoly(at(0.08), x.poly))
+/** How far it is from there to the next wall, going that way, or as much of that as matters. */
+function reach(l: Level, q: Vec2, way: number): number {
+  const at = (k: number) => v(q.x + Math.cos(way) * k, q.y + Math.sin(way) * k)
+  const r = l.rooms.find((x) => !x.open && pointInPoly(at(0.02), x.poly))
   if (!r) return 6
-  for (let k = 0.2; k < 6; k += 0.1) if (!pointInPoly(at(k), r.poly)) return k
+  for (let k = 0.1; k < 6; k += 0.05) if (!pointInPoly(at(k), r.poly)) return k
   return 6
 }
 const WAY: Record<Side, number> = { bottom: Math.PI / 2, top: -Math.PI / 2, left: Math.PI, right: 0 }
 
-/** From above and to one side: in front of what is on a wall, and steep enough to see over the wall across from it. */
+/** From above and to one side: in front of what is on a wall, and from where no wall stands in the way of it. */
 function solid(p: Project, at: { b: Building; l: Level }, its: readonly Spot[], a: Ask): Looked | undefined {
   const { b, l } = at
   const whole = !!a.whole || !!b.grounds || its.some((q) => q.levelId !== l.id)
@@ -186,12 +185,23 @@ function solid(p: Project, at: { b: Building; l: Level }, its: readonly Spot[], 
   const side = (f: (q: { x: number; y: number; z: number }) => number) => [Math.min(...all.map(f)), Math.max(...all.map(f))]
   const [x, y, z] = [side((q) => q.x), side((q) => q.y), side((q) => q.z)]
   const wide = Math.hypot(x[1] - x[0], z[1] - z[0])
-  // the way that most of them look out, turned a little so that it is not seen square on
+  // the way that most of them look out. Where there is none it can be any, and the front is the first to be tried
   const faces = its.filter((q) => q.wall && q.levelId === l.id)
   const out = faces.reduce((n, q) => v(n.x + Math.cos(q.angle), n.y + Math.sin(q.angle)), v(0, 0))
-  const turn = (b.rotation * Math.PI) / 180 + 0.4 + (!a.from && Math.hypot(out.x, out.y) > faces.length * 0.35 ? Math.atan2(out.y, out.x) : WAY[a.from ?? 'bottom'])
-  const over = Math.max(1.45, ...faces.map((q) => (l.height - q.h) / Math.max(0.5, clearOf(l, q)) + 0.25))
-  const up = whole ? 0.6 : Math.min(3.4, over)
+  const sides = a.from ? [WAY[a.from]] : Math.hypot(out.x, out.y) > faces.length * 0.35 ? [Math.atan2(out.y, out.x)] : whole ? [WAY.bottom] : [WAY.bottom, WAY.right, WAY.left, WAY.top]
+  // what there is to see: what is lit up on that floor, or the middle of the room
+  const on = its.filter((q) => q.levelId === l.id)
+  const see = on.length || !r ? on.map((q) => ({ ...q, ...(q.wall ? { x: q.x + Math.cos(q.angle) * 0.06, y: q.y + Math.sin(q.angle) * 0.06 } : {}) })) : [{ ...interiorPoint(r.poly), h: 0, angle: 0, wall: false }]
+  const from = (way: number) => {
+    const shown = see.filter((q) => !q.wall || Math.cos(q.angle - way) > 0.1)
+    // how steeply it has to be looked down at, for the nearest wall not to hide it
+    return { way, steep: Math.max(0, ...shown.map((q) => (l.height - q.h) / Math.max(0.5, reach(l, q, way)))), lost: see.length - shown.length }
+  }
+  // turned a little, so that it is not seen square on: to whichever side there is the more room
+  const ways = sides.flatMap((w) => [from(w + 0.4), from(w - 0.4)])
+  const best = ways.find((x) => !x.lost && x.steep <= 1.2) ?? ways.reduce((n, x) => (x.lost - n.lost || x.steep - n.steep + 0.1) < 0 ? x : n)
+  const turn = (b.rotation * Math.PI) / 180 + best.way
+  const up = whole ? 0.6 : Math.min(3.4, Math.max(1.45, best.steep + 0.25))
   const to: V3 = [(x[0] + x[1]) / 2, (y[0] + y[1]) / 2, (z[0] + z[1]) / 2]
   const more = r || !spots.length ? 1 : 2.4
   return { mode: '3d', buildingId: b.id, levelId: l.id, eye: [to[0] + Math.cos(turn) * 5, to[1] + up * 5, to[2] + Math.sin(turn) * 5], to, w: Math.max(3.6, wide + more), h: Math.max(3, wide * 0.72 + (y[1] - y[0]) + more), ...(whole ? { whole: true } : {}) }

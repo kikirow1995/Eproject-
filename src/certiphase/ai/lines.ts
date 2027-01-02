@@ -4,6 +4,7 @@
 
 import { bitsOf, isPaper, isSnap } from '../model/archive'
 import { standingOf } from '../model/charge'
+import type { Invoice, Owing } from '../model/invoice'
 import { CLIENT_KIND, COST_KIND, FILE_KIND, KIT_KIND, MATERIAL_STATE, PAY_WAY, TIME_KIND, VISIT_KIND } from '../model/choices'
 import { TIME_STATE, worked } from '../model/hours'
 import { certName, clientOf, howMany, inOneLine, nextVisit, placeOf, STATUS, town } from '../model/jobs'
@@ -88,6 +89,12 @@ export const costLine = (all: All, c: Cost, who = true): string =>
   )
 export const chargeLine = (all: All, c: Charge): string =>
   bits(`${ref(all, 'charges', c.id)} Invoice ${c.number || 'with no number'}`, on(c.on_day), `labour ${pounds(c.labour_pence)}`, `materials ${pounds(c.material_pence)}`, Number(c.other_pence) !== 0 && `${Number(c.other_pence) < 0 ? 'discount' : 'other'} ${pounds(c.other_pence)}${c.other_for ? ` for ${flat(c.other_for, 100)}` : ''}`, `VAT ${pounds(c.vat_pence)}`, `${pounds(Number(c.labour_pence) + Number(c.material_pence) + Number(c.other_pence) + Number(c.vat_pence))} in all`)
+/** When one is to be paid by, how late that is, and when its customer was last reminded. */
+export const payBy = (x: Pick<Invoice, 'due' | 'left' | 'reminded'>): string => {
+  const late = daysBetween(x.due, today())
+  return x.left > 0 ? `to be paid by ${on(x.due)}${late > 0 ? `, ${many(late, 'day')} overdue` : ''}${x.reminded ? `, last reminded ${on(x.reminded)}` : ''}` : 'paid'
+}
+export const owingLine = (all: All, x: Owing): string => bits(`Invoice ${x.number || 'with no number'}`, jobNamed(all, x.job), clientOf(all.jobs[x.job], all.clients)?.name, `${pounds(x.left)}${x.left < x.total ? ` of ${pounds(x.total)}` : ''}`, payBy(x))
 export const paymentLine = (all: All, p: Payment): string => bits(`${ref(all, 'payments', p.id)} ${Number(p.pence) < 0 ? 'Refund' : 'Payment'} ${pounds(Math.abs(Number(p.pence)))}`, on(p.on_day), PAY_WAY[p.how], p.note && `"${flat(p.note, 200)}"`)
 
 // ── the rest ──

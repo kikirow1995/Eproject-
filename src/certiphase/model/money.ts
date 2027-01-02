@@ -5,6 +5,8 @@ import type { Day, Money, Payment } from './types'
 // made once: a list of a few hundred sums is slow if each of them has to have its own
 const whole = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 })
 const exact = new Intl.NumberFormat('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+/** With the pence there however many there are, as on an invoice. */
+export const penceSaid = (pence: number): string => `${pence < 0 ? '−' : ''}£${exact.format(Math.abs(pence) / 100)}`
 /** £1,240 or £12.50: pence only when there are some. */
 export const pounds = (pence: number | null | undefined): string => {
   const p = Math.round(Number(pence) || 0)

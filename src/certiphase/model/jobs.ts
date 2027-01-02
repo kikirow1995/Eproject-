@@ -137,30 +137,34 @@ export const certName = (x: Pick<Cert, 'kind' | 'number'>): string => {
  * The certificates that say when something is due again, soonest first. A later one of its kind at the same place is its renewal, and is the one
  * that counts. One that is only filed under a client does not say which of their places it is for, so there a later one is taken for the renewal
  * of whichever was due nearest to the day it was issued, and of no more than that one: a landlord’s other houses are still to be done.
+ * What an installation was given when it was put in (an EIC) is followed by a report on it (an EICR), and never the other way about: one for a new
+ * circuit says nothing of the rest.
  */
 export function dueAgain(certs: Cert[], jobs: Record<ID, Job>): Cert[] {
-  const alike = new Map<string, { c: Cert; who?: ID; at?: string; is: string; near: string }[]>()
+  const alike = new Map<string, { c: Cert; sort: string; who?: ID; at?: string; is: string; near: string }[]>()
   for (const c of certs) {
     if (!c.next_on || c.superseded) continue
     const j = jobs[c.job_id ?? '']
     const who = c.client_id ?? j?.client_id ?? undefined
     const at = j && (plainName(j.address || j.site) || (who ? '' : undefined))
-    const key = `${c.kind}|${who}`
+    const sort = shortKind(c.kind)
+    const key = `${sort === 'EIC' ? 'EICR' : sort}|${who}`
     alike.set(key, alike.get(key) ?? [])
-    alike.get(key)!.push({ c, who, at, is: c.issued_on ?? '', near: addDays(c.next_on, -90) })
+    alike.get(key)!.push({ c, sort, who, at, is: c.issued_on ?? '', near: addDays(c.next_on, -90) })
   }
   const out: Cert[] = []
   const inOrder = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
   for (const list of alike.values()) {
     let left: typeof list = []
     for (const b of list.sort((x, y) => inOrder(x.is, y.is))) {
-      const here = left.filter((a) => b.at !== undefined && a.at === b.at)
+      const before = left.filter((a) => a.sort === b.sort || b.sort === 'EICR')
+      const here = before.filter((a) => b.at !== undefined && a.at === b.at)
       // the same one filed twice
-      if (left.some((a) => a.is === b.is && a.c.number === b.c.number && (!!b.c.number || here.includes(a)))) continue
+      if (before.some((a) => a.sort === b.sort && a.is === b.is && a.c.number === b.c.number && (!!b.c.number || here.includes(a)))) continue
       let gone = here.filter((a) => a.is < b.is)
       if (!here.length && b.who) {
         const off = (a: (typeof list)[number]) => Math.abs(daysBetween(a.c.next_on!, b.is))
-        gone = left.filter((a) => (a.at === undefined || b.at === undefined) && a.is < b.is && b.is >= a.near).sort((x, y) => off(x) - off(y)).slice(0, 1)
+        gone = before.filter((a) => (a.at === undefined || b.at === undefined) && a.is < b.is && b.is >= a.near).sort((x, y) => off(x) - off(y)).slice(0, 1)
       }
       left = [...left.filter((a) => !gone.includes(a)), b]
     }

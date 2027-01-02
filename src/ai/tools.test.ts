@@ -355,6 +355,11 @@ describe('the tools, on a job', () => {
     const was = now()
     expect((await runTool('builds', { do: 'new', name: 'Mine' })).text).toMatch(/ask_for_job asks for work to be done/)
     expect(now()).toBe(was)
+    // so with none open they are not told to start one
+    useStore.setState({ project: null })
+    expect((await runTool('look', { view: 'plan' })).text).toMatch(/^There is no build open\. Open the one that they mean/)
+    useAccount.setState({ me: { role: 'engineer' } as never })
+    expect((await runTool('look', { view: 'plan' })).text).toMatch(/^There is no build open\. Start one/)
   })
   it('fill in the form for asking again where it is up, and leave what it is about besides as it is', async () => {
     useAccount.setState({ me: { role: 'customer' } as never, asking: undefined })

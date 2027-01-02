@@ -3,17 +3,20 @@
 // for each thing with its reference, as short as it can be: each of them is paid for again with every message that comes after it.
 
 import { onNow, wayOf } from '../data/acts'
-import { startWith } from '../data/doing'
+import { payNow, startWith } from '../data/doing'
 import { blobOf } from '../data/files'
 import { choicesNow, listOf, theHost, useCp } from '../data/store'
-import { archive, bitsOf, findIn, isPaper } from '../model/archive'
+import { archive, bitsOf, findIn, isPaper, isPutAway } from '../model/archive'
+import { byJob, comesTo as worth, shortFor, WANTED } from '../model/buying'
 import { comingIn, isHourly, isToInvoice, type Step, standingOf, STEPS, termsOf, toInvoice, waitingFrom } from '../model/charge'
-import { CLIENT_KIND } from '../model/choices'
+import { CLIENT_KIND, MATERIAL_STATE } from '../model/choices'
 import { daysOff } from '../model/holidays'
+import { invoicesAt, overdue as unpaidOn, owing } from '../model/invoice'
 import { TIME_STATE, total, weekFor } from '../model/hours'
-import { byNewest, certMatches, clientOf, dueAgain, goesAhead, inOneLine, inOneList, inTurn, isLive, jobMatches, matches, oneLine, placeOf, STATUS, STATUSES, town } from '../model/jobs'
+import { byNewest, certMatches, clientOf, goesAhead, howMany, inOneLine, inOneList, inTurn, isLive, jobMatches, matches, nextVisit, oneLine, placeOf, STATUS, STATUSES } from '../model/jobs'
 import { balance as daysLeft, comesTo, covers, days as daysSaid, holidayLeft, needsFitNote, offOn } from '../model/leave'
 import { balance, owed, pounds, received } from '../model/money'
+import { type Renewal, renewals, toRenew } from '../model/renewals'
 import { worksOf } from '../model/scenes'
 import { overdue, pastOf, tasksOf, toSignOff, TURN, type TurnState } from '../model/todos'
 import type { All, Cert, Cost, Day, Filed, ID, Job, Staff, TimeState } from '../model/types'
@@ -23,8 +26,8 @@ import { usualVat } from '../ui/income'
 import { suitName } from '../ui/requested'
 import { waysFor } from '../ui/ways'
 import type { Did, Doing } from './doing'
-import { BILL, billLine, bits, certLine, chargeLine, clientLine, clip, COST, costLine, fileLine, filesOn, flat, jobLine, kitLine, LEAVE_SAID, leaveLine, many, materialLine, momentSaid, moneySaid, noteLine, on, ownerOf, paymentLine, postLine, sceneLine, taskLine, timeLine, turnLine, visitLine } from './lines'
-import { client, found, job, jobNamed, jobWords, nameOf, namesOf, person, ref, the } from './refs'
+import { BILL, billLine, bits, certLine, chargeLine, clientLine, clip, COST, costLine, payBy, fileLine, filesOn, flat, jobLine, kitLine, LEAVE_SAID, leaveLine, many, materialLine, noteLine, on, ownerOf, owingLine, paymentLine, postLine, sceneLine, taskLine, timeLine, turnLine, visitLine } from './lines'
+import { client, found, job, jobNamed, jobWords, nameOf, namesOf, person, ref } from './refs'
 import { type Bag, day, need, no, oneOf, text, yes } from './said'
 
 /** So that one answer is never more than a few pages, however much there is. */
@@ -85,6 +88,13 @@ function usualRate(all: All): string {
   const r = startWith(all)
   return r.rate_pence ? `By the hour they usually charge ${pounds(r.rate_pence)} before VAT, with ${r.markup ?? 0}% on top of materials and ${r.vat_rate ? `${r.vat_rate}% VAT` : 'no VAT'}.` : ''
 }
+/** What is still to be got for the visits up to the next day of work. */
+const shortOf = (all: All, now: string, who?: ID) => shortFor(all, now, choicesNow(), who).map((x) => `${jobWords(all, x.job)}, ${on(x.by!)}: ${x.list.slice(0, 8).map((m) => `${howMany(m)} ${flat(m.name, 80)}`).join(', ')}${x.list.length > 8 ? ` and ${x.list.length - 8} more` : ''}`)
+/** How far one that is due again has got. */
+const gotTo = (all: All, { c, job: j }: Renewal): string => {
+  const v = j && nextVisit(listOf(all, 'visits'), j.id)
+  return j ? `${j.number} is the job for it, ${v ? on(dayOf(v.starts)) : j.status === 'new' ? 'with no visit yet' : STATUS[j.status].name}` : c.asked_on ? `no job for it yet, the client was asked ${on(c.asked_on)}` : 'no job for it yet'
+}
 function todayForBoss(all: All): string {
   const now = new Date().toISOString()
   const d = today()
@@ -109,6 +119,9 @@ function todayForBoss(all: All): string {
     part('Jobs with no visit in the calendar', jobs.filter((j) => j.status === 'new').sort((a, b) => Number(b.urgent) - Number(a.urgent)).map((j) => bits(jobWords(all, j), j.urgent && 'URGENT', j.due_on && `due ${on(j.due_on)}`)), 15),
     part('Jobs that need another visit', jobs.filter((j) => j.status === 'unfinished').map((j) => jobWords(all, j)), 15),
     part('Visits to come that nobody will be at, as whoever they were for has left', nobodyAt(all, now).map((v) => visitLine(all, v)), 10),
+    part('Invoices overdue', unpaidOn(all, payNow().days, d).map((x) => owingLine(all, x)), 15),
+    part('Materials still required for visits up to the next working day', shortOf(all, now), 10),
+    part('Certificates due again within two months or overdue, with no job for them yet', toRenew(renewals(all), d).map((x) => bits(certLine(all, x.c), x.c.asked_on && `the client was asked ${on(x.c.asked_on)}`)), 10),
     part('Timesheets waiting to be approved', [...sent.values()].map((x) => `${nameOf(all, x.id)}, week of ${on(x.from)}: ${span(weekFor(listOf(all, 'times'), x.id, x.from).hours)}`)),
     part('Leave waiting for an answer', listOf(all, 'leave').filter((l) => l.state === 'asked').map((l) => `${leaveLine(all, l, daysFor(all, l))}${inWay(all, l)}`)),
     part('Expenses waiting for approval', listOf(all, 'costs').filter((c) => c.state === 'asked').map((c) => costLine(all, c)), 15),
@@ -143,6 +156,7 @@ function todayForStaff(all: All): string {
     `${long(d)}, ${timeOf(now)}. ${clocked ? `Clocked in ${clocked.job_id ? `to ${jobNamed(all, clocked.job_id)}` : ''} since ${timeOf(clocked.starts)}.` : 'Not clocked in.'} ${offSaid(all, me.id, d) ? 'They are off today.' : ''}`.trim(),
     part('Today', visits(d)).length ? part('Today', visits(d)) : '\nNothing in their calendar today.',
     next && part(`Next, on ${long(next)}`, visits(next)),
+    part('Materials still required for their visits up to the next working day', shortOf(all, now, me.id)),
     part('Their tasks', tasksOf(all, me.id, d).filter((t) => t.state !== 'said').map((t) => turnLine(all, t)), 15),
     part('Weeks that have not been submitted', unsent.map((m) => `week of ${on(m)}: ${span(weekFor(times, me.id, m).hours)}`)),
     part('Hours that their manager has asked about', times.filter((t) => t.state === 'queried').map((t) => timeLine(all, t))),
@@ -199,9 +213,10 @@ function theMoney(all: All, j: Job): Lines {
   const terms = is
     ? `By the hour: ${pounds(t.rate)} an hour, ${t.markup}% on top of materials, ${t.vat === null ? 'not registered for VAT' : `VAT at ${t.vat}%`}. So far ${pounds(is.sofar.labour)} labour (${span(is.mins / 60)}) and ${pounds(is.sofar.materials)} materials, before VAT. Invoiced ${pounds(is.sent.net)}. To invoice now ${pounds(Math.max(0, is.due.net))} before VAT, ${pounds(Math.max(0, is.due.total))} with it.`
     : m && m.quote_pence !== null ? `Agreed price ${pounds(m.quote_pence)} before VAT.` : 'No price has been put in.'
-  const sent = !is && m?.invoiced_on ? `Invoice ${m.invoice_number || 'with no number'}, ${on(m.invoiced_on)}: ${pounds(m.invoice_pence)}${m.vat_pence === null || m.vat_pence === undefined ? ', with no VAT put to it' : ` and ${pounds(m.vat_pence)} VAT`}.` : !is ? 'Not invoiced.' : ''
+  const invoices = invoicesAt(all, j.id, payNow().days)
+  const sent = !is && m?.invoiced_on ? `Invoice ${m.invoice_number || 'with no number'}, ${on(m.invoiced_on)}: ${pounds(m.invoice_pence)}${m.vat_pence === null || m.vat_pence === undefined ? ', with no VAT put to it' : ` and ${pounds(m.vat_pence)} VAT`}${invoices[0]?.left > 0 ? `, ${payBy(invoices[0])}` : ''}.` : !is ? 'Not invoiced.' : ''
   return [
-    '\nPrice, invoices and payments:', `- ${terms}`, sent && `- ${sent}`, m?.po_number && `- The customer’s order number: ${m.po_number}`, ...(bag.charges.get(j.id) ?? []).map((c) => `- ${chargeLine(all, c)}`), ...pays.map((p) => `- ${paymentLine(all, p)}`),
+    '\nPrice, invoices and payments:', `- ${terms}`, sent && `- ${sent}`, m?.po_number && `- The customer’s order number: ${m.po_number}`, ...invoices.flatMap((b) => (b.charge ? [`- ${bits(chargeLine(all, all.charges[b.charge]), b.paid > 0 && b.left > 0 && `${pounds(b.left)} of it still owed`, payBy(b))}`] : [])), ...pays.map((p) => `- ${paymentLine(all, p)}`),
     m?.invoiced_on && `- ${m.paid_on ? `Paid, ${on(m.paid_on)}` : left > 0 ? `${pounds(left)} of ${pounds(owed(m))} is still owed, with VAT` : 'Nothing is owed'}.`, !m?.invoiced_on && received(pays) > 0 && `- ${pounds(received(pays))} has been paid ahead.`, m?.notes && `- Financial notes: ${flat(m.notes, 800)}`,
   ]
 }
@@ -312,21 +327,26 @@ const people = (all: All, x: Bag): string => {
 function certificates(all: All, x: Bag): string {
   const words = text(x.words) ?? ''
   const all_ = listOf(all, 'certs')
-  const due = dueAgain(all_, all.jobs)
+  const again = renewals(all)
+  const due = again.map((x) => x.c)
+  const how = (k: Cert) => {
+    const x = useCp.getState().me.boss && again.find((y) => y.c.id === k.id)
+    return bits(certLine(all, k), x && gotTo(all, x))
+  }
   const fits = (k: Cert) => !words || certMatches(words, k, all.jobs[k.job_id ?? ''], ownerOf(all, k))
   if (text(x.from) || text(x.to)) {
     const d = days(x, today(), 2000)
-    return listed(`Due again from ${on(d.from)} to ${on(d.to)}`, due.filter((k) => between(k.next_on, d) && fits(k)).map((k) => certLine(all, k)), 'None are due again then.')
+    return listed(`Due again from ${on(d.from)} to ${on(d.to)}`, due.filter((k) => between(k.next_on, d) && fits(k)).map(how), 'None are due again then.')
   }
   const state = text(x.state)
   if (words || state) {
     const some = all_.filter((k) => fits(k) && (!state || /^all$/i.test(state) || [k.outcome, k.superseded ? 'superseded' : ''].includes(state.toLowerCase() as never) || (/^(due|overdue|expired)$/i.test(state) && due.includes(k) && k.next_on! < today()))).sort((a, b) => ((a.issued_on ?? '') < (b.issued_on ?? '') ? 1 : -1))
-    return listed(many(some.length, 'certificate'), some.map((k) => certLine(all, k)), 'None of those filed fit that.')
+    return listed(many(some.length, 'certificate'), some.map(how), 'None of those filed fit that.')
   }
   if (!all_.length) return 'No certificates are filed yet.'
   const soon = due.filter((k) => k.next_on! <= addDays(today(), 183))
   const later = due.length - soon.length
-  return `${listed(`${many(all_.length, 'certificate')} filed. Due again within six months, or overdue`, soon.map((k) => certLine(all, k)), `${many(all_.length, 'certificate')} filed, and none is due again within six months.`)}${later ? `\n${many(later, 'more is', 'more are')} due after that: ask with from and to, or with words, to see ${later === 1 ? 'it' : 'them'}.` : ''}`
+  return `${listed(`${many(all_.length, 'certificate')} filed. Due again within six months, or overdue`, soon.map(how), `${many(all_.length, 'certificate')} filed, and none is due again within six months.`)}${later ? `\n${many(later, 'more is', 'more are')} due after that: ask with from and to, or with words, to see ${later === 1 ? 'it' : 'them'}.` : ''}`
 }
 
 // ── money ──
@@ -335,14 +355,18 @@ const STEP: Record<Step, string> = { agreed: 'Not started', going: 'In progress'
 function money(all: All, x: Bag): string {
   const d = days(x, firstOf(today()), 800, () => today())
   const is = comingIn(all, usualVat())
+  const unpaid = owing(all, payNow().days, today())
+  const late = unpaid.filter((o) => o.late > 0)
   const wait = (j: ID) => {
+    const x = unpaid.find((o) => o.job === j)
     const since = waitingFrom(all, j)
-    return since ? `since ${on(since)}${since < today() ? `, ${many(daysBetween(since, today()), 'day')}` : ''}` : ''
+    return x ? payBy(x) : since ? `invoiced ${on(since)}` : ''
   }
   const sent = [...listOf(all, 'charges').filter((c) => between(c.on_day, d)).map((c) => ({ on: c.on_day, job: c.job_id, net: Number(c.labour_pence) + Number(c.material_pence) + Number(c.other_pence), vat: Number(c.vat_pence), number: c.number })), ...listOf(all, 'money').filter((m) => !isHourly(m) && m.invoiced_on && between(m.invoiced_on, d)).map((m) => ({ on: m.invoiced_on!, job: m.id, net: Number(m.invoice_pence ?? 0), vat: Number(m.vat_pence ?? 0), number: m.invoice_number }))].sort((a, b) => (a.on < b.on ? 1 : -1))
   const came = listOf(all, 'payments').filter((p) => between(p.on_day, d)).sort((a, b) => (a.on_day < b.on_day ? 1 : -1))
   return page(
     `Expected income: ${pounds(is.all.pence)}, of which ${pounds(is.all.vat)} is VAT. These are with VAT. A price that has no VAT put to it yet is as it was put in.`,
+    part(`Overdue, ${pounds(late.reduce((n, o) => n + o.left, 0))}`, late.map((o) => owingLine(all, o)), 40),
     ...STEPS.map((s) => part(`${STEP[s]}, ${pounds(is.sum[s].pence)}`, is.at[s].map((c) => bits(jobNamed(all, c.job), clientOf(all.jobs[c.job], all.clients)?.name, pounds(c.pence), s === 'owed' && wait(c.job))), 40)),
     part(`Invoiced from ${on(d.from)} to ${on(d.to)}, ${pounds(sent.reduce((n, c) => n + c.net, 0))} before VAT and ${pounds(sent.reduce((n, c) => n + c.vat, 0))} VAT`, sent.map((c) => bits(on(c.on), c.number, jobNamed(all, c.job), `${pounds(c.net)} before VAT`)), 40),
     part(`Came in from ${on(d.from)} to ${on(d.to)}, ${pounds(received(came))}`, came.map((p) => bits(on(p.on_day), pounds(p.pence), jobNamed(all, p.job_id))), 40),
@@ -432,7 +456,28 @@ const equipment = (all: All, x: Bag): string => {
   return listed('Vehicles and equipment', listOf(all, 'kit').filter((k) => (!k.retired || /^all$/i.test(text(x.state) ?? '')) && (!who || k.staff_id === who) && matches(text(x.words) ?? '', k.name, k.ident, k.note)).sort((a, b) => Number(!!b.fault) - Number(!!a.fault) || a.name.localeCompare(b.name)).map((k) => kitLine(all, k)), 'There is none like that.', 100)
 }
 
-const WHATS = ['today', 'jobs', 'job', 'calendar', 'hours', 'clients', 'client', 'certificates', 'tasks', 'bills', 'expenses', 'money', 'leave', 'notices', 'documents', 'equipment', 'people'] as const
+/** What is still to be bought, on its way or to go back, for every job that they can see. */
+function materials(all: All, x: Bag): string {
+  const { me } = useCp.getState()
+  const names = { needed: MATERIAL_STATE.needed, ordered: MATERIAL_STATE.ordered, spare: MATERIAL_STATE.spare }
+  const want = states(x.state, names)
+  const words = text(x.words) ?? ''
+  const now = new Date().toISOString()
+  const parts = WANTED.filter((w) => !want || want.includes(w)).map((w) => {
+    const lots = byJob(all, w, now).filter((l) => me.boss || !isPutAway(l.job)).flatMap((l) => {
+      const whole = matches(words, jobWords(all, l.job))
+      const list = whole ? l.list : l.list.filter((m) => matches(words, m.name, m.code))
+      return list.length ? [{ ...l, list }] : []
+    })
+    const some = lots.flatMap((l) => l.list)
+    // what somebody else put down at is kept by the office, so only the creator has it added up
+    const { pence, bare } = me.boss ? worth(some) : { pence: 0, bare: 0 }
+    return some.length && [`\n${names[w]}, ${many(some.length, 'material')}${pence ? `, ${pounds(pence)} before VAT${bare ? ` with ${bare} that ${bare === 1 ? 'has' : 'have'} no price` : ''}` : ''}:`, ...lots.flatMap((l) => [`${jobWords(all, l.job)}, ${l.visit ? `next visit ${on(l.by!)}${l.visit.all_day ? '' : ` at ${timeOf(l.visit.starts)}`}` : l.by ? `due ${on(l.by)}` : isLive(l.job) ? 'no visit in the calendar' : STATUS[l.job.status].name}`, ...l.list.map((m) => `- ${materialLine(all, m)}`)])]
+  })
+  return page(...parts.map((p) => p || undefined)).trim() || (words || want ? 'There are none like that.' : 'Nothing is required, on order or to go back on any job.')
+}
+
+const WHATS = ['today', 'jobs', 'job', 'calendar', 'hours', 'clients', 'client', 'certificates', 'tasks', 'materials', 'bills', 'expenses', 'money', 'leave', 'notices', 'documents', 'equipment', 'people'] as const
 /** What only the creator has pages for. */
 const HIS: readonly (typeof WHATS)[number][] = ['clients', 'client', 'bills', 'money']
 
@@ -453,6 +498,7 @@ export async function read(x: Bag, d: Doing): Promise<Did> {
     case 'client': return { text: oneClient(all, x) }
     case 'certificates': return { text: certificates(all, x) }
     case 'tasks': return { text: tasks(all, x) }
+    case 'materials': return { text: materials(all, x) }
     case 'bills': return { text: bills(all, x) }
     case 'expenses': return { text: expenses(all, x) }
     case 'money': return { text: money(all, x) }

@@ -443,7 +443,7 @@ export function Who({ value, set, among, one, label = 'Employees' }: { value: ID
   )
 }
 /** Something that can be typed over where it stands, and is saved when it is left. */
-export function Live({ value, save, area, must, ...rest }: Plain & { value: string; save: (v: string) => void; area?: boolean; /** There is always something in it: left empty, what was there comes back. */ must?: boolean }) {
+export function Live({ value, save, area, must, neat, ...rest }: Plain & { value: string; save: (v: string) => void; area?: boolean; /** There is always something in it: left empty, what was there comes back. */ must?: boolean; /** How what is typed is written out. */ neat?: (v: string) => string }) {
   const [text, setText] = useState(value)
   const [had, setHad] = useState(value)
   if (had !== value) {
@@ -452,9 +452,10 @@ export function Live({ value, save, area, must, ...rest }: Plain & { value: stri
     if (text.trim() === had.trim()) setText(value)
   }
   const done = () => {
-    const now = text.trim()
-    if (must && !now) setText(value)
-    else if (now !== value.trim()) save(now)
+    const now = neat?.(text.trim()) ?? text.trim()
+    if (must && !now) return setText(value)
+    if (neat) setText(now)
+    if (now !== value.trim()) save(now)
   }
   // Back takes the whole page away with the box in it, which the box is not told of
   const last = useRef(done)

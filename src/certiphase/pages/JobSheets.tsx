@@ -7,7 +7,7 @@ import { MORE_PAGES } from '../data/room'
 import { add, change, del, useChoices, useCp, useHas, useMe, useRow, useRows } from '../data/store'
 import { boughtFor, costOf, isHourly, startsKept } from '../model/charge'
 import { FILE_KIND, MATERIAL_STATE } from '../model/choices'
-import { howMany, matches, onlyChanged, scansOf, toPick } from '../model/jobs'
+import { howMany, isLive, matches, onlyChanged, scansOf, toPick } from '../model/jobs'
 import { pounds } from '../model/money'
 import type { Bill, FileKind, ID, Job, Material, MaterialState, Note as NoteRow } from '../model/types'
 import { Tag } from '../ui/brand'
@@ -99,13 +99,16 @@ function useUsedBefore(): Material[] {
   }, [all])
 }
 
-export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Material }) {
+/** `as`: what state it starts in. With no job given, it is asked which one it is for. */
+export function AddMaterial({ job: given, bill, was, as = 'used' }: { job?: ID; bill?: ID; was?: Material; as?: MaterialState }) {
   const sees = useSees()
   const before = useUsedBefore()
+  const jobs = useRows('jobs')
+  const [job, setJob] = useState<ID | ''>(given ?? '')
   const bills = useRows('bills').filter((b) => b.job_id === job)
   const me = useMe()
   // what is put down for one that is charged by the hour is what the customer is charged for
-  const m = useRow('money', job)
+  const m = useRow('money', job || undefined)
   const hourly = isHourly(m)
   const [name, setName] = useState(was?.name ?? '')
   const [code, setCode] = useState(was?.code ?? '')
@@ -124,14 +127,15 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
     setPence(said ? m.pence : null)
     setUnsaid(said ? null : m.pence)
   }
-  const [state, setState] = useState<MaterialState>(was?.state ?? 'used')
+  const [state, setState] = useState<MaterialState>(was?.state ?? as)
   const [from, setFrom] = useState<ID | ''>(was?.bill_id ?? bill ?? '')
   const onBill = bills.find((b) => b.id === from)
   const can = useHas('record_only')
   const like = name.trim().length > 1 && !before.some((m) => m.name === name) ? before.filter((m) => matches(name, m.name, m.code)).slice(0, 5) : []
   const row = { job_id: job, name: name.trim(), code: code.trim(), qty, unit: unit.trim(), pence: pence ?? unsaid, state, bill_id: from || null }
+  const ready = !!row.name && !!job
   const save = (more = false) => {
-    if (!row.name) return
+    if (!ready) return
     if (was) {
       const to = onlyChanged(row, was)
       close()
@@ -155,11 +159,12 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
       form={() => save()}
       foot={
         <>
-          {!was && <Btn disabled={!name.trim()} onClick={() => save(true)}>Add another</Btn>}
-          <Btn as="lead" disabled={!name.trim()} onClick={() => save()}>{was ? 'Save' : 'Add'}</Btn>
+          {!was && <Btn disabled={!ready} onClick={() => save(true)}>Add another</Btn>}
+          <Btn as="lead" disabled={!ready} onClick={() => save()}>{was ? 'Save' : 'Add'}</Btn>
         </>
       }
     >
+      {!given && <Choose label="Job" value={job} set={setJob} hint={jobs.some(isLive) ? undefined : me.boss ? 'There are no open jobs.' : 'Materials are added to the jobs you are assigned to. You are not assigned to any at the moment.'} options={[['', 'Select a job'], ...toPick(jobs, job, isLive)]} />}
       <div className="cp-field">
         <Text label="Item" value={name} set={setName} placeholder="RCBO 32 A type A" />
         {like.length > 0 && (

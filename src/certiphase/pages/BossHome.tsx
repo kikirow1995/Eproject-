@@ -1,14 +1,17 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Package, Plus, PoundSterling, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, Suspense, useMemo } from 'react'
 import { decideLeave, wayOf } from '../data/acts'
-import { listOf, theHost, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { listOf, theHost, useChoices, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { isOwn } from '../model/bonus'
 import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
 import { called, clientOf, isLive } from '../model/jobs'
+import { nextWork, shortFor } from '../model/buying'
 import { isToInvoice, standingOf, toInvoice } from '../model/charge'
+import { lateSaid } from '../model/invoice'
+import { toRenew } from '../model/renewals'
 import { measure } from '../model/measure'
 import { owedBonuses } from '../model/owed'
 import { pounds, poundsShort } from '../model/money'
@@ -18,13 +21,15 @@ import { addMonths, ago, between, brief, dayOf, daysBetween, firstOf, long, minu
 import { comingUp, dayFor, happened, nobodyAt, whereIs } from '../model/whereabouts'
 import { Tag } from '../ui/brand'
 import { useDoing, BonusTrack, scoreOf, toGo } from '../ui/bonusbits'
-import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, useNow, useSome } from '../ui/kit'
+import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, useDay, useNow, useSome } from '../ui/kit'
 import { Income } from '../ui/income'
 import { useLinked } from '../ui/linked'
 import { go, open, say } from '../ui/nav'
+import { useOverdue } from '../ui/owing'
+import { RenewalRow, useRenewals } from '../ui/renewals'
 import { accept, isAsking, RequestSheet, suitName, useRequested } from '../ui/requested'
 import { useTraining } from '../ui/training'
-import { AddPerson, BookIn, KitSheet, LeaveSheet, NewJob, StuckSheet } from './later'
+import { AddPerson, BookIn, KitSheet, LeaveSheet, MessageSheet, NewJob, StuckSheet } from './later'
 import { DailyMeasures, MeasureSheet } from './Measures'
 import { BonusCard } from './Today'
 import { MyTasks, TodoSheet, TurnSheet } from './Tasks'
@@ -65,6 +70,7 @@ export function BossHome() {
           <DailyMeasures />
           <TodayBoard team={team} />
           <Waiting />
+          <Renewals />
         </div>
         <div className="cp-col">
           <BonusCard />
@@ -95,10 +101,12 @@ interface Thing {
 function Waiting() {
   const me = useMe().id
   const all = useCp((s) => s.all)
+  const choices = useChoices()
   const day = today()
   const requested = useRequested()
   const stuck = useLinked()?.stuck
   const lessons = useTraining().waits
+  const unpaid = useOverdue()
   const list = useMemo(() => {
     const out: Thing[] = []
     const jobs = listOf(all, 'jobs')
@@ -126,6 +134,22 @@ function Waiting() {
     if (alone.length) {
       const gone = [...new Set(alone.flatMap((v) => v.staff))].map((s) => (all.staff[s] ? firstName(all.staff[s]) : 'Former employee'))
       out.push({ key: 'alone', icon: CalendarOff, look: 'var(--bad)', words: `${n(alone.length, 'scheduled visit has', 'scheduled visits have')} nobody to attend`, under: `Booked for ${gone.join(', ')}, who no longer ${gone.length === 1 ? 'has' : 'have'} access`, act: () => go('calendar', { tab: 'day', day: dayOf(alone[0].starts) < day ? day : dayOf(alone[0].starts) }) })
+    }
+    if (unpaid.length) {
+      const x = unpaid[0]
+      const [who, one] = [clientOf(all.jobs[x.job], all.clients)?.name, unpaid.length === 1]
+      out.push({
+        key: 'unpaid', icon: PoundSterling, look: 'var(--bad)', words: one ? `Invoice ${x.number} is ${lateSaid(x.late)}` : `${unpaid.length} invoices are overdue`,
+        under: [pounds(unpaid.reduce((s, i) => s + i.left, 0)), one ? who : `${who ?? x.number}, ${x.late} ${x.late === 1 ? 'day' : 'days'}`, one && x.reminded && `Reminded ${saying(x.reminded)}`].filter(Boolean).join(' · '),
+        act: () => (one ? go('job', { id: x.job, tab: 'money' }) : go('jobs', { tab: 'owed' })),
+        more: one && x.reminded !== day && <Btn small onClick={() => open(<MessageSheet job={x.job} as="remind" charge={x.charge} />)}>Remind</Btn>,
+      })
+    }
+    // somebody is there by the next day of work, and there is still something to get for it
+    const short_ = shortFor(all, new Date().toISOString(), choices)
+    if (short_.length) {
+      const [x, count] = [short_[0], short_.reduce((s, j) => s + j.list.length, 0)]
+      out.push({ key: 'buy', icon: Package, look: x.by! <= day ? 'var(--bad)' : undefined, words: `${n(count, 'material is', 'materials are')} still required for ${short_.length === 1 ? `${saying(x.by!)}’s visit` : `${short_.length} visits by ${saying(nextWork(day, choices))}`}`, under: short_.slice(0, 2).map((j) => `${j.job.number} ${called(j.job, clientOf(j.job, all.clients))}`).join(', '), act: () => go('materials') })
     }
     const fresh = jobs.filter((j) => j.status === 'new')
     if (fresh.length) out.push({ key: 'new', icon: CalendarPlus, words: `${n(fresh.length, 'unscheduled job', 'unscheduled jobs')}`, under: fresh.some((j) => j.urgent) ? `Urgent: ${fresh.find((j) => j.urgent)!.title}` : fresh.slice(0, 2).map((j) => j.title).join(', '), look: fresh.some((j) => j.urgent) ? 'var(--bad)' : undefined, act: () => go('calendar', { id: 'waiting' }) })
@@ -178,7 +202,7 @@ function Waiting() {
     }
     if (lessons) out.push({ key: 'training', icon: GraduationCap, words: `${n(lessons, 'training lesson', 'training lessons')} awaiting approval`, under: 'Employees can see a lesson once it has been approved', act: () => go('training') })
     return out
-  }, [all, day, me, requested, stuck, lessons])
+  }, [all, choices, day, me, requested, stuck, lessons, unpaid])
   const [shown, more] = useSome(list, 7)
   return (
     <Card className="none" title="Requires attention" more={list.length > 0 && <span className="cp-count">{list.length}</span>}>
@@ -201,6 +225,17 @@ function Waiting() {
           Unscheduled jobs, timesheets, leave requests and invoices that need a decision are listed here.
         </Empty>
       )}
+    </Card>
+  )
+}
+
+/** What is due again before long and has no job yet: work that is waiting to be asked for. */
+function Renewals() {
+  const list = toRenew(useRenewals(), useDay())
+  if (!list.length) return null
+  return (
+    <Card className="none" title="Certificates due for renewal" more={list.length > 3 ? <Btn small as="plain" onClick={() => go('certs', { tab: 'due' })}>View all {list.length}<ChevronRight size={15} /></Btn> : <span className="cp-count">{list.length}</span>}>
+      <div className="cp-list">{list.slice(0, 3).map((x) => <RenewalRow key={x.c.id} of={x} />)}</div>
     </Card>
   )
 }

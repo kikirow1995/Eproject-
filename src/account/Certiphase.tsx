@@ -7,6 +7,7 @@ import { Certiphase, getReady, type Host, leaveFor, type Rates, useCp, used, wak
 import { live } from '../certiphase/data/live'
 import type { Drawn } from '../certiphase/host'
 import { testersOf } from '../certiphase/model/testers'
+import type { Paying } from '../certiphase/model/types'
 import { linesOf } from '../model/papers'
 import { addQuietly, putIn, useStore } from '../model/store'
 import { tradeOf } from '../model/quote'
@@ -48,7 +49,15 @@ const itsFeedback = () => {
 function rates(): Rates {
   const { trade } = now().settings
   const t = tradeOf(now().settings)
-  return { rate_pence: Math.round(t.rate * 100), markup: t.markup, vat_rate: t.vat === undefined ? null : t.reverse ? 0 : t.vat, own: !!trade }
+  return { rate_pence: Math.round(t.rate * 100), markup: t.markup, vat_rate: t.vat === undefined ? null : t.reverse ? 0 : t.vat, ...(t.vat && t.reverse ? { reverse: t.vat } : {}), own: !!trade }
+}
+/** How an invoice is to be paid is put in once, and goes for the invoices there as well until something else is put in there. */
+function paying(): Partial<Paying> {
+  const { trade } = now().settings
+  if (!trade) return {}
+  const { bank, vatNo, payTo, dueDays } = tradeOf(now().settings)
+  const said = { name: bank?.name, bank: bank?.at, sort: bank?.sort, account: bank?.account, vat_no: vatNo, words: payTo }
+  return { ...Object.fromEntries(Object.entries(said).filter(([, x]) => x?.trim())), ...(Number.isFinite(dueDays) ? { days: dueDays } : {}) }
 }
 /** The jobs here as they are listed there: the same list for as long as nothing in it changes. `boss`: with how the quotes and the invoices on them stand. */
 let listed: { index: ProjectMeta[]; boss: boolean; list: Drawn[] } | undefined
@@ -99,6 +108,7 @@ const forBoss: Partial<NonNullable<Host['eproject']>> = {
   jobs: () => jobsHere(true),
   lost: lostJob,
   rates,
+  paying,
   async change(id, was, is) {
     const p = await jobAt(id)
     const to = p ? putRight(p, was, is) : {}

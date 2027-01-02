@@ -3,13 +3,14 @@
 import { MapPin, MessageSquare, Navigation, Phone } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 import { useCp, useRow, useRows } from '../data/store'
-import { called, callTo, clientOf, inOneLine, isDone, isLive, mapTo, nextVisit, placeOf, STATUS, textTo, town } from '../model/jobs'
+import { called, callTo, clientOf, inOneLine, isDone, isLive, mapTo, nextVisit, placeOf, STATUS, town } from '../model/jobs'
 import type { Client, Day, ID, Job, Visit } from '../model/types'
 import { dayOf, near, short, timeOf, timesOn, today } from '../model/when'
 import { VISIT_KIND } from '../model/choices'
+import { MessageSheet } from '../pages/later'
 import { Tag } from './brand'
-import { cls, Faces, Item, LinkBtn, StatusPill } from './kit'
-import { go } from './nav'
+import { Btn, cls, Faces, Item, LinkBtn, StatusPill } from './kit'
+import { go, open } from './nav'
 
 export const useClientOf = (j: Job | undefined): Client | undefined => clientOf(j, useCp((s) => s.all.clients))
 
@@ -115,11 +116,11 @@ export function Ways({ job, small }: { job: Job; small?: boolean }) {
           Call
         </LinkBtn>
       )}
-      {p.phone && (
-        <LinkBtn small={small} href={textTo(p.phone)}>
+      {(p.phone || c?.email) && (
+        <Btn small={small} onClick={() => open(<MessageSheet job={job.id} />)}>
           <MessageSquare size={16} />
-          Text
-        </LinkBtn>
+          Message
+        </Btn>
       )}
     </>
   )

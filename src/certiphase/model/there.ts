@@ -6,7 +6,7 @@ import { sumOf } from './charge'
 import { shortKind } from './choices'
 import { byNewest, clientOf, placeOf, plainCode, plainName } from './jobs'
 import { balance, owed, pounds, received } from './money'
-import type { Charge, Client, Day, ID, Job, Money, Payment } from './types'
+import type { All, Charge, Client, Day, ID, Job, Money, Payment } from './types'
 import { dated, today } from './when'
 
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -86,16 +86,27 @@ export interface Told {
   more: string
   net: number
   vat: number
-  /** What it can be used for here: the agreed price, an invoice, the right figures for one that is here already, or a payment. Nothing: it is written down here, or is not to be yet. */
-  does?: 'price' | 'invoice' | 'correct' | 'payment'
+  /**
+   * What it can be used for here: the agreed price, an invoice, the right figures for one that is here already, or a payment; to be one of this
+   * job's as well as what is, or in place of the job that it is on. Nothing: it is written down here, or is not to be yet.
+   */
+  does?: 'price' | 'invoice' | 'correct' | 'payment' | 'add' | 'move'
   /** It is here already. */
   same?: true
   /** What there is to know about it first. */
   hint?: string
   number: string
   on: Day
+  /** The day that an invoice is to be paid by. */
+  due?: Day
   /** The invoice here that it is, on a job that is charged by the hour. */
   charge?: ID
+  /** What is down as this job's once it has been used (Money.papers). */
+  papers?: string[]
+  /** It was agreed to, so what it comes to is some of the price. */
+  agreed?: true
+  /** The job here that it is on already, with what would be left there without it. */
+  other?: { job: Job; papers: string[]; price: number | null }
 }
 interface Here {
   money: Money | undefined
@@ -105,7 +116,11 @@ interface Here {
 const sum = (list: Paper[], of: 'net' | 'vat') => list.reduce((n, x) => n + x[of], 0)
 const numbers = (list: Paper[]) => list.map((x) => x.number).filter(Boolean).join(', ')
 const plain = (number: string) => number.trim().toUpperCase()
+/** The piece of work that one is for, by the id of its quote: a quote goes with all that has been asked for on it, and an invoice that was never quoted for is one by itself. */
+const pieceOf = (x: Paper): string => (x.kind === 'quote' ? x.id : (x.of ?? x.id.replace(/:invoice$/, '')))
+const piecesOf = (list: readonly Paper[]) => [...new Set(list.map(pieceOf))]
 
+/** What has been quoted and invoiced there, where all of it is for the one job here. */
 export function toldOf(papers: Paper[], here: Here, now = today()): Told[] {
   const m = here.money
   const hourly = m?.basis === 'hourly'
@@ -120,7 +135,7 @@ export function toldOf(papers: Paper[], here: Here, now = today()): Told[] {
     const same = !hourly && Number(m?.quote_pence ?? NaN) === net
     const locked = hourly && here.charges.length > 0
     out.push({
-      key: 'agreed', net, vat, number: numbers(yes), on: yes.at(-1)!.on ?? now,
+      key: 'agreed', net, vat, number: numbers(yes), on: yes.at(-1)!.on ?? now, papers: piecesOf(yes),
       words: yes.length === 1 ? called(yes[0]) : `${yes.length} quotes accepted`,
       more: yes.length === 1 ? [yes[0].title, yes[0].on && dated(yes[0].on, now)].filter(Boolean).join(' · ') : numbers(yes),
       ...(same ? { same } : locked ? { hint: 'This job is charged by the hour and has been invoiced, so its price stays as it is.' } : { does: 'price' }),
@@ -146,7 +161,7 @@ export function toldOf(papers: Paper[], here: Here, now = today()): Told[] {
     for (const x of bills) {
       const c = by.get(x)
       const same = !!c && sumOf(c).net === x.net && sumOf(c).vat === x.vat
-      out.push({ key: x.id, words: called(x), more: [x.title, dated(day(x), now)].filter(Boolean).join(' · '), net: x.net, vat: x.vat, number: x.number, on: day(x), ...(same ? { same } : { does: c ? 'correct' : 'invoice' }), ...(c ? { charge: c.id } : {}) })
+      out.push({ key: x.id, words: called(x), more: [x.title, dated(day(x), now)].filter(Boolean).join(' · '), net: x.net, vat: x.vat, number: x.number, on: day(x), papers: [pieceOf(x)], ...(x.due ? { due: x.due } : {}), ...(same ? { same } : { does: c ? 'correct' : 'invoice' }), ...(c ? { charge: c.id } : {}) })
     }
   } else {
     const [net, vat] = [sum(bills, 'net'), sum(bills, 'vat')]
@@ -154,9 +169,10 @@ export function toldOf(papers: Paper[], here: Here, now = today()): Told[] {
     // a deposit is not what the job comes to: a job at an agreed price has the one invoice here, for all of it
     const short = bills.some((x) => x.of && !bills.some((b) => b.id === `${x.of}:invoice`))
     // quote by quote: an invoice for something that was never quoted for takes nothing off what is still to come
+    const newest = bills.reduce((a, b) => (day(b) >= day(a) ? b : a))
     const rest = yes.reduce((n, q) => n + Math.max(0, q.net - sum(bills.filter((b) => b.id === `${q.id}:invoice` || b.of === q.id), 'net')), 0)
     out.push({
-      key: 'invoiced', net, vat, number: numbers(bills), on: bills.map(day).sort().at(-1)!,
+      key: 'invoiced', net, vat, number: numbers(bills), on: day(newest), papers: piecesOf(bills), ...(newest.due ? { due: newest.due } : {}),
       words: bills.length === 1 ? called(bills[0]) : `${bills.length} invoices ${bills.every((x) => x.step === 'paid') ? 'paid' : 'sent'}`,
       more: bills.length === 1 ? [bills[0].title, dated(day(bills[0]), now)].filter(Boolean).join(' · ') : numbers(bills),
       ...(same ? { same } : short ? { hint: 'This is for part of the price. It can be recorded here once the final invoice has been sent.' } : { does: m?.invoiced_on ? 'correct' : 'invoice' }),
@@ -166,4 +182,72 @@ export function toldOf(papers: Paper[], here: Here, now = today()): Told[] {
   // only once the invoice itself is here: a payment on its own would be more than anybody was asked for
   if (due > 0 && owed(m) > 0 && !out.some((x) => x.does === 'invoice' || x.does === 'correct')) out.push({ key: 'paid', words: 'Payment received in EProject', more: numbers(bills.filter((x) => x.paid)), net: due, vat: 0, number: '', on: now, does: 'payment' })
   return out
+}
+
+// ── where one there is several jobs here ──
+
+type Held = Pick<All, 'jobs' | 'money' | 'charges' | 'payments'>
+const given = (x: Paper) => (x.kind === 'quote' ? x.step === 'accepted' : x.step !== 'draft')
+
+/** Whose each piece of work is: the job that has it down as its own or, for what was written down before that was kept, the first of them with figures that come to the same. */
+function whose(papers: readonly Paper[], jobs: readonly Job[], { money, charges }: Held): Map<string, ID> {
+  const out = new Map<string, ID>()
+  for (const j of jobs) for (const p of money[j.id]?.papers ?? []) if (!out.has(p)) out.set(p, j.id)
+  const left = (kind: Paper['kind']) => papers.filter((x) => x.kind === kind && given(x) && !out.has(pieceOf(x)))
+  for (const j of jobs) {
+    const m = money[j.id]
+    if (!m || m.papers.length) continue
+    const take = (...list: (Paper | undefined)[]) => list.forEach((x) => x && out.set(pieceOf(x), j.id))
+    const bill = (number: string, net: number, vat: number) => left('invoice').find((x) => !!plain(x.number) && plain(x.number) === plain(number)) ?? left('invoice').find((x) => x.net === net && x.vat === vat)
+    if (m.basis === 'hourly') {
+      for (const c of Object.values(charges)) if (c.job_id === j.id) take(bill(c.number, sumOf(c).net, sumOf(c).vat))
+      continue
+    }
+    const price = Number(m.quote_pence ?? 0)
+    const quotes = left('quote')
+    const one = quotes.find((x) => x.net === price)
+    if (price > 0 && one) take(one)
+    else if (price > 0 && sum(quotes, 'net') === price) take(...quotes)
+    if (m.invoiced_on) take(bill(m.invoice_number, Number(m.invoice_pence ?? 0), Number(m.vat_pence ?? 0)))
+  }
+  return out
+}
+
+/**
+ * What of a project's quotes and invoices there is for one job here, and what can be done with each. Where the project is several jobs here,
+ * each piece of work is for one of them: what is on another is said to be, as the same price on both would be counted twice.
+ */
+export function papersFor(papers: Paper[], job: Job, all: Held, now = today()): Told[] {
+  const its = <T extends { job_id: ID }>(list: Record<ID, T>) => Object.values(list).filter((x) => x.job_id === job.id)
+  const here: Here = { money: all.money[job.id], charges: its(all.charges), payments: its(all.payments) }
+  const jobs = Object.values(all.jobs).filter((j) => j.id === job.id || (!!job.eproject && j.eproject === job.eproject && j.status !== 'cancelled')).sort((a, b) => byNewest(b, a))
+  if (jobs.length < 2) return toldOf(papers, here, now)
+  const has = whose(papers, jobs, all)
+  const own = papers.filter((x) => has.get(pieceOf(x)) === job.id)
+  const mine = piecesOf(own)
+  const rest = piecesOf(papers).filter((p) => !mine.includes(p)).map((p) => papers.filter((x) => pieceOf(x) === p))
+  const lines = toldOf(own, here, now)
+  for (const piece of rest) {
+    const id = pieceOf(piece[0])
+    const other = all.jobs[has.get(id) ?? '']
+    const quote = piece.find((x) => x.kind === 'quote' && given(x))
+    const bills = piece.filter((x) => x.kind === 'invoice' && given(x))
+    const x = quote ?? bills.at(-1)
+    // nothing of it is anybody's yet: the first that is taken, or one more invoice for a job by the hour, is as it is where there is only the one job
+    if (!other && (!x || !mine.length || here.money?.basis === 'hourly')) lines.push(...toldOf(piece, here, now).map((t) => ({ ...t, key: `${id} ${t.key}` })))
+    else if (x) {
+      const from = quote ? [quote] : bills
+      const [net, vat] = [sum(from, 'net'), sum(from, 'vat')]
+      const m = other && all.money[other.id]
+      // once it has been invoiced there, its figures are not for changing from here
+      const shut = !!m?.invoiced_on || (!!other && Object.values(all.charges).some((c) => c.job_id === other.id))
+      const price = m?.quote_pence ?? null
+      lines.push({
+        key: id, words: called(x), more: [x.title, x.on && dated(x.on, now)].filter(Boolean).join(' · '), net, vat, number: x.number, on: x.on ?? now, papers: [id], ...(quote ? { agreed: true as const } : {}),
+        ...(other ? { other: { job: other, papers: [...has].filter(([p, j]) => j === other.id && p !== id).map(([p]) => p), price: quote && m?.basis !== 'hourly' && price !== null ? Math.max(0, Number(price) - net) || null : price } } : {}),
+        ...(!other ? { does: 'add' as const } : shut ? {} : { does: 'move' as const }),
+      })
+    }
+  }
+  return lines.map((t) => (t.papers ? { ...t, papers: [...new Set([...mine, ...t.papers])] } : t))
 }

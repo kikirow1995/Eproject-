@@ -1,9 +1,10 @@
 // The dashboard for somebody who works here: clocking in and out, what is on today, and how they are doing.
 
-import { CalendarDays, CalendarOff, Camera, CheckCheck, ChevronRight, CircleAlert, ClipboardCheck, Clock, FileText, Gauge, IdCard, LogOut, NotebookPen, ReceiptText, Replace, Stethoscope } from 'lucide-react'
+import { CalendarDays, CalendarOff, Camera, CheckCheck, ChevronRight, CircleAlert, ClipboardCheck, Clock, FileText, Gauge, IdCard, LogOut, NotebookPen, Package, ReceiptText, Replace, Stethoscope } from 'lucide-react'
 import { useMemo } from 'react'
 import { balanceOf, clockOn, useOn, usual } from '../data/acts'
-import { listOf, useCp, useMe, useRow, useRows } from '../data/store'
+import { listOf, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
+import { shortFor } from '../model/buying'
 import { handedOf } from '../model/handed'
 import { dayHours, expected, weekFor } from '../model/hours'
 import { called, goesAhead, inOneLine, inTurn, isLive, placeOf } from '../model/jobs'
@@ -164,6 +165,7 @@ function Clocking() {
 function Reminders() {
   const me = useMe()
   const all = useCp((s) => s.all)
+  const choices = useChoices()
   const day = today()
   const list: { key: string; icon: typeof FileText; words: string; under: string; act: () => void }[] = []
   const times = listOf(all, 'times')
@@ -176,6 +178,9 @@ function Reminders() {
   for (const l of listOf(all, 'leave')) if (l.staff_id === me.id && needsFitNote(l) && daysBetween(l.to_on, day) < 28) list.push({ key: l.id, icon: Stethoscope, words: 'Fit note required', under: `Sickness of more than seven days from ${brief(l.from_on)}`, act: () => go('leave') })
   for (const q of listOf(all, 'quals')) if (q.staff_id === me.id && q.until_on && daysBetween(day, q.until_on) <= 42) list.push({ key: q.id, icon: IdCard, words: `${q.name} ${q.until_on < day ? 'has expired' : 'expires soon'}`, under: q.until_on < day ? `Expired on ${brief(q.until_on)}` : q.until_on === day ? 'Expires today' : `${inDays(daysBetween(day, q.until_on))} remaining`, act: () => go('me', { tab: 'cards' }) })
   for (const { kit: k, name, on } of dueOf(listOf(all, 'kit'), me.id, day)) list.push({ key: k.id + name, icon: Gauge, words: `${name} ${on < day ? 'overdue' : 'due'}: ${k.name}`, under: [k.ident, `${on < day ? 'Was due' : 'Due'} ${saying(on)}${on < day && k.kind === 'tester' ? '. Have it calibrated before you test with it.' : ''}`].filter(Boolean).join(' · '), act: () => (go('kit'), open(<KitSheet id={k.id} />)) })
+  for (const x of shortFor(all, new Date().toISOString(), choices, me.id)) {
+    list.push({ key: `buy ${x.job.id}`, icon: Package, words: `${x.list.length === 1 ? '1 material' : `${x.list.length} materials`} still required for ${saying(x.by!)}’s visit`, under: [x.job.number, x.list.slice(0, 2).map((m) => m.name).join(', ') + (x.list.length > 2 ? ` and ${x.list.length - 2} more` : '')].join(' · '), act: () => go('materials') })
+  }
   const seen = new Set(listOf(all, 'seen').filter((s) => s.staff_id === me.id).map((s) => s.what))
   for (const f of listOf(all, 'files')) if (f.must_read && !f.job_id && !seen.has(f.id)) list.push({ key: f.id, icon: FileText, words: `Read and acknowledge: ${f.name.replace(/\.\w+$/, '')}`, under: 'Company document', act: () => go('me', { tab: 'papers' }) })
   if (handedOf(all, me.id).state === 'waiting') list.unshift({ key: 'handed', icon: ClipboardCheck, words: 'Check and sign your equipment list', under: 'Everything that you have been given', act: () => go('kit') })

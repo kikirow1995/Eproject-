@@ -1,27 +1,30 @@
 // One job, and everything there is about it.
 
-import { Archive, ArchiveRestore, Ban, BriefcaseBusiness, CalendarPlus, Camera, CheckCheck, ChevronRight, Clock, Copy, FileDown, FolderDown, NotebookPen, Pencil, Plus, ReceiptText, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Ban, BriefcaseBusiness, CalendarPlus, Camera, CheckCheck, ChevronRight, Clock, Copy, FileDown, FolderDown, MessageSquare, NotebookPen, Pencil, Plus, ReceiptText, RotateCcw, Send, Star, Trash2 } from 'lucide-react'
 import { Fragment, type ReactNode, useMemo, useState } from 'react'
 import { clockOn, deleteJob, useOn } from '../data/acts'
-import { firstInvoice, invoiceIt, type Priced, UNPRICED } from '../data/doing'
+import { firstInvoice, invoiceIt, invoiceOn, type Priced, UNPRICED } from '../data/doing'
 import { add, change, del, set, useChoices, useCp, useFull, useHas, useMe, useRow, useRows } from '../data/store'
 import { MATERIAL_STATE, TIME_KIND } from '../model/choices'
 import { isPaper, isPutAway, isSnap } from '../model/archive'
 import { boughtFor, costOf, isBought, isHourly, type Piece, termsOf, withMarkup } from '../model/charge'
 import { total, worked } from '../model/hours'
-import { asItStood, byNewest, called, howMany, inOneLine, isDone, isLive, midway, placeOf, STATUS, textTo, whatsappTo } from '../model/jobs'
+import { asItStood, byNewest, called, howMany, inOneLine, isDone, isLive, midway, placeOf, STATUS } from '../model/jobs'
+import { lateSaid } from '../model/invoice'
 import { balance, owed, pounds, rateOf, VAT_RATES, vatAt } from '../model/money'
 import { NONE, profits } from '../model/profit'
 import type { Filed, ID, Job, Status } from '../model/types'
-import { ago, dated, dayOf, full, long, near, short, span, timeOf, timesSaid, today } from '../model/when'
+import { ago, dated, dayOf, daysBetween, full, long, near, short, span, timeOf, timesSaid, today } from '../model/when'
 import { Tag } from '../ui/brand'
-import { Btn, Card, Choose, cls, Empty, Face, Faces, Field, Item, LinkBtn, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Tick, useNow, useSome } from '../ui/kit'
+import { Btn, Card, Choose, cls, Empty, Face, Faces, Field, Item, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Tick, useDay, useNow, useSome } from '../ui/kit'
 import { useDropped } from '../ui/dropped'
 import { Dotted, Place, useClientOf, Ways } from '../ui/jobbits'
 import { LiveDay } from '../ui/liveday'
 import { close, go, oops, open, say, turn, useNav } from '../ui/nav'
+import { LateFor, useInvoices } from '../ui/owing'
 import { PHOTO_KINDS, SeeFile, Shots } from '../ui/photos'
 import { Scenes } from '../ui/scenes'
+import { SendBy } from '../ui/send'
 import { FILE_KIND } from '../model/choices'
 import { Stars } from '../ui/bonusbits'
 import { BookIn, putJob } from './BookIn'
@@ -36,7 +39,7 @@ import { CostRow } from './Money'
 import { PaidCard, TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
 import { ReportSheet } from './ReportSheet'
-import { AddReview, JobFigures, leftOver, openWrap } from './later'
+import { AddReview, InvoicePaper, JobFigures, leftOver, MessageSheet, openWrap } from './later'
 import { TimeForm } from './Times'
 
 /** The photos and the documents on a job, the newest first. */
@@ -107,6 +110,8 @@ function Top({ job }: { job: Job }) {
   const c = useClientOf(job)
   const on = useOn()
   const here = on?.job_id === job.id
+  const day = useDay()
+  const late = Math.max(0, ...useInvoices(me.boss ? job.id : undefined).map((x) => (x.left > 0 ? daysBetween(x.due, day) : 0)))
   return (
     <header className="cp-job-top">
       <div className="cp-grow">
@@ -116,6 +121,7 @@ function Top({ job }: { job: Job }) {
           </button>
           <StatusPill status={job.status} />
           {job.urgent && <Pill look="bad">Urgent</Pill>}
+          {late > 0 && <Pill look="bad">Payment {lateSaid(late)}</Pill>}
           {job.returns > 0 && isLive(job) && <Pill look="line">{job.returns} {job.returns === 1 ? 'return visit' : 'return visits'}</Pill>}
         </div>
         <h1 className="cp-title">{called(job, c)}</h1>
@@ -297,14 +303,12 @@ function AskReview({ job }: { job: Job }) {
       </Card>
     )
   const words = `Hello, thank you for choosing ${choices.company.name}${job.title ? ` for your ${midway(job.title)}` : ''}. If you were happy with our work, we would be grateful for a short review: ${choices.review}`
-  const phone = placeOf(job, c).phone
   return (
     <Card title="Request a review">
       <p className="cp-2 cp-sm" style={{ marginBottom: 12 }}>{choices.review ? 'Send the customer a link to your review page. Reviews you record here count towards employee bonuses.' : 'Add your review page link in Settings to send it to customers from here.'}</p>
       <div className="cp-btns">
         {!choices.review && <Btn small onClick={() => go('settings', { tab: 'company' })}>Add link</Btn>}
-        {choices.review && phone && <LinkBtn small href={`${textTo(phone)}?&body=${encodeURIComponent(words)}`}>Send text</LinkBtn>}
-        {choices.review && phone && <LinkBtn small href={`${whatsappTo(phone)}?text=${encodeURIComponent(words)}`} target="_blank" rel="noreferrer">WhatsApp</LinkBtn>}
+        {choices.review && <SendBy small to={{ phone: placeOf(job, c).phone, email: c?.email ?? '' }} subject={`Thank you from ${choices.company.name}`} words={words} />}
         <Btn small onClick={() => open(<AddReview job={job.id} />)}><Star size={16} />Record review</Btn>
       </div>
     </Card>
@@ -642,6 +646,8 @@ function Fixed({ job }: { job: Job }) {
   if (rate !== undefined && rate !== last) setLast(rate)
   const by = rate ?? ((m?.vat_pence ?? null) === null ? last : undefined)
   const net = Number(m?.invoice_pence ?? 0)
+  const has = useHas('invoices')
+  const bill = useInvoices(job.id)[0]
   const put = (x: Parameters<typeof set<'money'>>[2]) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
   const invoice = () => {
     const { row, rate: vat } = firstInvoice(job)
@@ -658,7 +664,8 @@ function Fixed({ job }: { job: Job }) {
           <Pricing value={{ ...UNPRICED, ...m }} set={(x) => reprice(job.id, x)} beside={<Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />} />
           <div className="cp-two half">
             <Saved label="Invoice number" value={m?.invoice_number ?? ''} save={(invoice_number) => put({ invoice_number })} />
-            <Field label="Invoice date">{(id) => <LiveDay id={id} value={m?.invoiced_on ?? null} save={(d) => put({ invoiced_on: d, ...(d && !m?.invoiced_on ? firstInvoice(job).row : {}) })} />}</Field>
+            <Field label="Invoice date">{(id) => <LiveDay id={id} value={m?.invoiced_on ?? null} save={(d) => invoiceOn(job, d)} />}</Field>
+            {has && bill && <Field label="Payment due" hint={bill.settled ? undefined : <LateFor invoice={bill} />}>{(id) => <LiveDay id={id} must value={bill.due} save={(due_on) => put({ due_on })} />}</Field>}
           </div>
           <div className="cp-two half">
             <Pounds label="Invoice amount" value={m?.invoice_pence ?? null} set={(invoice_pence) => put({ invoice_pence, ...(by === undefined ? {} : { vat_pence: invoice_pence ? vatAt(invoice_pence, by) : null }) })} hint="Excluding VAT" />
@@ -670,7 +677,10 @@ function Fixed({ job }: { job: Job }) {
             {m?.invoiced_on && !m.paid_on && <Btn as="lead" onClick={() => open(<TakePayment job={job.id} />)}>{!had.length ? 'Mark as paid' : balance(m, had) ? `Record payment of ${pounds(balance(m, had))}` : 'Record payment'}</Btn>}
             {m?.paid_on && <Pill look="good">Paid {full(m.paid_on)}</Pill>}
             {m?.paid_on && !had.length && <Btn small as="plain" onClick={() => put({ paid_on: null })}>Not paid</Btn>}
+            {bill && <Btn onClick={() => open(<InvoicePaper job={job.id} />)}><Send size={16} />Send invoice</Btn>}
+            {bill && bill.left > 0 && <Btn onClick={() => open(<MessageSheet job={job.id} as="remind" />)}><MessageSquare size={16} />Remind</Btn>}
           </div>
+          {bill?.reminded && !bill.settled && <p className="cp-hint">Reminder sent {full(bill.reminded)}.</p>}
           <Saved area label="Financial notes" value={m?.notes ?? ''} save={(notes) => put({ notes })} />
         </div>
       </Card>
