@@ -9,6 +9,7 @@
 // face, and `k.in(thick)` the one inside.
 
 import * as THREE from 'three'
+import { headLine, riseOf, underArch } from '../geom/arch'
 import { hungOn, roomBehind } from '../geom/doors'
 import { GLASS_WALL, throughWall, v, type WallSeg } from '../geom/geom'
 import { colour } from '../model/fields'
@@ -19,7 +20,7 @@ import { formOf, Heap, rgb, type Rgb } from './heap'
 import { leavesOf } from './inside'
 import { mergedMesh } from './mesh'
 import type { Paint } from './paint'
-import { mapped, placed, plate, prism } from './solid'
+import { mapped, placed, plate, prism, toShape } from './solid'
 
 /** What one is put down into: what is seen from out of doors, what is lost sight of from a way off, the glass, and the glass that nothing is seen through. */
 export interface Into {
@@ -49,6 +50,8 @@ export interface Hole {
   brick?: boolean
   /** It is let into a wall of glass, the frame of which is this colour. There is no plaster to finish off round it. */
   glass?: { colour?: string }
+  /** There is an arch over it. */
+  arched?: boolean
 }
 
 const WHITE = rgb(0xfaf8f4)
@@ -182,7 +185,7 @@ export function joinery(into: Into, o: Opening, hole: Hole) {
   if (!k) return
   // no higher than the wall that it is in: over glass that goes right up there is nothing for one to carry
   const over = Math.min(k.y1 + 0.15, hole.high)
-  if (k.so && hole.faced && hole.brick && !roundOf(o).length && k.style !== 'shopfront' && over - k.y1 > 0.04) k.put(k.at, -k.hw - 0.11, k.y1, k.so * (k.half + 0.01), k.hw + 0.11, over, k.so * (k.half + 0.022), CILL)
+  if (k.so && !hole.arched && hole.faced && hole.brick && !roundOf(o).length && k.style !== 'shopfront' && over - k.y1 > 0.04) k.put(k.at, -k.hw - 0.11, k.y1, k.so * (k.half + 0.01), k.hw + 0.11, over, k.so * (k.half + 0.022), CILL)
   if (o.kind === 'window') return void (WINDOWS[k.style] ?? casement)(k)
   ;(FRAMES[k.style] ?? doorFrame)(k)
   if (!isWorked(o)) hang(k)
@@ -927,6 +930,49 @@ export interface Fitting {
   facing: (o: Opening) => THREE.BufferGeometry[]
 }
 
+/** The glass over a door or a window that goes up into an arch, and the frame that goes round it. */
+function fanlight(into: Into, o: Opening, hole: Hole) {
+  const k = bench(into, o, hole)
+  if (!k) return
+  const spring = o.sill + o.height - riseOf(o)
+  const rise = riseOf(o)
+  const reveal = revealOf(o, k.thick, k.so || k.face)
+  const [z0, z1] = [k.in(reveal), k.in(reveal + (o.kind === 'window' ? 0.07 : 0.1))].sort((a, b) => a - b)
+  const wide = Math.min(0.05, rise / 3, o.width / 6)
+  const line = (t: number) => headLine({ width: o.width - t * 2, height: rise - t + 1, arch: { as: o.arch!.as, rise: rise - t } }).map((q) => v(q.x, spring + q.y - 1))
+  const flat = (pts: Vec2[]) => toShape([pts])
+  const stood = (g: THREE.BufferGeometry) => {
+    const own = g.index ? g.toNonIndexed() : g
+    own.deleteAttribute('uv')
+    return own.applyMatrix4(k.at)
+  }
+  /** What goes round it, from so far in to so far in. */
+  const strip = (from: number, to: number, a: number, b: number, c: Rgb) =>
+    k.heap.add(formOf(stood(new THREE.ExtrudeGeometry(flat([...line(from), ...line(to).reverse()]), { depth: b - a, bevelEnabled: false }).translate(0, 0, a))), { x: 0, y: 0, z: 0, turn: 0 }, c)
+  strip(0, wide, z0, z1, k.rim)
+  const glass = flat(line(wide * 0.8))
+  for (const way of [1, -1]) {
+    const g = new THREE.ShapeGeometry(glass)
+    if (way < 0) {
+      const i = g.index!
+      for (let n = 0; n < i.count; n += 3) {
+        const a = i.getX(n)
+        i.setX(n, i.getX(n + 1))
+        i.setX(n + 1, a)
+      }
+      g.computeVertexNormals()
+    }
+    ;(o.frosted ? into.frosted : into.clear).push(stood(g.translate(0, 0, (z0 + z1) / 2)))
+  }
+  // the wood round a doorway indoors goes on round the arch of it
+  if (o.kind === 'door')
+    for (const side of [-1, 1]) {
+      if (side === k.so) continue
+      const [a, b] = [side * k.half, side * (k.half + 0.014)].sort((x, y) => x - y)
+      strip(-Math.min(CASING, k.high - o.sill - o.height - 0.01), 0.012, a, b, WHITE)
+    }
+}
+
 /** All the doors and windows of a storey, each in its hole. Those that can be worked are given back by themselves. */
 export function fitted(into: Into, { l, walls, front, inside, brick, facing }: Fitting, paint: Paint): Doors | undefined {
   const held: { o: Opening; hole: Hole }[] = []
@@ -940,9 +986,12 @@ export function fitted(into: Into, { l, walls, front, inside, brick, facing }: F
     const probe = (k: number) => inside(v(o.x - Math.sin(o.angle) * k * off, o.y + Math.cos(o.angle) * k * off))
     const [there, here] = [probe(1), probe(-1)]
     const so = facedSide(walls, o) ?? (there === here ? 0 : there ? -1 : 1)
-    const hole: Hole = { thick, so, high: glass && !l.attic ? glassTop(glass, l.height) : l.height, lift: l.elevation, walls, front: o.id === front, faced: !l.attic && !glass, brick: brick(o), glass }
-    joinery({ ...into, facing: facing(o) }, o, hole)
-    if (isWorked(o)) held.push({ o, hole })
+    const hole: Hole = { thick, so, high: glass && !l.attic ? glassTop(glass, l.height) : l.height, lift: l.elevation, walls, front: o.id === front, faced: !l.attic && !glass, brick: brick(o), glass, ...(o.arch && { arched: true }) }
+    // what is under an arch has a square top, with a light over it that goes up into that
+    const low = underArch(o)
+    if (o.arch) fanlight({ ...into, facing: facing(o) }, o, hole)
+    joinery({ ...into, facing: facing(o) }, low, hole)
+    if (isWorked(o)) held.push({ o: low, hole })
   }
   return held.length ? new Doors(held, paint) : undefined
 }

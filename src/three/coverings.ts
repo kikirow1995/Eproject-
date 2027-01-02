@@ -2,6 +2,7 @@
 // been chosen, or what was chosen is not here yet, there is what such a place has by itself, and none of this has any part in it.
 
 import * as THREE from 'three'
+import { headAlong } from '../geom/arch'
 import { closestOnSeg, dist, dot, levelAbove, norm, openingsOnWall, sub, v, type WallSeg } from '../geom/geom'
 import { headUnder, slopeBreaks } from '../geom/attic'
 import { openRoof, underRoof } from '../geom/glass'
@@ -14,7 +15,7 @@ import { nearestFinish, surfaceOf, type Surface } from '../model/surfaces'
 import type { Building, ID, Level, Project, Room, Vec2 } from '../model/types'
 import { isFaced, lowWall } from './glass'
 import { facesOf } from './inside'
-import { mapped, toShape, wallFace, type Panel } from './solid'
+import { mapped, ringOf, toShape, wallFace, type Panel } from './solid'
 
 type Owner = Pick<Project, 'lib'>
 /** Finds a finish by what it goes by: nothing for one that nobody here knows, or not yet. */
@@ -107,7 +108,7 @@ export function lining(b: Building, l: Level, r: Room, walls: WallSeg[], form: R
           .flatMap((x) => openingsOnWall(x, f.wall).map(({ o }) => ({ o, up: x.elevation - l.elevation, most: roof ? Infinity : high })))
           .map(({ o, up, most }): Panel => {
             const s = dot(sub(o, a), d)
-            return { s0: Math.max(0, s - o.width / 2), s1: Math.min(L, s + o.width / 2), y0: Math.max(0, up + o.sill), y1: Math.min(most, up + o.sill + o.height) }
+            return { s0: Math.max(0, s - o.width / 2), s1: Math.min(L, s + o.width / 2), y0: Math.max(0, up + o.sill), y1: Math.min(most, up + o.sill + o.height), top: o.arch && headAlong(o, s, Math.max(0, s - o.width / 2), Math.min(L, s + o.width / 2))?.map((q) => v(q.x, up + q.y)) }
           })
           .filter((g) => g.s1 - g.s0 > 0.005 && g.y1 - g.y0 > 0.005)
           .sort((x, y) => x.s0 - y.s0)
@@ -139,7 +140,7 @@ function upTo(high: (s: number) => number, L: number, holes: Panel[]): THREE.Sha
   breaks[0] = v(-OFF, breaks[0].y)
   breaks[breaks.length - 1] = v(L + OFF, breaks[breaks.length - 1].y)
   const line = [v(-OFF, 0), v(L + OFF, 0), ...breaks.reverse()].filter((q, i, all) => i === 0 || dist(q, all[i - 1]) > 0.002)
-  return cutOut(line, holes.map((g) => [v(g.s0, g.y0), v(g.s1, g.y0), v(g.s1, g.y1), v(g.s0, g.y1)])).map(toShape)
+  return cutOut(line, holes.map(ringOf)).map(toShape)
 }
 
 /** What the wall that a door or a window is in is faced with, where that was drawn with a facing of its own. */

@@ -1,5 +1,5 @@
 import { ChevronDown, X } from 'lucide-react'
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { holdStill, lookAgain } from '../platform/keyboard'
@@ -238,13 +238,23 @@ export function Text(props: {
   )
 }
 
-/** Numeric input that tolerates partial typing ("0.", "-") without fighting the user. */
+/** The same number on the other side of nought, as it is being typed: with nothing typed yet, or nought, it is the minus that comes first. */
+export const otherSide = (text: string): string => {
+  const t = text.trim()
+  return /^[-−]/.test(t) ? t.slice(1) : Number(t) ? `-${t}` : '-'
+}
+
+/**
+ * Numeric input that tolerates partial typing ("0.", "-") without fighting the user. The keys that a phone or a tablet puts up for a number
+ * have no minus on them, so a box that can hold less than nought has one of its own beside it there.
+ */
 export function NumInput(props: {
   value: number | undefined
   onChange: (v: number | undefined) => void
   className?: string
   placeholder?: string
   step?: number
+  /** The least that it may be. With none, or one below nought, it can be a minus number. */
   min?: number
   dp?: number
   allowEmpty?: boolean
@@ -253,12 +263,40 @@ export function NumInput(props: {
   const fmt = (v: number | undefined) => (v === undefined || !isFinite(v) ? '' : props.dp !== undefined ? String(Number(v.toFixed(props.dp))) : String(v))
   const [text, setText] = useState(fmt(props.value))
   const focused = useRef(false)
+  const box = useRef<HTMLInputElement>(null)
+  /** What is to be picked out in the box once it has been drawn again. */
+  const pick = useRef<number>(undefined)
+  const signed = props.min === undefined || props.min < 0
   useEffect(() => {
     if (!focused.current) setText(fmt(props.value))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.value])
-  return (
+  useLayoutEffect(() => {
+    if (pick.current === undefined) return
+    if (focused.current) box.current?.setSelectionRange(pick.current, text.length)
+    pick.current = undefined
+  }, [text])
+  const typed = (said: string) => {
+    const t = said.replace(',', '.').replace('−', '-')
+    setText(t)
+    if (t.trim() === '') {
+      if (props.allowEmpty !== false) props.onChange(undefined)
+      return
+    }
+    const n = Number(t)
+    if (isFinite(n) && (props.min === undefined || n >= props.min)) props.onChange(n)
+  }
+  const turn = () => {
+    const el = box.current
+    const to = otherSide(text)
+    // all of it is picked out when the box is gone into, so that what is typed takes its place: the minus stays, and it is the figures after it that are typed over
+    if (el && focused.current) pick.current = el.selectionStart === 0 && el.selectionEnd === text.length ? Number(to.startsWith('-')) : to.length
+    else if (!Number(to)) el?.focus()
+    typed(to)
+  }
+  const input = (
     <input
+      ref={box}
       className={props.className}
       title={props.title}
       inputMode="decimal"
@@ -272,17 +310,18 @@ export function NumInput(props: {
         focused.current = false
         setText(fmt(props.value))
       }}
-      onChange={(e) => {
-        const t = e.target.value.replace(',', '.')
-        setText(t)
-        if (t.trim() === '') {
-          if (props.allowEmpty !== false) props.onChange(undefined)
-          return
-        }
-        const n = Number(t)
-        if (isFinite(n) && (props.min === undefined || n >= props.min)) props.onChange(n)
-      }}
+      onChange={(e) => typed(e.target.value)}
     />
+  )
+  if (!signed) return input
+  return (
+    <span className="num-in">
+      {input}
+      {/* the keys stay up: the box is still the one that is being typed in */}
+      <button type="button" className="num-sign" tabIndex={-1} aria-label={text.trim().startsWith('-') ? 'Make it a plus number' : 'Make it a minus number'} title="Plus or minus" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={turn}>
+        ±
+      </button>
+    </span>
   )
 }
 

@@ -2,6 +2,7 @@
 // knows about the view or the job as a whole, and none of it needs a screen.
 
 import * as THREE from 'three'
+import { outline } from '../geom/arch'
 import { bbox, centroid, dist, sub, v } from '../geom/geom'
 import { cutOut, type Region } from '../geom/regions'
 import { JOIST_CENTRES } from '../geom/voids'
@@ -63,11 +64,15 @@ export interface Panel {
   s1: number
   y0: number
   y1: number
+  /** The line over the top of it, from the one side to the other, where that is an arch. */
+  top?: readonly Vec2[]
 }
+/** All round one. */
+export const ringOf = (g: Panel): Vec2[] => [v(g.s0, g.y0), v(g.s1, g.y0), ...(g.top ? [...g.top].reverse().map((q) => v(q.x, Math.min(g.y1, q.y))) : [v(g.s1, g.y1), v(g.s0, g.y1)])]
 /** The face of a wall with its openings cut out. They come in order along it, and none laps over the next. */
 export function wallFace(w: Panel, gaps: Panel[]): THREE.Shape[] {
   const e = 0.001
-  const rect = (g: Panel) => [v(g.s0, g.y0), v(g.s1, g.y0), v(g.s1, g.y1), v(g.s0, g.y1)]
+  const rect = ringOf
   let last = w.s0
   const plain = gaps.every((g) => {
     const ok = g.s0 > last + e && g.s1 < w.s1 - e && g.y1 < w.y1 - e
@@ -80,7 +85,7 @@ export function wallFace(w: Panel, gaps: Panel[]): THREE.Shape[] {
   sh.moveTo(w.s0, w.y0)
   for (const g of gaps) {
     if (g.y0 > w.y0 + e) sh.holes.push(new THREE.Path(rect(g).map((q) => new THREE.Vector2(q.x, q.y))))
-    else for (const [x, y] of [[g.s0, w.y0], [g.s0, g.y1], [g.s1, g.y1], [g.s1, w.y0]]) sh.lineTo(x, y)
+    else for (const q of [v(g.s0, w.y0), ...(g.top ?? [v(g.s0, g.y1), v(g.s1, g.y1)]), v(g.s1, w.y0)]) sh.lineTo(q.x, q.y)
   }
   sh.lineTo(w.s1, w.y0)
   sh.lineTo(w.s1, w.y1)
@@ -142,8 +147,8 @@ export function gableEnd(form: RoofForm, face: number, attic: Level | undefined)
   const holes = (attic?.openings ?? [])
     .filter((o) => Math.abs((o.x - a.x) * d.y - (o.y - a.y) * d.x) < 0.3 && Math.abs(Math.cos(o.angle) * d.y - Math.sin(o.angle) * d.x) < 0.1 && along(o) > 0 && along(o) < L)
     .map((o) => {
-      const [s0, s1, y0, y1] = [along(o) - o.width / 2, along(o) + o.width / 2, attic!.elevation + o.sill, attic!.elevation + o.sill + o.height]
-      return [v(s0, y0), v(s1, y0), v(s1, y1), v(s0, y1)]
+      const ring = outline(o, along(o))
+      return ring.map((q) => v(q.x, attic!.elevation + q.y)).reverse()
     })
   return endShown(form, face, holes).map((reg) => {
     const flat = new THREE.ShapeGeometry(toShape(reg)).toNonIndexed()

@@ -22,7 +22,7 @@ import { startExplaining } from './explaining'
 import { useScene } from './scene'
 import { pickKind } from './ItemTray'
 import { RoofIcon } from './Roof'
-import { menuUp, moreLike, openThings } from './things'
+import { builtInHand, menuUp, moreLike, openThings, takeBuilt } from './things'
 
 const StairsIcon = ({ size = 19 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -40,6 +40,18 @@ const DormerIcon = ({ size = 19 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 21 12.5 4l3.5 5" />
     <path d="M10.5 12.5h10.5M12 12.5V21h7.5v-8.5" />
+  </svg>
+)
+
+const PillarIcon = ({ size = 19 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 4h18M4 20h16M6.5 7.5h11M8 7.5V20M16 7.5V20" />
+  </svg>
+)
+const SectionIcon = ({ size = 19 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 4h18v16H3z" />
+    <path d="M8 8h9v8H8zM8 12h9M12.5 8v4M10.5 12v4M15 12v4" strokeWidth={1.5} />
   </svg>
 )
 
@@ -104,12 +116,12 @@ const GROUPS: { id: ToolGroup; label: string; icon: ReactNode }[] = [
 ]
 
 /** Take a tool up afresh. Where the buildings of a site stand is seen from over it, and not on foot inside one of them. */
-export function takeUp(tool: Tool) {
+export function takeUp(tool: Tool, more: Partial<ReturnType<typeof useStore.getState>['ui']> = {}) {
   const { ui, setUi } = useStore.getState()
   if (tool === 'explain') return startExplaining()
   // what came out of the menu of furniture goes back into that, and a ready-made piece onto its shelf, and the next door is like no other in particular. The menu is put away for anything that is not furniture
-  const back = { placeLib: undefined, placeTints: undefined, placePart: undefined, openingLike: undefined, ...(ui.panel === 'things' && tool !== 'select' && { panel: 'none' as const }) }
-  setUi({ tool, chainFrom: undefined, placeH: undefined, ...back, ...(tool === 'site' && ui.mode === 'walk' && { mode: '3d' as const }) })
+  const back = { placeLib: undefined, placeTints: undefined, placePart: undefined, placeArch: undefined, openingLike: undefined, ...(ui.panel === 'things' && tool !== 'select' && { panel: 'none' as const }) }
+  setUi({ tool, chainFrom: undefined, placeH: undefined, ...back, ...(tool === 'site' && ui.mode === 'walk' && { mode: '3d' as const }), ...more })
   // what was said about the last thing done goes: its Undo is not to be under a finger that has begun on the next
   if (tool !== 'select') useStore.setState({ said: undefined })
 }
@@ -271,7 +283,11 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   const tools = TOOLS.filter(usable)
   /** What is lit: a door off the shelf of ready-made pieces goes in with the tool for doors, and it is the shelf that it came from. */
   const inUse: Tool = ui.placePart ? 'part' : ui.tool
-  const active = TOOLS.find((t) => t.id === inUse) ?? TOOLS[0]
+  /** A pillar, a section of a wall or an arch in hand. */
+  const built = builtInHand(ui)
+  const walled = built === 'section' || built === 'arch'
+  const own = TOOLS.find((t) => t.id === inUse) ?? TOOLS[0]
+  const active: ToolDef = built ? { ...own, label: walled ? 'Section' : 'Pillar', icon: walled ? <SectionIcon /> : <PillarIcon />, group: 'build' } : own
   const gardenName = isSite ? 'Grounds' : outsideCalled(p)
   /** Out of doors the lights have a button of their own, and it is that one that is lit with a light in hand. */
   const lights = onGrounds && ui.tool === 'point' && isLuminaire(ui.placeKind)
@@ -289,8 +305,15 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
     const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : t.id === 'part' && grouped ? shelfUp : () => takeUp(t.id)
     const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'New job: show what needs doing, scene by scene, and send it to whoever is to do it' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
-    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: inUse === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point') && !(menu && (t.id === 'asset' || t.id === 'select')), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
+    return { key: t.id, label: pillar ? 'Feeder' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: inUse === t.id && !built && !(ui.panel === 'roof') && !(lights && t.id === 'point') && !(menu && (t.id === 'asset' || t.id === 'select')), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
   }
+  /** What can be of any size, one button for what holds something up and one for what is on a wall. There are pictures of them all to choose from, and on a phone not the room for the row of tools as well. */
+  const takeOne = (id: string) => () => {
+    takeBuilt(id)
+    if (grouped) setUi({ dockGroup: 'none' })
+  }
+  const pillarBtn: Btn = { key: 'pillar', label: 'Pillar', icon: <PillarIcon />, on: !!built && !walled, title: 'Pillars, posts and steel columns to hold something up, beams, and ceilings open to the joists', tour: 'tool-pillar', act: takeOne('pillar-square') }
+  const sectionBtn: Btn = { key: 'section', label: 'Section', icon: <SectionIcon />, on: walled, title: 'A section of a wall in another brick or render, a frame that stands out of it, and arches', tour: 'tool-section', act: takeOne('wall-section') }
   const thingsBtn: Btn = { key: 'things', label: 'Furniture', icon: <Armchair size={19} />, on: menu, title: 'Furniture and appliances: tables, beds, kitchen units, racking, computers  ( F )', tour: 'tool-things', sep: true, act: () => openThings() }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }
   const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: lights, title: home ? 'Garden lights' : 'Outside lights', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
@@ -310,7 +333,8 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   /** The tools of one group, as they stand here. */
   const inGroup = (g: ToolGroup): Btn[] => {
     const list = tools.filter((t) => t.group === g).map(btn)
-    if (g === 'build' && !onWall && !onGrounds) list.splice(Math.max(0, list.findIndex((b) => b.key === 'area')), 0, roofBtn)
+    if (g === 'build' && !onWall && !onGrounds) list.splice(Math.max(0, list.findIndex((b) => b.key === 'area')), 0, pillarBtn, sectionBtn, roofBtn)
+    if (g === 'build' && (onWall || onGrounds)) list.push(onWall ? sectionBtn : pillarBtn)
     if (g === 'garden' && onGrounds) list.push(lightsBtn)
     // on a phone the top bar has no room for it
     if (g === 'more' && phone) list.push(demoBtn)
@@ -354,7 +378,8 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
       if (t.group === 'more' && last !== 'more') flat.push(thingsBtn)
       last = t.group
       flat.push(b)
-      if (t.id === (attic ? 'dormer' : 'stairs') && !onWall) flat.push(roofBtn)
+      if (t.id === (attic ? 'dormer' : 'stairs') && !onWall) flat.push(pillarBtn, sectionBtn, roofBtn)
+      if (t.id === (onWall ? 'select' : 'part') && (onWall || onGrounds)) flat.push(onWall ? sectionBtn : pillarBtn)
     }
     if (onGrounds) flat.push(lightsBtn)
     if (!onWall) flat.push(onGrounds ? inBtn : outBtn)

@@ -3,11 +3,12 @@
 // copy of one that is not the app's own goes with the job, and a wall says which of the five plain facings it is nearest to, for a copy of
 // the app that knows no others and for whatever is worked out from those.
 
-import { closestOnSeg, dist, levelWalls, v, type WallSeg } from '../geom/geom'
+import { closestOnSeg, dist, levelWalls, pointInPoly, v, type WallSeg } from '../geom/geom'
 import { openRoof } from '../geom/glass'
 import { clearRoof } from '../geom/oneroof'
 import { roofForm, setPartRoof, type RoofPart } from '../geom/roof'
 import { ROOM_TYPE } from './catalog'
+import { fabricOf, takesFinish } from './fabric'
 import { shares } from './facings'
 import { isLine } from './ground'
 import { addLib, libOf, shelfNow, thingsIn, type LibThing } from './library'
@@ -31,6 +32,8 @@ export type FinishOn =
   | { t: 'roof'; id: ID; part: number }
   | { t: 'ground'; id: ID }
   | { t: 'road'; id: ID }
+  /** A pillar, a beam or a section of a wall. */
+  | { t: 'asset'; id: ID }
 /** How much is done at once: what was pressed, as much of the house as is in line with it, all round the storey that it is on, or all that is like it. */
 export type Reach = 'one' | 'side' | 'storey' | 'all'
 
@@ -95,12 +98,21 @@ export function partsOf(p: Project, id: ID): RoomPart[] {
   return f.l.attic || openRoof(f.b, f.l, f.r) ? ['floor', 'walls'] : ['floor', 'walls', 'ceiling']
 }
 
+/** Whether a part of the building that was put in by itself is seen from indoors. */
+function insideOf(p: Project, id: ID): boolean {
+  const a = p.assets.find((x) => x.id === id)
+  const l = a && levelOf(p, a.buildingId, a.levelId)?.l
+  // what is on a wall is seen from the side that its front is on
+  const q = a && v(a.x - Math.sin(a.angle) * (a.d / 2 + 0.05), a.y + Math.cos(a.angle) * (a.d / 2 + 0.05))
+  return !!l && !!q && l.rooms.some((r) => pointInPoly(q, r.poly))
+}
 /** What a finish is there for, which is what is offered for it. */
 export function usedFor(p: Project, on: FinishOn): SurfaceUse {
   // what is underfoot out of doors is the ground, whether or not it was drawn as a room
   if (on.t === 'room') return on.part === 'walls' ? 'inside' : on.part === 'floor' && findRoom(p, on.id)?.r.type === 'outdoor' ? 'ground' : on.part
   if (on.t === 'roof') return 'roof'
   if (on.t === 'road') return 'ground'
+  if (on.t === 'asset') return insideOf(p, on.id) ? 'inside' : 'outside'
   // a fence and a garden wall are put up, and not laid
   if (on.t === 'ground') return isLine(p.ground?.find((x) => x.id === on.id) ?? { kind: 'lawn' }) ? 'outside' : 'ground'
   return 'outside'
@@ -121,6 +133,8 @@ export function isThere(p: Project, on: FinishOn): boolean {
       return !!p.ground?.some((g) => g.id === on.id)
     case 'road':
       return !!p.roads?.some((r) => r.id === on.id)
+    case 'asset':
+      return p.assets.some((a) => a.id === on.id && takesFinish(a))
     default: {
       const f = lineOf(p, on)
       return !!f && outsideOn(f.l, f.a, f.b1).length > 0
@@ -147,6 +161,8 @@ export function placeName(p: Project, on: FinishOn): string {
       return p.ground?.find((g) => g.id === on.id)?.name ?? ''
     case 'road':
       return p.roads?.find((r) => r.id === on.id)?.name ?? ''
+    case 'asset':
+      return p.assets.find((a) => a.id === on.id)?.name ?? ''
     default:
       return 'Outside of this wall'
   }
@@ -170,6 +186,7 @@ export function reachesOf(p: Project, on: FinishOn): { id: Reach; label: string 
       return more('all') ? [{ id: 'one', label: 'This roof' }, { id: 'all', label: 'All roofs' }] : []
     case 'ground':
     case 'road':
+    case 'asset':
       return more('all') ? [{ id: 'one', label: 'This one' }, { id: 'all', label: 'All like it' }] : []
     default:
       return out
@@ -213,6 +230,10 @@ export function placesOf(p: Project, on: FinishOn, reach: Reach): FinishOn[] {
       const kind = p.roads?.find((r) => r.id === on.id)?.kind
       return (p.roads ?? []).filter((r) => r.kind === kind).map((r) => ({ t: 'road', id: r.id }))
     }
+    case 'asset': {
+      const a = p.assets.find((x) => x.id === on.id)
+      return p.assets.filter((x) => x.id === on.id || (x.lib === a?.lib && x.buildingId === a?.buildingId)).map((x) => ({ t: 'asset', id: x.id }))
+    }
     default:
       return [on]
   }
@@ -237,6 +258,8 @@ export function finishAt(p: Project, on: FinishOn): ID | WallFinish | undefined 
       return p.ground?.find((g) => g.id === on.id)?.look
     case 'road':
       return p.roads?.find((r) => r.id === on.id)?.look
+    case 'asset':
+      return p.assets.find((a) => a.id === on.id)?.faced
     default: {
       const f = lineOf(p, on)
       if (!f) return undefined
@@ -248,7 +271,7 @@ export function finishAt(p: Project, on: FinishOn): ID | WallFinish | undefined 
 /** And what is to be seen there: that, or else what it goes by. */
 export function seenAt(p: Project, on: FinishOn): ID | WallFinish | undefined {
   const own = finishAt(p, on)
-  if (own || on.t === 'room' || on.t === 'ground' || on.t === 'road' || on.t === 'building') return own
+  if (own || on.t === 'room' || on.t === 'ground' || on.t === 'road' || on.t === 'building' || on.t === 'asset') return own
   if (on.t === 'roof') return roofPart(p.buildings.find((b) => b.id === on.id), on.part)?.cover
   const f = lineOf(p, on)
   return f && finishAt(p, { t: 'building', id: f.b.id })
@@ -355,6 +378,12 @@ export function putFinish(d: Project, on: FinishOn, x: Finish | WallFinish | und
       if (!g) return
       if (thing) g.look = thing.id
       else delete g.look
+      return
+    }
+    case 'asset': {
+      const a = d.assets.find((q) => q.id === on.id)
+      if (a && thing) a.faced = thing.id
+      else if (a) delete a.faced
     }
   }
 }
@@ -429,6 +458,12 @@ export function putBack(d: Project, on: FinishOn, p: Project): void {
         else if (r) delete r[on.part]
         return
       }
+      if (on.t === 'asset') {
+        const a = d.assets.find((q) => q.id === on.id)
+        if (a && id) a.faced = id
+        else if (a) delete a.faced
+        return
+      }
       const g = (on.t === 'ground' ? d.ground : d.roads)?.find((q) => q.id === on.id)
       if (g && id) g.look = id
       else if (g) delete g.look
@@ -439,6 +474,10 @@ export function putBack(d: Project, on: FinishOn, p: Project): void {
 /** What a place is said to have where nobody has chosen anything for it. */
 export function byItself(p: Project, on: FinishOn): string {
   if (on.t === 'wall' || on.t === 'side') return 'As the rest'
+  if (on.t === 'asset') {
+    const a = p.assets.find((x) => x.id === on.id)
+    return fabricOf(a)?.form !== 'block' ? 'Its own colour' : insideOf(p, on.id) ? 'Plastered' : 'As the house'
+  }
   // the wall behind a room of glass is the outside of the house: its bricks show in there until something is put on them
   if (on.t === 'room' && on.part === 'walls' && findRoom(p, on.id)?.r.make) return 'As built'
   if (on.t === 'room' && on.part !== 'floor') return 'Plain white'

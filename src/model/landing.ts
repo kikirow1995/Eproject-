@@ -9,6 +9,8 @@ import { findLevel } from '../elec/routes'
 import { headAt } from '../geom/attic'
 import { bbox, closestOnSeg, dist, fromSite, lerp, levelBelow, levelWalls, pointInPoly, polyArea, round, stairCount, stairLayout, stairRise, toSite, v, type StairTread } from '../geom/geom'
 import { wellOf } from '../geom/stairs'
+import { fabricOf, type Fabric } from './fabric'
+import { landFabric } from './fabricplace'
 import { frame, fromFace, roomSides, toFace, type Frame } from './faces'
 import { libOf, type LibThing, type ModelSpec } from './library'
 import { tooLow, upTheSlope } from './lowroof'
@@ -31,6 +33,10 @@ export interface Body {
   code: string
   name: string
   spec?: ModelSpec
+  /** It is a part of the building, and goes by rules of its own (fabricplace.ts): which part. */
+  built?: Fabric
+  /** Of such a part: it is not to be made as tall or as long as there is room for where it goes, as how tall or how long it is has been said. */
+  fit?: false
 }
 
 /** The place that was tapped, or that the middle of the thing has been dragged to. */
@@ -68,6 +74,8 @@ export interface Landed {
   /** What it is stood on, and what has a side of it against it. */
   on?: ID
   by?: 'wall' | 'table'
+  /** How big a part of the building has to be to fit there. */
+  size?: Partial<Record<'w' | 'd' | 'ht', number>>
 }
 
 const QUARTER = Math.PI / 2
@@ -96,13 +104,14 @@ const SET_HIGH = new Set(['KUN', 'SNK', 'WC', 'BSN', 'URN', 'SHR', 'RAD', 'TNK']
 /** What is walked in under. */
 const COVER = /\b(pergola|gazebo|parasol|arch|canopy)\b/i
 
-export const bodyFrom = (t: LibThing & { spec: ModelSpec }, size?: Pick<Asset, 'w' | 'd' | 'ht'>): Body => ({ w: size?.w ?? t.spec.w, d: size?.d ?? t.spec.d, ht: size?.ht ?? t.spec.ht, stands: t.spec.stands, h: t.spec.h, code: t.spec.code, name: t.name, spec: t.spec })
+export const bodyFrom = (t: LibThing & { spec: ModelSpec }, size?: Pick<Asset, 'w' | 'd' | 'ht'>): Body => ({ w: size?.w ?? t.spec.w, d: size?.d ?? t.spec.d, ht: size?.ht ?? t.spec.ht, stands: t.spec.stands, h: t.spec.h, code: t.spec.code, name: t.name, spec: t.spec, built: fabricOf({ lib: t.id }) })
 
 /** What one that is on the job already is, to be moved. Equipment from the list stands on the floor, or where it has been put. */
 export function bodyOf(p: Pick<Project, 'lib'>, a: Asset): Body {
   const t = libOf(p, a.lib)
   if (t?.spec.t === 'model') return bodyFrom(t as LibThing & { spec: ModelSpec }, a)
-  return { w: a.w, d: a.d, ht: a.ht, stands: 'floor', h: a.h, code: '', name: a.name }
+  const built = fabricOf(a)
+  return { w: a.w, d: a.d, ht: a.ht, stands: !built || built.built === 'pillar' ? 'floor' : built.built === 'section' ? 'wall' : 'ceiling', h: a.h, code: '', name: a.name, built }
 }
 
 // ───────────────────────── What is in the way ─────────────────────────
@@ -837,6 +846,7 @@ function indoors(p: Project, b: Building, l: Level, me: Body, at: Spot, how: How
 
 /** Where something goes that a place has been tapped for, or that has been dragged there. Nothing: it goes on a wall and there is none, or there is no floor there for it. */
 export function landing(p: Project, me: Body, tapped: Spot, how: How = {}): Landed | undefined {
+  if (me.built) return landFabric(p, me, tapped, how, me.built)
   const loc = findLevel(p, tapped.buildingId, tapped.levelId)
   const at = loc && indoors(p, loc.b, loc.l, me, tapped, how)
   if (!loc || !at) return undefined

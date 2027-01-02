@@ -123,7 +123,7 @@ type At = Pick<Opening, 'x' | 'y' | 'angle'> & { kind: 'door' | 'window' }
 /** The last one of its sort on this storey, or else anywhere on the job. A plain one is only like another plain one, and one of a style like one of that. */
 export function lastLike(p: Pick<Project, 'buildings'>, l: Level, o: At, style?: OpeningStyle): Opening | undefined {
   const sort = sortOf(l, o)
-  const last = (lv: Level) => [...lv.openings].reverse().find((x) => x.kind === o.kind && x.style === style && (!!style || !(x.kind === 'door' && x.width > SINGLE)) && sortOf(lv, x) === sort)
+  const last = (lv: Level) => [...lv.openings].reverse().find((x) => x.kind === o.kind && x.style === style && !x.arch && (!!style || !(x.kind === 'door' && x.width > SINGLE)) && sortOf(lv, x) === sort)
   const others = p.buildings.flatMap((b) => b.levels.filter((x) => x.id !== l.id && !x.attic))
   let like = last(l)
   for (const lv of others.reverse()) like ??= last(lv)

@@ -29,7 +29,7 @@ export function sizesSaid(p: Pick<Project, 'buildings'>, kind: 'door' | 'window'
 }
 
 /** What there is to say of how a door or a window is made, besides what style it is. How it was left standing is no part of that, nor is which way it is hung in the wall that it is in. */
-const MADE = ['width', 'height', 'sill', 'panels', 'bars', 'out', 'colour', 'frosted', 'lib'] as const
+const MADE = ['width', 'height', 'sill', 'panels', 'bars', 'out', 'colour', 'frosted', 'lib', 'arch'] as const
 export type OpeningMade = Partial<Pick<Opening, (typeof MADE)[number]>>
 /** What makes the next one just like this one: of its style and its size, painted and glazed the same, and the same thing out of the library. */
 export const takesLike = (o: Opening): Partial<UI> => ({

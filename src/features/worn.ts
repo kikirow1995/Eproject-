@@ -4,7 +4,9 @@
 import { clearRoof } from '../geom/oneroof'
 import { roofForm } from '../geom/roof'
 import { WALL_FINISH } from '../model/catalog'
-import { byItself, finishAt, placesOf, seenAt, type FinishOn } from '../model/finishing'
+import { OWN_TONE } from '../model/fabric'
+import { colour } from '../model/fields'
+import { byItself, finishAt, placesOf, seenAt, usedFor, type FinishOn } from '../model/finishing'
 import { findRoom } from '../model/ops'
 import { surfaceOf, type Look, type Surface } from '../model/surfaces'
 import type { GroundKind, ID, Project, Road, WallFinish } from '../model/types'
@@ -76,6 +78,12 @@ export function faceByItself(p: Project, on: FinishOn): Surface | undefined {
       return GROUND[p.ground?.find((g) => g.id === on.id)?.kind ?? 'lawn']
     case 'road':
       return ROADS[p.roads?.find((r) => r.id === on.id)?.kind ?? 'road']
+    case 'asset': {
+      const a = p.assets.find((x) => x.id === on.id)
+      const tone = a && (colour(a.tints?.[0]) ?? OWN_TONE[a.lib ?? ''])
+      if (tone) return face(`usual-own${tone}`, tone)
+      return usedFor(p, on) === 'inside' || !a ? WHITE : faceNow(p, { t: 'building', id: a.buildingId })
+    }
     default: {
       const [whole] = placesOf(p, on, 'all')
       return whole && faceOf(finishAt(p, whole), p)

@@ -2,13 +2,14 @@
 // which way it opens and that all of it is in its wall. The tools, its panel and the AI all do it by these. Where in a wall there is the room
 // for one, and how big the last one like it was, is in openings.ts.
 
+import { riseOf, usualRise } from '../geom/arch'
 import { headUnder } from '../geom/attic'
 import { closestOnSeg, levelWalls, v } from '../geom/geom'
 import { roofForm } from '../geom/roof'
 import { sideOut } from './doormarks'
 import { fitOpening, lastLike, sizeLike } from './openings'
 import { asStyle, isGarageDoor, STYLE } from './openstyles'
-import type { Building, Level, Opening, OpeningStyle, Project, Vec2 } from './types'
+import type { ArchShape, Building, Level, Opening, OpeningStyle, Project, Vec2 } from './types'
 
 /** Those that open out of the building as a rule. The rest open in, as they do between rooms. */
 const OUTWARDS = new Set<OpeningStyle>(['french', 'bifold', 'steel', 'sidehung'])
@@ -72,6 +73,40 @@ export function nextOpening(p: Pick<Project, 'buildings'>, l: Level, at: Vec2 & 
   return underSlope(b, l, ofStyle(l, at, style, { ...as, ...made }))
 }
 
+const inGlass = (l: Level, o: Vec2): boolean => levelWalls(l).some((w) => w.make && closestOnSeg(o, w.a, w.b).d < 0.06)
+/** How big a way through is where nobody has said, its arch and all. */
+const WAY = { width: 1.2, height: 2.1 }
+/** A way through with nothing in it, at a place on a wall. `as`: the shape of the top of it. */
+export function wayThrough(l: Level, at: Vec2 & { angle: number }, as: ArchShape | 'square', size: { width?: number; height?: number } = {}): Omit<Opening, 'id'> {
+  const o: Omit<Opening, 'id'> = { kind: 'gap', x: at.x, y: at.y, angle: at.angle, width: size.width ?? WAY.width, height: Math.min(size.height ?? WAY.height, l.height), sill: 0 }
+  Object.assign(o, fitOpening(l, o))
+  return as === 'square' || inGlass(l, o) ? o : { ...o, arch: { as, rise: usualRise(as, o) } }
+}
+/**
+ * Arch the top of what is in a wall, or square it off again. A door keeps the height that it has, with the arch over it, for as far as the wall
+ * goes up: anything else has the arch in what there is of it.
+ */
+export function archOver(l: Level, o: Opening, as: ArchShape | 'square') {
+  const was = riseOf(o)
+  // a frame of glass has nothing for an arch to be cut in
+  if (as === 'square' || inGlass(l, o)) {
+    if (o.arch && o.kind === 'door') o.height = Math.round((o.height - was) * 1000) / 1000
+    delete o.arch
+    return
+  }
+  const high = topAt(l, o) - 0.05
+  if (o.kind !== 'door') {
+    o.height = Math.min(o.height, Math.max(0.4, high - o.sill))
+    o.arch = { as, rise: usualRise(as, o) }
+    return
+  }
+  // what it is hung in, without the arch that is over it now
+  const leaf = o.height - was
+  const rise = Math.max(0.08, Math.min(usualRise(as, { width: o.width, height: 9 }), high - o.sill - leaf))
+  o.height = Math.round(Math.min(leaf + rise, Math.max(leaf, high - o.sill)) * 1000) / 1000
+  o.arch = { as, rise: Math.round(rise * 1000) / 1000 }
+}
+
 /** How wide each style may be and still be one of those. Wider or narrower, it is given the usual size when it is made into one. */
 const WIDE: Partial<Record<OpeningStyle, [number, number]>> = {
   french: [1, 2.4],
@@ -105,6 +140,7 @@ export function restyle(l: Level, o: Opening, style: OpeningStyle | undefined) {
   }
   const of = asStyle(style, topAt(l, o))
   const [least, most] = WIDE[style] ?? (now.of === 'door' ? PEOPLE : [0.2, 12])
+  if (o.arch) archOver(l, o, 'square')
   const keep = o.width >= least - 1e-6 && o.width <= most + 1e-6 && (now.of === 'window' || o.height >= 1.8)
   o.style = style
   if (now.shut && o.open === undefined) o.open = 0
@@ -126,7 +162,7 @@ export function restyle(l: Level, o: Opening, style: OpeningStyle | undefined) {
 export function retype(l: Level, o: Opening, kind: Opening['kind']) {
   if (o.kind === kind) return
   const filled = o.kind === 'gap' && kind === 'door'
-  for (const k of ['style', 'panels', 'out', 'open', 'bars', 'frosted', 'colour', 'lib'] as const) delete o[k]
+  for (const k of ['style', 'panels', 'out', 'open', 'bars', 'frosted', 'colour', 'lib', 'arch'] as const) delete o[k]
   o.kind = kind
   const high = topAt(l, o)
   if (kind === 'window') Object.assign(o, { height: Math.min(1.2, high - 0.05), sill: Math.max(0, Math.min(0.9, high - 0.05 - 1.2)) })

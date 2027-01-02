@@ -1,0 +1,134 @@
+/* Pillars, beams, sections of a wall and arches to choose from, beside the tools (features/Structure.tsx) */
+.built-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  /* as high before the pictures are here as it is with them in it */
+  min-height: 124px;
+}
+.built-bar .part-picks {
+  flex: 0 0 auto;
+}
+.built-sep {
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: 1px;
+  margin: 6px 2px;
+  background: var(--line);
+}
+.built-size {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.built-size > label {
+  position: relative;
+  flex: 0 0 auto;
+  width: 82px;
+}
+.built-size > label > span:first-child {
+  position: absolute;
+  z-index: 1;
+  top: 2px;
+  left: 8px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.built-size > label :is(input, select) {
+  width: 100%;
+  height: 38px;
+  padding: 11px 4px 0 8px;
+}
+.built-size > label.wide {
+  width: 118px;
+}
+.built-size .num-in {
+  width: 100%;
+}
+.built-faces {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+.built-faces button {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 38px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.built-faces button.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.built-faces .fin-pic {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.built-faces .fin-pic canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.built-faces .more {
+  width: auto;
+  padding: 0 10px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.built-just {
+  flex: 0 0 auto;
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .workspace:has(> .wirebar > .built-bar) :is(.zoombar, .diagram-fab, .hud-actions, .joystick) {
+    margin-bottom: 92px;
+  }
+}
+/* a phone on its side: the pictures and the sizes are next to each other, with only so much height for the two of them */
+@media (max-height: 520px) {
+  .built-bar {
+    flex-direction: row;
+    align-items: center;
+    min-height: 68px;
+    max-width: 100%;
+  }
+  .built-bar .part-picks {
+    flex: 1 1 200px;
+    min-width: 176px;
+  }
+  .built-size {
+    flex: 1 1 auto;
+    min-width: 190px;
+  }
+  .workspace[data-narrow]:has(> .wirebar > .built-bar) .joystick {
+    margin-bottom: 42px;
+  }
+}
+.arch-pic {
+  display: block;
+  fill: color-mix(in srgb, var(--text) 30%, var(--panel));
+}
+.arch-pic .through {
+  fill: var(--panel);
+  stroke: var(--text);
+  stroke-width: 1.4;
+}
+.built-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

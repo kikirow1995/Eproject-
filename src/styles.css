@@ -6055,6 +6055,66 @@ td .exp-mark,
   }
 }
 
+/* ───────── A number that can be a minus one ───────── */
+.num-in {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.field .num-in,
+.with-unit .num-in {
+  display: flex;
+}
+.num-in > input {
+  min-width: 0;
+}
+/* a mouse comes with a keyboard, and that has a minus on it */
+.num-sign {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .num-sign {
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    bottom: 3px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .num-sign:active {
+    background: var(--accent-soft);
+  }
+  .num-in > input,
+  .field .num-in > input,
+  .with-unit .num-in > input {
+    padding-left: 41px;
+  }
+  .num-in > .input.mini {
+    width: 96px;
+  }
+  .turn-in:has(.num-in) {
+    width: 112px;
+  }
+  .with-unit.pound .num-sign {
+    left: auto;
+    right: 3px;
+  }
+  .with-unit.pound .num-in > input {
+    padding-left: 25px;
+    padding-right: 38px;
+  }
+}
+
 /* ───────── Sizes typed on the plan and the wall ───────── */
 .size-in {
   position: relative;

@@ -5,22 +5,26 @@
 import { isDraft, original } from 'immer'
 import { create } from 'zustand'
 import { findLevel } from '../elec/routes'
-import { fromSite } from '../geom/geom'
+import { fromSite, pointInPoly, toSite } from '../geom/geom'
 import { unread } from './assets'
 import { pointKind } from './catalog'
 import { frame, fromFace } from './faces'
+import { seenAt, sideAt } from './finishing'
 import { colour } from './fields'
 import { alongIt, askew, bodyFrom, bodyOf, goesWith, isClear, isIn, landing, onThisSide, swung, tidy, wallSide, type Body, type How, type Landed, type Spot } from './landing'
 import { addLib, assetFrom, libOf, shelfNow, type LibThing, type ModelSpec } from './library'
 import { madeBy, madeNow } from './made'
+import { BRICK, fabricOf } from './fabric'
+import { fitsUnder, fitted, homeOf, spanAt, type Fit } from './fabricplace'
+export { fitsOf, overhangs } from './fabricplace'
 import { alongWith, bringNewer } from './newer'
 import { shiftItem } from './notes'
 import { addAsset, addPoint, removePoint, uid } from './ops'
 import type { Hit3D } from './place'
 import { ensureGrounds, nextAssetCode, typeCode, withFurniture } from './site'
 import { asDrawn, letDown as comeDown, onThing, stoodOn, under } from './stand'
-import { useStore } from './store'
-import type { Asset, ID, Project, Vec2 } from './types'
+import { useStore, type PutLooks } from './store'
+import type { Asset, Building, ID, Project, Vec2 } from './types'
 
 export type Model = LibThing & { spec: ModelSpec }
 const isModel = (t: LibThing | undefined): t is Model => t?.spec.t === 'model'
@@ -29,6 +33,7 @@ const oneGo = () => `thing:${uid()}`
 const mm = (n: number) => Math.round(n * 1000) / 1000 + 0
 const QUARTER = Math.PI / 2
 const RECENT = 24
+type Dim = 'w' | 'd' | 'ht'
 
 /** What there is to choose from by an id: the app's own, what somebody has made, and what came with this job. */
 export function thingBy(id: ID | undefined): Model | undefined {
@@ -70,7 +75,7 @@ export function choose(id: ID, tints?: readonly string[]) {
     nonePut()
   }
   st.setUi({ tool: 'asset', placeLib: id, placeTints: tints?.length ? [...tints] : undefined, selection: null, chainFrom: undefined })
-  inSight('furniture')
+  if (!fabricOf({ lib: id })) inSight('furniture')
 }
 
 /** Put it down again, and the menu that it came out of away: or have that stay, for another to be chosen. */
@@ -82,21 +87,55 @@ export function putDown(menu = false) {
   st.setUi({ tool: 'select', placeLib: undefined, placeTints: undefined, panel: menu ? 'things' : 'none' })
 }
 
+/** A finish by its id, wherever it is to be had. */
+const finishOf = (p: Pick<Project, 'lib'>, id: ID) => shelfNow().get(id) ?? libOf(p, id) ?? madeBy(id)
+
 const used = (id: ID) => {
   const st = useStore.getState()
   if (st.settings.recentThings?.[0] !== id) st.setSettings((s) => void (s.recentThings = [id, ...(s.recentThings ?? []).filter((x) => x !== id)].slice(0, RECENT)))
 }
 
+/** What is in hand, as it is to be: a part of the building is as big as was asked for, and as tall or as long as it has to be where nobody has said. */
+function inHand(t: Model): Body {
+  const looks = useStore.getState().ui.placeLooks?.[t.id]
+  const built = fabricOf({ lib: t.id })
+  if (!built) return bodyFrom(t)
+  const { w, d, ht } = { ...t.spec, ...given(looks) }
+  const said = built.built === 'beam' ? looks?.w : looks?.ht
+  return { ...bodyFrom(t, { w, d: built.form === 'round' ? w : d, ht }), ...(said !== undefined && { fit: false as const }) }
+}
+const given = (looks: PutLooks | undefined) => Object.fromEntries((['w', 'd', 'ht'] as const).flatMap((k) => (looks?.[k] === undefined ? [] : [[k, looks[k]]]))) as Partial<Record<Dim, number>>
+/** What a section of a wall is in where nobody has said: not what the wall itself is in, or there would be nothing to see. */
+function otherThan(p: Project, at: Spot): ID {
+  const b = p.buildings.find((x) => x.id === at.buildingId)
+  const l = b?.levels.find((x) => x.id === at.levelId)
+  if (!b || !l || l.rooms.some((r) => pointInPoly(at, r.poly))) return 'brick-red'
+  const now = seenAt(p, sideAt(b, l, at, at.out) ?? { t: 'building', id: b.id })
+  return /brick/.test(now ?? 'brick') ? 'render-white' : 'brick-red'
+}
+/** And what it is to look like besides. */
+const wearing = (looks: PutLooks | undefined): Partial<Asset> => ({ ...(looks?.faced && { faced: looks.faced }), ...(looks?.frame && { frame: looks.frame }) })
+
 /** What the thing in hand would do for a place, or nothing where there is none for it there. For its outline before it is put in, and for putting it in. */
-export function wouldLand(at: Spot): (Landed & { thing: Model }) | undefined {
+export function wouldLand(at: Spot): (Landed & { thing: Model; body: Body }) | undefined {
   const { project: p, ui } = useStore.getState()
   const thing = thingBy(ui.placeLib)
   if (!p || !thing) return undefined
   // right where the last one went in, it is that one that is meant, until the mouse goes on from there
   ahead = !last || last.levelId !== at.levelId || Math.hypot(last.x - at.x, last.y - at.y) > 0.08
   if (!ahead && lastPut(p)) return undefined
-  const to = landing(p, bodyFrom(thing), at, { turn: ui.placeTurn, quarter: aside })
-  return to && { ...to, thing }
+  const body = inHand(thing)
+  const home = body.built ? homeOf(p, body.built, at) : at
+  const to = landing(p, body, home, { turn: ui.placeTurn, quarter: aside })
+  // one that goes to another part of the site is shown where that is from here
+  return to && { ...(home.levelId === at.levelId ? to : seenFrom(p, home, at, to)), thing, body: { ...body, ...to.size } }
+}
+
+/** A place in one building as it is from another. */
+function seenFrom(p: Project, home: Spot, at: Spot, to: Landed): Landed {
+  const [b, from] = [home, at].map((s) => p.buildings.find((x) => x.id === s.buildingId)!)
+  const up = (x: Building, id: ID) => x.levels.find((l) => l.id === id)?.elevation ?? 0
+  return { ...to, ...fromSite(from, toSite(b, to)), h: to.h + up(b, home.levelId) - up(from, at.levelId), angle: to.angle + ((b.rotation - from.rotation) * Math.PI) / 180 }
 }
 
 /** Put the thing in hand in where a place was tapped for it. `key`: that of what was done to have somewhere to put it, so that one Undo takes back the two. */
@@ -105,15 +144,26 @@ export function putThing(at: Spot, key = oneGo()): ID | undefined {
   const p = st.project
   const t = thingBy(st.ui.placeLib)
   if (!p || !t) return undefined
-  const to = landing(p, bodyFrom(t), at, { turn: st.ui.placeTurn, quarter: aside })
-  if (!to) return void st.toast(t.spec.stands === 'wall' ? 'That goes on a wall. Tap a wall, or the floor right beside one.' : 'There is nothing up there to stand it on. Tap inside the walls.')
+  const body = inHand(t)
+  const home = body.built ? homeOf(p, body.built, at) : at
+  const to = landing(p, body, home, { turn: st.ui.placeTurn, quarter: aside })
+  if (!to) return void st.toast(body.built?.built === 'open' ? 'That goes in a ceiling. Tap inside a room that has one.' : t.spec.stands === 'wall' ? 'That goes on a wall. Tap a wall, or the floor right beside one.' : 'There is nothing up there to stand it on. Tap inside the walls.')
   let id = ''
   const along = alongWith(p, t)
-  st.mutate((d) => void (id = add(d, t, { buildingId: at.buildingId, levelId: at.levelId, ...to }, st.ui.placeTints)), key)
+  const looks = st.ui.placeLooks?.[t.id]
+  const { w, d: deep, ht } = { ...body, ...to.size }
+  const faced = looks?.faced ?? (t.id === 'wall-section' ? otherThan(p, home) : undefined)
+  const more: Partial<Asset> = body.built ? { w, d: deep, ht, ...(t.id === 'wall-frame' && { frame: BRICK }), ...wearing({ ...looks, faced }) } : {}
+  st.mutate((d) => {
+    const x = faced ? finishOf(d, faced) : undefined
+    if (x) addLib(d, x, madeNow())
+    id = add(d, t, { buildingId: home.buildingId, levelId: home.levelId, x: to.x, y: to.y, h: to.h, angle: to.angle }, st.ui.placeTints, more)
+  }, key)
   if (along) st.toastUndo(along)
   used(t.id)
   last = at
   ahead = false
+  if (home.levelId !== at.levelId && home.buildingId === at.buildingId) st.toast(`That stands on the ground, so it is on ${p.buildings.find((b) => b.id === home.buildingId)?.levels.find((l) => l.id === home.levelId)?.name ?? 'the ground floor'}.`)
   st.setUi({ placeTurn: to.angle, ...(useStore.getState().ui.selection ? { selection: null } : {}) })
   wasPut(id)
   return id
@@ -247,11 +297,16 @@ export function dragThing(id: ID, key: string, { at, grab = { x: 0, y: 0 }, on }
     const rise = on.up - drag.up
     h = Math.max(0, Math.round((Math.abs(rise) < 0.12 ? was.h : was.h + rise - Math.sign(rise) * 0.12) * 20) / 20)
   }
-  const to = landing(p, body, spot, { turn: was.angle, quarter, not, held: true })
+  const to = landing(p, body, spot, { turn: was.angle, quarter: body.built ? 0 : quarter, not, held: true })
   if (!to) return
   drag.angle = to.angle
   const { on: load } = drag
-  st.propose((d) => settle(d, was, { ...to, h: body.stands === 'wall' ? h : to.h }, load), key, true)
+  st.propose((d) => {
+    settle(d, was, { ...to, h: body.stands === 'wall' ? h : to.h }, load)
+    // a pillar that is taken to where the ground is lower goes up as high as it did
+    const x = body.built?.built === 'pillar' && Math.abs(to.h - was.h) < was.ht - 0.3 ? d.assets.find((a) => a.id === id) : undefined
+    if (x) x.ht = mm(was.ht + was.h - to.h)
+  }, key, true)
 }
 
 /** Whether it can be turned: what hangs on a wall has its back to that, and no other way to be. */
@@ -281,13 +336,27 @@ export function turnThing(id: ID, by = 1): void {
     const f = frame(wall.side)
     to = landing(p, body, { buildingId: a.buildingId, levelId: a.levelId, ...fromFace(f, wall.s), surface: 'wall', out: f.n }, { quarter: next, not, held: true })
   }
+  // a beam that goes from wall to wall does so the other way as well
+  const span = body.built?.built === 'beam' && body.built ? beamTurned(p, a, tidy(a.angle + by * QUARTER)) : undefined
   const go = to ?? { x: a.x, y: a.y, h: a.h, angle: tidy(a.angle + by * QUARTER) }
   // pressed again and again, it is one thing that is being done
-  st.mutate((d) => settle(d, a, { ...go, h: base ? go.h : a.h }, on), spun(id))
+  st.mutate((d) => {
+    settle(d, a, { ...go, ...span?.at, h: base ? go.h : a.h }, on)
+    const x = span && d.assets.find((o) => o.id === id)
+    if (x) x.w = span.w
+  }, spun(id))
   if (lastPut()?.id === id) {
     if ((wall && !round) || base) aside = next
     st.setUi({ placeTurn: go.angle })
   }
+}
+/** A beam turned to go the other way, where it goes from one side to the other of where it is. */
+function beamTurned(p: Project, a: Asset, angle: number): { at: Vec2; w: number } | undefined {
+  const loc = findLevel(p, a.buildingId, a.levelId)
+  const now = loc && spanAt(loc.b, loc.l, a, a.angle)
+  const to = now && Math.abs(now.hi - now.lo - a.w) < 0.03 ? spanAt(loc.b, loc.l, a, angle) : undefined
+  const mid = to && (to.lo + to.hi) / 2
+  return to && { at: { x: mm(a.x + Math.cos(angle) * mid!), y: mm(a.y + Math.sin(angle) * mid!) }, w: mm(to.hi - to.lo) }
 }
 /**
  * Turn whatever is meant by the key for it: what is picked; or with something in hand the last that was put in, until the mouse has gone on to
@@ -366,7 +435,9 @@ export function sameAgain(id: ID): ID | undefined {
   const ways: Vec2[] = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]
   const order = [...ways.filter((w) => touching({ x: -w.x, y: -w.y }) && !touching(w)), ...ways.filter((w) => !touching({ x: -w.x, y: -w.y }) && !touching(w))]
   let to: Landed | undefined
-  for (const near of [1, 1.6, 2.4])
+  // pillars are some way apart, and not side by side
+  const apart = body.built?.built === 'pillar' ? Math.max(1, 2 / Math.max(long, deep)) : 1
+  for (const near of apart > 1 ? [apart, apart / 2, apart * 1.5] : [1, 1.6, 2.4])
     for (const w of order) {
       if (to) break
       const q = alongIt(a, w.x * long * near, w.y * deep * near)
@@ -391,7 +462,7 @@ export function sameAgain(id: ID): ID | undefined {
   const at = to
   const along = t && alongWith(p, t)
   st.mutate((d) => {
-    const looks = { w: body.w, d: body.d, ht: body.ht, ...(a.elec && { elec: unread(a.elec) }) }
+    const looks = { w: body.w, d: body.d, ht: to!.size?.ht ?? body.ht, ...(a.elec && { elec: unread(a.elec) }), ...wearing(a) }
     if (t) return void (nid = add(d, t, { ...place, ...at }, a.tints, t === was ? { ...looks, ...(a.plain ? { plain: true } : { plain: undefined }) } : {}))
     // one that is not in the library is copied as it is, with nothing that is its own alone
     const { lib, plain, tints, kind, category, name } = a
@@ -400,7 +471,7 @@ export function sameAgain(id: ID): ID | undefined {
     nid = n.id
   }, oneGo())
   if (along) st.toastUndo(along)
-  inSight(withFurniture(a) ? 'furniture' : 'assets')
+  if (!fabricOf(a)) inSight(withFurniture(a) ? 'furniture' : 'assets')
   if (useStore.getState().ui.tool === 'asset') wasPut(nid)
   else st.select({ t: 'asset', id: nid })
   return nid
@@ -431,12 +502,13 @@ export function paint(id: ID, tints: string[] | undefined, all = false, key = `t
   }, key)
 }
 
-type Dim = 'w' | 'd' | 'ht'
 /** What can be had in any size, and which way. A chair, a WC or a kettle is the size that it is. A plant or a tree is taller and broader all at once. */
 export function stretches(t: Model | undefined): { dims: Dim[]; whole?: true } {
   if (!t) return { dims: ['w', 'd', 'ht'] }
   const { code, elec, w, d } = t.spec
   const is = (words: RegExp) => words.test(t.name)
+  const built = fabricOf({ lib: t.id })
+  if (built) return { dims: built.form === 'round' ? ['w', 'ht'] : built.built === 'open' ? ['w', 'd'] : ['w', 'd', 'ht'] }
   if (elec) return { dims: [] }
   if (code === 'PLT' || code === 'TRE') return { dims: ['ht'], whole: true }
   if (code === 'RUG') return { dims: ['w', 'd'] }
@@ -450,7 +522,7 @@ export function stretches(t: Model | undefined): { dims: Dim[]; whole?: true } {
   return { dims: [] }
 }
 /** The least and the most that one may be: a quarter of what it came as, and four times that. */
-export const sizeSpan = (t: Model | undefined, k: Dim): [number, number] => (t ? [Math.max(0.01, t.spec[k] / 4), Math.min(30, t.spec[k] * 4)] : [0.02, 30])
+export const sizeSpan = (t: Model | undefined, k: Dim): [number, number] => (t && !fabricOf({ lib: t.id }) ? [Math.max(0.01, t.spec[k] / 4), Math.min(30, t.spec[k] * 4)] : [0.02, 30])
 
 /** Make it another size: it stays against the wall that it is against, and on the floor. Nothing given: as it came. */
 export function resize(id: ID, size: Partial<Record<Dim, number>> | undefined): void {
@@ -465,23 +537,50 @@ export function resize(id: ID, size: Partial<Record<Dim, number>> | undefined): 
     const k = to.ht / t.spec.ht
     to = { w: t.spec.w * k, d: t.spec.d * k, ht: to.ht }
   }
+  const built = fabricOf(a)
+  if (built?.form === 'round') to.d = to.w
+  // as it came is as tall as there is room for, where it is
+  if (built && !size) to.ht = (built.built === 'pillar' && fitsUnder(p, a)) || to.ht
   for (const k of ['w', 'd', 'ht'] as const) to[k] = Math.round(Math.max(sizeSpan(t, k)[0], Math.min(sizeSpan(t, k)[1], to[k])) * 1000) / 1000
   const on = stoodOn(p, id)
   const wall = wallSide(p, a)
   // its back stays where it is: it is its front that comes further out
   const out = wall ? (wall.quarter % 2 ? to.w - a.w : to.d - a.d) / 2 : 0
   const way = wall && frame(wall.side).n
+  // one that is where it would be put, in under a corner or flush with a wall, is still that when it is broader
+  const held: How = { turn: a.angle, not: new Set([id, ...on.map((x) => x.id)]), held: true }
+  const sat = built?.built === 'pillar' && size?.ht === undefined ? landing(p, bodyOf(p, a), a, held) : undefined
+  const next = sat && Math.hypot(sat.x - a.x, sat.y - a.y) < 0.004 ? landing(p, { ...bodyOf(p, a), ...to }, a, held) : undefined
   st.mutate((d) => {
     const x = d.assets.find((o) => o.id === id)
     if (!x) return
     Object.assign(x, to)
-    if (way && out) shiftItem(d, 'asset', x, { x: mm(a.x + way.x * out), y: mm(a.y + way.y * out) })
+    // a beam goes on being up against the ceiling, and comes down lower
+    if (built?.built === 'beam') x.h = mm(a.h + a.ht - to.ht)
+    if (next) shiftItem(d, 'asset', x, { x: next.x, y: next.y })
+    else if (way && out) shiftItem(d, 'asset', x, { x: mm(a.x + way.x * out), y: mm(a.y + way.y * out) })
     // what is on it is as high as the top of it is now, or as the shelf that it is on
     for (const o of on) {
       const q = d.assets.find((k) => k.id === o.id)
       if (q) q.h = mm(a.h + ((o.h - a.h) * to.ht) / a.ht)
     }
   }, `size:${id}`)
+}
+
+/** Make a pillar, a beam or a section fit where it is. */
+export function makeFit(id: ID, how: Fit): void {
+  const st = useStore.getState()
+  const p = st.project
+  const a = p?.assets.find((x) => x.id === id)
+  if (!p || !a) return
+  const to = fitted(p, a, how)
+  if (!to) return void st.toast(how === 'up' ? 'There is nothing over it. Give it a height instead.' : how === 'room' ? 'It is not in a room with a ceiling.' : 'There is no wall there for it to go by.')
+  st.mutate((d) => {
+    const x = d.assets.find((o) => o.id === id)
+    if (!x) return
+    shiftItem(d, 'asset', x, { x: to.x, y: to.y })
+    Object.assign(x, { h: to.h, w: to.w, d: to.d, ht: to.ht })
+  }, oneGo())
 }
 
 // ───────────────────────── Plugged in, or wired in ─────────────────────────

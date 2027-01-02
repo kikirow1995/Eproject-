@@ -4,14 +4,15 @@
 import { DoorClosed, DoorOpen, FlipHorizontal2, FlipVertical2 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { hungOn } from '../geom/doors'
-import { levelWalls } from '../geom/geom'
+import { ARCHES, riseOf, usualRise } from '../geom/arch'
+import { closestOnSeg, levelWalls } from '../geom/geom'
 import { sideOut } from '../model/doormarks'
 import { inHand, sizesSaid, useDoors, workDoor } from '../model/doorway'
 import { colour } from '../model/fields'
 import { howOpen, isGarageDoor, lightsOf, lightsRange, PAINTS, roundOf, sizesOf, STYLE, STYLES, swings, type Size as Sold, type Style } from '../model/openstyles'
 import { fitOpening } from '../model/openings'
 import { findOpening } from '../model/ops'
-import { mostHigh, restyle, retype } from '../model/setin'
+import { archOver, mostHigh, restyle, retype } from '../model/setin'
 import { useProject, useStore, useUi } from '../model/store'
 import type { DoorStyle, ID, Opening, OpeningStyle, WindowStyle } from '../model/types'
 import { StylePicture } from '../plan/OpeningMarks'
@@ -182,8 +183,11 @@ export function OpeningPanel({ id }: { id: ID }) {
         if (what === 'height') x.height = Math.max(0.3, Math.min(n, lv.height - x.sill))
         else if (what === 'sill') x.sill = Math.max(0, Math.min(n, lv.height - x.height))
         else {
+          // an arch that is as high as it is for how wide it was goes on being that
+          const usual = x.arch && Math.abs(x.arch.rise - usualRise(x.arch.as, { width: x.width, height: 9 })) < 0.003
           x.width = n
           Object.assign(x, fitOpening(lv, x))
+          if (x.arch && usual) x.arch.rise = usualRise(x.arch.as, x)
         }
       },
       visit,
@@ -200,6 +204,7 @@ export function OpeningPanel({ id }: { id: ID }) {
   const lights = garage && s?.id !== 'roller'
   const pair = o.kind === 'door' && swings(o) && hungOn(o).length > 1
   const inside = !sideOut(levelWalls(l), o)
+  const inGlass = levelWalls(l).some((w) => w.make && closestOnSeg(o, w.a, w.b).d < 0.06)
   const styles = (style: OpeningStyle | undefined) => set('style', (x, lv) => restyle(lv, x, style))
   return (
     <>
@@ -210,10 +215,15 @@ export function OpeningPanel({ id }: { id: ID }) {
           options={[
             { value: 'door', label: 'Door' },
             { value: 'window', label: 'Window' },
-            { value: 'gap', label: 'Open archway' },
+            { value: 'gap', label: 'Way through' },
           ]}
         />
       </div>
+      {!inGlass && (
+        <Field label="Top of it">
+          <Seg value={o.arch?.as ?? 'square'} onChange={(v) => set('arch', (x, lv) => archOver(lv, x, v))} options={[{ value: 'square' as const, label: 'Square' }, ...ARCHES.map((x) => ({ value: x.id, label: x.label }))]} />
+        </Field>
+      )}
       <OpenShut id={id} />
       {o.kind === 'window' && <Styles label="Style of window" list={WINDOWS} plain="window" size={34} value={s?.id} onChange={styles} />}
       {o.kind === 'door' && <Styles label="Style of door" list={DOORS} plain="door" size={34} value={s?.id} onChange={styles} />}
@@ -231,6 +241,9 @@ export function OpeningPanel({ id }: { id: ID }) {
             if (v !== '' && to)
               set('sold', (x, lv) => {
                 Object.assign(x, { ...(to.full ? { sill: 0 } : { width: to.w }), height: Math.min(to.h, Math.max(0.3, mostHigh(x, lv.height))), ...(to.panels && { panels: to.panels }) })
+                const as = x.arch?.as
+                delete x.arch
+                if (as) archOver(lv, x, as)
                 if (x.kind === 'window') x.sill = Math.max(0, Math.min(x.sill, lv.height - 0.05 - x.height))
                 Object.assign(x, fitOpening(lv, x))
               })
@@ -242,6 +255,7 @@ export function OpeningPanel({ id }: { id: ID }) {
         <Size label="Width" value={o.width} min={0.3} onChange={size('width')} />
         <Size label="Height" value={o.height} min={0.3} onChange={size('height')} />
         <Size label="Sill" value={o.sill} min={0} onChange={size('sill')} />
+        {o.arch && <Size label="Height of arch" value={riseOf(o)} min={0.03} onChange={(n, visit) => set('rise', (x) => void (x.arch && (x.arch.rise = Math.min(n, x.height - 0.05))), visit)} />}
       </div>
       {s && (
         <>

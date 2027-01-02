@@ -199,7 +199,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
               { value: 3, label: 'Three-phase, 4-wire' },
             ]}
           />
-          <Num label="Nominal voltage U0" unit="V" value={s.u0} required onChange={(v) => set((x) => void (x.u0 = v!), 'su0')} />
+          <Num label="Nominal voltage U0" unit="V" value={s.u0} min={1} required onChange={(v) => set((x) => void (x.u0 = v!), 'su0')} />
           {rod && (
             <>
               <Text label="Earth electrode" value={s.electrodeType} placeholder="e.g. Rod" onChange={(v) => set((x) => void (x.electrodeType = v), 'set')} />
@@ -250,7 +250,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
         <div className="grid c3 threes">
           <Text label="Distributor" value={s.dno} onChange={(v) => set((x) => void (x.dno = v), 'sdno')} />
           <Text label="Supply number (MPAN)" value={s.mpan} onChange={(v) => set((x) => void (x.mpan = v), 'smpan')} />
-          <Num label="Frequency" unit="Hz" value={s.frequency} required onChange={(v) => set((x) => void (x.frequency = v!), 'sf')} />
+          <Num label="Frequency" unit="Hz" value={s.frequency} min={1} required onChange={(v) => set((x) => void (x.frequency = v!), 'sf')} />
         </div>
         <p className="tiny faint">Ze and Ipf feed every Zs and fault-current check in the build, and all of this goes on certificates by itself.</p>
       </div>

@@ -192,7 +192,11 @@ export interface Opening {
   frosted?: boolean
   /** The part from the library that it was put in as. Only for saying so. */
   lib?: ID
+  /** The top of it is an arch: what shape of one, and how much of its height that takes up, metres. Undefined: it is square. */
+  arch?: { as: ArchShape; rise: number }
 }
+/** Half a circle, as it is where there is the height for it; flatter than that; or two curves that meet in a point. */
+export type ArchShape = 'round' | 'low' | 'pointed'
 export type DoorStyle = 'panel' | 'flush' | 'half' | 'glazed' | 'french' | 'stable' | 'bifold' | 'sliding' | 'steel' | 'shopdoor' | 'roller' | 'upover' | 'sectional' | 'sidehung'
 export type WindowStyle = 'casement' | 'sash' | 'fixed' | 'tilt' | 'louvre' | 'shopfront' | 'bay' | 'bow'
 export type OpeningStyle = DoorStyle | WindowStyle
@@ -386,6 +390,8 @@ export interface Placed {
   h: number
   /** Facing direction in plan, radians (wall normal for wall-mounted items). */
   angle: number
+  /** The pillar, the section of wall that stands out or whatever else it is fixed to, where that is no wall: it goes where that goes. Its place is on the middle of that, as the place of what is on a wall is on the middle of the wall. */
+  fixed?: ID
 }
 
 // ───────────────────────── Electrical ─────────────────────────
@@ -835,6 +841,10 @@ export interface Asset extends Placed {
   plain?: true
   /** The colours chosen for it, where its kind can be had in more than one. */
   tints?: string[]
+  /** Of what is a part of the building (see fabric.ts): the finish that it has, out of the library. Undefined: as what it is part of. */
+  faced?: ID
+  /** Of a section of wall that is only a frame: how wide the frame is, metres. Undefined: all of it is filled in. */
+  frame?: number
   elec?: Elec
   tag: string
   category: AssetCategory

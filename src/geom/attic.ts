@@ -33,7 +33,7 @@ export const andAttics = (b: Building): string => {
 export const storeys = (b: Building): Level[] => b.levels.filter((l) => !l.attic)
 
 /** Height above the site of the underside of the roof of a storey over a place, or undefined where there is none over it. */
-function roofAt(form: RoofForm, q: Vec2, over = form.levelId): number | undefined {
+export function roofAt(form: RoofForm, q: Vec2, over = form.levelId): number | undefined {
   let best: number | undefined = slopeOver(form.over, over, q)?.h
   for (const f of form.flats) if (f.levelId === over && !form.parts[f.part].room && (best === undefined || f.h > best) && inRegions(q, [f.region])) best = f.h
   for (const d of form.holes) {

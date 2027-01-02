@@ -60,7 +60,7 @@ import { useRole } from '../account/state'
 import { OTHER } from '../model/wishes'
 import { OfferBar, WishBar, WishTray } from './Wishes'
 import { PopUp } from '../ui/ErrorBoundary'
-import { closeThings, menuUp, openThings } from './things'
+import { BUILT_HINT, builtInHand, closeThings, menuUp, openThings } from './things'
 import { putting } from '../model/atHand'
 
 const Propose = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Propose'))) : undefined
@@ -82,6 +82,9 @@ const MenuToCome = () => (
   </div>
 )
 const ThingsPanel = soon(() => import('./ThingsPanel').then((m) => m.default), MenuToCome, () => !!useStore.getState().project && !readOnly(useStore.getState()))
+
+// with the pictures of them in it, which are drawn as those of the furniture are
+const StructureBar = soon(() => import('./Structure').then((m) => m.default), () => <div className="built-bar" />, () => !!useStore.getState().project && !readOnly(useStore.getState()))
 
 /** What a storey can be looked at as: its plan, its ceiling, what is under its floor, or any one wall. */
 const FACES: { id: Face; label: string; short: string; icon: ReactNode; title: string }[] = [
@@ -269,7 +272,7 @@ export function ModelTab() {
   /** A job is being made: what there is to point out is along the bottom, in place of what goes with a tool. */
   const making = !!ui.through?.edit && !ui.operate
   const toolBar =
-    !ui.operate && (ui.tool === 'room' || ui.tool === 'poly' || (ui.tool === 'asset' && !ui.placeLib) || ui.tool === 'wall' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
+    !ui.operate && (!!builtInHand(ui) || ui.tool === 'room' || ui.tool === 'poly' || (ui.tool === 'asset' && !ui.placeLib) || ui.tool === 'wall' || ui.tool === 'conservatory' || ui.tool === 'part' || ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
   /** The storey has walls to look at, and a ceiling and a floor. */
   const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
 
@@ -328,11 +331,13 @@ export function ModelTab() {
   if (tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, !is2d, onGrounds, ui.placeH?.kind === ui.placeKind ? ui.placeH.h : undefined)
   if (!is2d && !ro) hint = HINT_3D[ui.tool] ?? hint
   if (ui.placePart || ui.tool === 'conservatory') hint = partHint() ?? hint
+  const built = builtInHand(ui)
   if (onWall) hint = wishing ? (ui.placeKind === OTHER ? hint : (WALL_HINT.point ?? '')) : ro ? '' : (WALL_HINT[ui.tool] ?? '')
   else if (voidFace && ui.tool === 'select')
     hint = voidFace === 'ceiling' ? 'Above the ceiling. Runs up here are drawn in full, the rest dotted — a dot marks where each comes up a wall' : 'Under the floor. Runs down here are drawn in full, the rest dotted — a dot marks where each comes down'
   else if (voidFace && ui.tool === 'connect')
     hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
+  if (built) hint = BUILT_HINT[built]
   // the same in every view, and for a customer on a copy that is only to look at
   if (ui.through || ui.tool === 'explain') hint = making ? sceneHint(p, ui) : ''
   // the menu says it, beside what is in hand
@@ -592,7 +597,8 @@ export function ModelTab() {
             )}
             {ui.tool === 'conservatory' && <ConservatoryBar />}
             {(ui.tool === 'part' || ui.placePart) && <PartsBar outside={onGrounds} />}
-            {(ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window') && !ui.placePart && <OpeningBar key={ui.tool} />}
+            {built && <StructureBar outside={onGrounds} wall={onWall} />}
+            {(ui.tool === 'door' || ui.tool === 'garage' || ui.tool === 'window') && !ui.placePart && !built && <OpeningBar key={ui.tool} />}
             {ui.tool === 'connect' && <CablePen />}
             {ui.tool === 'connect' && voidFace && (
               <span className="small void-note">

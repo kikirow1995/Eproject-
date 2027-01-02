@@ -25,6 +25,8 @@ import { MARK_H, NOTE_KIND, aboutAt, aboutHit, noteAt, setNotePlace, setObsPlace
 import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace, type FaceRun, type Frame } from '../model/faces'
 import { backing, besideDoors, byWall, keptOff, standBy } from '../model/stand'
 import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeAsset, placeBoard, placeItem, placeMark, placeWish, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
+import { outline, underArch } from '../geom/arch'
+import { fabricOf } from '../model/fabric'
 import { ASSET_TYPE, isLinked, showsAsset } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Board, ID, Looked, NodeRef, Opening, Point, Vec2 } from '../model/types'
@@ -51,6 +53,7 @@ import { PLATE, plateOf } from './marks'
 import { NoteMark, WishItem } from './Items'
 import { snapPlan } from './snap'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
+import { BuiltOnWall } from './Built'
 import { PickedThing, ThingByWall, specOf } from './Things'
 
 /** Heights worth a line across the wall: where sockets and switches usually go. */
@@ -913,11 +916,16 @@ export function ElevationView() {
             const isSel = sel?.t === 'opening' && sel.id === o.id
             const x = s - o.width / 2
             const top = Math.min(H, o.sill + o.height)
-            const face = doorFace(o, H, handleRight(o) === !!o.hinge)
+            // under an arch it is as high as where that starts
+            const face = doorFace(underArch(o), H, handleRight(o) === !!o.hinge)
             const [name, kind] = [openingName(o), o.kind === 'door' ? 'Door' : o.kind === 'window' ? 'Window' : 'Opening']
             return (
               <g key={o.id} data-hit={`opening:${o.id}`} style={{ cursor: 'pointer' }}>
-                <rect x={x} y={Y(top)} width={o.width} height={top - o.sill} className={`elev-opening ${o.kind} ${isSel ? 'sel' : ''}`} vectorEffect="non-scaling-stroke" />
+                {o.arch ? (
+                  <path d={`M${outline(o, s).map((q) => `${q.x} ${Y(Math.min(H, q.y))}`).join('L')}Z`} className={`elev-opening ${o.kind} ${isSel ? 'sel' : ''}`} vectorEffect="non-scaling-stroke" />
+                ) : (
+                  <rect x={x} y={Y(top)} width={o.width} height={top - o.sill} className={`elev-opening ${o.kind} ${isSel ? 'sel' : ''}`} vectorEffect="non-scaling-stroke" />
+                )}
                 {face && <FaceMarks face={face} at={(q) => ({ x: s + q.x, y: Y(q.y) })} />}
                 {!face && o.kind === 'window' && (
                   <path d={`M ${s} ${Y(top)} L ${s} ${Y(o.sill)} M ${x} ${Y((top + o.sill) / 2)} L ${x + o.width} ${Y((top + o.sill) / 2)}`} className="elev-glazing" vectorEffect="non-scaling-stroke" />
@@ -935,7 +943,7 @@ export function ElevationView() {
 
           {/* the furniture, under the wiring of the wall that it is in front of */}
           <g pointerEvents={['select', 'asset', 'obs', 'note', 'explain', 'wish'].includes(ui.tool) ? undefined : 'none'}>
-            {assets.map(({ it: a, spec, s, wide, square }) => a.lib && <ThingByWall key={a.id} a={a} spec={spec} s={s} wide={wide} square={square} k={k} named={ui.layers.labels} picked={sel?.t === 'asset' && sel.id === a.id} />)}
+            {assets.map(({ it: a, spec, s, wide, square }) => fabricOf(a) ? <BuiltOnWall key={a.id} p={p} a={a} level={level} s={s} wide={wide} square={square} picked={sel?.t === 'asset' && sel.id === a.id} /> : a.lib && <ThingByWall key={a.id} a={a} spec={spec} s={s} wide={wide} square={square} k={k} named={ui.layers.labels} picked={sel?.t === 'asset' && sel.id === a.id} />)}
           </g>
 
           {/* cables in and on the wall */}
@@ -1116,8 +1124,8 @@ export function ElevationView() {
           {ghost && ui.tool === 'asset' && ui.placeLib && lib && hover && (() => {
             const to = lib.wouldLand(libSpot(hover.s, hover.z))
             if (!to) return null
-            const { s, wide } = byWall(f, { ...to, w: to.thing.spec.w, d: to.thing.spec.d })
-            const { ht } = to.thing.spec
+            const { s, wide } = byWall(f, { ...to, w: to.body.w, d: to.body.d })
+            const { ht } = to.body
             return <rect x={s - wide / 2} y={Y(to.h + ht)} width={wide} height={ht} rx={0.02} className="thing-to" vectorEffect="non-scaling-stroke" pointerEvents="none" />
           })()}
           {ghost && !(ui.tool === 'asset' && ui.placeLib) && (

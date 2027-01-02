@@ -24,6 +24,7 @@ import { cableMakeup, isSwitch, switchLetters, switchWays, tiedTo } from '../mod
 import { NOTE_KIND, noteAt } from '../model/notes'
 import { setIsOn, workingOf } from '../model/operate'
 import { chainTail, sameNode } from '../model/ops'
+import { fabricOf } from '../model/fabric'
 import { isLinked, showsAsset, withFurniture } from '../model/site'
 import { footprint, hangs } from '../model/stand'
 import { useHints, useStore } from '../model/store'
@@ -52,6 +53,7 @@ import { areaOf, drawnArea, holds, reaches, zoomWaits, type Area } from './reach
 import { RoomNames } from './RoomNames'
 import { BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 import { TurnThing } from './ThingMarks'
+import { BuiltParts } from './Built'
 import { PickedThing, Things, thingsOn } from './Things'
 import { usePlanTools } from './tools'
 import { Drawing } from './Tracing'
@@ -1146,6 +1148,11 @@ export function PlanView() {
                 return well && <StairMark key={st.id} st={st} rise={stairRise(building, below, st)} k={k} well={well} live={ui.tool === 'select'} sel={sel?.t === 'stair' && sel.id === st.id} />
               })}
             <Walls walls={wallsDrawn(level)} openings={levelAsItStands(level, doors).openings} pick={ui.tool === 'select' || ui.tool === 'note' || ui.tool === 'explain' ? level.walls : undefined} sel={sel?.t === 'opening' ? sel.id : undefined} k={k} />
+            {!siteMode && voidView !== 'floor' && (
+              <g pointerEvents={ui.pickWall || !['select', 'asset', 'obs', 'note', 'explain', 'wish', 'point', 'board'].includes(ui.tool) ? 'none' : undefined}>
+                <BuiltParts p={p} level={level} k={k} picked={sel?.t === 'asset' ? sel.id : undefined} ceiling={voidView === 'ceiling'} />
+              </g>
+            )}
             <Overhead building={building} level={level} />
             {attic &&
               headTags(attic.head, px(84), px(11), roofForm(building)?.holes.filter((h) => level.roofWindows?.some((w) => w.id === h.id)).map((h) => h.foot)).map(({ at: q, up }, i) => (
@@ -1290,7 +1297,7 @@ export function PlanView() {
               .filter((b) => levelIds.has(b.levelId) && ((sel?.t === 'board' && sel.id === b.id) || near(building, b, b.name.length)))
               .map((b) => <BoardItem key={b.id} b={b} k={k} dim={faint('boards', b.id)} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
             {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={equipment} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
-            {things.filter(({ a }) => sel?.t === 'asset' && sel.id === a.id).map(({ a }) => <PickedThing key={a.id} a={a} k={k} />)}
+            {p.assets.filter((a) => sel?.t === 'asset' && sel.id === a.id && a.levelId === level.id && (things.some((x) => x.a === a) || fabricOf(a))).map((a) => <PickedThing key={a.id} a={a} k={k} />)}
             {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && (
               <Follow mouse={tools.mouse}>
                 {(under) => {

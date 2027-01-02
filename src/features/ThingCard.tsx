@@ -1,16 +1,19 @@
 // The card of something out of the library, once it is in a job: what it looks like and its number, the ways to turn it and to have more of
 // it, its colours, its size where it can be had in any size, and of what plugs in, what is on its plate and when it was last tested.
 
-import { CopyPlus, PaintBucket, Plus, RotateCw, Undo2 } from 'lucide-react'
+import { CopyPlus, MoveHorizontal, PaintBucket, Plus, RotateCw, Undo2 } from 'lucide-react'
 import { usePutting, type Putting } from '../model/atHand'
 import { assetWhere, readOff } from '../model/assets'
+import { fabricOf, type Built } from '../model/fabric'
 import { useProject, useStore } from '../model/store'
 import type { Asset, ID } from '../model/types'
-import { Field, Fold, NumInput, Select, Text, Toggle } from '../ui/kit'
+import { Field, Fold, NumInput, Seg, Select, Text, Toggle } from '../ui/kit'
 import { BIG_UP, Size, Turn } from '../ui/size'
 import { NumberField, PatOnCard } from './AssetBits'
 import { roomNameOf } from './Diagram'
 import { CircuitSelect } from './Inspector'
+import { FinishRow } from './FinishRow'
+import { OUTS } from './Structure'
 import { Colours, ThingPicture } from './ThingBits'
 import { moreLike } from './things'
 import { useOwnShelf } from './useShelf'
@@ -18,6 +21,13 @@ import './things.css'
 
 const act = () => useStore.getState()
 const DIM = { w: 'Width', d: 'Depth', ht: 'Height' } as const
+const BUILT_DIM: Record<Built | 'round', Record<'w' | 'd' | 'ht', string>> = {
+  pillar: DIM,
+  round: { ...DIM, w: 'Across' },
+  beam: { w: 'Length', d: 'Width', ht: 'Depth' },
+  section: { w: 'Width', d: 'Stands out', ht: 'Height' },
+  open: { w: 'Width', d: 'Length', ht: 'Depth' },
+}
 
 export default function ThingCard({ id }: { id: ID }) {
   const p = useProject()
@@ -44,6 +54,8 @@ function Card({ a, m }: { a: Asset; m: Putting }) {
   const own = t && { w: t.spec.w, d: t.spec.d, ht: t.spec.ht }
   const changed = own && (['w', 'd', 'ht'] as const).some((k) => Math.abs(own[k] - a[k]) > 0.0015)
   const turns = m.turns(p, a)
+  /** A pillar, a beam, a section of a wall or an open ceiling: a part of the building, and nothing with a plate on it. */
+  const built = fabricOf(a)
   const degrees = ((Math.round((a.angle * 1800) / Math.PI) / 10) % 360 + 360) % 360
   const high = t?.spec.stands === 'wall' || t?.spec.stands === 'ceiling'
   return (
@@ -70,7 +82,8 @@ function Card({ a, m }: { a: Asset; m: Putting }) {
           </button>
         )}
       </div>
-      {!!t?.spec.tints?.length && (
+      {built && <FinishRow on={{ t: 'asset', id }} label="Finish" />}
+      {!!t?.spec.tints?.length && !a.faced && built?.form !== 'block' && (
         <div>
           <Colours t={t} tints={a.tints} onPick={(tints) => m.paint(id, tints)} />
           {odd && (
@@ -80,11 +93,26 @@ function Card({ a, m }: { a: Asset; m: Putting }) {
           )}
         </div>
       )}
+      {built && m.fitsOf(a).length > 0 && (
+        <div className="built-card">
+          {m.fitsOf(a).map((x) => (
+            <button key={x.id} className="btn sm" onClick={() => m.makeFit(id, x.id)}>
+              <MoveHorizontal size={15} style={x.id === 'up' || x.id === 'tall' ? { rotate: '90deg' } : undefined} /> {x.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {built?.built === 'section' && (
+        <Field label="Stands out from the wall">
+          <Seg value={OUTS.find((o) => Math.abs(o.at - a.d) < 0.003)?.label ?? ''} onChange={(v) => m.resize(id, { d: OUTS.find((o) => o.label === v)?.at ?? a.d })} options={OUTS.map((o) => ({ value: o.label as string, label: o.label }))} />
+        </Field>
+      )}
       {dims.length > 0 ? (
         <div className="grid c3">
           {dims.map((k) => (
-            <Size key={k} label={DIM[k]} value={a[k]} min={m.sizeSpan(t, k)[0]} onChange={(v) => m.resize(id, { [k]: v })} />
+            <Size key={k} label={built ? BUILT_DIM[built.built === 'pillar' && built.form === 'round' ? 'round' : built.built][k] : DIM[k]} value={a[k]} min={m.sizeSpan(t, k)[0]} onChange={(v) => m.resize(id, { [k]: v })} />
           ))}
+          {built?.built === 'section' && <Size label="Border" value={a.frame ?? 0} min={0} onChange={(n, visit) => set((x) => void (n > 0.01 ? (x.frame = n) : delete x.frame), `border${visit}`)} hint={a.frame ? undefined : 'None: solid'} />}
           {changed && (
             <button className="btn sm thing-was" onClick={() => m.resize(id, undefined)} title="The size that it came as">
               <Undo2 size={15} /> As it came
@@ -100,11 +128,11 @@ function Card({ a, m }: { a: Asset; m: Putting }) {
             <Turn value={degrees} onChange={(n) => m.setTurn(id, n)} />
           </Field>
         )}
-        {(high || a.h > 0) && <Size label="Off the floor" value={a.h} big={BIG_UP} min={0} onChange={(v, visit) => act().mutate((d) => m.shiftThing(d, id, a, v), `ah${id}:${visit}`)} />}
+        {(high || built || a.h > 0) && <Size label={built?.built === 'pillar' ? 'Foot, from the floor' : 'Off the floor'} value={a.h} big={BIG_UP} min={built ? undefined : 0} onChange={(v, visit) => act().mutate((d) => m.shiftThing(d, id, a, v), `ah${id}:${visit}`)} />}
         <Text label="Name" className="span2" value={a.name} onChange={(v) => set((x) => void (x.name = v), 'an')} />
       </div>
       {t && m.canBeWired(t) && <Toggle label="It is wired in" checked={false} onChange={() => m.wireIn(id)} />}
-      {!a.plain && <Plate a={a} set={set} />}
+      {!a.plain && !built && <Plate a={a} set={set} />}
     </div>
   )
 }

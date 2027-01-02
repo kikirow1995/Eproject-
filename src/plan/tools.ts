@@ -50,7 +50,7 @@ import { addSwitchTo, canSwitch, canTakeGang, isSwitch, removeSwitchFrom, toggle
 import { MARK_H, aboutHit, onCable, setNotePlace, setObsPlace, shiftItem, spotBeside } from '../model/notes'
 import { inHand } from '../model/doorway'
 import { clearOfOpenings, fitOpening, openingAt } from '../model/openings'
-import { nextOpening, restyle, retype } from '../model/setin'
+import { archOver, nextOpening, restyle, retype, wayThrough } from '../model/setin'
 import { operateAt } from '../model/operate'
 import { shoot } from '../features/explaining'
 import { addArea, addLevel, addOpening, addRoom, addStair, addWall, carryUp, enclosureAt, findOpening, findRoom, getLevel, sameNode, seatStair, syncSpaces, uid, uniqueRoomName, usualGoing } from '../model/ops'
@@ -669,6 +669,20 @@ export function usePlanTools(surface: Surface) {
         // in an attic, away from the end walls, a window is one in the slope
         if (!nw && level.attic && ui.tool === 'window') return addToSlope('window', local)
         if (!nw) return toast('Tap on a wall to add it there.')
+        if (ui.placeArch) {
+          const as = ui.placeArch
+          const size = ui.placeLooks?.archway
+          const on = openingAt(level, nw.pt, 1.2)
+          const at = { x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), angle: Math.atan2(nw.dir.y, nw.dir.x) }
+          mutate((d) => {
+            const f = on && findOpening(d, on.id)
+            const l = d.buildings.find((b) => b.id === building.id)?.levels.find((x) => x.id === level.id)
+            if (f) archOver(f.l, f.o, as)
+            else if (l) addOpening(d, building.id, level.id, wayThrough(l, at, as, { width: size?.w, height: size?.ht }))
+          })
+          if (ui.selection) select(null)
+          return
+        }
         const part = partInHand()
         const { kind, style, made, alone } = leafOf(part) ?? inHand(ui)!
         const there = openingAt(level, nw.pt, 1.2)

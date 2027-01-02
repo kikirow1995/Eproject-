@@ -26,6 +26,7 @@ import {
   v,
   type Length,
 } from '../geom/geom'
+import { headAlong } from '../geom/arch'
 import { banisterOf, guardOf, type Banister } from '../geom/banisters'
 import { enclosedRooms, inRegions, levelFootprint, onFloor, openFloor, roomFloor, subtract, type Region } from '../geom/regions'
 import { stairWells, wellOf } from '../geom/stairs'
@@ -35,6 +36,7 @@ import { planeOf } from '../geom/roofwindows'
 import { atticUnder, atticsOf, headUnder, slopeBreaks, underTiles } from '../geom/attic'
 import { lanternsOver, makeUnder, mitred, openRoof } from '../geom/glass'
 import { clearRoof, POST, postsOf } from '../geom/oneroof'
+import { openIn } from '../model/fabric'
 import type { Surface } from '../model/surfaces'
 import type { Building, ID, Level, Opening, Project, Room, Vec2 } from '../model/types'
 import { Piles, facingAt, facingUnder, finder, goesOn, isBrick, layOf, lining, runAlong } from './coverings'
@@ -206,7 +208,7 @@ function laidLike(l: Level, r: Room): Room {
 }
 
 /** Put a building up. `p`: the job that it is on, which has with it any finish on it that did not come with the app. */
-export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Built {
+export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'> & Partial<Pick<Project, 'assets'>>): Built {
   const group = new THREE.Group()
   const out: Built = { group, storeys: [], solid: [], stairs: [], doors: [], mid: v(0, 0), reach: 0, top: Math.max(0, ...b.levels.map((l) => l.elevation + l.height)), dispose: () => group.traverse((o) => (o as THREE.Mesh).geometry?.dispose()) }
   // asked for only when there is something to face with it: that is when its pattern is drawn
@@ -239,7 +241,7 @@ export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Buil
     // a stairwell is cut a touch smaller than the flight so the floor meets the top step
     const floorWells = under ? stairWells(b, under) : []
     const lanterns = lanternsOver(b, l)
-    const ceilWells = [...(up ? stairWells(b, l) : []), ...lanterns]
+    const ceilWells = [...(up ? stairWells(b, l) : []), ...lanterns, ...openIn(p?.assets ?? [], l)]
     const tiles = underTiles(b, l)
     // the depth of the floor: from the ceiling of the storey below up to this floor
     const zone = under ? Math.max(0.06, l.elevation - (under.elevation + under.height)) : 0.25
@@ -328,6 +330,11 @@ export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Buil
     join(planks.y, paint.planks.y, 'boards', s.under)
     join(slabs, paint.slab, 'slab', s.under)
     join(joists, paint.joist, 'joists', s.under)
+    // where a storey goes out past the one below it, or stands on pillars, what is over them is closed in from below
+    if (under && !l.attic) {
+      const g = sheet(subtract(levelFootprint(l), b.levels.filter((x) => !x.attic && x.elevation < l.elevation - 0.01).flatMap(levelFootprint)))
+      if (g) join([g.translate(0, Math.min(-0.06, under.elevation + under.height - l.elevation) - 0.002, 0)], paint.ceiling, 'soffit')
+    }
 
     const walls = levelWalls(l)
     all.push(...walls.flatMap((w) => [w.a, w.b]))
@@ -437,7 +444,7 @@ export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Buil
       const shut = goesPast(w)
       const [e0, e1] = [ext * shut[0], ext * shut[1]]
       /** Where the wall is open: along it, and up it. `from` and `to` say whether the opening has a side there, and does not just run on into what is next to it. */
-      const gaps: { s0: number; s1: number; y0: number; y1: number; o: Opening; from: boolean; to: boolean }[] = []
+      const gaps: { s0: number; s1: number; y0: number; y1: number; top?: Vec2[]; o: Opening; from: boolean; to: boolean }[] = []
       let cur = -e0
       for (const { o, t } of ops) {
         // an opening may run on past the end of this stretch, into the next stretch of the same wall
@@ -446,7 +453,7 @@ export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Buil
         if (s1 <= s0) continue
         const from = t - o.width / 2 > cur + 0.004
         if (!from && gaps.length) gaps[gaps.length - 1].to = false
-        gaps.push({ s0, s1, y0: o.sill, y1: Math.min(l.height, o.sill + o.height), o, from, to: t + o.width / 2 < L + e1 - 0.004 })
+        gaps.push({ s0, s1, y0: o.sill, y1: Math.min(l.height, o.sill + o.height), top: headAlong(o, t, s0, s1), o, from, to: t + o.width / 2 < L + e1 - 0.004 })
         cur = s1
       }
       if (roofOver) {
@@ -455,6 +462,10 @@ export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Buil
           put(geos, from, g.s0, 0, l.height, w.thickness)
           put(geos, g.s0, g.s1, 0, g.y0, w.thickness)
           put(geos, g.s0, g.s1, g.y1, l.height, w.thickness)
+          for (const [i, a] of (g.top ?? []).entries()) {
+            const c = g.top![i + 1]
+            if (c) put(geos, a.x, c.x, Math.min(g.y1, (a.y + c.y) / 2), g.y1, w.thickness)
+          }
           from = g.s1
         }
         put(geos, from, L + ext, 0, l.height, w.thickness)
@@ -484,7 +495,7 @@ export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Buil
       const past = (at: number) => (facing && goesOn(walls, w, at < 0 ? w.a : w.b) ? 0 : inside({ x: w.a.x + Math.cos(ang) * at + nx * face * (ext + 0.014), y: w.a.y + Math.sin(ang) * at + ny * face * (ext + 0.014) }) ? 0 : (ext + 0.014) * shut[at < 0 ? 0 : 1])
       // the sides of an opening are a hair inside it, and the skin comes out to meet them: any gap at the corner shows the plaster behind as a pale line, close to
       const e = 0.0015
-      const cut = holes.map((g) => ({ s0: g.s0 + (g.from ? e : 0), s1: g.s1 - (g.to ? e : 0), y0: g.y0 > 0.005 ? g.y0 + e : g.y0, y1: g.y1 - e }))
+      const cut = holes.map((g) => ({ s0: g.s0 + (g.from ? e : 0), s1: g.s1 - (g.to ? e : 0), y0: g.y0 > 0.005 ? g.y0 + e : g.y0, y1: g.y1 - e, top: g.top?.map((q) => v(Math.max(g.s0 + (g.from ? e : 0), Math.min(g.s1 - (g.to ? e : 0), q.x)), q.y - e)) }))
       for (const flat of wallFace({ s0: -past(-ext - 0.05), s1: L + past(L + ext + 0.05), y0: foot - lap, y1: full + lap }, cut)) {
         const g = new THREE.ShapeGeometry(flat).toNonIndexed()
         g.translate(0, 0, face * out)
@@ -507,9 +518,12 @@ export function build(b: Building, paint: Paint, p?: Pick<Project, 'lib'>): Buil
         // there the frame is in the middle of it, and it is plastered on the inside of that
         const back = w.make ? 0 : ext - revealOf(g.o, w.thickness, Math.cos(g.o.angle - ang) < 0 ? -face : face)
         const y1 = Math.min(g.y1, full)
-        if (g.from) edge(g.s0 + e, g.y0, g.s0 + e, y1, back, out)
-        if (g.to) edge(g.s1 - e, g.y0, g.s1 - e, y1, back, out)
-        if (g.y1 < full + e) edge(g.s0, g.y1 - e, g.s1, g.y1 - e, back, out)
+        // an arch springs from lower down than the top of it
+        const side = (q: Vec2 | undefined) => (q ? Math.min(y1, q.y) : y1)
+        if (g.from) edge(g.s0 + e, g.y0, g.s0 + e, side(g.top?.[0]), back, out)
+        if (g.to) edge(g.s1 - e, g.y0, g.s1 - e, side(g.top?.at(-1)), back, out)
+        if (g.top) g.top.slice(1).forEach((q, i) => edge(g.top![i].x, g.top![i].y - e, q.x, q.y - e, back, out))
+        else if (g.y1 < full + e) edge(g.s0, g.y1 - e, g.s1, g.y1 - e, back, out)
         if (g.y0 > 0.005) edge(g.s0, g.y0 + e, g.s1, g.y0 + e, back, out)
       }
       if (w.out && Math.abs(l.elevation) < 0.3) {

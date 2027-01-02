@@ -3,8 +3,9 @@
 
 import { RotateCw } from 'lucide-react'
 import type { CSSProperties } from 'react'
-import { toSite } from '../geom/geom'
+import { bbox, toSite, v } from '../geom/geom'
 import { usePutting, type Putting } from '../model/atHand'
+import { fabricOf } from '../model/fabric'
 import { ASSET_TYPE, isLinked } from '../model/site'
 import { footprint } from '../model/stand'
 import { readOnly, useStore } from '../model/store'
@@ -47,14 +48,30 @@ function Stands({ t, ink, a, last }: { t: Tools; ink: Ink; a: Standing; last?: b
 
 function InHand({ t, ink, m }: { t: Tools; ink: Ink; m: Putting }) {
   const put = m.lastPut(t.p, m.useJustPut())
+  const built = fabricOf({ lib: t.ui.placeLib })
+  const out = ink.flat && !t.level.attic && !t.building.grounds && (built?.built === 'pillar' || built?.built === 'beam') ? m.overhangs(t.building, t.level) : []
   return (
     <>
+      {out.map(({ level, area }) =>
+        area.map(([ring, ...holes], i) => {
+          const box = bbox(ring)
+          const at = toSite(t.building, v((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2))
+          return (
+            <g key={`${level.id}:${i}`}>
+              <path d={[ring, ...holes].map((x) => ink.path(x.map((q) => toSite(t.building, q)), true, 0)).join('')} className="plan-overhang" fillRule="evenodd" />
+              <text x={at.x} y={at.y} className="plan-overhang-said" fontSize={ink.px(11)}>
+                {level.name} over
+              </text>
+            </g>
+          )
+        }),
+      )}
       {put && (!ink.flat || put.levelId === t.level.id) && <Stands t={t} ink={ink} a={put} last />}
       <Follow mouse={t.mouse}>
         {(under) => {
           const spot = under && t.libSpot(m, under, t.mouse)
           const to = spot && m.wouldLand(spot)
-          return to && <Stands t={t} ink={ink} a={{ ...to, buildingId: spot.buildingId, levelId: spot.levelId, w: to.thing.spec.w, d: to.thing.spec.d, ht: to.thing.spec.ht }} />
+          return to && <Stands t={t} ink={ink} a={{ ...to, buildingId: spot.buildingId, levelId: spot.levelId, w: to.body.w, d: to.body.d, ht: to.body.ht }} />
         }}
       </Follow>
     </>

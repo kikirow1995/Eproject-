@@ -4,6 +4,7 @@
 import { original, isDraft } from 'immer'
 import { closestOnSeg, fromSite, pointInPoly, v } from '../geom/geom'
 import { kindName, pointKind } from './catalog'
+import { fabricOf } from './fabric'
 import { lettersOf, libOf } from './library'
 import { addAsset, buildingCode, newBuilding, uid } from './ops'
 import type { Asset, AssetCategory, Board, Building, ID, Placed, Point, Project, Road, Vec2 } from './types'
@@ -414,8 +415,8 @@ export const isLinked = (a: Pick<Asset, 'pointId' | 'boardId'>): boolean => !!(a
 
 /** Whether it is furniture and the like, or equipment, that it is put out of sight with. A television goes with the stand that it is on, though it is tested and the stand is not. */
 export const withFurniture = (a: Pick<Asset, 'lib' | 'plain'>): boolean => !!(a.lib || a.plain)
-/** Whether something on the register, or furniture, is on show as things are set. One that is the record of a column or a board is drawn as that, and never here. */
-export const showsAsset = (a: Asset, on: { assets: boolean; furniture: boolean }): boolean => !isLinked(a) && (withFurniture(a) ? on.furniture : on.assets)
+/** Whether something on the register, or furniture, is on show as things are set. A pillar is part of the building, and is there whatever is put out of sight. One that is the record of a column or a board is drawn as that, and never here. */
+export const showsAsset = (a: Asset, on: { assets: boolean; furniture: boolean }): boolean => !isLinked(a) && (!!fabricOf(a) || (withFurniture(a) ? on.furniture : on.assets))
 
 /** Keep each such record in step with what it is the record of: same place, same circuit, same name; gone when that has gone. */
 export function syncPointAssets(p: Project) {

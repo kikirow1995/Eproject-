@@ -1,6 +1,7 @@
 // What of a building a tap in 3D can be meant for though it is no piece of its own there: a window in its wall, a door by its leaf or by
 // what goes round it, a roof window in its slope, one of the roofs. Sums on a line and a few shapes, with nothing drawn, so that it can be tested.
 
+import { riseOf } from '../geom/arch'
 import { guardOf } from '../geom/banisters'
 import { closestOnSeg, dist, dot, fromSite, less, levelBelow, levelWalls, nearestWall, norm, openingsOnWall, pointInPoly, roomsAt, sub, throughWall, v, type Length, type WallSeg } from '../geom/geom'
 import { glassTop, glassWalls, lowWall } from '../geom/glass'
@@ -60,9 +61,11 @@ export function openingBlocks(l: Level, o: Opening, walls: WallSeg[]): Block[] {
   const block = (s0: number, s1: number, a0: number, a1: number) => panel(on(s0), on(s1), a0, a1, thick / 2 + PROUD)
   if (o.kind === 'window') return [block(-w, w, y0, y1)]
   const edge = Math.min(ROUND, w / 2)
-  const round = [block(-w - ROUND, -w + edge, y0, y1 + ROUND), block(w - edge, w + ROUND, y0, y1 + ROUND), block(-w, w, y1 - 0.02, y1 + ROUND)]
+  // all of what an arch takes up is it
+  const spring = y1 - riseOf(o)
+  const round = [block(-w - ROUND, -w + edge, y0, y1 + ROUND), block(w - edge, w + ROUND, y0, y1 + ROUND), block(-w, w, spring - 0.02, y1 + ROUND)]
   if (o.kind === 'gap') return round
-  const leaves = (open: number | undefined, a0 = 0, a1 = y1) => leavesOf(o, thick, walls, open).map((f) => panel(f.hinge, v(f.hinge.x + f.dir.x * f.long, f.hinge.y + f.dir.y * f.long), a0, a1, 0.05))
+  const leaves = (open: number | undefined, a0 = 0, a1 = spring) => leavesOf(o, thick, walls, open).map((f) => panel(f.hinge, v(f.hinge.x + f.dir.x * f.long, f.hinge.y + f.dir.y * f.long), a0, a1, 0.05))
   if (!swings(o)) {
     // one that has gone up is over the opening, and of one that folds or slides there is what stands at the side
     const way = wayThrough(o)

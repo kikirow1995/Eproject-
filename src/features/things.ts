@@ -3,6 +3,7 @@
 
 import { create } from 'zustand'
 import { getPutting, putting } from '../model/atHand'
+import { fabricOf, type Built } from '../model/fabric'
 import { useStore, type UI } from '../model/store'
 import type { ID } from '../model/types'
 
@@ -21,7 +22,30 @@ export function placeFor(found: string): number {
 }
 
 /** Whether it is up: it has been opened, or something out of it is in hand, and it is there that that is said. */
-export const menuUp = (ui: UI): boolean => ui.panel === 'things' || (ui.tool === 'asset' && !!ui.placeLib && ui.panel === 'none')
+export const menuUp = (ui: UI): boolean => ui.panel === 'things' || (ui.tool === 'asset' && !!ui.placeLib && ui.panel === 'none' && !fabricOf({ lib: ui.placeLib }))
+
+/** What part of the building is in hand, for which there is a bar of its own along the foot of the drawing: a pillar, a beam, a section of a wall, an open ceiling or an arch. */
+export const builtInHand = (ui: UI): Built | 'arch' | undefined => (ui.tool === 'door' && ui.placeArch ? 'arch' : ui.tool === 'asset' && ui.panel !== 'things' ? fabricOf({ lib: ui.placeLib })?.built : undefined)
+/** What to do with that. */
+export const BUILT_HINT: Record<Built | 'arch', string> = {
+  pillar: 'Tap where it goes. It reaches up to whatever is over it, and can be any size',
+  beam: 'Tap where it goes across. It fits itself from wall to wall',
+  section: 'Tap the wall where it goes. In 3D or on the wall itself it goes at the height you tap',
+  open: 'Tap in the room, where the ceiling is to be open to the joists',
+  arch: 'Tap a wall for a way through, or tap a door or a window to arch the top of it',
+}
+/** Take one of those up, to go in with the next tap. */
+export function takeBuilt(id: ID): void {
+  const m = putting()
+  const { setUi } = useStore.getState()
+  if (m) m.choose(id)
+  else {
+    setUi({ tool: 'asset', placeLib: id, placeTints: undefined, selection: null, chainFrom: undefined })
+    void getPutting().catch(() => useStore.getState().toast('That has not come yet. Check your signal, then try again.'))
+  }
+  setUi({ panel: 'none', placePart: undefined, placeArch: undefined, openingLike: undefined, pickWall: false })
+  useStore.setState({ said: undefined })
+}
 
 /** Open it with nothing in hand yet. `room`: what goes in one of those is shown first. */
 export function openThings(room?: ID): void {
@@ -52,7 +76,11 @@ export function moreLike(id: ID): void {
     (m) => {
       if (!m.thingBy(a.lib)) return void st.toast('That one is not in the library any more. Use Same again to put another beside it.')
       m.choose(a.lib!, a.tints)
-      useStore.getState().setUi({ placeTurn: a.angle, panel: 'things' })
+      const { ui, setUi } = useStore.getState()
+      const f = fabricOf(a)
+      // a part of the building is as big as that one is, but for what is fitted to where it goes
+      const looks = f && { d: a.d, ...(f.built !== 'beam' && { w: a.w }), ...(f.built !== 'pillar' && { ht: a.ht }), ...(a.faced && { faced: a.faced }), ...(a.frame && { frame: a.frame }) }
+      setUi({ placeTurn: a.angle, panel: f ? 'none' : 'things', ...(looks && { placeLooks: { ...ui.placeLooks, [a.lib!]: looks } }) })
     },
     () => st.toast('The furniture has not come yet. Check your signal, then try again.'),
   )

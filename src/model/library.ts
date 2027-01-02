@@ -247,6 +247,7 @@ export function usesOf(p: Using): Set<ID> {
     }
   }
   for (const x of [...(p.assets ?? []), ...(p.points ?? [])]) used.add(x.lib)
+  for (const x of p.assets ?? []) used.add(x.faced)
   for (const x of [...(p.roads ?? []), ...(p.ground ?? [])]) used.add(x.look)
   // a job may have been written by anybody, and have anything there
   for (const id of used) if (!id || typeof id !== 'string') used.delete(id)

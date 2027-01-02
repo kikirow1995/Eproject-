@@ -3,6 +3,7 @@
 
 import { memo, useEffect, useState } from 'react'
 import { numbersOf } from '../model/assets'
+import { fabricOf } from '../model/fabric'
 import { libOf, type ModelSpec } from '../model/library'
 import { isLinked } from '../model/site'
 import type { Asset, ID, Project, Vec2 } from '../model/types'
@@ -34,10 +35,10 @@ export const specOf = (p: Pick<Project, 'lib'>, a: Pick<Asset, 'lib'>): ModelSpe
   const s = libOf(p, a.lib)?.spec
   return s?.t === 'model' ? s : undefined
 }
-/** The things of a storey, in the order that they are drawn in. */
+/** The things of a storey, in the order that they are drawn in. What is a part of the building is drawn as that is (Built.tsx). */
 export const thingsOn = (p: Pick<Project, 'assets' | 'lib'>, levelId: ID): Stood[] =>
   p.assets
-    .filter((a) => a.lib && a.levelId === levelId && !isLinked(a))
+    .filter((a) => a.lib && a.levelId === levelId && !isLinked(a) && !fabricOf(a))
     .map((a) => ({ a, spec: specOf(p, a) }))
     .sort((x, y) => over(x) - over(y))
 /** Which is drawn over which: what lies on the floor, then what stands on it, then what that goes in under — a table over its chairs — and last what is stood on something or hung up. */

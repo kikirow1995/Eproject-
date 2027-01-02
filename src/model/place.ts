@@ -21,6 +21,8 @@ export interface Hit3D {
   surface: 'wall' | 'floor' | 'ceiling'
   /** On a wall: the way the side of it that is being looked at looks, in the building's own plan. */
   out?: { x: number; y: number }
+  /** What it is on that is no wall of the house, and can have something fixed to it: a pillar, or a beam. */
+  fixed?: ID
 }
 
 /** The height something fixed overhead goes at: the ceiling, or the slope of the roof in an attic. */

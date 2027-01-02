@@ -24,7 +24,7 @@ import {
 } from './job'
 import type { ConservatoryPart } from './library'
 import { drawnFirst, opened, opening, takesAWhile } from './opening'
-import type { About, CableSpec, DoorStyle, GroundKind, ID, Leg, Lit, NodeRef, NoteKind, Opening, OpeningStyle, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2, WallMake, WindowStyle } from './types'
+import type { About, ArchShape, CableSpec, DoorStyle, GroundKind, ID, Leg, Lit, NodeRef, NoteKind, Opening, OpeningStyle, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2, WallMake, WindowStyle } from './types'
 
 export type Tab = 'model' | 'jobs' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
@@ -85,6 +85,15 @@ export interface ToastMore {
   run: () => void
 }
 
+/** What can be said of a part of a building before it is put in. */
+export interface PutLooks {
+  w?: number
+  d?: number
+  ht?: number
+  faced?: ID
+  frame?: number
+}
+
 export interface UI {
   /** 'library' is that of the certificates, and 'things' that of all there is to put in a building. */
   screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'things' | 'papers' | 'people' | 'requests' | 'shared' | 'learning' | 'films' | 'try' | 'feedback' | 'account' | 'certiphase'
@@ -102,6 +111,10 @@ export interface UI {
   /** What the Asset tool puts in where that is something out of the library, in place of a listed type; and the colours chosen for it. */
   placeLib?: ID
   placeTints?: string[]
+  /** How the next pillar, beam or section of wall is to be, by what each is in the library: as the last was made, or as it was asked for. What is not said is as it comes, or as it has to be to fit. */
+  placeLooks?: Record<ID, PutLooks>
+  /** With the tool for doors, an open way through is what goes in: with an arch over it of this shape, or a square top. */
+  placeArch?: ArchShape | 'square'
   /** The way round that the last thing was put down, radians: the next goes in the same way, where there is no wall for it to go by. */
   placeTurn: number
   /** The style of the next door and of the next window. Undefined: the plain one that its size and place are given. */

@@ -1,0 +1,69 @@
+/* Pillars, beams, sections of a wall and open ceilings (plan/Built.tsx) */
+.plan-built {
+  cursor: pointer;
+}
+.plan-built path {
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.plan-built .solid {
+  fill: var(--plan-wall);
+  stroke: var(--plan-wall);
+  stroke-width: 1;
+}
+.plan-built .block {
+  fill: color-mix(in srgb, var(--plan-wall) 45%, var(--plan-bg));
+  stroke: var(--plan-wall);
+  stroke-width: 1;
+}
+.plan-built .over {
+  fill: transparent;
+  stroke: var(--plan-wall);
+  stroke-width: 1.3;
+  stroke-dasharray: 6 4;
+}
+.plan-built .mark {
+  fill: none;
+  stroke: color-mix(in srgb, var(--plan-wall) 40%, transparent);
+  stroke-width: 1;
+}
+.plan-built .face {
+  fill: none;
+  stroke: var(--plan-wall);
+  stroke-width: 4;
+}
+.plan-built .wall {
+  fill: var(--plan-thing);
+  fill-opacity: 0.75;
+  stroke: var(--plan-wall);
+  stroke-width: 1;
+}
+.plan-built .grab {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 18;
+  vector-effect: non-scaling-stroke;
+}
+.plan-built.sel :is(.solid, .block, .wall) {
+  fill: color-mix(in srgb, var(--accent) 45%, var(--plan-bg));
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.plan-built.sel :is(.over, .face, .mark) {
+  stroke: var(--accent);
+}
+/* what goes out past the storey below it, while there is something in hand to hold it up with */
+.plan-overhang {
+  fill: color-mix(in srgb, var(--accent) 9%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.plan-overhang-said {
+  fill: var(--accent-text);
+  font-weight: 700;
+  text-anchor: middle;
+  pointer-events: none;
+}

@@ -1655,6 +1655,8 @@ export class Viewer {
       const [q, r] = b && n ? [fromSite(b, v(at.x, at.z)), fromSite(b, v(at.x + n.x, at.z + n.z))] : []
       return { hit: b ? (roofOn(b, fromSite(b, v(at.x, at.z)), at.y) ?? `building:${b.id}`) : null, on, at, ...(q && r && { end: { at: q, up: at.y, out: v(r.x - q.x, r.y - q.y) } }) }
     }
+    // with nothing but what the building is made of wanted, a pillar is as much that as a wall is
+    if (t === 'fabric') return { hit: `asset:${first.object.userData.id as ID}`, on, at }
     const wall = this.wallOf(first)
     const loc = findLevel(this.p!, (on ?? wall)?.buildingId ?? '', (on ?? wall)?.levelId ?? '')
     if (!loc) return { hit: null, on, at }
@@ -1899,6 +1901,7 @@ export class Viewer {
     if (!h || !b || !l || h.object.userData.t === 'roof') return null
     const t = h.object.userData.t as string
     let surface: Hit3D['surface'] = t === 'floor' ? 'floor' : t === 'ceiling' ? 'ceiling' : 'wall'
+    if (t === 'fabric') return this.onPiece(h, b, l)
     // the underside of a floor is the ceiling of the storey below it
     const under = t === 'floor' && rising ? levelBelow(b, l) : undefined
     if (under) {
@@ -1907,6 +1910,15 @@ export class Viewer {
     }
     const at = fromSite(b, v(h.point.x, h.point.z))
     return { buildingId: b.id, levelId: l.id, x: at.x, y: at.y, up: h.point.y - l.elevation, surface, out: surface === 'wall' ? this.wallOf(h)?.out : undefined }
+  }
+
+  /** A place on a pillar, a beam or a section of a wall: on the side of it that is seen, or on the underside. What is flush with its wall is that wall, for whatever is to go on it. */
+  private onPiece(h: THREE.Intersection, b: Building, l: Level): Hit3D {
+    const { id, fix } = h.object.userData as { id: ID; fix?: boolean }
+    const at = fromSite(b, v(h.point.x, h.point.z))
+    const n = this.looks(h)
+    const q = n && fromSite(b, v(h.point.x + n.x, h.point.z + n.z))
+    return { buildingId: b.id, levelId: l.id, x: at.x, y: at.y, up: h.point.y - l.elevation, surface: n ? 'wall' : 'ceiling', ...(q && { out: v(q.x - at.x, q.y - at.y) }), ...(fix && { fixed: id }) }
   }
 
   /**
@@ -1933,7 +1945,7 @@ export class Viewer {
     const from = this.camera.position
     const way = new THREE.Vector3(it.at.x, it.at.y, it.at.z).sub(from)
     const far = way.length()
-    return far >= 0.05 && this.meet(new THREE.Raycaster(from, way.normalize(), 0, Math.max(0.01, far - (it.t === 'note' || it.t === 'wish' ? 0.2 : 0.03))), over).length > 0
+    return far >= 0.05 && this.meet(new THREE.Raycaster(from, way.normalize(), 0, Math.max(0.01, far - (it.t === 'note' || it.t === 'wish' ? 0.2 : 0.03))), over).some((h) => h.object.userData.id !== it.id)
   }
 
   /** The way a surface that has been hit looks, level with the ground and towards the camera. Nothing for a floor or a ceiling. */
