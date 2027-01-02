@@ -7,7 +7,7 @@ import { pointInPoly } from '../geom/geom'
 import { merge, overlap, subtract, type Region } from '../geom/regions'
 import { GROUND_KIND, groundFloor, groundPieces, heightIn, isLine, slopes, type GroundPiece, type Patch } from '../model/ground'
 import { surfaceOf } from '../model/surfaces'
-import type { Ground, GroundKind, Project, Road, Vec2 } from '../model/types'
+import type { Ground, GroundKind, Project, Vec2 } from '../model/types'
 import { longWay, runAlong } from './coverings'
 import { mergedMesh } from './mesh'
 import { canvas, patterns, rng, speckle, tiled } from './finishes'
@@ -315,29 +315,6 @@ export function buildGarden(p: Project, openMap: () => THREE.Texture, paint?: Pa
     return g
   }
   return { group, tops, lines, rough }
-}
-
-/** The strip of ground a road or path covers, or the shape of a yard. */
-export function roadArea(r: Road): Region[] {
-  if (r.kind === 'parking') return merge([r.pts])
-  const parts: Vec2[][] = []
-  const w = r.width / 2
-  for (let i = 1; i < r.pts.length; i++) {
-    const a = r.pts[i - 1]
-    const b = r.pts[i]
-    const L = Math.hypot(b.x - a.x, b.y - a.y)
-    if (L < 0.01) continue
-    const n = { x: (-(b.y - a.y) / L) * w, y: ((b.x - a.x) / L) * w }
-    parts.push([
-      { x: a.x + n.x, y: a.y + n.y },
-      { x: b.x + n.x, y: b.y + n.y },
-      { x: b.x - n.x, y: b.y - n.y },
-      { x: a.x - n.x, y: a.y - n.y },
-    ])
-    // round the corners off
-    if (i < r.pts.length - 1) parts.push(Array.from({ length: 20 }, (_, k) => ({ x: b.x + Math.cos((k * Math.PI) / 10) * w, y: b.y + Math.sin((k * Math.PI) / 10) * w })))
-  }
-  return merge(parts)
 }
 
 /**

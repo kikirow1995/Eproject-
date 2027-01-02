@@ -5,11 +5,11 @@ import { paperId, papersOf } from '../model/papers'
 import type { Target } from '../model/store'
 import type { About, ID, Project } from '../model/types'
 
-export type RefKind = 'building' | 'floor' | 'room' | 'opening' | 'stairs' | 'wall' | 'item' | 'board' | 'circuit' | 'asset' | 'ground' | 'road' | 'note' | 'job' | 'observation' | 'certificate' | 'quote'
-const LETTER: Record<RefKind, string> = { building: 'h', floor: 'f', room: 'r', opening: 'o', stairs: 's', wall: 'w', item: 'i', board: 'b', circuit: 'c', asset: 'a', ground: 'g', road: 'd', note: 'n', job: 'j', observation: 'x', certificate: 't', quote: 'q' }
+export type RefKind = 'building' | 'floor' | 'room' | 'opening' | 'stairs' | 'wall' | 'roofwindow' | 'item' | 'board' | 'circuit' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'job' | 'observation' | 'certificate' | 'quote'
+const LETTER: Record<RefKind, string> = { building: 'h', floor: 'f', room: 'r', opening: 'o', stairs: 's', wall: 'w', roofwindow: 'v', item: 'i', board: 'b', circuit: 'c', cable: 'k', asset: 'a', ground: 'g', road: 'd', note: 'n', job: 'j', observation: 'x', certificate: 't', quote: 'q' }
 
 /** The same things as the app goes to them, for those that have a place on the drawing. */
-export const TARGET: Partial<Record<RefKind, Target['t']>> = { building: 'building', floor: 'level', room: 'room', opening: 'opening', stairs: 'stair', wall: 'wall', item: 'point', board: 'board', circuit: 'circuit', asset: 'asset', ground: 'ground', road: 'road', note: 'note', observation: 'obs' }
+export const TARGET: Partial<Record<RefKind, Target['t']>> = { building: 'building', floor: 'level', room: 'room', opening: 'opening', stairs: 'stair', wall: 'wall', roofwindow: 'roofwin', item: 'point', board: 'board', circuit: 'circuit', cable: 'cable', asset: 'asset', ground: 'ground', road: 'road', note: 'note', observation: 'obs' }
 
 export interface Ref {
   t: RefKind
@@ -33,11 +33,13 @@ function everything(p: Project): Ref[] {
       put('opening', l.openings)
       put('stairs', l.stairs)
       put('wall', l.walls)
+      put('roofwindow', l.roofWindows)
     }
   }
   put('item', p.points)
   put('board', p.boards)
   put('circuit', p.circuits)
+  put('cable', p.cables)
   put('asset', p.assets)
   put('ground', p.ground)
   put('road', p.roads)
@@ -70,5 +72,7 @@ export function refTo(p: Project, said: unknown, only?: readonly RefKind[]): Ref
   const start = (m ? m[2] : said.trim()).toLowerCase()
   if (start.length < LEAST) return undefined
   const all = everything(p).filter((x) => (!m || LETTER[x.t] === m[1].toLowerCase()) && (!only || only.includes(x.t)) && x.id.toLowerCase().startsWith(start))
-  return all.length === 1 ? all[0] : all.find((x) => x.id.toLowerCase() === start)
+  if (all.length) return all.length === 1 ? all[0] : all.find((x) => x.id.toLowerCase() === start)
+  // a road that was given a height is a piece of ground since, by the id that it had
+  return m?.[1].toLowerCase() === 'd' && (!only || only.includes('ground')) ? refTo(p, `g:${start}`, ['ground']) : undefined
 }

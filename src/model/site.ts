@@ -7,7 +7,7 @@ import { kindName, pointKind } from './catalog'
 import { fabricOf } from './fabric'
 import { lettersOf, libOf } from './library'
 import { addAsset, buildingCode, newBuilding, uid } from './ops'
-import type { Asset, AssetCategory, Board, Building, ID, Placed, Point, Project, Road, Vec2 } from './types'
+import type { Asset, AssetCategory, Board, Building, Ground, ID, Placed, Point, Project, Road, Vec2 } from './types'
 
 // ───────────────────────── Site grounds ─────────────────────────
 
@@ -519,18 +519,23 @@ export function onRoad(r: Road, at: Vec2, margin = 0): boolean {
   return false
 }
 
-/** The roads a straight run across the site passes over or under. */
-export function roadsCrossed(p: Project, a: Vec2, b: Vec2): Road[] {
+/** What a cable out of doors crosses that somebody drives or walks along. */
+export type Crossed = Pick<Road, 'id' | 'name' | 'kind'>
+/** The roads a straight run across the site passes over or under, with those that were given a height and are a piece of the ground now. */
+export function roadsCrossed(p: Project, a: Vec2, b: Vec2): Crossed[] {
   const roads = p.roads ?? []
-  if (!roads.length) return []
+  const raised = (p.ground ?? []).filter((g) => g.road && g.pts.length >= 3)
+  if (!roads.length && !raised.length) return []
   const L = Math.hypot(b.x - a.x, b.y - a.y)
   const n = Math.max(1, Math.ceil(L / 0.25))
   const hit = new Set<Road>()
+  const over = new Set<Ground>()
   for (let k = 0; k <= n; k++) {
     const q = v(a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n)
     for (const r of roads) if (!hit.has(r) && onRoad(r, q)) hit.add(r)
+    for (const g of raised) if (!over.has(g) && pointInPoly(q, g.pts)) over.add(g)
   }
-  return [...hit]
+  return [...hit, ...[...over].map((g) => ({ id: g.id, name: g.name, kind: g.road! }))]
 }
 
 // ───────────────────────── What is where ─────────────────────────

@@ -9,6 +9,7 @@ import { bbox, dist, stairCount, stairLayout, stairRise, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { roomForItem, roomNameAt } from '../geom/geom'
 import { familyOf, loosePoints } from '../model/auto'
+import { fabricOf } from '../model/fabric'
 import { CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName } from '../model/catalog'
 import { byRoom, equipmentOf, furnitureOf, typeName } from '../model/assets'
 import { GROUND_KIND } from '../model/ground'
@@ -24,11 +25,12 @@ import { daysSorted, groups, overall } from '../model/progress'
 import { litCalled, litOf } from '../model/scenes'
 import { ROAD_KIND, realBuildings } from '../model/site'
 import { saidOf } from '../model/supply'
-import type { About, Building, Circuit, Explain, ExplainStep, Level, Lit, Project, Room, Settings, Vec2 } from '../model/types'
+import type { About, Asset, Building, Circuit, Explain, ExplainStep, Level, Lit, Project, Room, Settings, Vec2 } from '../model/types'
 import { called, certShort } from '../certs/names'
 import { boxOf } from './build'
 import { lookOf } from './doors'
 import { madeIn, outsideIn, roomIn } from './finishes'
+import { heightSaid } from './outside'
 import { madeOf } from './readymade'
 import { refsOf, TARGET, type RefKind } from './refs'
 import { isThing, thingsLine } from './things'
@@ -115,7 +117,7 @@ const levelIn = (p: Project, b: string, l: string) => p.buildings.find((x) => x.
 /** One floor, with everything on it and where it is. */
 export function describeFloor(p: Project, b: Building, l: Level): string {
   const ref = refsOf(p)
-  const out = [`${l.name.toUpperCase()} (${ref('floor', l.id)}) of ${b.name}, ceiling ${m(l.height)} m. Metres on the plan, x to the right, y DOWN the page.`]
+  const out = [`${l.name.toUpperCase()} (${ref('floor', l.id)}) of ${b.name}, ceiling ${m(l.height)} m${l.elevation ? `, its floor ${m(l.elevation)} m over the ground` : ''}. Metres on the plan, x to the right, y DOWN the page.`]
   const inRoom = (q: { x: number; y: number; angle?: number }) => roomForItem(l, q)?.id
   const circuit = new Map(p.circuits.map((c) => [c.id, c]))
   const points = p.points.filter((x) => x.levelId === l.id)
@@ -128,12 +130,15 @@ export function describeFloor(p: Project, b: Building, l: Level): string {
     const works = groups.length ? `, works ${groups.map((g) => `${worked(g).map((id) => ref('item', id)).join(' ')}${g.switches.length > 1 ? ` two-way with ${g.switches.filter((q) => q !== x.id).map((id) => ref('item', id)).join(' ')}` : ''}`).join(' and separately ')}` : ''
     return `${ref('item', x.id)} ${kindName(x.kind)}${x.label && x.label !== kindName(x.kind) ? ` "${x.label}"` : ''} ${at(x)} h ${m(x.h)}${c ? ` on ${circuitRef(p, c)} ${c.name}` : unwired(p, x.kind)}${works}${x.notes ? ` (${x.notes})` : ''}`
   }
+  // what holds the place up, or is a part of its walls, by how big it is and what it is finished in
+  const parts = (list: typeof assets) => list.map((a) => partSaid(p, a, ref('asset', a.id)))
   const standing = (list: typeof assets) => (list.length ? [`FURNITURE AND APPLIANCES ${thingsLine(list, (id) => ref('asset', id))}`] : [])
   const here = (id: string | undefined) => [
     ...boards.filter((x) => inRoom(x) === id).map((x) => `${ref('board', x.id)} BOARD ${x.name} ${at(x)}`),
     ...points.filter((x) => inRoom(x) === id).map(item),
-    ...assets.filter((x) => !isThing(x) && inRoom(x) === id).map((x) => `${ref('asset', x.id)} ASSET ${x.name} (${typeName(x)}) ${at(x)}`),
-    ...standing(assets.filter((x) => isThing(x) && inRoom(x) === id)),
+    ...assets.filter((x) => !isThing(x) && !fabricOf(x) && inRoom(x) === id).map((x) => `${ref('asset', x.id)} ASSET ${x.name} (${typeName(x)}) ${at(x)}`),
+    ...parts(assets.filter((x) => fabricOf(x) && inRoom(x) === id)),
+    ...standing(assets.filter((x) => isThing(x) && !fabricOf(x) && inRoom(x) === id)),
   ]
   for (const r of l.rooms) {
     out.push(`ROOM ${ref('room', r.id)} ${r.name} (${r.open ? 'open space' : r.source === 'zone' ? 'area, no walls' : ROOM_TYPE[r.type].label}${madeOf(l, r) && `, ${madeOf(l, r)}`}) ${shape(r)} ${m(floorArea(l, r))} m²${roomIn(p, r)}${r.notes ? ` (${r.notes})` : ''}`)
@@ -150,6 +155,7 @@ export function describeFloor(p: Project, b: Building, l: Level): string {
     const lay = stairLayout(s, stairCount(s, stairRise(b, l, s)))
     out.push(`STAIRS ${ref('stairs', s.id)} ${s.name} from ${at(s)} up to ${at(lay.head)}, ${m(s.width)} m wide, taking up ${boxOf({ poly: lay.outline })}`)
   }
+  for (const w of l.roofWindows ?? []) out.push(`${w.kind === 'dormer' ? 'DORMER' : 'ROOF WINDOW'} ${ref('roofwindow', w.id)} at ${at(w)}, ${m(w.width)} × ${m(w.height)}`)
   for (const w of l.walls) if (dist(w.a, w.b) > 0.05) out.push(`WALL ${ref('wall', w.id)} ${at(w.a)} to ${at(w.b)}${w.clad ? `, outside${madeIn(p, w.clad)}` : ''}`)
   return out.join('\n')
 }
@@ -162,15 +168,20 @@ export function describeOutside(p: Project): string {
     const bb = bbox(b.levels[0]?.rooms.flatMap((r) => r.poly) ?? [v(0, 0)])
     out.push(`${b.name} stands at ${at(b.origin)}${b.rotation ? ` turned ${m(b.rotation)}°` : ''}, taking up ${boxOf({ poly: [v(b.origin.x + bb.minX, b.origin.y + bb.minY), v(b.origin.x + bb.maxX, b.origin.y + bb.maxY)] })}`)
   }
-  for (const g of p.ground ?? []) out.push(`${ref('ground', g.id)} ${g.name || GROUND_KIND[g.kind].label} (${g.kind})${g.level ? ` ${m(g.level)} m up` : ''}${madeIn(p, g.look)} ${g.pts.map(at).join(' ')}`)
-  for (const r of p.roads ?? []) out.push(`${ref('road', r.id)} ${r.name || ROAD_KIND[r.kind].label} (${r.kind}) ${m(r.width)} m wide${madeIn(p, r.look)} ${r.pts.map(at).join(' ')}`)
+  for (const g of p.ground ?? []) out.push(`${ref('ground', g.id)} ${g.name || GROUND_KIND[g.kind].label} (${g.kind}${g.road ? `, laid as a ${g.road}` : ''})${heightSaid(g)}${madeIn(p, g.look)} ${g.pts.map(at).join(' ')}${g.notes ? ` (${g.notes})` : ''}`)
+  for (const r of p.roads ?? []) out.push(`${ref('road', r.id)} ${r.name || ROAD_KIND[r.kind].label} (${r.kind})${r.kind === 'parking' ? '' : ` ${m(r.width)} m wide`}, lying on the ground${madeIn(p, r.look)} ${r.pts.map(at).join(' ')}${r.notes ? ` (${r.notes})` : ''}`)
   const yard = p.buildings.find((b) => b.grounds)
   for (const x of p.points.filter((q) => q.buildingId === yard?.id)) out.push(`${ref('item', x.id)} ${kindName(x.kind)}${x.label ? ` "${x.label}"` : ''} ${at(x)}${x.circuitId ? ` on ${p.circuits.find((c) => c.id === x.circuitId)?.name}` : unwired(p, x.kind)}`)
   const stood = p.assets.filter((q) => q.buildingId === yard?.id && !q.pointId && !q.boardId)
-  for (const x of stood.filter((q) => !isThing(q))) out.push(`${ref('asset', x.id)} ASSET ${x.name} (${typeName(x)}) ${at(x)}`)
-  if (stood.some(isThing)) out.push(`FURNITURE AND APPLIANCES ${thingsLine(stood.filter(isThing), (id) => ref('asset', id))}`)
+  for (const x of stood.filter((q) => fabricOf(q))) out.push(partSaid(p, x, ref('asset', x.id)))
+  for (const x of stood.filter((q) => !isThing(q) && !fabricOf(q))) out.push(`${ref('asset', x.id)} ASSET ${x.name} (${typeName(x)}) ${at(x)}`)
+  const loose = stood.filter((q) => isThing(q) && !fabricOf(q))
+  if (loose.length) out.push(`FURNITURE AND APPLIANCES ${thingsLine(loose, (id) => ref('asset', id))}`)
   return out.join('\n')
 }
+
+/** A pillar, a beam or a section of a wall: how big it is, and what it is finished in. */
+const partSaid = (p: Project, a: Asset, ref: string) => `${ref} PART OF THE BUILDING ${a.name} ${at(a)}, ${m(a.w)} × ${m(a.d)} × ${m(a.ht)} high${a.h > 0.005 ? `, from ${m(a.h)} up` : ''}${a.frame ? `, a border ${m(a.frame)} wide` : ''}${madeIn(p, a.faced)}${a.notes ? ` (${a.notes})` : ''}`
 
 /** What is said of an item with no circuit: a television point or an earth rod is drawn and counted, and goes on none. */
 const unwired = (p: Project, kind: string) => (!familyOf(kind) ? ' (goes on no circuit)' : p.shared ? '' : ' NOT WIRED')

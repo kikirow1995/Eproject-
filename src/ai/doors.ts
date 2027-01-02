@@ -4,7 +4,9 @@
 
 import { colour } from '../model/fields'
 import { howOpen, openingName, PAINTS, STYLE, STYLES } from '../model/openstyles'
-import type { Opening, OpeningStyle } from '../model/types'
+import { riseOf } from '../geom/arch'
+import { archOver } from '../model/setin'
+import type { ArchShape, Level, Opening, OpeningStyle } from '../model/types'
 
 type Of = 'door' | 'window'
 
@@ -55,6 +57,8 @@ export interface Look {
   panels?: number
   bars?: number
   frosted?: true
+  /** How far a bay stands out. */
+  out?: number
 }
 
 const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : typeof x === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(x) ? Number(x) : undefined)
@@ -68,6 +72,25 @@ export function openSaid(x: unknown): number | undefined {
   return /^(shut|closed|no|false)$/.test(said) ? 0 : /half|ajar/.test(said) ? 0.5 : /^(open|yes|true)$/.test(said) ? 1 : undefined
 }
 
+/** The shape of the top of an opening, and how high the arch of it is where that was said. */
+export interface ArchSaid {
+  as: ArchShape | 'square'
+  rise?: number
+}
+export function archSaid(x: unknown, rise?: unknown): ArchSaid | undefined {
+  const of = x && typeof x === 'object' ? (x as Record<string, unknown>) : { as: x, rise }
+  const said = typeof of.as === 'boolean' ? (of.as ? 'round' : 'square') : String(of.as ?? of.shape ?? '').trim().toLowerCase()
+  if (!said) return undefined
+  const as = /^(none|no|square|flat|off|straight)/.test(said) ? 'square' : /point|gothic|lancet/.test(said) ? 'pointed' : /low|shallow|segment|slight/.test(said) ? 'low' : /round|semi|half|full|yes|true|^arch/.test(said) ? 'round' : undefined
+  const high = num(of.rise ?? rise)
+  return as && { as, ...(high && high > 0 ? { rise: high } : {}) }
+}
+/** Arch the top of one that is in its wall, or square it off. */
+export function archIt(l: Level, o: Opening, { as, rise }: ArchSaid) {
+  if (o.arch?.as !== as) archOver(l, o, as)
+  if (rise && o.arch) o.arch.rise = Math.max(0.03, Math.min(rise, o.height - 0.05))
+}
+
 /** All that was said of how a door or a window is made. */
 export function lookSaid(x: Record<string, unknown>, of: Of): Look {
   const style = styleIn(x.style, of)
@@ -79,6 +102,7 @@ export function lookSaid(x: Record<string, unknown>, of: Of): Look {
     ...(open !== undefined && { open }),
     ...(panels !== undefined && panels >= 1 && panels <= 8 && { panels: Math.round(panels) }),
     ...(bars !== undefined && bars >= 1 && bars <= 6 && { bars: Math.round(bars) }),
+    ...(num(x.out) !== undefined && num(x.out)! >= 0.1 && num(x.out)! <= 1.5 && { out: num(x.out) }),
     ...(x.frosted === true || /^(yes|true)$/i.test(String(x.frosted)) ? { frosted: true as const } : {}),
   }
 }
@@ -97,6 +121,8 @@ export function lookOf(o: Opening): string {
   const parts = [
     styled ? `${openingName(o).toLowerCase()} (style ${o.style})` : '',
     o.kind === 'door' && o.open !== undefined ? (howOpen(o) ? (howOpen(o) < 1 ? `open ${Math.round(howOpen(o) * 100)}%` : 'open') : 'shut') : '',
+    o.arch ? `arch ${o.arch.as} (rise ${Math.round(riseOf(o) * 100) / 100})` : '',
+    o.out ? `out ${o.out}` : '',
     o.kind !== 'gap' && typeof o.panels === 'number' ? `${o.panels} ${o.kind === 'window' ? 'lights' : o.style === 'sliding' ? 'panels' : 'leaves'}` : '',
     o.kind !== 'gap' && colour(o.colour) ? `colour ${colour(o.colour)}` : '',
     o.kind !== 'gap' && o.frosted ? 'frosted' : '',

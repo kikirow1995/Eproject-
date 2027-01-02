@@ -21,7 +21,7 @@ import { isAway } from '../model/away'
 import { downInside } from '../model/fabric'
 import { groundHeight } from '../model/ground'
 import { acrossOpening, besideIt, levelWay, upWall, wayOut } from '../model/openings'
-import { roadsCrossed } from '../model/site'
+import { roadsCrossed, type Crossed } from '../model/site'
 import type { Board, Building, Cable, CableTail, Circuit, ID, Leg, Level, NodeRef, OutsideRun, Placed, Point, Project, RouteMode, Road, Vec2, Vec3 } from '../model/types'
 
 export function findLevel(p: Project, buildingId: ID, levelId: ID): { b: Building; l: Level } | undefined {
@@ -813,7 +813,7 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
   let solid = false
   let offWall = false
   let offZone: number | undefined
-  const crossed = new Set<Road>()
+  const crossed = new Map<string, Crossed>()
   // a run set to one side of an accessory steps across to it at the accessory's own height
   const first = stretches[0]?.pts[0]
   if (first) push({ x: first.x, y: a.W.y, z: first.y }, 'drop')
@@ -857,7 +857,7 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
         run += d
         if (z === 'out') {
           outdoor += d
-          for (const r of roadsCrossed(p, s.pts[i - 1], q)) crossed.add(r)
+          for (const r of roadsCrossed(p, s.pts[i - 1], q)) crossed.set(r.id, r)
         }
       }
       let y: number
@@ -902,7 +902,7 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
     if ((outside === 'buried' || outside === 'duct') && at < 0.45) issues.push({ level: 'warn', code: 'shallow', text: `${Math.round(at * 1000)} mm is shallow. A buried cable has to be deep enough not to be disturbed — commonly at least 450 mm, and 600 mm or more under a drive or dug ground.` })
     if (outside === 'catenary' && at < 3.5) issues.push({ level: 'warn', code: 'low', text: `${at.toFixed(1)} m is low for an overhead span. Allow at least 3.5 m where there are no vehicles and 5.2 m where there are.` })
     // where it crosses a road or a yard that vehicles use
-    const driven = [...crossed].filter((r) => r.kind !== 'path')
+    const driven = [...crossed.values()].filter((r) => r.kind !== 'path')
     if (driven.length) {
       const names = driven.map((r) => r.name).join(', ')
       const road = driven.some((r) => r.kind === 'road')
@@ -928,7 +928,7 @@ interface Memo {
   /** Every building, for a run drawn by hand: its stretches can be put in any of them. */
   buildings: Building[] | undefined
   roads: Road[] | undefined
-  /** The lie of the ground, where an end stands out on it. */
+  /** The lie of the ground, where an end stands out on it, or a drive is a piece of it. */
   ground: Project['ground']
   onGround: boolean
   routes: Map<string, Route>
@@ -967,7 +967,7 @@ export function routeOf(p: Project, cable: Cable, circuit?: Circuit, spread = 0)
     (cable.manual ? m.buildings === p.buildings : m.ba === ba && m.bb === bb) &&
     (!m.onGround || m.ground === p.ground)
   if (!m || !kept) {
-    m = { a, b, circuit, ba, bb, buildings: p.buildings, roads: p.roads, ground: p.ground, onGround: !!ba?.grounds || !!bb?.grounds, routes: new Map() }
+    m = { a, b, circuit, ba, bb, buildings: p.buildings, roads: p.roads, ground: p.ground, onGround: !!ba?.grounds || !!bb?.grounds || !!p.ground?.some((g) => g.road), routes: new Map() }
     memo.set(cable, m)
   } else if (m.a !== a || m.b !== b || m.circuit !== circuit || m.buildings !== p.buildings || m.ground !== p.ground) {
     // the same as far as the route goes: remember these so the next look is a quick one

@@ -31,6 +31,7 @@ import { cableMakeup, relay } from '../model/lighting'
 import { landTail, removeTail, resumeTail, tailNear } from '../model/placing'
 import { count, several } from '../model/included'
 import { addLevel, circuitRef, findOpening, findRoom, findStair, findWall, plural, roomContents, rotateStair, sameNode, seatStair, syncSpaces, today, waysUsed } from '../model/ops'
+import { roadToGround } from '../model/roadbed'
 import { ROAD_KIND, ROAD_KINDS, buildingCode, isLinked, setBuildingCode } from '../model/site'
 import { NOTE_KIND } from '../model/notes'
 import { OTHER, wishName } from '../model/wishes'
@@ -1352,6 +1353,12 @@ function RoadEditor({ id }: { id: ID }) {
       const x = d.roads?.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
+  const lift = (to: { level: number; to?: number; dir?: number }) => {
+    let made: unknown
+    act().mutate((d) => void (made = roadToGround(d, id, to)))
+    if (!made) return act().toast('It goes round in a ring, and a ring cannot have a height. Draw it as two that meet.')
+    act().select({ t: 'ground', id })
+  }
   const area = r.kind === 'parking'
   const len = r.pts.reduce((n, q, i) => (i ? n + Math.hypot(q.x - r.pts[i - 1].x, q.y - r.pts[i - 1].y) : 0), 0)
   return (
@@ -1380,6 +1387,20 @@ function RoadEditor({ id }: { id: ID }) {
         <dd>{r.pts.length}</dd>
       </dl>
       <FinishRow on={{ t: 'road', id }} label="Finish" />
+      <Field label="Height" hint="It lies on the ground as that is. Given a height or a slope it is a piece of the ground itself, with a box for how high each end of it is. A minus is below ground.">
+        <div className="row wrap" role="group" aria-label="Height">
+          <button className="chip on">Ground level</button>
+          <button className="chip" onClick={() => lift({ level: -0.2 })}>
+            −200 mm
+          </button>
+          <button className="chip" onClick={() => lift({ level: 0.2 })}>
+            +200 mm
+          </button>
+          <button className="chip" onClick={() => lift({ level: 0, to: 0.2, dir: 0 })}>
+            Slopes
+          </button>
+        </div>
+      </Field>
 
       <NotesOn on={{ t: 'road', id }} />
       <div className="tiny faint">Drag a corner to move it. Drag a hollow handle half-way along to make a new corner.{area ? '' : ' A cable under a road needs to be at least 600 mm down, in a duct.'}</div>

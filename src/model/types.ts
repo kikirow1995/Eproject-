@@ -367,6 +367,8 @@ export interface Ground {
   dir?: number
   /** What it is laid with. Undefined: what is usual for its kind. */
   look?: ID
+  /** It is a road, a path or a yard that was given a height: whether cars go over it is asked of a cable that goes under. */
+  road?: 'road' | 'path' | 'parking'
   notes?: string
 }
 

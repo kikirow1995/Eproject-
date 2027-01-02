@@ -10,8 +10,9 @@ import { isGarageDoor } from '../model/openstyles'
 import { inWords } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES } from '../model/site'
 import type { GroundKind, RoofKind, RoomType, Vec2 } from '../model/types'
-import { lookSaid, styleIn, type Look } from './doors'
+import { archSaid, lookSaid, styleIn, type ArchSaid, type Look } from './doors'
 import { glassAsked, type GlassSaid } from './glass'
+import { partByName, readPart, type PlanPart as PlanBuilt } from './structure'
 
 /** The sides of a room, or of the page: the wall at the top of a room is the one along the top of it as it is drawn. */
 export type Side = 'top' | 'right' | 'bottom' | 'left'
@@ -44,6 +45,7 @@ export interface PlanDoor {
   hinge?: Side
   /** The sort of door it is, its colour and the rest of how it is made, as far as that was said. */
   look: Look
+  arch?: ArchSaid
 }
 
 export interface PlanWindow {
@@ -55,6 +57,7 @@ export interface PlanWindow {
   height?: number
   sill?: number
   look: Look
+  arch?: ArchSaid
 }
 
 export interface PlanStairs {
@@ -78,6 +81,8 @@ export interface PlanSpot {
   h?: number
   /** On the outside face of the wall, or out in the garden. */
   outside?: boolean
+  /** Fixed to the side of something that is no wall, a pillar as a rule: what it goes by, or what it is called. `wall` is then the side of it. */
+  on?: string
 }
 
 export interface PlanBoard extends PlanSpot {
@@ -139,6 +144,8 @@ export interface PlanFloor {
   windows: PlanWindow[]
   glass: PlanGlass[]
   parts: PlanPart[]
+  /** Pillars, beams, sections of a wall, frames and open ceilings. */
+  structure: PlanBuilt[]
   stairs: PlanStairs[]
   boards: PlanBoard[]
   items: PlanItem[]
@@ -164,9 +171,13 @@ export interface PlanGround {
   kind: GroundKind | 'road' | 'path' | 'parking'
   pts: Vec2[]
   level?: number
+  /** How high it is at the side that it goes towards, where it slopes. */
+  to?: number
+  towards?: Side
   width?: number
   name?: string
   finish?: string
+  notes?: string
 }
 
 export interface PlanCircuit {
@@ -200,6 +211,8 @@ export const num = (x: unknown): number | undefined => {
   const n = typeof x === 'number' ? x : typeof x === 'string' ? Number(x.replace(/\s*(m|metres?|mm|kw|a|amps?)\s*$/i, '')) * (/\dmm\s*$/i.test(x.replace(/\s/g, '')) ? 0.001 : 1) : NaN
   return Number.isFinite(n) ? n : undefined
 }
+/** How high something is from the ground, above it or below. Nothing is thirty metres down a garden: a figure like that is in millimetres. */
+export const highSaid = (x: unknown): number | undefined => ((n) => (n !== undefined && Math.abs(n) > 30 ? n / 1000 : n))(num(x))
 const more = (x: unknown): number | undefined => {
   const n = num(x)
   return n !== undefined && n > 0 ? n : undefined
@@ -375,6 +388,7 @@ export const placeSaid = (x: Bag): PlanSpot => {
   if (along !== undefined) out.along = along
   if (at) out.at = at
   if (h !== undefined && h >= 0) out.h = h
+  if (text(x.on)) out.on = text(x.on)
   if (yes(x.outside) || /^(outside|garden|outdoors)$/i.test(room ?? '')) out.outside = true
   return out
 }
@@ -391,6 +405,8 @@ function doorSaid(d: Bag): Pick<PlanDoor, 'kind' | 'look' | 'width'> {
 }
 /** What was made of the rest of what was said of how a door or a window looks. */
 const lookLeft = (x: Bag, look: Look) => ({ [x.colour === undefined ? 'color' : 'colour']: /^(none|usual|plain)$/i.test(String(x.colour ?? x.color)) || look.colour, panels: look.panels, bars: num(x.bars) === 0 || look.bars, open: look.open })
+/** An archway is an opening that has an arch, whichever of the two was said. */
+const archOf = (x: Bag) => archSaid(x.arch, x.rise) ?? (/\barch(way|ed)?\b/i.test(text(x.kind) ?? '') ? { as: 'round' as const } : undefined)
 const SHAPES = new Set(['straight', 'l-left', 'l-right', 'u-left', 'u-right'])
 const OUTSIDE = /^(outside|outdoors|garden|street|front|back|exterior|drive|none)$/i
 
@@ -480,8 +496,9 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
       }
       const door = doorSaid(d)
       const called = text(d.kind)?.toLowerCase().replace(/\W+doors?$/, '')
-      left(`The door between ${p} and ${q ?? 'outside'} ${on}`, d, { kind: called && !DOORS[called] ? styleIn(called, 'door') : true, style: styleIn(d.style, 'door'), ...lookLeft(d, door.look), wall: sideOf(d.wall), hinge: sideOf(d.hinge) }, wrong)
-      return [{ a: p, b: q, at: spotOf(d.at), wall: sideOf(d.wall), ...door, height: more(d.height), into: text(d.opens_into), hinge: sideOf(d.hinge) }]
+      left(`The door between ${p} and ${q ?? 'outside'} ${on}`, d, { kind: called && !DOORS[called] ? styleIn(called, 'door') : true, style: styleIn(d.style, 'door'), ...lookLeft(d, door.look), arch: archOf(d), wall: sideOf(d.wall), hinge: sideOf(d.hinge) }, wrong)
+      const arch = archOf(d)
+      return [{ a: p, b: q, ...(arch && { arch }), at: spotOf(d.at), wall: sideOf(d.wall), ...door, height: more(d.height), into: text(d.opens_into), hinge: sideOf(d.hinge) }]
     }),
     windows: list(x.windows).flatMap((y, i): PlanWindow[] => {
       const w = bag(y)
@@ -491,8 +508,9 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
         return []
       }
       const look = lookSaid(w, 'window')
-      left(`The window in ${room} ${on}`, w, { style: styleIn(w.style, 'window'), ...lookLeft(w, look), wall: sideOf(w.wall) }, wrong)
-      return [{ room, wall: sideOf(w.wall), at: spotOf(w.at), along: num(w.along), width: more(w.width), height: more(w.height), sill: num(w.sill), look }]
+      left(`The window in ${room} ${on}`, w, { style: styleIn(w.style, 'window'), ...lookLeft(w, look), arch: archOf(w), wall: sideOf(w.wall) }, wrong)
+      const arch = archOf(w)
+      return [{ room, ...(arch && { arch }), wall: sideOf(w.wall), at: spotOf(w.at), along: num(w.along), width: more(w.width), height: more(w.height), sill: num(w.sill), look }]
     }),
     glass: list(x.conservatories).flatMap((y): PlanGlass[] => {
       const [said, called] = [glassAsked(y), text(bag(y).name)]
@@ -535,6 +553,8 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
       const said = text(a.type)
       const own = said && ownType(said)
       // an appliance that is called Kettle is the one off the shelf, which has its looks, its class and its fuse
+      // a pillar that was put among the equipment is a part of the building all the same
+      if (partByName(said ?? called)) return []
       const thing = !said || own === 'appliance' || own === 'other' ? (called && shelf?.(called) === 'named' ? called : undefined) : own ? undefined : said
       const there = thing && shelf?.(thing)
       if (thing && there === 'named') return [{ ...about, type: 'other', said: thing, name: thing === called ? undefined : called }]
@@ -543,6 +563,7 @@ function readFloor(x: Bag, n: number, wrong: string[], shelf?: OnShelf): PlanFlo
       if (!type) wrong.push(`There is no type of equipment called "${said}" (${on}), and nothing of that name to put in: ${called ?? 'it'} went on the register as other equipment. Use one of the types listed, or a name that find gives.`)
       return [{ ...about, type: type ?? 'other', name: called ?? (type ? undefined : said) }]
     }),
+    structure: [...list(x.structure ?? x.supports), ...list(x.assets).filter((y) => partByName(bag(y).type ?? bag(y).name))].flatMap((y) => readPart(typeof y === 'string' ? { kind: y } : bag(y), on, wrong)),
     usual: rooms(x.usual),
     furnish: rooms(x.furnish),
     outside: wallsSaid(x.outside_walls),
@@ -573,6 +594,10 @@ function readGround(x: Bag, wrong: string[]): PlanGround[] {
     wrong.push(`The ${kind} has no shape: give it a box [left, top, width, depth], its corners, or for a fence, hedge, wall, road or path the line it runs along.`)
     return []
   }
-  if ((kind === 'road' || kind === 'path') && !list(x.line).length) return [{ kind, ...roadLine(x)!, name: text(x.name), finish: text(x.finish) }]
-  return [{ kind: kind as PlanGround['kind'], pts, level: num(x.level), width: more(x.width), name: text(x.name), finish: text(x.finish) }]
+  // above the ground or below it, or how tall a fence is
+  const [level, to, towards] = [highSaid(x.level ?? x.height ?? x.elevation), highSaid(x.slope_to), sideOf(x.towards ?? x.climbs)]
+  left(`The ${text(x.name) ?? kind} outside`, x, { level, slope_to: to, towards, width: more(x.width) }, wrong)
+  const about = { name: text(x.name), finish: text(x.finish), level, ...(to !== undefined && { to }), ...(towards && { towards }), ...(text(x.notes) && { notes: text(x.notes) }) }
+  if ((kind === 'road' || kind === 'path') && !list(x.line).length) return [{ kind, ...roadLine(x)!, ...about }]
+  return [{ kind: kind as PlanGround['kind'], pts, width: more(x.width), ...about }]
 }

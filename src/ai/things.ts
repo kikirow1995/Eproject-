@@ -11,7 +11,7 @@ import { colour } from '../model/fields'
 import { doingIn, furnishedWords, furnishingBy, putIn, roomsOf } from '../model/furnish'
 import { bodyFrom, bodyOf, isClear, landing, stoodOn } from '../model/landing'
 import { addLib, libOf, onRegister, shelfNow, thingsIn, type LibThing } from '../model/library'
-import { inWords } from '../model/ops'
+import { inWords, uid } from '../model/ops'
 import { sizeSpan, stretches } from '../model/putting'
 import { isHome } from '../model/roomuse'
 import { forRoom } from '../model/roomthings'
@@ -253,7 +253,14 @@ export async function layOut(p: Project, { asked, furnish }: Wants, mine?: unkno
     const where = whereOf(x, { ...(size && { size }), ...(tints && { tints }), ...(x.name && { name: x.name }) })
     const said = { ...(x.make && { make: x.make }), ...(x.model && { model: x.model }), ...(x.serial && { serial: x.serial }), ...(x.notes && { notes: x.notes }) }
     let some: Planned[]
-    if (!r) {
+    if (x.on) {
+      // on the side of a pillar, or of something else that stands there
+      const to = standPlace(copy, b, l, x, bodyFrom(t, size))
+      some = typeof to === 'string' ? [] : [{ thing: t, asset: laid(t, to, where, uid()), room: r?.id ?? '' }]
+      if (typeof to === 'string') look.push(`${t.name} was not put in: ${to}.`)
+      else if (to.fixed) some[0].asset.fixed = to.fixed
+      copy.assets.push(...some.map((q) => q.asset))
+    } else if (!r) {
       some = x.at ? outside(copy, b, t, x.at, x.n, where) : []
       if (!x.at) look.push(`${t.name} was not put in: say which room it is for, or where it is outside with at: [x, y].`)
     } else {
@@ -346,6 +353,7 @@ function outside(copy: Project, b: Building, t: Model, at: Vec2, n: number, w: W
  */
 export function assetPlace(p: Project, it: Asset, b: Building, l: Level, spot: PlanSpot, towards: Side | undefined, on: readonly Asset[]): Placed | string {
   const not = new Set([it.id, ...on.map((a) => a.id)])
+  if (spot.on) return standPlace(p, b, l, spot, bodyOf(p, it))
   const r = spot.room ? roomNamed(l, spot.room) : roomForItem(l, spot.at ? { x: spot.at.x, y: spot.at.y } : it)
   const to: PlanSpot = spot.room || spot.at || spot.outside ? spot : spot.wall ? { ...spot, room: r?.name } : { ...spot, at: v(it.x, it.y) }
   const job = asIs(p)

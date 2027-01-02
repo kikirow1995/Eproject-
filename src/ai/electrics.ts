@@ -8,6 +8,7 @@ import { offGlass } from '../geom/glass'
 import { placeAuto, familyOf, joinCircuit, loosePoints } from '../model/auto'
 import { CIRCUIT_TEMPLATES, kindName, pointKind } from '../model/catalog'
 import { faceAngle, fromFace } from '../model/faces'
+import { backedTo } from '../model/fixings'
 import { landing, type Body, type How } from '../model/landing'
 import { count, said } from '../model/included'
 import { clearOfOpenings } from '../model/openings'
@@ -18,6 +19,7 @@ import { ASSET_TYPE, addAssetOfType, drawnThere, groundsPlace, putOnRegister } f
 import { addUsual, clearSpot, hasUsual, heightOf, jobOf, pointsByRoom, stillToGo, usualFor, usualHeight, usualPlaces } from '../model/usual'
 import type { Asset, Board, Building, Circuit, Level, OcpdType, Placed, Point, Project, Room, Settings, Vec2 } from '../model/types'
 import type { Plan, PlanBuilding, PlanCircuit, PlanFloor, PlanItem, PlanSpot } from './plan'
+import { onThat } from './structure'
 import { nameKey, onWall, outsideOf, roomNamed, sideOfRoom, whatIsOn } from './where'
 
 /** A floor of a building that is being built, and what was asked for on it. */
@@ -102,6 +104,13 @@ export function setCircuit(p: Project, x: PlanCircuit, board: Board): { c: Circu
 export function placeOf(p: Project, b: Building, l: Level, x: PlanSpot, kind: string, h?: number): Placed | string {
   const k = pointKind(kind)
   const on = { buildingId: b.id, levelId: l.id }
+  if (x.on && k.mount !== 'floor') {
+    const to = onThat(p, l, { ...x, on: x.on }, x.h ?? h ?? k.h)
+    if (typeof to === 'string') return to
+    const { host, out: _out, ...at } = to
+    // what hangs from a ceiling hangs from the underside of a beam
+    return k.mount === 'ceiling' ? { ...on, x: cm(x.at?.x ?? host.x), y: cm(x.at?.y ?? host.y), h: host.h, angle: 0 } : at
+  }
   const out = x.outside || (OUTDOORS.has(kind) && x.outside !== false)
   if (!x.room || nameKey(x.room) === 'outside' || nameKey(x.room) === 'garden') {
     if (!x.at) return `say which room it is in, or where it is outside with at: [x, y]`
@@ -148,6 +157,12 @@ const cm = (n: number) => Math.round(n * 1000) / 1000
  */
 export function standPlace(p: Project, b: Building, l: Level, x: PlanSpot, body: Body, how: How = {}): Placed | string {
   const on = { buildingId: b.id, levelId: l.id }
+  if (x.on) {
+    const to = onThat(p, l, { ...x, on: x.on }, x.h ?? body.h ?? 1.2)
+    if (typeof to === 'string') return to
+    const back = backedTo(to.host, x.at ?? to.host, body.d, to.out)
+    return { ...on, ...back, h: Math.max(0, x.h ?? body.h ?? to.host.h) }
+  }
   const r = x.room && nameKey(x.room) !== 'outside' && nameKey(x.room) !== 'garden' ? roomNamed(l, x.room) : undefined
   const inside = !!x.at && (r ? [r] : x.room ? [] : l.rooms).some((q) => pointInPoly(x.at!, q.poly))
   const h = x.h ?? body.h ?? 0
@@ -175,6 +190,11 @@ const wallPlace = (r: Room, x: PlanSpot) => {
 /** The places for one line of a plan: where it says, or else where one of its kind usually goes in that room. */
 export function placesFor(p: Project, b: Building, l: Level, x: PlanItem): Placed[] | string {
   const h = x.h
+  // one on each side of a pillar, in turn
+  if (x.on && x.n > 1 && !x.wall && !x.at && pointKind(x.kind).mount === 'wall') {
+    const all = Array.from({ length: x.n }, (_, i) => placeOf(p, b, l, { ...x, wall: (['top', 'bottom', 'left', 'right'] as const)[i % 4] }, x.kind, h))
+    return all.every((q): q is Placed => typeof q !== 'string') ? all : (all.find((q) => typeof q === 'string') as string)
+  }
   if (x.n > 1 && pointKind(x.kind).mount === 'wall' && x.wall && x.along === undefined && !x.at && !x.outside) {
     // so many along one wall, evenly, each clear of the doors and windows
     const r = roomNamed(l, x.room ?? '')

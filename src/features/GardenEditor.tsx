@@ -4,6 +4,7 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsDown, ChevronsUp, Trash2 } from 'lucide-react'
 import { deleteSelection } from '../model/actions'
 import { GROUND_KIND, GROUND_KINDS, groundSize, heightWords, isLine, slopes, stepsIn } from '../model/ground'
+import { orderGround, setGroundKind } from '../model/roadbed'
 import { useProject, useStore } from '../model/store'
 import type { Ground, GroundKind, ID } from '../model/types'
 import { Num, Select, Text, Toggle } from '../ui/kit'
@@ -29,15 +30,7 @@ export function GardenEditor({ id }: { id: ID }) {
   const steps = g.kind === 'steps'
   const order = (p.ground ?? []).filter((x) => !isLine(x))
   const at = order.findIndex((x) => x.id === id)
-  const move = (to: 'top' | 'bottom') =>
-    act().mutate((d) => {
-      const list = d.ground ?? []
-      const i = list.findIndex((q) => q.id === id)
-      if (i < 0) return
-      const [x] = list.splice(i, 1)
-      if (to === 'top') list.push(x)
-      else list.unshift(x)
-    })
+  const move = (to: 'top' | 'bottom') => act().mutate((d) => orderGround(d, id, to))
   return (
     <>
       <Text label="Name" value={g.name} onChange={(v) => set((x) => void (x.name = v), `gn${id}`)} />
@@ -46,19 +39,7 @@ export function GardenEditor({ id }: { id: ID }) {
         value={g.kind}
         onChange={(v: GroundKind) =>
           set((x) => {
-            const was = isLine(x)
-            const now = !!GROUND_KIND[v].line
-            if (!now && x.pts.length < 3) return act().toast('A surface needs at least three corners.')
-            const usual = x.level === GROUND_KIND[x.kind].level
-            // what one is laid or built in is not what another is
-            if (v !== x.kind) delete x.look
-            x.kind = v
-            // a fence turned into a patio, or the other way about, takes the usual height for what it now is
-            if (was !== now || usual) x.level = GROUND_KIND[v].level
-            if (now) {
-              delete x.to
-              delete x.dir
-            } else if (v === 'steps' && x.to === undefined) x.to = x.level + 0.5
+            if (!setGroundKind(x, v)) act().toast('A surface needs at least three corners.')
           })
         }
         options={GROUND_KINDS.map((k) => ({ value: k.id, label: k.label }))}

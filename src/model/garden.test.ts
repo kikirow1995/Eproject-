@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rectPoly, v } from '../geom/geom'
-import { drape, roadArea } from '../three/garden'
+import { drape } from '../three/garden'
+import { roadArea } from './roadbed'
 import { polyArea } from '../geom/geom'
 import { placeAuto } from './auto'
 import { addGround, groundPieces } from './ground'

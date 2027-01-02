@@ -24,11 +24,13 @@ import { addWish, wishesOf } from '../model/wishes'
 import type { Picture } from '../platform/pictures'
 import { buildPlan, type Built } from './build'
 import { applyChanges, type Changed } from './change'
+import { fabricOf } from '../model/fabric'
 import { describeCircuit, describeElectrics, describeFloor, describeJob, describeJobs, describeMaterials, describeNotes, describeOne, describeOutside, describeProgress, describeRegister } from './describe'
 import { placeOf } from './electrics'
 import { finishesFound, outOfLibrary } from './finishes'
 import { howTo } from './how'
 import { refOf as libRef, toLatest } from './latest'
+import { panelOf } from './panel'
 import { certificate, quote } from './papers'
 import { kindOf, placeSaid, type Plan, readPlan, text } from './plan'
 import { partsFound } from './readymade'
@@ -93,6 +95,13 @@ const read_build: Run = async (x, p) => {
     }
     case 'electrics':
       return { text: cut(describeElectrics(p)) }
+    case 'panel': {
+      const id = text(x.id)
+      const ref = id === 'supply' || id === 'build' ? id : refTo(p, id)
+      const said = ref && panelOf(p, ref)
+      if (!ref) return no(`There is nothing on the build called "${id ?? ''}": give id, the reference of the thing, or "supply" or "build".`)
+      return said ? { text: cut(`All that can be set on ${id}, as it is now, and in brackets what it can be. change { set } with any of these by name:\n${said}`) } : no('That has no panel: jobs, certificates and quotes have tools of their own.')
+    }
     case 'circuit': {
       const ref = refTo(p, x.id)
       const id = ref?.t === 'item' ? p.points.find((i) => i.id === ref.id)?.circuitId : ref?.id
@@ -122,7 +131,7 @@ const read_build: Run = async (x, p) => {
       return { text: [`Build: ${p.name}${p.ref ? `, reference ${p.ref}` : ''}`, `For: ${[c.name, c.address, c.postcode, c.phone, c.email].filter(Boolean).join(', ') || 'nobody yet'}`, `Where: ${[p.siteAddress, p.sitePostcode].filter(Boolean).join(', ') || 'not given'}`, ...(p.notes ? [`Notes: ${p.notes}`] : [])].join('\n') }
     }
     default:
-      return no('part is one of overview, floor, electrics, circuit, garden, register, jobs, notes, materials, progress, details.')
+      return no('part is one of overview, floor, panel, electrics, circuit, garden, register, jobs, notes, materials, progress, details.')
   }
 }
 
@@ -186,15 +195,18 @@ function builtWords(plan: Plan, was: Project, now: Project): string {
   const circuits = more((p) => p.circuits.length)
   const had = new Set(was.assets.map((a) => a.id))
   const fresh = now.assets.filter((a) => !had.has(a.id) && !a.pointId && !a.boardId)
-  const plain = fresh.filter((a) => !onRegister(a)).length
+  // a pillar or a section of wall is neither furniture nor equipment
+  const held = fresh.filter((a) => fabricOf(a)).length
+  const plain = fresh.filter((a) => !onRegister(a)).length - held
   const floors = plan.buildings.reduce((n, b) => n + b.floors.length, 0)
   const parts = [
     rooms && `${plural(rooms, 'room')}${floors > 1 ? ` on ${floors} floors` : ''}`,
     glass && (glass > 1 ? `${glass} conservatories` : 'a conservatory'),
     roofs && (roofs > 1 ? plural(roofs, 'roof') : 'a roof'),
     items && plural(items, 'item'),
+    held && `${held} ${held === 1 ? 'pillar or other part' : 'pillars and other parts'} of the building`,
     plain && `${plain} ${plain === 1 ? 'piece' : 'pieces'} of furniture`,
-    fresh.length > plain && `${fresh.length - plain} for the register`,
+    fresh.length > plain + held && `${fresh.length - plain - held} for the register`,
     circuits && plural(circuits, 'circuit'),
     plan.outside.length && 'what is outside',
   ].filter((q): q is string => !!q)

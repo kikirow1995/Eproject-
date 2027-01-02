@@ -16,6 +16,8 @@ import { useStore } from '../model/store'
 import { FORM, pickId, PICKS } from '../certs/forms'
 import { useAccount } from '../account/state'
 import type { Project } from '../model/types'
+import { ARCHES } from '../geom/arch'
+import { STRUCTURE } from '../model/shelf/structure'
 import { kindOf, readPlan } from './plan'
 import { refsOf } from './refs'
 import { DOING, TOOLS, runTool } from './tools'
@@ -28,7 +30,7 @@ vi.mock('../features/camera', async (real) => ({ ...(await real<typeof import('.
 type Schema = { type?: string; enum?: string[]; properties?: Record<string, Schema>; items?: Schema; required?: string[]; description?: string; anyOf?: Schema[] }
 type Tool = { name: string; description: string; input_schema: Schema }
 // @ts-expect-error it is for the server, and has no types
-const said = (await import('../../supabase/ai/tools.mjs')) as { TRADE: Tool[]; CUSTOMER: Tool[]; ITEM_KINDS: Record<string, string[]>; FINISHES: Record<string, string>; ASSET_KINDS: string[]; GROUND_KINDS: string[]; DOOR_STYLES: string[]; WINDOW_STYLES: string[]; GLASS: Record<string, string[]>; CIRCUIT_TYPES: string[]; DEVICES: string[]; CABLES: string[] }
+const said = (await import('../../supabase/ai/tools.mjs')) as { TRADE: Tool[]; CUSTOMER: Tool[]; ITEM_KINDS: Record<string, string[]>; FINISHES: Record<string, string>; ASSET_KINDS: string[]; GROUND_KINDS: string[]; PARTS_OF_IT: string[]; ARCHES: string[]; DOOR_STYLES: string[]; WINDOW_STYLES: string[]; GLASS: Record<string, string[]>; CIRCUIT_TYPES: string[]; DEVICES: string[]; CABLES: string[] }
 const toolNamed = (n: string) => said.TRADE.find((t) => t.name === n)!.input_schema
 
 const open = (p: Project) => useStore.setState({ project: p, own: null, past: [], future: [], index: [] })
@@ -59,6 +61,9 @@ describe('what the AI is told it can do, and what the app can', () => {
     for (const k of toolNamed('work_out').properties!.kind.enum!) expect(CIRCUIT_KIND_LABEL[k as keyof typeof CIRCUIT_KIND_LABEL], k).toBeTruthy()
     for (const g of said.GROUND_KINDS) expect(readPlan({ outside: [{ kind: g, box: [0, 0, 4, 3] }] }).wrong, g).toEqual([])
     for (const [of, ids] of [['door', said.DOOR_STYLES], ['window', said.WINDOW_STYLES]] as const) expect([...ids].sort()).toEqual(STYLES.filter((s) => s.of === of).map((s) => s.id).sort())
+    expect(said.PARTS_OF_IT).toEqual(STRUCTURE.map((t) => t.id))
+    expect(said.ARCHES).toEqual([...ARCHES.map((a) => a.id), 'none'])
+    for (const k of said.PARTS_OF_IT) expect(readPlan({ buildings: [{ floors: [{ name: 'Ground floor', structure: [{ kind: k, at: [1, 1] }] }] }] }), k).toMatchObject({ wrong: [], plan: { buildings: [{ floors: [{ structure: [{ lib: k }] }] }] } })
     const floor = toolNamed('build').properties!.buildings.items!.properties!.floors.items!.properties!
     for (const k of floor.doors.items!.properties!.kind.enum!) expect(readPlan({ buildings: [{ floors: [{ name: 'Ground floor', doors: [{ between: ['Hall', 'Kitchen'], kind: k }] }] }] }).plan.buildings[0].floors[0].doors[0].kind, k).toBeTruthy()
     expect(kindOf('socket2')).toBe('socket2')
@@ -147,9 +152,31 @@ describe('the tools, on a job', () => {
     useAccount.setState({ me: { role: 'customer' } as never })
     expect((await runTool('find', { words: 'grey carpet' })).text).not.toContain('Finishes')
   })
+  it('read the panel of everything there is, and change the level of a drive by what that says', async () => {
+    const p = now()
+    const of = refsOf(p)
+    const b = p.buildings[0]
+    const ids = [
+      'supply', 'build', of('building', b.id), ...b.levels.map((l) => of('floor', l.id)), ...b.levels.flatMap((l) => [...l.rooms.map((r) => of('room', r.id)), ...l.openings.map((o) => of('opening', o.id)), ...l.stairs.map((x) => of('stairs', x.id)), ...l.walls.map((w) => of('wall', w.id))]),
+      ...p.points.map((x) => of('item', x.id)), ...p.boards.map((x) => of('board', x.id)), ...p.circuits.map((x) => of('circuit', x.id)), ...p.cables.map((x) => of('cable', x.id)), ...p.assets.map((x) => of('asset', x.id)),
+    ]
+    for (const id of ids.filter((_, i) => i % 7 === 0 || i < 30)) {
+      const r = await runTool('read_build', { part: 'panel', id })
+      expect([id, r.wrong, /undefined|NaN|\[object/.exec(r.text)?.[0]]).toEqual([id, undefined, undefined])
+    }
+    expect((await runTool('read_build', { part: 'panel', id: 'r:zzzz' })).wrong).toBe(true)
+    await runTool('build', { outside: [{ kind: 'parking', name: 'Driveway', box: [20, 20, 5, 6] }] })
+    const drive = refsOf(now())('road', now().roads!.at(-1)!.id)
+    expect((await runTool('read_build', { part: 'panel', id: drive })).text).toMatch(/level: 0 \(metres, minus for below/)
+    const to = await runTool('change', { changes: [{ id: drive, set: { level: -0.2, slope_to: 0.1, towards: 'top' } }] })
+    expect(to.wrong).toBeFalsy()
+    expect(now().ground!.at(-1)).toMatchObject({ name: 'Driveway', road: 'parking', level: -0.2, to: 0.1, dir: 0 })
+    useStore.getState().undo()
+    expect(now().roads!.at(-1)).toMatchObject({ name: 'Driveway' })
+  })
   it('say every part of it without a hole in it', async () => {
     for (const part of toolNamed('read_build').properties!.part.enum!) {
-      if (part === 'circuit') continue
+      if (part === 'circuit' || part === 'panel') continue
       const r = await runTool('read_build', { part })
       expect(r.wrong, part).toBeFalsy()
       expect(r.text, part).not.toMatch(/undefined|NaN|\[object/)

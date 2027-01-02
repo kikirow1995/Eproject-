@@ -12,20 +12,21 @@ import { setLoose } from '../model/away'
 import { ROOM_TYPE } from '../model/catalog'
 import { reshapeRoom, takeHold } from '../model/carry'
 import { fromFace, toFace } from '../model/faces'
-import { addGround } from '../model/ground'
 import { fitOpening, keepOpenings, sizeLike } from '../model/openings'
 import { addArea, addBuilding, addLevel, addOpening, addRoom, addStair, addWall, inWords, plural, removeLevelItems, seatStair, syncSpaces, uniqueRoomName, usualGoing } from '../model/ops'
 import { isGarageDoor, STYLE } from '../model/openstyles'
 import { ofStyle } from '../model/setin'
-import { addRoad, ensureGrounds, realBuildings } from '../model/site'
+import { realBuildings } from '../model/site'
 import { addBasement, setStoreyHeight } from '../model/storeys'
 import type { Building, ID, Level, Project, Room, Settings, Stair, Vec2 } from '../model/types'
-import { garageDoor, patioDoor } from './doors'
+import { archIt, garageDoor, patioDoor } from './doors'
 import { electrics, equip, type Site } from './electrics'
-import { finishTo, finishUp } from './finishes'
-import type { Plan, PlanBuilding, PlanDoor, PlanFloor, PlanGround, PlanStairs, PlanWindow, Side } from './plan'
+import { finishUp } from './finishes'
+import { layOutside } from './outside'
+import type { Plan, PlanBuilding, PlanDoor, PlanFloor, PlanStairs, PlanWindow, Side } from './plan'
 import { readyMade } from './readymade'
 import { snapTogether } from './snap'
+import { held, putParts } from './structure'
 import type { Wants } from './things'
 import { between, nameKey, onWall, openingsIn, outsideOf, roomNamed, runOf, sideOfRoom, type Stretch } from './where'
 
@@ -49,7 +50,9 @@ export function buildPlan(p: Project, plan: Plan, usual?: Settings['usual'], min
   if (plan.scale !== undefined) setLoose(p, !plan.scale)
   const sites: Site[] = []
   for (const x of plan.buildings) sites.push(...shell(p, x, out, mine))
-  outside(p, plan.outside, out, mine)
+  layOutside(p, plan.outside, out, mine)
+  // once the ground that they stand on is there, and before what is fixed to them
+  for (const s of sites) if (s.floor.structure.length) putParts(p, s.b, s.l, s.floor.structure, out, mine)
   if (plan.wiring !== 'none') electrics(p, plan, sites, out, usual)
   // left out because it was asked for, and still said: what was seen in a photo and listed is not dropped without a word
   else if (plan.circuits.length || sites.some((s) => s.floor.items.length || s.floor.boards.length || s.floor.usual.length)) out.look.push('No boards, items or circuits were put in, since wiring is "none". With wiring: "items" they go in where they are, and nothing is wired.')
@@ -59,7 +62,7 @@ export function buildPlan(p: Project, plan: Plan, usual?: Settings['usual'], min
   if (asked.length || furnish.length) out.wants = { asked, furnish }
   for (const x of plan.buildings) {
     const b = sites.find((s) => s.of === x)?.b
-    if (b) checkBuilding(b, out)
+    if (b) checkBuilding(b, out, p)
   }
   const first = sites.find((s) => !s.l.attic) ?? sites[0]
   if (first) out.at = { buildingId: first.b.id, levelId: first.l.id }
@@ -334,6 +337,7 @@ function putDoor(p: Project, b: Building, l: Level, d: PlanDoor, out: Pick<Built
   if (fit.width < width - 0.01) out.look.push(`${said} is ${m(fit.width)} m wide: that is all the wall there is for it.`)
   const made = { width: fit.width, height, sill: 0, ...look }
   const door = addOpening(p, b.id, l.id, d.kind === 'opening' ? { kind: 'gap', ...fit, height, sill: 0 } : style ? ofStyle(l, { x: q.x, y: q.y, angle }, style, made) : { kind: 'door', ...fit, ...made })
+  if (door && d.arch) archIt(l, l.openings.find((o) => o.id === door.id)!, d.arch)
   if (!door || door.kind === 'gap') return
   // hung to open into the room and not out into the hall, flat against the nearest corner
   const into = (d.into && roomNamed(l, d.into)) || (!rb ? ra : small && Math.abs(polyArea((ra.type === 'cupboard' || ra.type === 'wc' ? ra : rb).poly)) < 1.6 ? (ra.type === 'cupboard' || ra.type === 'wc' ? rb : ra) : WAYS.has(ra.type) || !WAYS.has(rb.type) ? rb : ra)
@@ -379,7 +383,8 @@ function putWindow(p: Project, b: Building, l: Level, w: PlanWindow, out: Pick<B
   const fit = fitOpening(l, { x: q.x, y: q.y, angle: runOf(to.f), width, height, sill })
   if (fit.width < width - 0.01) out.look.push(`The window in ${r.name} is ${m(fit.width)} m wide: that is all the wall there is for it.`)
   const made = { width: fit.width, height, sill, ...look }
-  addOpening(p, b.id, l.id, style ? ofStyle(l, { x: q.x, y: q.y, angle: runOf(to.f) }, style, made) : { kind: 'window', ...fit, ...made })
+  const win = addOpening(p, b.id, l.id, style ? ofStyle(l, { x: q.x, y: q.y, angle: runOf(to.f) }, style, made) : { kind: 'window', ...fit, ...made })
+  if (win && w.arch) archIt(l, l.openings.find((o) => o.id === win.id)!, w.arch)
 }
 
 const WAY: Record<Side, number> = { top: -Math.PI / 2, bottom: Math.PI / 2, left: Math.PI, right: 0 }
@@ -435,33 +440,10 @@ const near = (q: Vec2, a: Vec2, c: Vec2) => {
   return Math.hypot(q.x - a.x - dx * t, q.y - a.y - dy * t)
 }
 
-// ───────────────────────── The garden ─────────────────────────
-
-function outside(p: Project, list: PlanGround[], out: Built, mine?: Settings['myThings']) {
-  if (!list.length) return
-  ensureGrounds(p)
-  const lay = (g: PlanGround, on: { t: 'ground' | 'road'; id: ID }, name: string) => {
-    const got = g.finish ? finishTo(p, on, g.finish, mine) : {}
-    if (got.no) out.look.push(`${name}: ${got.no}.`)
-    return `${name}${got.said ? ` ${got.said}` : ''}`
-  }
-  const names = list.map((g) => {
-    if (g.kind === 'road' || g.kind === 'path' || g.kind === 'parking') {
-      const r = addRoad(p, g.kind, g.pts)
-      if (g.width) r.width = g.width
-      if (g.name) r.name = g.name
-      return lay(g, { t: 'road', id: r.id }, r.name)
-    }
-    const made = addGround(p, g.kind, g.pts, { ...(g.level !== undefined ? { level: g.level } : {}), ...(g.name ? { name: g.name } : {}) })
-    return lay(g, { t: 'ground', id: made.id }, made.name)
-  })
-  out.made.push(`Outside: ${inWords(names)}`)
-}
-
 // ───────────────────────── Looking it over ─────────────────────────
 
 /** What anybody would see was wrong with it on walking round: rooms one on top of another, gaps, and rooms with no way in. */
-export function checkBuilding(b: Building, out: { look: string[] }) {
+export function checkBuilding(b: Building, out: { look: string[] }, p?: Project) {
   const floors = [...b.levels].filter((l) => !l.attic).sort((x, y) => x.elevation - y.elevation)
   floors.forEach((l, k) => {
     const rooms = l.rooms.filter((r) => !r.open && r.source !== 'zone' && r.poly.length >= 3)
@@ -484,8 +466,9 @@ export function checkBuilding(b: Building, out: { look: string[] }) {
     if (shut.length) out.look.push(`There is no door to ${inWords(shut.map((r) => r.name))} on the ${l.name}.`)
     if (k > 0) {
       const below = merge(floors[k - 1].rooms.filter((r) => !r.open && r.source !== 'zone').map((r) => r.poly))
-      const past = subtract(whole, below).filter((reg) => Math.abs(polyArea(reg[0])) > 0.5)
-      if (below.length && past.length) out.look.push(`The ${l.name} goes past the ${floors[k - 1].name} below it by ${inWords(past.map((reg) => `${m(regionArea([reg]))} m² at ${boxOf({ poly: reg[0] })}`))}: right only if it is over an open space.`)
+      // what has a pillar under it is held up, and is meant
+      const past = subtract(whole, below).filter((reg) => Math.abs(polyArea(reg[0])) > 0.5 && !(p && held(p, floors[k - 1], reg[0])))
+      if (below.length && past.length) out.look.push(`The ${l.name} goes past the ${floors[k - 1].name} below it by ${inWords(past.map((reg) => `${m(regionArea([reg]))} m² at ${boxOf({ poly: reg[0] })}`))}: right only if it is over an open space, and then it wants something to hold it up, or it hangs in the air. Under floors, on the ${floors[k - 1].name}, structure: [{ kind: "pillar", holds: "${l.name}" }] puts a pillar under each corner of it.`)
       if (below.length && !floors[k - 1].stairs.length) out.look.push(`There are no stairs from the ${floors[k - 1].name} up to the ${l.name}.`)
       for (const [i, s] of floors[k - 1].stairs.entries()) if (up[i] && !rooms.some((r) => pointInPoly(up[i], r.poly) || r.poly.some((a, n) => near(up[i], a, r.poly[(n + 1) % r.poly.length]) < 0.3))) out.look.push(`${s.name} from the ${floors[k - 1].name} come up at ${at(up[i])}, where there is no room on the ${l.name}.`)
     }
