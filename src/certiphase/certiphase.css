@@ -6378,6 +6378,32 @@ button.cp-shot:hover img {
   flex: 1 1 110px;
   min-width: 0;
 }
+.cp-entry-does {
+  display: grid;
+}
+.cp-entry-does:empty {
+  width: 8px;
+}
+/* what a line comes to: beside its boxes where there is room, and one line under them on a phone */
+.cp-entry-boxes > .cp-entry-sum {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex: 1 1 100%;
+}
+@media (min-width: 640px) {
+  .cp-entry-boxes > .cp-entry-sum {
+    display: grid;
+    flex: 0 1 90px;
+    text-align: right;
+  }
+  .cp-entry-sum > .cp-label {
+    justify-content: flex-end;
+  }
+  .cp-entry-sum > b {
+    line-height: 40px;
+  }
+}
 .cp-entry-boxes > .two {
   flex: 2 1 220px;
 }

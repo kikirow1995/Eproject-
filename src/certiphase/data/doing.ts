@@ -9,8 +9,9 @@ import { timesFor } from '../model/figures'
 import { daysFor, type Invoice, payOf, usualWords } from '../model/invoice'
 import { onlyChanged } from '../model/jobs'
 import { vatAt } from '../model/money'
+import { holdsTo, quoteFor, quoteSum, quoteTitle, realLines, wordsOf, workOf } from '../model/quote'
 import { isPart } from '../model/scenes'
-import type { All, Bill, Charge, Client, CostKind, Day, ID, Job, Money, Paying } from '../model/types'
+import type { All, Bill, Charge, Client, CostKind, Day, ID, Job, Money, Paying, Quote } from '../model/types'
 import { addDays, at, dayOf, daysBetween, today } from '../model/when'
 import { book, deleteJob, usual } from './acts'
 import { addFile, type Ready, type Where } from './files'
@@ -24,7 +25,7 @@ const addClient = (draft: ClientDraft): ID => add('clients', { ...draft, name: d
 /** Taken back, unless something else has been put down for them since. False: they stay for that. */
 export function dropClient(id: ID): boolean {
   const { all } = useCp.getState()
-  if (listOf(all, 'jobs').some((j) => j.client_id === id) || listOf(all, 'certs').some((c) => c.client_id === id)) return false
+  if (listOf(all, 'jobs').some((j) => j.client_id === id) || listOf(all, 'certs').some((c) => c.client_id === id) || listOf(all, 'quotes').some((q) => q.client_id === id)) return false
   if (all.clients[id]) del('clients', id)
   return true
 }
@@ -80,9 +81,12 @@ export function firstInvoice(job: Job, on: Day = today()): { row: Pick<Money, 'i
   const { all, full } = useCp.getState()
   const m = all.money[job.id]
   const usual = theHost().eproject?.rates?.()
+  // one with a quote that was accepted has the VAT that the customer was told of
+  const q = quoteFor(all, job.id)
+  const at_ = q ? q.vat_rate : usual?.own ? usual.vat_rate : null
   const pence = m?.invoice_pence ?? m?.quote_pence ?? null
-  const rate = full && pence && (m?.vat_pence ?? null) === null && usual?.own && usual.vat_rate ? usual.vat_rate : undefined
-  return { row: { invoice_number: m?.invoice_number || job.number, invoice_pence: pence, ...(rate ? { vat_pence: vatAt(Number(pence), rate) } : {}), due_on: dueAfter(job.id, on), ...usualReverse(rate ?? m?.vat_pence) }, rate }
+  const rate = full && pence && (m?.vat_pence ?? null) === null && at_ ? Number(at_) : undefined
+  return { row: { invoice_number: m?.invoice_number || job.number, invoice_pence: pence, ...(rate ? { vat_pence: vatAt(Number(pence), rate) } : {}), due_on: dueAfter(job.id, on), ...(q ? { reverse_rate: rate ? null : q.reverse_rate } : usualReverse(rate ?? m?.vat_pence)) }, rate }
 }
 /** All that is put down for an invoice at an agreed price. */
 type Billed = Partial<Pick<Money, 'invoice_number' | 'invoice_pence' | 'vat_pence' | 'due_on' | 'invoice_words' | 'reverse_rate' | 'reminded_on' | 'papers'>> & Pick<Money, 'invoiced_on'>
@@ -226,6 +230,62 @@ export function billNow(job: ID, words?: string): { charge?: ID; back: () => voi
     labour_pence: labour, material_pence: materials, vat_pence: vatOn(labour + materials, is.terms), ...(said ? { words: said } : {}),
   })
   return { charge, back: () => del('charges', charge) }
+}
+
+// ── a quote ──
+
+/** What a new one starts with: the VAT that is usual, how long the price holds, and the terms that were on the last one. */
+export function freshQuote(): Pick<Quote, 'vat_rate' | 'reverse_rate' | 'made_on' | 'until_on' | 'terms'> {
+  const { all } = useCp.getState()
+  const usual = theHost().eproject?.rates?.()
+  const last = listOf(all, 'quotes').sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]
+  const vat_rate = usual?.own ? usual.vat_rate : last ? last.vat_rate : startWith(all).vat_rate
+  return { vat_rate, reverse_rate: !vat_rate && usual?.own && usual.reverse ? usual.reverse : null, made_on: today(), until_on: holdsTo(today()), terms: last?.terms ?? '' }
+}
+/** Put in a quote, or change one, with whoever it is for where they are new. What comes back undoes it; nothing, where nothing was different. */
+export function saveQuote(row: Partial<Quote>, client: ClientDraft | ID | null, was?: Quote): { id: ID; back: () => void } | undefined {
+  const made = client && typeof client === 'object' ? addClient(client) : undefined
+  const to = { ...row, ...(row.lines ? { lines: realLines(row.lines) } : {}), client_id: made ?? (client as ID | null) }
+  const gone = () => void (made && dropClient(made))
+  if (!was) {
+    const id = add('quotes', to)
+    return { id, back: () => (del('quotes', id), gone()) }
+  }
+  const changed = onlyChanged<Partial<Quote>>(to, was)
+  if (!Object.keys(changed).length) return undefined
+  const undo = change('quotes', was.id, changed)
+  return { id: was.id, back: () => (undo(), gone()) }
+}
+/**
+ * The customer has said yes to it. It becomes a job, at the price that it came to and with what there is to do written on it, or is the price of the job
+ * that it was made for. The invoice then says what the quote did. The way back takes the job out again.
+ */
+export function acceptQuote(id: ID): { job: ID; made: boolean; back: () => void } {
+  const { all } = useCp.getState()
+  const q = all.quotes[id]
+  const was = { state: q.state, decided_on: q.decided_on, job_id: q.job_id }
+  const quote_pence = Math.max(0, quoteSum(q).net)
+  const words = { invoice_words: wordsOf(q) }
+  const there = all.jobs[q.job_id ?? '']
+  let [job, undo] = ['', () => {}]
+  if (there) {
+    job = there.id
+    const had = all.money[job]
+    const back = reprice(job, { basis: 'price', quote_pence })
+    if (typeof back === 'string') throw new Error(back)
+    if (!had?.invoiced_on) set('money', job, words)
+    undo = () => (back(), set('money', job, { invoice_words: had?.invoice_words ?? '' }))
+  } else {
+    const made = makeJob({
+      job: { title: quoteTitle(q).slice(0, 200), about: workOf(q), ...(q.address.trim() || q.postcode.trim() ? { address: q.address, postcode: q.postcode } : {}) },
+      client: q.client_id, price: { ...UNPRICED, quote_pence }, checklist: choicesNow().tasks, visits: [],
+    })
+    set('money', made.id, words)
+    job = made.id
+    undo = made.back
+  }
+  set('quotes', id, { state: 'accepted', decided_on: today(), job_id: job })
+  return { job, made: !there, back: () => (undo(), set('quotes', id, was)) }
 }
 
 /** Its number always goes over to its project in EProject, and whatever else it says where that is wanted. What comes back undoes it. */

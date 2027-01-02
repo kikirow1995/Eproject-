@@ -34,10 +34,13 @@ interface Used {
   pence: number | null
 }
 /** One thing in a list that is filled in as it is made, with the way to take it out. */
-export const Entry = ({ children, out, what }: { children: ReactNode; out?: () => void; what: string }) => (
+export const Entry = ({ children, out, what, more }: { children: ReactNode; out?: () => void; what: string; /** What else can be done with it. */ more?: ReactNode }) => (
   <li className="cp-entry">
     <div className="cp-entry-boxes">{children}</div>
-    {out && <Btn small as="plain" icon={`Remove ${what}`} onClick={out}><X size={17} /></Btn>}
+    <div className="cp-entry-does">
+      {out && <Btn small as="plain" icon={`Remove ${what}`} onClick={out}><X size={17} /></Btn>}
+      {more}
+    </div>
   </li>
 )
 let last = 0

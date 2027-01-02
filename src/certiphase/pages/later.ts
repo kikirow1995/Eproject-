@@ -9,7 +9,7 @@ import { listOf, useCp } from '../data/store'
 import { leftOn } from '../model/hours'
 import type { Job, Outcome } from '../model/types'
 import { open } from '../ui/nav'
-import { page, piece, sheet } from '../ui/pieces'
+import { page, part, piece, sheet } from '../ui/pieces'
 
 const jobs = piece(() => import('./Jobs'))
 export const Jobs = page(jobs, (m) => m.Jobs)
@@ -102,6 +102,14 @@ const done = piece(() => import('./DoneJob'), true)
 export const DoneJob = sheet(done, (m) => m.DoneJob)
 const report = piece(() => import('./ReportSheet'), true)
 export const ReportSheet = sheet(report, (m) => m.ReportSheet)
+const documents = piece(() => import('./Documents'), true)
+export const DocumentsPage = page(documents, (m) => m.DocumentsPage)
+export const DocsFor = part(documents, (m) => m.DocsFor)
+export const QuotesFor = part(documents, (m) => m.QuotesFor)
+export const NewDocument = sheet(documents, (m) => m.NewDocument)
+const quote = piece(() => import('./Quote'), true)
+export const QuotePaper = sheet(quote, (m) => m.QuotePaper)
+export const QuoteForm = sheet(quote, (m) => m.QuoteForm)
 const income = piece(() => import('./Income'), true)
 export const IncomeSheet = sheet(income, (m) => m.IncomeSheet)
 const figures = piece(() => import('./JobFigures'), true)

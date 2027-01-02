@@ -392,7 +392,7 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
       for (const x of ['tasks', 'scenes', 'visits', 'notes', 'files', 'materials', 'certs', 'payments', 'charges', 'log'] as const) for (const r of d.list(x)) if (r.job_id === op.key) drop(x, r.id)
       for (const v of Object.values(from.visits)) if (v.job_id === op.key) visitGone(v)
       d.drop('money', op.key)
-      for (const x of ['times', 'bills', 'costs', 'reviews'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.change(x, r.id, { job_id: null })
+      for (const x of ['times', 'bills', 'costs', 'reviews', 'quotes'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.change(x, r.id, { job_id: null })
       for (const l of d.list('links')) if (l.cert_id && !d.all.certs[l.cert_id]) d.change('links', l.id, { cert_id: null })
     }
     if (t === 'bonuses') for (const x of ['targets', 'counts', 'answers', 'ticks', 'withheld'] as const) for (const r of d.list(x)) if (r.bonus_id === op.key) drop(x, r.id)

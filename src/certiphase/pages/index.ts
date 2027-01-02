@@ -5,7 +5,7 @@ import { useMe } from '../data/store'
 import type { Page } from '../ui/nav'
 import { BossHome } from './BossHome'
 import { FeedbackPage } from './Feedback'
-import { AccessPage, ArchivePage, Bills, Board, BonusPage, Calendar, Certs, ClientPage, Clients, CompanyPapers, Costs, JobPage, Jobs, KitPage, LeavePage, MaterialsPage, MyFile, PersonPage, Reports, SettingsPage, Team, TimesPage, TrainingPage } from './later'
+import { AccessPage, ArchivePage, Bills, Board, BonusPage, Calendar, Certs, ClientPage, Clients, CompanyPapers, Costs, DocumentsPage, JobPage, Jobs, KitPage, LeavePage, MaterialsPage, MyFile, PersonPage, Reports, SettingsPage, Team, TimesPage, TrainingPage } from './later'
 import { More } from './More'
 import { TasksPage } from './Tasks'
 import { Today } from './Today'
@@ -15,6 +15,6 @@ const Home = () => createElement(useMe().boss ? BossHome : Today)
 const boss = (Page: ComponentType) => () => createElement(useMe().boss ? Page : Today)
 
 export const PAGES: Record<Page, ComponentType> = {
-  home: Home, calendar: Calendar, jobs: Jobs, job: JobPage, archive: boss(ArchivePage), clients: boss(Clients), client: boss(ClientPage), team: Team, access: boss(AccessPage), feedback: FeedbackPage, tasks: TasksPage, materials: MaterialsPage, person: boss(PersonPage), times: TimesPage, leave: LeavePage, bonus: BonusPage,
+  home: Home, calendar: Calendar, jobs: Jobs, job: JobPage, archive: boss(ArchivePage), documents: boss(DocumentsPage), clients: boss(Clients), client: boss(ClientPage), team: Team, access: boss(AccessPage), feedback: FeedbackPage, tasks: TasksPage, materials: MaterialsPage, person: boss(PersonPage), times: TimesPage, leave: LeavePage, bonus: BonusPage,
   bills: Bills, costs: Costs, papers: CompanyPapers, board: Board, kit: KitPage, certs: Certs, reports: boss(Reports), settings: SettingsPage, training: TrainingPage, me: MyFile, more: More, alerts: Home,
 }

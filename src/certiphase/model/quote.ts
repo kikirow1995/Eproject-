@@ -54,5 +54,9 @@ export const quotePlace = (q: Pick<Quote, 'address' | 'postcode'>, c: Pick<Clien
 /** All of them, the newest first. `client`: only theirs. */
 export const quotesOf = (all: Pick<All, 'quotes'>, client?: ID): Quote[] =>
   Object.values(all.quotes).filter((q) => !client || q.client_id === client).sort((a, b) => (`${a.made_on} ${a.created_at}` < `${b.made_on} ${b.created_at}` ? 1 : -1))
-/** The one that a job came from. */
-export const quoteFor = (all: Pick<All, 'quotes'>, job: ID): Quote | undefined => Object.values(all.quotes).find((q) => q.job_id === job)
+/** The one that was accepted for a job: what it came from, or what its price was agreed by since. */
+export const quoteFor = (all: Pick<All, 'quotes'>, job: ID): Quote | undefined => quotesOn(all, job).find((q) => q.state === 'accepted')
+/** All that were made for a job, the newest first. */
+export const quotesOn = (all: Pick<All, 'quotes'>, job: ID): Quote[] => quotesOf(all).filter((q) => q.job_id === job)
+/** What there is to do, for the job that it becomes: what it says it is about, and each line of it without what it costs. */
+export const workOf = (q: Pick<Quote, 'title' | 'about' | 'lines'>): string => [q.about.trim(), ...wordsOf({ title: '', lines: q.lines.filter((l) => l.pence >= 0 && l.words.trim() !== q.title.trim()) }).split('\n')].filter(Boolean).join('\n').slice(0, 10000)

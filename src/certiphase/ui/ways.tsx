@@ -1,6 +1,6 @@
 // Where everything is: the pages there are for the creator, and for everybody else.
 
-import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
+import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FileText, FolderOpen, GraduationCap, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, Package, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import { useWaiting } from '../data/feedback'
 import { stop, theHost, useCp } from '../data/store'
 import { naming, toGo } from '../data/waiting'
@@ -53,6 +53,7 @@ const BOSS: Group[] = [
   {
     name: 'Finance',
     ways: [
+      { page: 'documents', name: 'Quotes & invoices', icon: FileText, also: 'documents quote invoice estimate job report new document' },
       { page: 'bills', name: 'Supplier invoices', icon: ReceiptText, count: 'bills' },
       { page: 'costs', name: 'Expenses', icon: Wallet, count: 'costs' },
       { page: 'reports', name: 'Reports', icon: ChartColumn },

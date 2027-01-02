@@ -39,7 +39,7 @@ import { InEProject } from './Linked'
 import { CostRow } from './Money'
 import { PaidCard, TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
-import { AddReview, InvoicePaper, JobFigures, leftOver, MessageSheet, openWrap, ReportSheet } from './later'
+import { AddReview, InvoicePaper, JobFigures, leftOver, MessageSheet, openWrap, QuotesFor, ReportSheet } from './later'
 import { TimeForm } from './Times'
 
 /** The photos and the documents on a job, the newest first. */
@@ -619,6 +619,7 @@ function MoneyFor({ job }: { job: Job }) {
         <div className="cp-col"><Statement job={job} /></div>
         <div className="cp-col">
           <FromEProject job={job} />
+          <QuotesFor job={job} />
           <Invoices job={job} />
           <PaidCard job={job.id} />
           <Card title="Pricing">
@@ -699,6 +700,7 @@ function Fixed({ job }: { job: Job }) {
         </div>
       </Card>
       <PaidCard job={job.id} />
+      <QuotesFor job={job} />
       </div>
       <Profitability job={job} />
     </div>

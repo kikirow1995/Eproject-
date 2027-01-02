@@ -1,9 +1,9 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Package, Plus, PoundSterling, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileText, FileWarning, GraduationCap, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Package, Plus, PoundSterling, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, Suspense, useMemo } from 'react'
 import { decideLeave, wayOf } from '../data/acts'
-import { listOf, theHost, useChoices, useCp, useFull, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { listOf, theHost, useChoices, useCp, useFull, useHas, useHourly, useLatest, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { isOwn } from '../model/bonus'
 import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
@@ -29,7 +29,7 @@ import { useOverdue } from '../ui/owing'
 import { RenewalRow, useRenewals } from '../ui/renewals'
 import { accept, isAsking, RequestSheet, suitName, useRequested } from '../ui/requested'
 import { useTraining } from '../ui/training'
-import { AddPerson, BookIn, KitSheet, LeaveSheet, MessageSheet, NewJob, StuckSheet } from './later'
+import { AddPerson, BookIn, KitSheet, LeaveSheet, MessageSheet, NewDocument, NewJob, StuckSheet } from './later'
 import { DailyMeasures, MeasureSheet } from './Measures'
 import { BonusCard } from './Today'
 import { MyTasks, TodoSheet, TurnSheet } from './Tasks'
@@ -40,15 +40,20 @@ export function BossHome() {
   const hands = team.filter((s) => !s.boss)
   const Cost = theHost().ai?.Spent
   const [full, newest, hourly, latest] = [useFull(), useNewest(), useHourly(), useLatest()]
+  const [tasks, quotes] = [useHas('own_tasks'), useHas('quotes')]
   // how far it has been brought up to date is known once it has answered
   const heard = useCp((s) => !!s.heard)
-  const wants = !heard ? '' : !full ? 'The job archive, customer payments, linked clients and bonus measures need' : !newest ? 'Tasks and signed equipment lists need' : !hourly ? 'Jobs charged at an hourly rate plus materials need' : !latest ? 'Pay rates that start on a chosen day, private client notes and VAT on expenses need' : ''
+  const wants = !heard ? '' : !full ? 'The job archive, customer payments, linked clients and bonus measures need' : !newest ? 'Tasks and signed equipment lists need' : !hourly ? 'Jobs charged at an hourly rate plus materials need' : !latest ? 'Pay rates that start on a chosen day, private client notes and VAT on expenses need' : !tasks || !quotes ? 'Private tasks, who reports to whom, and quotes made here need' : ''
   return (
     <div className="cp-page">
       <Head title="Dashboard" under={long(today())}>
         <Btn onClick={() => open(<BookIn />)}>
           <CalendarPlus size={16} />
           Schedule
+        </Btn>
+        <Btn onClick={() => open(<NewDocument />)}>
+          <FileText size={16} />
+          <span className="cp-wide-only">New document</span><span className="cp-phone-only">Document</span>
         </Btn>
         <Btn onClick={() => open(<NewJob />)} as="lead">
           <Plus size={16} />

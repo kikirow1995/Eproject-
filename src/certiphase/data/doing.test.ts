@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Host } from '../host'
 import { dayOf, timeOf } from '../model/when'
 import type { Backend, Pulled } from './backend'
-import { BLANK, billNow, makeDone, UNPRICED } from './doing'
+import { acceptQuote, BLANK, billNow, dropClient, freshQuote, makeDone, makeJob, saveQuote, UNPRICED } from './doing'
 import { add, listOf, start, stop, useCp } from './store'
 
 const staff = (id: string, name: string, boss = false) => ({ id, created_at: '', updated_at: '', name, boss, active: true, title: '', phone: '', colour: 0, photo: null, above: null })
@@ -85,5 +85,66 @@ describe('an invoice there and then', () => {
   it('is not made where there is nothing to charge', async () => {
     const { id } = await makeDone({ ...said, price: UNPRICED }, none)
     expect(billNow(id)).toBeUndefined()
+  })
+})
+
+describe('a quote', () => {
+  const line = (id: string, words: string, qty: number, pence: number) => ({ id, words, qty, pence })
+  const row = () => ({ ...freshQuote(), title: 'Garden lighting', about: 'Along the path.', lines: [line('a', 'Spike lights\nWith glands', 6, 8500), line('b', 'Discount', 1, -3000), line('c', '', 1, 0)], vat_rate: 20, reverse_rate: null })
+  it('needs no job and no build, makes its client as it goes, and starts with what is usual', () => {
+    const made = saveQuote(row(), { ...BLANK, name: 'Mr Lamp' })!
+    const q = all().quotes[made.id]
+    expect([q.number, q.state, q.job_id, q.made_on, q.until_on]).toEqual(['CQ-27-0001', 'draft', null, '2027-01-20', '2027-02-19'])
+    expect(q.lines.map((l) => l.id)).toEqual(['a', 'b'])
+    expect(all().clients[q.client_id!].name).toBe('Mr Lamp')
+    expect(listOf(all(), 'jobs')).toEqual([])
+    made.back()
+    expect([listOf(all(), 'quotes'), listOf(all(), 'clients')]).toEqual([[], []])
+  })
+  it('keeps the terms and the VAT of the last one for the next', () => {
+    saveQuote({ ...row(), terms: 'Half of it before we start.', vat_rate: 5 }, null)
+    expect(freshQuote()).toMatchObject({ terms: 'Half of it before we start.', vat_rate: 5 })
+  })
+  it('is changed, and put back', () => {
+    const { id } = saveQuote(row(), null)!
+    expect(saveQuote({ title: 'Garden lighting' }, null, all().quotes[id])).toBeUndefined()
+    const now = saveQuote({ title: 'Path lighting' }, { ...BLANK, name: 'Mr Lamp' }, all().quotes[id])!
+    expect(all().quotes[id].title).toBe('Path lighting')
+    now.back()
+    expect([all().quotes[id].title, all().quotes[id].client_id, listOf(all(), 'clients')]).toEqual(['Garden lighting', null, []])
+  })
+  it('becomes a job when it is accepted, at its price before VAT, and the job is invoiced with its words and its VAT', () => {
+    const { id } = saveQuote({ ...row(), address: '4 Mill Lane', postcode: 'ZZ2 2AB' }, { ...BLANK, name: 'Mr Lamp', address: '12 Hill Road' })!
+    const yes = acceptQuote(id)
+    const q = all().quotes[id]
+    expect([yes.made, q.state, q.decided_on, q.job_id]).toEqual([true, 'accepted', '2027-01-20', yes.job])
+    const j = all().jobs[yes.job]
+    expect([j.number, j.title, j.about, j.client_id, j.address, j.status]).toEqual(['CP-27-0012', 'Garden lighting', 'Along the path.\n6 × Spike lights\nWith glands', q.client_id, '4 Mill Lane', 'new'])
+    expect(all().money[yes.job]).toMatchObject({ quote_pence: 48000, invoiced_on: null })
+    useCp.setState({ full: true })
+    billNow(yes.job)
+    expect(all().money[yes.job]).toMatchObject({ invoice_pence: 48000, vat_pence: 9600, invoiced_on: '2027-01-20' })
+    expect(all().money[yes.job].invoice_words).toContain('Garden lighting')
+  })
+  it('takes the job out again with Undo', () => {
+    const { id } = saveQuote(row(), null)!
+    acceptQuote(id).back()
+    expect(listOf(all(), 'jobs')).toEqual([])
+    expect(all().quotes[id]).toMatchObject({ state: 'draft', decided_on: null, job_id: null })
+  })
+  it('made for a job that is there is its price once it is accepted, and no second job', () => {
+    const job = makeJob({ job: { title: 'Rewire' }, client: null, price: { ...UNPRICED, quote_pence: 10000 }, checklist: [], visits: [] }).id
+    const { id } = saveQuote({ ...row(), job_id: job }, null)!
+    const yes = acceptQuote(id)
+    expect([yes.made, yes.job, listOf(all(), 'jobs').length, all().money[job].quote_pence]).toEqual([false, job, 1, 48000])
+    yes.back()
+    expect([all().money[job].quote_pence, all().quotes[id].state, all().quotes[id].job_id]).toEqual([10000, 'draft', job])
+  })
+  it('stays when its job is deleted, and keeps its client from being dropped', () => {
+    const { id } = saveQuote(row(), { ...BLANK, name: 'Mr Lamp' })!
+    const { back } = acceptQuote(id)
+    back()
+    expect(all().quotes[id]).toBeTruthy()
+    expect(dropClient(all().quotes[id].client_id!)).toBe(false)
   })
 })

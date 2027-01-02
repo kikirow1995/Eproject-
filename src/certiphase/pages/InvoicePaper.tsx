@@ -1,27 +1,28 @@
 // An invoice, to be looked at and sent: the day it is to be paid by, what it says that it is for, and how it is to be paid. The
 // PDF is made as soon as this is open, and again whenever something in it is changed, so that it can be sent at once.
 
-import { Download, Eye, Send } from 'lucide-react'
+import { Download, Eye, Pencil, Send, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { moved } from '../data/doing'
 import { canShare, handOver } from '../data/files'
-import { change, putChoices, theHost, useChoices, useCp, useHas, useRow } from '../data/store'
+import { add, change, del, putChoices, set, theHost, useChoices, useCp, useFull, useHas, useRow } from '../data/store'
 import { bankLines, type Invoice, lateSaid, saysHow, toldOn, usualWords } from '../model/invoice'
 import { placeOf } from '../model/jobs'
 import { goesTo, peopleOf, wordsFor } from '../model/message'
-import { penceSaid } from '../model/money'
+import { penceSaid, pounds, rateOf, VAT_RATES, vatAt } from '../model/money'
 import type { Day, ID } from '../model/types'
 import { daysBetween, full } from '../model/when'
 import { Tag } from '../ui/brand'
-import { Btn, Card, Field, Live, Note, Pill, Sheet, Toggle, useDay } from '../ui/kit'
+import { Btn, Card, Choose, Field, Live, Note, Pill, Pounds, Sheet, sure, Toggle, useDay } from '../ui/kit'
 import { LiveDay } from '../ui/liveday'
 import { useClientOf } from '../ui/jobbits'
-import { close, oops, open, say } from '../ui/nav'
+import { close, go, oops, open, say } from '../ui/nav'
 import { useInvoices, usePaying } from '../ui/owing'
 import { PayBoxes } from '../ui/payboxes'
 import { canRead } from '../ui/Pdf'
 import { readPdf } from '../ui/photos'
 import { SendBy } from '../ui/send'
+import { InvoiceSheet } from './Charges'
 import { ClientForm, MessageSheet } from './later'
 
 /** What is the same on every invoice, without going to the settings for it. */
@@ -34,6 +35,27 @@ function Details() {
       <PayBoxes />
       <p className="cp-hint">These are kept under Settings, Company.</p>
     </Sheet>
+  )
+}
+
+/** What one at an agreed price comes to, to be put right where it is looked at. */
+function Amount({ job }: { job: ID }) {
+  const m = useRow('money', job)
+  const full_ = useFull()
+  // the amount can be cleared to put in another, and the rate is still the same
+  const is = rateOf(m)
+  const [last, setLast] = useState(is)
+  if (is !== undefined && is !== last) setLast(is)
+  if (!m) return null
+  const rate = is ?? ((m.vat_pence ?? null) === null ? last : undefined)
+  const put = (pence: number | null, at: number | undefined) => set('money', job, { invoice_pence: pence, ...(full_ && at !== undefined ? { vat_pence: pence ? vatAt(pence, at) : null } : {}) })
+  const own = rate === undefined && (m.vat_pence ?? null) !== null
+  const rates: [string, string][] = VAT_RATES.map((r) => [String(r), r ? `VAT at ${r}%` : 'No VAT'])
+  return (
+    <div className="cp-two half">
+      <Pounds label="Amount" value={m.invoice_pence ?? null} set={(v) => put(v, rate)} hint="Before VAT" />
+      {full_ && <Choose label="VAT" value={own ? 'own' : String(rate ?? 0)} set={(v) => v !== 'own' && put(m.invoice_pence, Number(v))} options={own ? [...rates, ['own', pounds(m.vat_pence)]] : rates} />}
+    </div>
   )
 }
 
@@ -81,6 +103,17 @@ function Paper({ x }: { x: Invoice }) {
   const usual = usualWords(j)
   const more = j.about.trim() && !raw.includes(j.about.trim()) ? `${raw.trim() || usual}\n${j.about.trim()}`.slice(0, 2000) : ''
   const late = daysBetween(x.due, on)
+  const drop = () => sure({
+    title: `Delete invoice ${x.number}?`, children: `The job is kept, and goes back to being ready to invoice.${x.paid > 0 ? ' Payments that have been recorded are kept.' : ''}`, yes: 'Delete invoice', as: 'stop',
+    act: () => {
+      const [row, m] = [all.charges[x.charge ?? ''], all.money[x.job]]
+      if (row) del('charges', row.id)
+      // what it was for is the price of the job, where nobody had put one
+      const undo = row ? () => void add('charges', row) : change('money', x.job, { invoiced_on: null, due_on: null, reminded_on: null, invoice_number: '', invoice_pence: null, vat_pence: null, quote_pence: m.quote_pence ?? m.invoice_pence })
+      close()
+      say('Invoice deleted', { name: 'Undo', act: undo })
+    },
+  })
   return (
     <Sheet
       title={`Invoice ${x.number}`.trim()}
@@ -98,6 +131,9 @@ function Paper({ x }: { x: Invoice }) {
         {x.paid > 0 && <><dt>Paid</dt><dd>−{penceSaid(x.paid)}</dd></>}
         <dt className="cp-h">{x.settled ? 'Paid in full' : 'Amount due'}</dt><dd className="cp-h">{penceSaid(x.left)}</dd>
       </dl>
+      {x.charge ? (
+        <div className="cp-btns"><Btn small onClick={() => open(<InvoiceSheet job={x.job} was={all.charges[x.charge!]} />)}><Pencil size={15} />Change the amounts</Btn></div>
+      ) : <Amount job={x.job} />}
       <div className="cp-two half">
         <Field label="Invoice date">{(id) => <LiveDay id={id} must value={x.on} save={(d) => d && put({ on: d })} />}</Field>
         {has && <Field label="Payment due" hint={x.settled ? undefined : <span className={late > 0 ? 'cp-late' : undefined}>{lateSaid(late)}</span>}>{(id) => <LiveDay id={id} must value={x.due} save={(d) => d && put({ due_on: d })} />}</Field>}
@@ -139,6 +175,10 @@ function Paper({ x }: { x: Invoice }) {
         </div>
       )}
       {x.settled && <div><Pill look="good">Paid in full</Pill></div>}
+      <div className="cp-btns">
+        <Btn onClick={() => go('job', { id: x.job, tab: 'money' })}>Open job {j.number}</Btn>
+        <Btn as="bad" onClick={drop}><Trash2 size={16} />Delete invoice</Btn>
+      </div>
     </Sheet>
   )
 }

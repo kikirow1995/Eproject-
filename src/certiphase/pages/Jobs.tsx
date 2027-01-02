@@ -1,6 +1,6 @@
 // All the jobs, as a list or on a board, and finding one.
 
-import { Archive, BriefcaseBusiness, CheckCheck, Columns3, FileInput, List, Plus } from 'lucide-react'
+import { Archive, BriefcaseBusiness, CheckCheck, Columns3, FileInput, FileText, List, Plus } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { remember, remembered } from '../data/kv'
 import { add, del, listOf, theHost, useCp, useMe, useRows, useTeam } from '../data/store'
@@ -22,7 +22,7 @@ import { useDues, useOverdue } from '../ui/owing'
 import { useUnpaid } from '../ui/income'
 import { putJob } from './BookIn'
 import { NewJob } from './JobForm'
-import { DoneJob } from './later'
+import { DoneJob, NewDocument } from './later'
 
 const WHICH = ['all', 'open', 'new', 'unfinished', 'finished', 'owed'] as const
 type Which = (typeof WHICH)[number]
@@ -89,6 +89,7 @@ function Every() {
         )}
         <Btn onClick={() => go('archive')}><Archive size={16} />Archive</Btn>
         <Btn onClick={() => open(<DoneJob />)}><CheckCheck size={16} />Already completed</Btn>
+        <Btn onClick={() => open(<NewDocument />)}><FileText size={16} /><span className="cp-wide-only">New document</span><span className="cp-phone-only">Document</span></Btn>
         <Btn as="lead" onClick={() => open(<NewJob />)}>
           <Plus size={17} />
           New job

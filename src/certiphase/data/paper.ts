@@ -14,6 +14,7 @@ const H = 297
 export const INK: [number, number, number] = [21, 21, 19]
 export const SOFT: [number, number, number] = [96, 97, 88]
 export const YELLOW: [number, number, number] = [251, 206, 10]
+const LINE: [number, number, number] = [219, 221, 211]
 
 /** The letters a PDF's own typeface has. Anything else is put the nearest way it can be. */
 export const plain = (s: string): string =>
@@ -156,6 +157,48 @@ export async function paper(title: string) {
         body: body.map((r) => r.map((x) => plain(String(x)))),
       })
       on.y = on.after() + 2
+    },
+    /** What it is made up of, as on an invoice or a quote: what each is, with more of it under that where there is any, and what goes at the end of its line. */
+    lines(head: [string, ...string[]], rows: { words: string; more?: string; end: string[] }[], widths: number[]) {
+      const pad = { top: 1.7, right: 0, bottom: 1.7, left: 0 }
+      autoTable(d, {
+        startY: on.y,
+        margin: { left: M, right: M, bottom: 20 },
+        theme: 'plain',
+        styles: { font: 'helvetica', fontSize: 10.5, textColor: INK, cellPadding: pad, lineColor: LINE, lineWidth: { bottom: 0.2 }, valign: 'top' },
+        headStyles: { textColor: SOFT, fontStyle: 'normal', fontSize: 9 },
+        columnStyles: Object.fromEntries(widths.map((cellWidth, i) => [i + 1, { halign: 'right' as const, cellWidth }])),
+        // the letters of VAT are measured closer together than they are drawn, and would stick out
+        head: [[head[0], ...head.slice(1).map((content) => ({ content, styles: { halign: 'right' as const, cellPadding: { ...pad, right: /VAT$/.test(content) ? 0.7 : 0 } } }))]],
+        body: rows.flatMap((l) => {
+          const under = l.more ? plain(l.more) : ''
+          const styles = { lineWidth: under ? 0 : { bottom: 0.2 } }
+          const first = [{ content: plain(l.words), styles: { ...styles, cellPadding: under ? { ...pad, right: 4, bottom: 0.4 } : { ...pad, right: 4 } } }, ...l.end.map((x) => ({ content: plain(x), styles }))]
+          return under ? [first, [{ content: under, colSpan: 1 + widths.length, styles: { textColor: SOFT, fontSize: 9.5, cellPadding: { ...pad, top: 0 } } }]] : [first]
+        }),
+      })
+      on.y = on.after() + 3
+    },
+    /** What it comes to, and under that the one figure that whoever gets it looks for. */
+    sums(sums: [string, string][], [name, sum]: [string, string]) {
+      on.room(8 * (sums.length + 1) + 6)
+      if (sums.length) {
+        autoTable(d, {
+          startY: on.y,
+          margin: { left: 112, right: M },
+          theme: 'plain',
+          styles: { font: 'helvetica', fontSize: 10.5, textColor: INK, cellPadding: { top: 1.4, right: 0, bottom: 1.4, left: 0 } },
+          columnStyles: { 1: { halign: 'right' } },
+          body: sums.map(([a, b], i) => [{ content: plain(a), styles: { textColor: a === 'Total' ? INK : SOFT, fontStyle: a === 'Total' ? 'bold' : 'normal' } }, { content: plain(b), styles: { fontStyle: i === sums.findIndex(([n]) => n === 'Total') ? 'bold' : 'normal' } }]),
+        })
+        on.y = on.after() + 1.5
+      }
+      d.setFillColor(...INK).rect(108, on.y, W - M - 108, 11, 'F')
+      d.setFont('helvetica', 'bold').setFontSize(12.5)
+      d.setTextColor(255, 255, 255)
+      d.text(plain(name), 112, on.y + 7.3)
+      d.text(plain(sum), W - M - 4, on.y + 7.3, { align: 'right' })
+      on.y += 15
     },
     /** What somebody drew to sign it, over a line, with who and when under that. */
     async signed(f: Filed | undefined, under: string) {

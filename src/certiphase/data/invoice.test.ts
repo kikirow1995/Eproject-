@@ -1,9 +1,9 @@
 // What is printed on an invoice, read back out of the PDF.
 
-import { inflateSync } from 'node:zlib'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoicesAt, PAYING } from '../model/invoice'
 import { type All, nothing } from '../model/types'
+import { inPdf } from './inpdf'
 import { invoicePdf } from './invoice'
 import { useCp } from './store'
 
@@ -22,18 +22,7 @@ const have = (x: Partial<All> = {}) =>
 async function printed(whole = false, how = pay): Promise<string[]> {
   const x = invoicesAt(useCp.getState().all, J, 14)
   const { blob } = await invoicePdf(x[x.length - 1], how, whole)
-  const pdf = Buffer.from(await blob.arrayBuffer())
-  const out: string[] = []
-  for (let i = pdf.indexOf('stream\n'); i >= 0; i = pdf.indexOf('stream\n', i + 7)) {
-    if (pdf.subarray(i - 3, i).toString() === 'end') continue
-    try {
-      const words = inflateSync(pdf.subarray(i + 7)).toString('latin1')
-      for (const [, s] of words.matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)) out.push(s.replace(/\\(.)/g, '$1'))
-    } catch {
-      // a picture, or a font
-    }
-  }
-  return out
+  return inPdf(blob)
 }
 
 beforeEach(() => {
