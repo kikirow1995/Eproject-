@@ -154,5 +154,5 @@ export const STEPS: readonly [does: string, more: string][] = [
   ['Press ⓘ and switch on Show in Share Sheet', 'Then go back. The first line now says that it receives something from the Share Sheet. If Archive is still faded, press it and choose Shortcut Input.'],
   ['Add the action Repeat with Each', 'It should say Files. The next two go inside it: drag each one up above End Repeat if it lands below.'],
   ['Add the action Replace Text', `Put ${MARK} in Hello and / in World. For the text, choose Repeat Item, press it, and choose Name.`],
-  ['Add the action Save File', `It has to say Repeat Item: if it says Updated Text, press that and change it. Press the arrow, switch off Ask Where to Save, and choose your ${TOP} folder. For Subpath choose Updated Text, type a dot, then choose Repeat Item and its File Extension. Switch on Overwrite If File Exists.`],
+  ['Add the action Save File', `It has to save Repeat Item, which has two arrows beside it. If it says Updated Text, press that, clear it, then choose Select Variable and press Repeat Item further up. Press the arrow, switch off Ask Where to Save, and choose your ${TOP} folder. For Subpath choose Updated Text, type a dot, then choose Repeat Item and its File Extension. Switch on Overwrite If File Exists.`],
 ]
