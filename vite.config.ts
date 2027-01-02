@@ -98,6 +98,19 @@ const headers = {
   },
 }
 
+// What looks something up in the account and hears nothing asks three times more, after one second, two and four (@supabase/postgrest-js). In the
+// tests it asks as often and in the same order, but each of those that goes unanswered is not seven seconds of waiting. A test that is about how long
+// that is has it in the library's own time: src/account/signal.test.ts.
+const askAgainSoon = () => ({
+  name: 'ask-again-soon',
+  transform(code: string, id: string) {
+    if (!process.env.VITEST || !/@supabase[\\/]postgrest-js[\\/]dist[\\/]index\.mjs/.test(id)) return null
+    const soon = code.replace('1e3 * 2 ** attemptIndex', '(globalThis.askAgainInItsTime ? 1e3 : 5) * 2 ** attemptIndex')
+    if (soon === code) throw new Error('How long the account is left before it is asked again is somewhere else in @supabase/postgrest-js now: see askAgainSoon in vite.config.ts.')
+    return { code: soon, map: null }
+  },
+})
+
 export default defineConfig((({ mode }: { mode: string }) => ({
   base: './',
   define: {
@@ -111,6 +124,7 @@ export default defineConfig((({ mode }: { mode: string }) => ({
     films(mode),
     shelfLines(),
     firstPage(mode),
+    askAgainSoon(),
     mode !== 'embed' && VitePWA({
       // a newer version takes over once it is on the device, so that loading the app again always gives the newest. The files
       // of the one that is open are kept for it by public/older.js, and it says that there is a newer one: src/platform/newer.ts
@@ -180,6 +194,8 @@ export default defineConfig((({ mode }: { mode: string }) => ({
     alias: [{ find: /^\.\/claude\.js$/, replacement: new URL('./src/ai/noClaude.ts', import.meta.url).pathname }],
     // the styles are read as they are written by the tests that go over them: left out, they would be read as empty
     css: { include: [/\?raw$/] },
+    // for askAgainSoon to have a say in it
+    server: { deps: { inline: [/@supabase[\\/](supabase|postgrest)-js/] } },
     // a slow machine with everything running at once is not a fault
     testTimeout: 20000,
     // the first of them brings in all that the tests of its file go over

@@ -259,7 +259,7 @@ npm run preview    # serve the production build
 npm test           # the tests: calculations, the plan, certificates, accounts and the demos
 ```
 
-Run the tests both ways before pushing. The copy on GitHub Pages is tested without the sign-ins and the one on Fly with them, and a test that fails stops that copy from being updated. With them: `VITE_SUPABASE_URL=https://example.supabase.co VITE_SUPABASE_KEY=none npm test`. One of them keeps the first page small: what only some pages need is fetched with those pages, and not before.
+Run the tests both ways before pushing. The copy on GitHub Pages is tested without the sign-ins and the one on Fly with them, and a test that fails stops that copy from being updated. With them: `VITE_SUPABASE_URL=https://example.supabase.co VITE_SUPABASE_KEY=none npm test`. There they are gone through in four parts at once, each on a machine of its own, and nothing is put up until all four are through. One file of tests is never split, so one that takes much longer than the rest keeps every update waiting: nearly always it is waiting for something itself, and not working. One of them keeps the first page small: what only some pages need is fetched with those pages, and not before.
 
 The production build uses relative paths, so the contents of `dist/` can be hosted from any folder on any static web host.
 

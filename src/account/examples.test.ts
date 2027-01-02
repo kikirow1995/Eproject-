@@ -130,6 +130,9 @@ describe('a copy that is kept of one', () => {
     // it holds nothing up, and nobody is told that it has still to be sent
     expect(one.who().sync).toBe('idle')
     expect(await one.sync.unsentIds()).toEqual([])
+    // the real one has their lists on the other side looked at, which goes on by itself after the rest: this account has none, and is not asked about them again
+    const { useTheirs } = await import('./theirs')
+    await vi.waitFor(() => expect(useTheirs.getState().at).toMatchObject({ busy: false, wrong: expect.any(String) }), 5000)
     s.log.length = 0
     await one.st().openProject(id)
     one.st().mutate((p) => void (p.notes = 'Tried something'))

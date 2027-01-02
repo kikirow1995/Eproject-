@@ -41,15 +41,20 @@ export function fakeDevice() {
           delete: (k: string) => write(() => void kept.delete(k)),
         }),
       }
+      let reading = 0
       const read = (fn: () => unknown) => {
         const q: Req = {}
+        reading++
         soon(() => {
           q.result = fn()
           answering = true
           q.onsuccess?.()
           answering = false
+          reading--
           // what is written on hearing the answer is part of the same go: nobody else gets in between
           if (jobs.length) finish()
+          // with nothing to write it is over once the last of them has been answered
+          else if (!reading) tx.oncomplete?.()
         })
         return q
       }

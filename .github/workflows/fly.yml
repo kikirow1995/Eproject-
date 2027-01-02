@@ -19,8 +19,36 @@ concurrency:
   group: fly
 
 jobs:
-  website:
+  # The tests, in as many parts as there are numbers here, each on a machine of its own: all at once they take a few minutes less. They are gone
+  # through with the sign-ins in the app where it is to have them, under an address that is nobody's, so that none of them can reach the real accounts.
+  tests:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    strategy:
+      # all that is wrong is said in one go
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      SET_UP: ${{ secrets.FLY_API_TOKEN != '' && secrets.FLY_APP != '' }}
+      VITE_SUPABASE_URL: ${{ secrets.SUPABASE_PROJECT != '' && 'https://example.supabase.co' || '' }}
+      VITE_SUPABASE_KEY: ${{ secrets.SUPABASE_PROJECT != '' && 'none' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.SET_UP == 'true'
+      - uses: actions/setup-node@v4
+        if: env.SET_UP == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: env.SET_UP == 'true'
+        run: npm ci
+      - if: env.SET_UP == 'true'
+        run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
+  # Only once every part of the tests has gone through. If any has not, this does not begin, and the app that is up stays as it is.
+  website:
+    needs: tests
     runs-on: ubuntu-latest
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -79,11 +107,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Build and test
+      - name: Build it
         if: steps.ready.outputs.go
         run: |
           npm ci
-          npm test
           npm run build
           cp -r dist fly/dist
       - name: A place for it on Fly

@@ -8,6 +8,8 @@ const sent = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')))
 beforeEach(() => {
   sent.mockClear()
   vi.stubGlobal('fetch', sent)
+  // as long as it is for somebody using the app, and not as short as the other tests have it (askAgainSoon in vite.config.ts)
+  vi.stubGlobal('askAgainInItsTime', true)
   vi.useFakeTimers()
 })
 afterEach(() => {

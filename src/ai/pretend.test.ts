@@ -357,6 +357,8 @@ describe('what needs no job', () => {
     // beside some of them is which of the things it does that is, where the creator can switch it off
     const offered = [...page.slice(page.indexOf('const asks = ('), page.indexOf('const builds', page.indexOf('const asks = ('))).matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((x) => x.includes(' '))
     expect(offered).toHaveLength(16)
+    // one of them has a job made, which waits for a picture of each of its scenes
+    const off = filming()
     for (const [i, q] of offered.entries()) {
       open([0, 1, 2, 3, 4, 9, 10, 11, 12].includes(i) ? buildDemo() : null)
       expect(await say(q), q).not.toContain('there is not much that I know')
@@ -366,6 +368,7 @@ describe('what needs no job', () => {
     const knows = [...(await say('Sing me a song')).matchAll(/^- (.+)$/gm)].map((m) => m[1])
     expect(knows.length).toBeGreaterThan(4)
     for (const q of knows) expect(await say(q), q).not.toContain('there is not much that I know')
+    off()
   }, 60_000)
   it('is something for the library: made, looked at, put right, and shown where that was said', async () => {
     // it is kept with their settings, which the page is dressed by

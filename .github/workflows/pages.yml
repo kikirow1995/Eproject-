@@ -19,6 +19,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The tests, in as many parts as there are numbers here, each on a machine of its own: all at once they take a few minutes less.
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      # all that is wrong is said in one go
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
+  # Beside the tests, so that it is there once they are through. It is not put up until then.
   build:
     runs-on: ubuntu-latest
     steps:
@@ -28,16 +46,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
       - run: npm run build
-      # once the repository is private the app is served from somewhere else (see ACCOUNTS.md), and this only runs the tests
+      # once the repository is private the app is served from somewhere else (see ACCOUNTS.md), and this only runs the tests and sees that it can be built
       - if: ${{ !github.event.repository.private }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
-    needs: build
+    needs: [tests, build]
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     environment:

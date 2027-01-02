@@ -1,191 +1,15 @@
-// Trying the app out, gone through as its page does it: everything there is to try goes through, anybody can be followed by anybody,
-// and whoever was signed in has all that is theirs exactly as it was, whatever happens on the way. Their own account is a stand-in
-// here as well (account/fakeServer.ts), so that it can be told what it was asked, and that it was asked for nothing meanwhile.
+// Trying the app out, gone through as its page does it: anybody can be followed by anybody, and whoever was signed in has all that is
+// theirs exactly as it was, whatever happens on the way. Everything there is to try is gone through in all.test.ts.
 
-import 'jspdf'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { A, addPicture, type Device, newDevice, page, type Page, signIn } from '../account/devices'
-import { fakeServer, person } from '../account/fakeServer'
+import { describe, expect, it, vi } from 'vitest'
+import { A } from '../account/devices'
 import { onlyLooks } from '../account/state'
-import { STANDING } from '../platform/been'
 import type { Project } from '../model/types'
 import type { Row, Tables } from '../tour/server'
-import { COPIES, FIRMS, JOBS, PEOPLE, somebody, WHO } from './people'
-import type { PersonId } from './state'
-import type { Task } from './tasks'
-
-const OWN = vi.hoisted(() => 'http://server.test')
-vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: OWN, key: 'anon-key' } }))
-/** For a test to have something wrong with the made-up lists. */
-let made: ((x: { tables: Tables }) => void) | undefined
-vi.mock('./made', async (real) => {
-  const was = await real<typeof import('./made')>()
-  return {
-    ...was,
-    madeWorld: async () => {
-      const x = await was.madeWorld()
-      made?.(x)
-      return x
-    },
-  }
-})
-
-/** The smallest picture that there is. */
-const PIC = Uint8Array.from(atob('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AN//Z'), (c) => c.charCodeAt(0))
-const JPEG = { type: 'image/jpeg' }
-
-let s: ReturnType<typeof fakeServer>
-let d: Device
-/** Whether somebody made up is in the creator's place: from then on their own account is to be asked for nothing. */
-let away: () => boolean = () => false
-let asked: string[] = []
-/** What has been put in the lists of their own company, over the link that the app keeps by itself. */
-let put: Record<string, unknown>[] = []
-/** What is asked of their own account waits for this, where it is about such a thing. `begun`: the beginning of the answer comes at once, and it is the rest of it that is waited for. */
-let slow: { about: RegExp; until: Promise<void>; begun?: boolean } | undefined
-/** What is still waited for, to be over with the test. */
-const waits: (() => void)[] = []
-
-/** What the app asks of a page, on top of what the device has: a canvas and a picture that work, though nothing can be seen on them. */
-function aPage() {
-  const own = globalThis.fetch
-  vi.stubGlobal('fetch', async (u: string | URL, o?: RequestInit) => {
-    const at = String(u)
-    // these come with the app: the photos on the builds, and the letters that a PDF is written in, which it does without
-    if (at.startsWith('demos/')) return new Response(PIC, { headers: { 'content-type': JPEG.type } })
-    if (at.endsWith('.ttf')) {
-      if (slow?.about.test(at)) await slow.until
-      return new Response(null, { status: 404 })
-    }
-    if (at.startsWith(OWN)) {
-      if (away()) asked.push(`${o?.method ?? 'GET'} ${at}`)
-      const late = slow?.about.test(at) ? slow : undefined
-      if (late?.begun) {
-        const r = await own(at, o)
-        const rest = async (to: ReadableStreamDefaultController) => (await late.until, to.enqueue(new Uint8Array(await r.arrayBuffer())), to.close())
-        return new Response(new ReadableStream({ start: rest }), { status: r.status, headers: r.headers })
-      }
-      await late?.until
-      if (at.includes('/rest/v1/cp_') && o?.method === 'POST') put.push(...[JSON.parse(String(o.body))].flat())
-    }
-    return own(at, o)
-  })
-  const canvas = () => ({ width: 0, height: 0, getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }), toBlob: (done: (b: Blob) => void) => done(new Blob([PIC], JPEG)), toDataURL: () => `data:image/jpeg;base64,${btoa(String.fromCharCode(...PIC))}` })
-  const all = globalThis as unknown as { window: Record<string, unknown>; document: Record<string, unknown> }
-  const wide = { innerWidth: 1280, innerHeight: 800, matchMedia: () => ({ matches: true }) }
-  Object.assign(all.window, { setTimeout: (...a: Parameters<typeof setTimeout>) => setTimeout(...a), clearTimeout, ...wide })
-  Object.assign(all.document, { hidden: false, activeElement: null, querySelector: () => null, removeEventListener: () => {}, createElement: canvas })
-  for (const [k, v] of Object.entries(wide)) vi.stubGlobal(k, v)
-  vi.stubGlobal(
-    'Image',
-    class {
-      naturalWidth = 1
-      naturalHeight = 1
-      onload = () => {}
-      set src(_: string) {
-        queueMicrotask(() => this.onload())
-      }
-    },
-  )
-}
-
-/** The creator on this device, with jobs, a photo, a customer and settings of their own, one of the jobs open, and all of it in their account. */
-async function creator() {
-  person(s, A, 'creator', 'Own Person')
-  signIn(s, A, d)
-  const one = await page()
-  const { db } = one.api
-  away = () => one.api.db !== db
-  one.st().setSettings((x) => {
-    x.company.name = 'Own firm'
-    x.certSeq = 7
-  })
-  await one.st().createProject('Own job')
-  one.st().mutate((p) => void Object.assign(p.client, { name: 'Own Customer', email: 'customer@own.test' }))
-  await addPicture(one, 'own-photo')
-  await one.st().createProject('Another of their own')
-  one.st().mutate((p) => void (p.notes = 'As it was left'))
-  one.sync.startSync()
-  await one.sync.syncNow()
-  await one.st().save()
-  const [world, { useTry }, { who }, { whoIsHere }, { TASKS }, { usePapers }, tour, { pace }] = await Promise.all([
-    import('./world'),
-    import('./state'),
-    import('../platform/who'),
-    import('../platform/me'),
-    import('./tasks'),
-    import('../account/papers'),
-    import('../tour/tour'),
-    import('../ai/pretend'),
-  ])
-  // the AI takes its time over an answer, for it to be read
-  Object.assign(pace, { thinks: 0, words: 0 })
-  const engineers = ['Own Person', ...PEOPLE.map((p) => p.name)].map((name) => ({ id: name, name }))
-  /** All that is theirs: on the screen, on the device and in their account. */
-  const theirs = () => {
-    const { index, bin, settings, project, own, past, future, undone, locked, ui } = one.st()
-    const { me, phase, asks, told, shown, prices } = one.who()
-    return structuredClone({
-      page: { index, bin, settings, project, own, past, future, undone, locked, ui },
-      account: { me, phase, asks, told, shown, prices, papers: usePapers.getState().list, who: who(), signs: whoIsHere({ engineers } as never)?.name },
-      // what they have ticked is kept with the rest of theirs, and so is what the app last heard from their company
-      device: [...d.kept].filter(([k]) => k !== 'tried' && k !== 'link').sort(([a], [b]) => (a < b ? -1 : 1)),
-      // when the account was last asked is nothing of theirs: it is asked by itself every so often
-      small: [...d.words].map(([k, v]) => [k, k === STANDING ? v.replace(/"at":\d+/, '') : v]).sort(([a], [b]) => (a < b ? -1 : 1)),
-      server: [s.firms, s.jobs, s.settings, s.files].map((x) => [...x]),
-    })
-  }
-  return { ...world, one, db, useTry, usePapers, TASKS, tour, theirs }
-}
-let c: Awaited<ReturnType<typeof creator>>
-let was: ReturnType<typeof c.theirs>
-let one: Page
-
-beforeAll(async () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-  s = fakeServer()
-  // the company has its lists, with nothing in them yet, one at a time or all in one go
-  const none = { at: '2026-12-28T00:00:00Z', rows: {}, counts: Object.fromEntries(['clients', 'links', 'jobs', 'certs', 'files', 'visits'].map((t) => [t, 0])) }
-  s.refuse = (method, path) => (path.startsWith('/rest/v1/rpc/cp_pull') ? { status: 200, body: none } : path.startsWith('/rest/v1/cp_') ? { status: method === 'POST' ? 201 : 200, body: method === 'GET' ? [] : null } : undefined)
-  d = newDevice()
-  aPage()
-  c = await creator()
-  one = c.one
-  // their customers go to their own company by themselves, once all that is theirs is in the account. That takes its time the first time, and is over before anybody is tried out
-  const { useTheirs } = await import('../account/theirs')
-  await vi.waitFor(() => expect([put.some((x) => x.name), useTheirs.getState().at.busy]).toEqual([true, false]), 120000)
-}, 240000)
-afterAll(() => {
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
-})
-beforeEach(async () => {
-  await one.sync.syncNow()
-  await one.st().save()
-  asked = []
-  was = c.theirs()
-})
-afterEach(async () => {
-  made = slow = undefined
-  for (const over of waits.splice(0)) over()
-  await c.stopTrying()
-  c.useTry.setState({ done: {} })
-  vi.mocked(console.error).mockRestore?.()
-})
-
-/** Everything is as it was, and it is their own account that is asked again. */
-function same() {
-  expect(asked).toEqual([])
-  expect(c.theirs()).toEqual(was)
-  const { on, busy, pay, card } = c.useTry.getState()
-  expect([on, busy, pay, card]).toEqual([undefined, undefined, undefined, undefined])
-  expect(one.store.isAside()).toBe(false)
-  expect(one.api.db).toBe(c.db)
-}
-const app = (id: PersonId): id is keyof typeof WHO => !somebody(id).team
-const task = (id: string): Task => c.TASKS.find((t) => t.id === id)!
+import { app, at, c, doIt, one, s, same, task, waits, was } from './creator'
+import { COPIES, FIRMS, JOBS, PEOPLE, WHO } from './people'
 
 describe('the people, and what there is to try', () => {
   it('has everybody once, by the names and for the prices that they have there', async () => {
@@ -357,7 +181,7 @@ describe('being somebody', () => {
 
   it('has what one of them does there for the next, and all of it again as it was at first when that is asked for', async () => {
     await c.beSomebody('customer')
-    await task('customer/ask').run!()
+    await doIt(task('customer/ask'))
     await c.beSomebody('boss')
     expect(c.useTry.getState().done).toEqual({ 'customer/ask': true })
     const { useRequests, lookForRequests } = await import('../account/requests')
@@ -381,7 +205,7 @@ describe('being somebody', () => {
 
   it('does what comes first by itself where nobody has since they went in, though it is ticked from another day', async () => {
     let all!: Tables
-    made = (x) => void (all = x.tables)
+    at.made = (x) => void (all = x.tables)
     c.useTry.setState({ done: { 'boss/days': true } })
     // it waits for what Dee does, twice, and that waits for the creator
     await c.takeMeTo('trade/keep')
@@ -422,7 +246,7 @@ describe('being somebody', () => {
     expect(one.st().said?.text).toBe('“Ask for work by another firm to go on your build” comes first, so it has been done for you, as Dee Walsh.')
     await c.beSomebody('customer')
     expect(done()).toEqual({})
-    await task('customer/by-others').run!()
+    await doIt(task('customer/by-others'))
     await c.beSomebody('boss')
     expect(done()).toEqual({ 'customer/by-others': true })
     // what Robin adds to a job that is explained is for Jo to look at, so it has a proper picture
@@ -444,27 +268,12 @@ describe('being somebody', () => {
     await c.startAgain()
     await c.takeMeTo('let-in/accept')
     expect(one.st().said).toBeUndefined()
-    await task('let-in/accept').run!()
+    await doIt(task('let-in/accept'))
     await c.beSomebody('boss')
     expect(done()).toEqual({ 'customer/by-others': true, 'free/steps': true, 'let-in/quote': true, 'let-in/accept': true })
     await c.stopTrying()
     same()
   }, 120000)
-
-  it('can all be done in the order that it is on the page, one person after another, and is ticked as it is', async () => {
-    const wrong: string[] = []
-    // Sam sees what has come back before Alex has gone in, so that is answered by itself, and is there to be answered all the same
-    for (const t of PEOPLE.flatMap((p) => c.TASKS.filter((t) => t.who === p.id && t.run && t.worked))) {
-      await c.takeMeTo(t.id)
-      const how = await t.run!().then(() => undefined, (e: Error) => e.message)
-      if (how) wrong.push(`${t.id}: ${how}`)
-      c.lookAtTasks()
-      await vi.waitFor(() => expect(c.useTry.getState().done[t.id]).toBe(true)).catch(() => wrong.push(`${t.id}: it is not ticked`))
-    }
-    expect(wrong).toEqual([])
-    await c.stopTrying()
-    same()
-  }, 600000)
 
   it('takes them there all the same where what comes first cannot be done', async () => {
     const had = [...c.TASKS]
@@ -481,83 +290,11 @@ describe('being somebody', () => {
   }, 60000)
 })
 
-describe('all that there is to try', () => {
-  it('is done to nothing of the creator’s own: with nobody made up there, or somebody else, none of it is done by itself', async () => {
-    const { settings, project, index } = one.st()
-    const not = async (of: Task[]) => {
-      for (const t of of) expect([t.id, await t.run!().then(() => 'It was done.', (e: Error) => e.message)]).toEqual([t.id, 'The one who does that is not there.'])
-    }
-    const can = c.TASKS.filter((t) => t.run)
-    await not(can)
-    expect([one.st().settings === settings, one.st().project === project, one.st().index === index]).toEqual([true, true, true])
-    expect(c.theirs()).toEqual(was)
-    await c.beSomebody('let-in')
-    await not(can.filter((t) => t.who !== 'let-in'))
-    await c.stopTrying()
-    same()
-  }, 120000)
-
-  it('goes through, and leaves everything of the creator’s own as it was', async () => {
-    const wrong: string[] = []
-    let n = 0
-    let now!: Tables
-    let first!: Tables
-    made = (x) => {
-      now = x.tables
-      first = structuredClone(now)
-    }
-    /** What would be ticked by now, and whatever was ticked by something else than what is done for it. */
-    const ticked = new Set<string>()
-    const early: string[] = []
-    const gone = (t: Task) => {
-      try {
-        return !t.worked!(now, first)
-      } catch {
-        return false
-      }
-    }
-    await c.checkAll((t, how) => {
-      n++
-      if (how) wrong.push(`${t.id}: ${how}`)
-      for (const x of c.TASKS)
-        if (x.worked && !somebody(x.who).team && !ticked.has(x.id) && gone(x)) {
-          ticked.add(x.id)
-          if (x.id !== t.id) early.push(`${x.id}, by ${t.id}`)
-        }
-    })
-    expect(wrong).toEqual([])
-    // a yes to a quote is on the job by itself once whoever wrote it is there, and that is all that there is to see
-    expect(early.map((x) => x.split(',')[0])).toEqual(['trade/answer'])
-    expect(n).toBe(c.TASKS.filter((t) => t.run).length)
-    // their own ticks are for what they have tried themselves
-    expect(c.useTry.getState().done).toEqual({})
-    same()
-  }, 600000)
-
-  it('can be left half way, and whoever they were being is as they had left them', async () => {
-    await c.beSomebody('free')
-    await task('free/note').run!()
-    const names = one.st().index.map((m) => m.name)
-    let n = 0
-    await expect(
-      c.checkAll(() => {
-        if (++n === 3) throw new Error('That is enough.')
-      }),
-    ).rejects.toThrow('That is enough.')
-    expect(n).toBe(3)
-    expect(c.useTry.getState()).toMatchObject({ on: 'free', done: { 'free/note': true } })
-    expect(one.who().me).toMatchObject({ id: WHO.free })
-    expect(one.st().index.map((m) => m.name)).toEqual(names)
-    await c.stopTrying()
-    same()
-  }, 120000)
-})
-
 describe('whatever happens on the way', () => {
   const quietly = () => vi.spyOn(console, 'error').mockImplementation(() => {})
 
   it('leaves them where they were if the made-up people cannot be got ready', async () => {
-    made = () => {
+    at.made = () => {
       throw new Error('There is no room for them.')
     }
     await expect(c.beSomebody('home')).rejects.toThrow('There is no room for them.')
@@ -569,7 +306,7 @@ describe('whatever happens on the way', () => {
   it('puts them back if somebody can only be got half way in', async () => {
     quietly()
     // signed in, with one of their two jobs on the device, and then something that is no job at all
-    made = ({ tables: t }) => void (t.jobs.find((j) => j.id === JOBS.flat)!.data = undefined)
+    at.made = ({ tables: t }) => void (t.jobs.find((j) => j.id === JOBS.flat)!.data = undefined)
     await expect(c.beSomebody('free')).rejects.toThrow()
     same()
     // the same from somebody else, who is let go of as well
@@ -631,11 +368,11 @@ describe('what was going on as they went in, or came out', () => {
     const { link } = await import('../account/certiphaseLink')
     const { useTheirs } = await import('../account/theirs')
     await vi.waitFor(() => expect(useTheirs.getState().at.busy).toBe(false), 20000)
-    expect(put.filter((x) => x.name).map((x) => x.name)).toEqual(['Own Customer'])
-    put = []
+    expect(at.put.filter((x) => x.name).map((x) => x.name)).toEqual(['Own Customer'])
+    at.put = []
     // it has asked what is there, and has not been told yet
     const wait = until()
-    slow = { about: /cp_(links|pull)/, until: wait.p }
+    at.slow = { about: /cp_(links|pull)/, until: wait.p }
     link.go()
     await vi.waitFor(() => expect(useTheirs.getState().at.busy).toBe(true))
     const going = c.beSomebody('boss')
@@ -651,7 +388,7 @@ describe('what was going on as they went in, or came out', () => {
     same()
     link.go()
     await vi.waitFor(() => expect(useTheirs.getState().at.busy).toBe(false), 20000)
-    expect([...new Set(put.filter((x) => x.name).map((x) => x.name))]).toEqual(['Own Customer'])
+    expect([...new Set(at.put.filter((x) => x.name).map((x) => x.name))]).toEqual(['Own Customer'])
   }, 120000)
 
   it.each([
@@ -660,7 +397,7 @@ describe('what was going on as they went in, or came out', () => {
   ])('has whatever is being sent to their own account get there first, %s, or lets nobody in', async (_, about, send) => {
     const { usePapers } = c
     const wait = until()
-    slow = { about, until: wait.p }
+    at.slow = { about, until: wait.p }
     let answered = false
     const sent = Promise.resolve(send()).then(() => (answered = true))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
@@ -693,7 +430,7 @@ describe('what was going on as they went in, or came out', () => {
     const { db } = one.api
     // how they stand, and what has been asked of them, is not answered before somebody else is there
     const wait = until()
-    slow = { about: /\/rest\/v1\/(requests|rpc\/standing)/, until: wait.p, begun }
+    at.slow = { about: /\/rest\/v1\/(requests|rpc\/standing)/, until: wait.p, begun }
     const asking = [one.api.check(), lookForRequests()]
     await c.beSomebody('free')
     await lookForRequests()
@@ -732,7 +469,7 @@ describe('what was going on as they went in, or came out', () => {
     }
     // the letters that it is written in are a while in coming
     const wait = until()
-    slow = { about: /\.ttf$/, until: wait.p }
+    at.slow = { about: /\.ttf$/, until: wait.p }
     const making = [lookAtPdf(await open()), showDoorChart()]
     await c.stopTrying()
     wait.over()
