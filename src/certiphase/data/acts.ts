@@ -86,11 +86,12 @@ export function takeOut<T extends keyof typeof GOES_BY>(t: T, row: Tables[T]): (
 }
 // ── tasks ──
 
-/** Say of a task that it is done, or that it is not. What comes back takes that back. */
+/** Say of a task that it is done, or that it is not. What comes back takes that back. On a private one it is whoever says so who has done it. */
 export function answer(t: Turn, said: 'done' | 'not', note = ''): () => void {
   const id = t.done?.id ?? turnId('done', t.todo, t.who, t.due)
-  if (t.done) set('dones', id, { said, note })
-  else add('dones', { id, todo_id: t.todo.id, staff_id: t.who, due_on: t.due, said, note })
+  const who = t.todo.private ? useCp.getState().me.id : t.who
+  if (t.done) set('dones', id, { said, note, ...(who === t.done.staff_id ? {} : { staff_id: who }) })
+  else add('dones', { id, todo_id: t.todo.id, staff_id: who, due_on: t.due, said, note })
   return () => (t.done ? set('dones', id, { said: t.done.said, note: t.done.note }) : del('dones', id))
 }
 /** Sign one off, send it back, or take back whichever it was. */

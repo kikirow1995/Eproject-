@@ -22,7 +22,7 @@ import { renewalJob, renewals } from '../../certiphase/model/renewals'
 import { toSignOff, turnId, turnsNow } from '../../certiphase/model/todos'
 import type { ID, Job, Table, Tables } from '../../certiphase/model/types'
 import { addDays, addMonths, at, dayOf, monday, today, weekday } from '../../certiphase/model/when'
-import { PRIYA, SAM, team, TOM } from './now'
+import { ALEX, PRIYA, SAM, team, TOM } from './now'
 import { madeUp } from './pictures'
 import { isThere, settled } from './visit'
 
@@ -233,9 +233,9 @@ const DOES: Record<string, () => unknown> = {
     const now = the(ratesOf(all(), SAM).at(-1), 'rate of Sam’s')
     add('rates', { staff_id: SAM, from_on: today(), hour_pence: now.hour_pence + 50, cost_pence: now.cost_pence + 60 })
   },
-  'certiphase/task': () => add('todos', { title: 'Return the spare RCBOs', about: 'To the store, with the label on.', staff: [SAM], every: 'once', days: [], starts_on: ahead(3), ends_on: null, photo: false, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '' }),
+  'certiphase/task': () => add('todos', { title: 'Return the spare RCBOs', about: 'To the store, with the label on.', staff: [SAM], every: 'once', days: [], starts_on: ahead(3), ends_on: null, photo: false, private: false, told: true, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '' }),
   'certiphase/pass'() {
-    const t = the(toSignOff(all())[0], 'task to sign off')
+    const t = the(toSignOff(all(), ALEX)[0], 'task to sign off')
     add('passes', { id: turnId('pass', t.todo, t.who, t.due), todo_id: t.todo.id, staff_id: t.who, due_on: t.done?.due_on ?? t.due, passed: true, reply: '' })
   },
   'certiphase/measure'() {

@@ -1,10 +1,11 @@
 // When a task comes round, how each of those times stands, and what it holds back.
 
 import { describe, expect, it } from 'vitest'
-import { carry, type Op, refusal, type Who } from '../data/rules'
+import { carry, type Op, refusal, visibleTo, type Who } from '../data/rules'
 import { marksOf, resultFor } from './bonus'
 import { handedOf, moves, startFrom } from './handed'
-import { dueDays, howOften, isOver, neededFor, nextDue, pastOf, tasksOf, toSignOff, turnId, turnOn, turnsNow } from './todos'
+import { below, couldBeAbove, tree } from './ranks'
+import { canChange, canSign, dueDays, howOften, isOver, neededFor, nextDue, pastOf, tasksOf, toSignOff, turnId, turnOn, turnsNow } from './todos'
 import { type All, type HandedItem, nothing, type Table, type Todo } from './types'
 import { addDays, today } from './when'
 
@@ -90,7 +91,7 @@ describe('how a task stands', () => {
     expect(c.do(sam, 'add', 'files', 'f', { staff_id: 'sam', kind: 'photo', path: 'staff/sam/1.jpg', for_id: done })).toBeUndefined()
     expect(c.do(sam, 'add', 'dones', done, row)).toBeUndefined()
     expect(t().state).toBe('said')
-    expect(toSignOff(c.all).map((x) => [x.todo.id, x.who])).toEqual([['van', 'sam']])
+    expect(toSignOff(c.all, 'boss').map((x) => [x.todo.id, x.who])).toEqual([['van', 'sam']])
     expect(c.told('boss')).toEqual(['Sam completed: van'])
     const tick = turnId('pass', find(c, 'van'), 'sam', today())
     expect(c.do(sam, 'add', 'passes', tick, { ...row, passed: true })).toMatch(/permission/)
@@ -107,7 +108,8 @@ describe('how a task stands', () => {
     const c = company()
     c.task('jos', { staff: ['jo'], photo: false })
     expect(c.do(sam, 'add', 'dones', 'd', { todo_id: 'jos', staff_id: 'sam', due_on: today(), said: 'done' })).toMatch(/permission/)
-    expect(c.do(sam, 'add', 'todos', 'x', { title: 'x' })).toMatch(/permission/)
+    expect(c.do(sam, 'add', 'todos', 'x', { title: 'x' })).toMatch(/Choose who/)
+    expect(c.do(sam, 'add', 'todos', 'x', { title: 'x', staff: ['jo'] })).toMatch(/people who are below you/)
   })
   it('is late until it comes round again, and then missed', () => {
     const c = company()
@@ -227,7 +229,7 @@ describe('what the creator asks of themselves', () => {
     c.task('quote', { staff: ['boss'], photo: false })
     say(c, boss, 'quote', today())
     expect(turnOn(c.all, find(c, 'quote'), 'boss', today()).state).toBe('met')
-    expect([tasksOf(c.all, 'boss'), toSignOff(c.all), pastOf(c.all, 'boss', addDays(today(), -30)).length]).toEqual([[], [], 1])
+    expect([tasksOf(c.all, 'boss'), toSignOff(c.all, 'boss'), pastOf(c.all, 'boss', addDays(today(), -30)).length]).toEqual([[], [], 1])
     c.do(boss, 'del', 'dones', turnId('done', find(c, 'quote'), 'boss', today()))
     expect(tasksOf(c.all, 'boss').map((t) => t.state)).toEqual(['todo'])
   })
@@ -245,7 +247,88 @@ describe('what the creator asks of themselves', () => {
     say(c, boss, 'stock', today())
     say(c, sam, 'stock', today())
     expect(['boss', 'sam'].map((w) => turnOn(c.all, find(c, 'stock'), w, today()).state)).toEqual(['met', 'said'])
-    expect(toSignOff(c.all).map((t) => t.who)).toEqual(['sam'])
+    expect(toSignOff(c.all, 'boss').map((t) => t.who)).toEqual(['sam'])
     expect(Object.keys(c.all.awards)).toEqual([])
+  })
+})
+
+describe('a private task', () => {
+  const done = (c: ReturnType<typeof company>, me: Who, id: string, more: Record<string, unknown> = {}) => {
+    const t = find(c, id)
+    return c.do(me, 'add', 'dones', turnId('done', t, me.id, today()), { todo_id: id, staff_id: me.id, due_on: today(), said: 'done', ...more })
+  }
+  const sees = (c: ReturnType<typeof company>, me: Who) => Object.keys(visibleTo(c.all, me).todos)
+  it('is seen by nobody but whoever made it, the creator included, and is over with once they say so', () => {
+    const c = company()
+    expect(c.do(sam, 'add', 'todos', 'own', { title: 'Renew my card', private: true, photo: false, starts_on: today(), told: true })).toBeUndefined()
+    expect([sees(c, sam), sees(c, boss), sees(c, { id: 'jo', boss: false })]).toEqual([['own'], [], []])
+    expect([c.told('boss'), c.told('jo')]).toEqual([[], []])
+    expect(tasksOf(c.all, 'sam').map((t) => t.todo.id)).toEqual(['own'])
+    expect(tasksOf(c.all, 'jo')).toEqual([])
+    // it asks for nothing to show for it, as there is nobody to show
+    expect(done(c, sam, 'own')).toBeUndefined()
+    expect(turnOn(c.all, find(c, 'own'), 'sam', today()).state).toBe('met')
+    expect([toSignOff(c.all, 'sam'), toSignOff(c.all, 'boss'), toSignOff(c.all, 'boss', today(), true)]).toEqual([[], [], []])
+  })
+  it('is shared with whoever its maker chooses, completed with words or a photo, and signed off by its maker', () => {
+    const c = company()
+    c.task('gift', { private: true, photo: false, staff: [], starts_on: today(), told: true })
+    expect(sees(c, sam)).toEqual([])
+    c.do(boss, 'set', 'todos', 'gift', { staff: ['sam'] })
+    expect([sees(c, sam), sees(c, { id: 'jo', boss: false })]).toEqual([['gift'], []])
+    expect(c.told('sam').some((w) => /shared a task with you: gift/.test(w))).toBe(true)
+    expect(done(c, sam, 'gift')).toMatch(/Say what was done, or add a photo/)
+    expect(done(c, sam, 'gift', { note: 'Ordered, here on Friday' })).toBeUndefined()
+    const t = turnOn(c.all, find(c, 'gift'), 'boss', today())
+    expect([t.state, t.who, t.done?.note]).toEqual(['said', 'sam', 'Ordered, here on Friday'])
+    expect(toSignOff(c.all, 'boss').map((x) => x.todo.id)).toEqual(['gift'])
+    expect(toSignOff(c.all, 'sam')).toEqual([])
+    const pass = turnId('pass', find(c, 'gift'), 'sam', today())
+    expect(c.do(sam, 'add', 'passes', pass, { todo_id: 'gift', staff_id: 'sam', due_on: today(), passed: true })).toMatch(/permission/)
+    expect(c.do(boss, 'add', 'passes', pass, { todo_id: 'gift', staff_id: 'sam', due_on: today(), passed: true })).toBeUndefined()
+    expect(turnOn(c.all, find(c, 'gift'), 'sam', today()).state).toBe('met')
+    // and it can be kept to themselves again
+    c.do(boss, 'set', 'todos', 'gift', { staff: [] })
+    expect(sees(c, sam)).toEqual([])
+    expect(c.told('sam').filter((w) => /gift/.test(w))).toEqual([])
+  })
+  it('that somebody shares with somebody else is not for the creator to see', () => {
+    const c = company()
+    c.do(sam, 'add', 'todos', 'own', { title: 'Lift to the yard', private: true, staff: ['jo'], starts_on: today() })
+    expect([sees(c, boss), sees(c, { id: 'jo', boss: false })]).toEqual([[], ['own']])
+    expect(canSign(c.all, find(c, 'own'), 'boss')).toBe(false)
+    c.do(sam, 'set', 'todos', 'own', { staff: ['jo', 'boss'] })
+    expect(canSign(c.all, find(c, 'own'), 'boss')).toBe(true)
+  })
+})
+
+describe('who is above whom', () => {
+  const chain = () => {
+    const c = company()
+    c.do(boss, 'add', 'staff', 'kim', { name: 'Kim Reed' })
+    c.do(boss, 'set', 'staff', 'jo', { above: 'sam' })
+    c.do(boss, 'set', 'staff', 'kim', { above: 'jo' })
+    return c
+  }
+  it('lets somebody send a task to anybody below them, at any depth, and to nobody else', () => {
+    const c = chain()
+    const jo = { id: 'jo', boss: false }
+    expect([...below(c.all, 'sam')].sort()).toEqual(['jo', 'kim'])
+    expect(c.do(sam, 'add', 'todos', 'deep', { title: 'Sweep up', photo: false, staff: ['kim'], starts_on: today() })).toBeUndefined()
+    expect(c.do(jo, 'add', 'todos', 'up', { title: 'Sweep up', staff: ['sam'] })).toMatch(/people who are below you/)
+    expect(c.told('kim')).toEqual(['New task from Sam: Sweep up'])
+    // whoever asked signs it off, and so can the creator, who is told that it waits for somebody else
+    c.do({ id: 'kim', boss: false }, 'add', 'dones', turnId('done', find(c, 'deep'), 'kim', today()), { todo_id: 'deep', staff_id: 'kim', due_on: today(), said: 'done', note: 'Done' })
+    expect([toSignOff(c.all, 'sam').length, toSignOff(c.all, 'boss').length, toSignOff(c.all, 'boss', today(), true).length, toSignOff(c.all, 'jo').length]).toEqual([1, 0, 1, 0])
+    expect(c.told('sam')).toContain('Kim completed: Sweep up')
+    expect(canChange(c.all, find(c, 'deep'), 'boss')).toBe(true)
+  })
+  it('never goes round in a ring, and is only for the creator to change', () => {
+    const c = chain()
+    expect(c.do(boss, 'set', 'staff', 'sam', { above: 'kim' })).toMatch(/below them/)
+    c.do({ id: 'kim', boss: false }, 'set', 'staff', 'kim', { above: null, phone: '07700 900222' })
+    expect([c.all.staff.kim.above, c.all.staff.kim.phone]).toEqual(['jo', '07700 900222'])
+    expect(couldBeAbove(c.all, 'sam').map((s) => s.id)).not.toContain('kim')
+    expect(tree(c.all).map((b) => [b.who.id, b.under.map((u) => [u.who.id, u.under.map((v) => v.who.id)])])).toEqual([['sam', [['jo', ['kim']]]]])
   })
 })

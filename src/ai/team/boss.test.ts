@@ -397,15 +397,15 @@ describe('people', () => {
   })
   it('signs off what somebody has done, or sends it back with the reason', async () => {
     const { toSignOff } = await import('../../certiphase/model/todos')
-    const n = toSignOff(a.all()).length
+    const n = toSignOff(a.all(), a.me.id).length
     expect(n).toBeGreaterThan(0)
-    const id = `k:${toSignOff(a.all())[0].todo.id.slice(-6)}`
+    const id = `k:${toSignOff(a.all(), a.me.id)[0].todo.id.slice(-6)}`
     expect((await a.run('cp_task', { do: 'return', id })).text).toMatch(/Say what is not right/)
     const back = await a.run('cp_task', { do: 'return', id, note: 'The photo is of another van.' })
     expect(back.wrong, back.text).toBeFalsy()
-    expect(toSignOff(a.all()).length).toBe(n - 1)
+    expect(toSignOff(a.all(), a.me.id).length).toBe(n - 1)
     await a.undo()
-    expect(toSignOff(a.all()).length).toBe(n)
+    expect(toSignOff(a.all(), a.me.id).length).toBe(n)
   })
   it('answers a request for leave, and says what is in the calendar then', async () => {
     const l = Object.values(a.all().leave).find((x) => x.state === 'asked')!

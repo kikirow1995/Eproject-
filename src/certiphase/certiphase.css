@@ -1094,6 +1094,56 @@
   padding: 9px 16px;
   text-align: left;
 }
+/* who reports to whom: each under whoever they report to, with a line down to them */
+.cp-tree ul {
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+}
+.cp-tree li {
+  position: relative;
+  padding-top: 8px;
+}
+.cp-tree li::before,
+.cp-tree li::after {
+  content: '';
+  position: absolute;
+  left: -12px;
+  background: var(--line-2);
+}
+.cp-tree li::before {
+  top: 0;
+  width: 2px;
+  height: 100%;
+}
+.cp-tree li:last-child::before {
+  height: 36px;
+}
+.cp-tree li::after {
+  top: 34px;
+  width: 12px;
+  height: 2px;
+}
+.cp-twig {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 460px;
+  min-height: 52px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  text-align: left;
+}
+.cp-twig > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+button.cp-twig:hover {
+  background: var(--well);
+}
 .cp-item + .cp-item,
 .cp-list > * + li > .cp-item,
 .cp-list > * + div > .cp-item {

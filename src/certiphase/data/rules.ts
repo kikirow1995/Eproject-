@@ -10,8 +10,10 @@ import { paidBy } from '../model/bonus'
 import { goesOn, nextAt, numberAt } from '../model/jobs'
 import { invoiced } from '../model/charge'
 import { owed, paidInFull, pounds } from '../model/money'
+import { quoteNumber } from '../model/quote'
+import { below } from '../model/ranks'
 import { inTurn, rateOn } from '../model/rates'
-import { howOften, peopleFor } from '../model/todos'
+import { canChange, canSign, howOften, isAlone, isFor, isTheirsToSign, peopleFor } from '../model/todos'
 import { type Alert, type All, type AsFiled, type Bonus, type Client, type Cost, type Done, type Handover, type ID, type Job, type Kit, type Logged, type Moment, type Pass, type Rate, type Row, type Scene, type Status, type Table, TABLES, type Tables, type Time, type Todo, type Visit, type Withheld } from '../model/types'
 import { between, dayOf, short, timeOf, today } from '../model/when'
 
@@ -27,7 +29,7 @@ const c = choicesOf(undefined)
 /** A new one of each, before anything has been put in it: the same as the database starts them with. */
 const BLANK: { [T in Table]: () => Bare<T> } = {
   settings: () => ({ job_prefix: 'CP-', job_year: true, job_digits: 4, job_next: 1, job_restart: true, job_counted: new Date().getFullYear(), data: {} }),
-  staff: () => ({ name: '', title: '', phone: '', colour: 0, photo: null, boss: false, active: true }),
+  staff: () => ({ name: '', title: '', phone: '', colour: 0, photo: null, boss: false, active: true, above: null }),
   people: () => ({ email: '', started_on: null, left_on: null, days: c.day.days, day_start: c.day.start, day_end: c.day.end, break_mins: c.day.break_mins, leave_days: c.leave.days, leave_extra: {}, address: '', postcode: '', kin_name: '', kin_phone: '', kin_is: '', sizes: {} }),
   pay: () => ({ hour_pence: 0, cost_pence: 0, shown: false }),
   rates: () => ({ staff_id: '', from_on: today(), hour_pence: 0, cost_pence: 0 }),
@@ -42,7 +44,7 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   visits: () => ({ job_id: null, kind: 'job', title: '', starts: '', ends: '', all_day: false, staff: [], notes: '', by_id: null }),
   times: () => ({ staff_id: '', job_id: null, kind: 'job', starts: '', ends: null, break_mins: 0, outcome: null, note: '', state: 'open', query: '', agreed_by: null, agreed_at: null }),
   notes: () => ({ job_id: '', text: '', outcome: null, hidden: false, by_id: null }),
-  files: () => ({ job_id: null, staff_id: null, kind: 'photo', path: '', thumb: null, name: '', type: '', size: 0, caption: '', hidden: false, must_read: false, for_id: null, by_id: null }),
+  files: () => ({ job_id: null, staff_id: null, kind: 'photo', path: '', thumb: null, name: '', type: '', size: 0, caption: '', hidden: false, must_read: false, for_id: null, todo_id: null, by_id: null }),
   bills: () => ({ supplier: '', number: '', dated: null, net_pence: null, vat_pence: null, state: 'new', card: false, note: '', job_id: null, record_only: false, file_id: null, pages: [], by_id: null }),
   materials: () => ({ job_id: '', bill_id: null, name: '', code: '', qty: 1, unit: '', pence: null, state: 'used', by_id: null }),
   certs: () => ({ job_id: null, client_id: null, kind: '', number: '', outcome: null, issued_on: null, next_on: null, file_id: null, eproject: null, superseded: false, asked_on: null, by_id: null }),
@@ -56,7 +58,7 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   awards: () => ({ staff_id: '', bonus_id: null, title: '', note: '', pence: 0, paid_by: 'wages', paid_how: '', from_on: null, to_on: null, paid_on: null, by_id: null }),
   withheld: () => ({ bonus_id: '', staff_id: '', from_on: '' }),
   reviews: () => ({ job_id: null, staff: [], stars: 5, text: '', who: '', place: '', on_day: today() }),
-  todos: () => ({ title: '', about: '', staff: [], every: 'once', days: [], starts_on: today(), ends_on: null, since: {}, photo: true, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '', by_id: null }),
+  todos: () => ({ title: '', about: '', private: false, told: false, staff: [], every: 'once', days: [], starts_on: today(), ends_on: null, since: {}, photo: true, bonus_id: null, pence: 0, paid_by: 'wages', paid_how: '', by_id: null }),
   dones: () => ({ todo_id: '', staff_id: '', due_on: today(), said: 'done', note: '', said_at: new Date().toISOString() }),
   passes: () => ({ todo_id: '', staff_id: '', due_on: today(), passed: true, reply: '', ticked_at: new Date().toISOString(), by_id: null }),
   posts: () => ({ title: '', text: '', staff: [], pinned: false, must_read: false, file_id: null, by_id: null }),
@@ -67,9 +69,10 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   costs: () => ({ staff_id: '', kind: 'other', on_day: today(), pence: 0, vat_pence: null, miles: null, job_id: null, record_only: false, note: '', file_id: null, pages: [], state: 'asked', reply: '', decided_at: null, paid_on: null }),
   alerts: () => ({ to_id: '', kind: '', title: '', text: '', page: '', ref: null, at: new Date().toISOString(), read_at: null }),
   log: () => ({ job_id: '', by_id: null, what: 'made', detail: '', was: null, returns: null }),
+  quotes: () => ({ number: '', client_id: null, title: '', about: '', address: '', postcode: '', lines: [], vat_rate: null, reverse_rate: null, made_on: today(), until_on: null, terms: '', state: 'draft', sent_on: null, decided_on: null, job_id: null, by_id: null }),
 }
 /** These say who made them. */
-const SIGNED = new Set<Table>(['jobs', 'payments', 'charges', 'tasks', 'visits', 'notes', 'files', 'bills', 'materials', 'certs', 'ticks', 'awards', 'todos', 'passes', 'handovers', 'posts'])
+const SIGNED = new Set<Table>(['jobs', 'payments', 'charges', 'tasks', 'visits', 'notes', 'files', 'bills', 'materials', 'certs', 'ticks', 'awards', 'todos', 'passes', 'handovers', 'posts', 'quotes'])
 /** What goes by something else, and by which of its boxes. It lets go of that once it has been deleted, here and in the account: the link of a client stays, with nobody beside it, so that they are not brought back. */
 export const GOES_BY = {
   clients: [['links', 'client_id']],
@@ -138,11 +141,14 @@ const isTicked = (all: All, answer: ID | null) => {
   return !!a && Object.values(all.ticks).some((t) => t.passed && sameMark(t, a))
 }
 type Told = Pick<Done, 'todo_id' | 'staff_id' | 'due_on'>
-/** The same for a task. One that is done once is signed off whatever day it was then due. */
-const isPassed = (all: All, d: Told | undefined) => !!d && Object.values(all.passes).some((p) => p.passed && p.todo_id === d.todo_id && p.staff_id === d.staff_id && (p.due_on === d.due_on || all.todos[d.todo_id]?.every === 'once'))
-const isTheirs = (t: Todo | undefined, who: ID) => !!t && (!t.staff.length || t.staff.includes(who))
+/** What has been said back about a task. One that is done once is signed off whatever day it was then due, and a private one whoever did it. */
+const passOf = (all: All, d: Told) => Object.values(all.passes).find((p) => p.todo_id === d.todo_id && (all.todos[d.todo_id]?.private || p.staff_id === d.staff_id) && (p.due_on === d.due_on || all.todos[d.todo_id]?.every === 'once'))
+const isPassed = (all: All, d: Told | undefined) => !!d && !!passOf(all, d)?.passed
+/** The tasks of which somebody sees all that is said and shown: what they have asked for, a private one that they are in on and, for the creator, every one that is not private. */
+const isOpenTo = (t: Todo | undefined, me: Who) => !!t && (t.by_id === me.id || (t.private ? t.staff.includes(me.id) : me.boss))
 const NOT_YOURS = 'You do not have permission to make that change, so it has been undone.'
 const REPLIED = 'Your manager has replied to this, so you can change it but not withdraw it.'
+const NOT_BELOW = 'You can only send tasks to people who are below you.'
 const ago = (then: Moment, now: Moment) => Date.parse(now) - Date.parse(then)
 /** The last time that how a job stands was changed. Of two at the same moment, the one that says how it stands now. */
 export const lastChange = (all: All, j: Job): Logged | undefined =>
@@ -158,11 +164,46 @@ const setsBack = (all: All, l: Logged | undefined, j: Job, to: Status, me: Who, 
   !!l && l.detail === j.status && l.returns !== null && ago(l.created_at, now) < 600000 && (l.by_id === me.id || (j.status === 'finished' && j.finished_by === me.id)) && (to === l.was || (j.status === 'finished' && to === 'unfinished')) &&
   (to !== 'booked' || !Object.values(all.visits).some((v) => v.job_id === j.id && ago(l.created_at, v.updated_at) >= 0))
 
+/** The same for a task and what is said of it, which goes by who asked for it as much as by who the creator is. */
+function taskRefusal(all: All, op: Op & { t: 'todos' | 'dones' | 'passes' }, me: Who): string | undefined {
+  if (op.do === 'del' && !all[op.t][op.key]) return undefined
+  if (op.t === 'todos') {
+    const old = all.todos[op.key] as Todo | undefined
+    if (old && !canChange(all, old, me.id)) return NOT_YOURS
+    if (op.do === 'del') return undefined
+    const t = { ...BLANK.todos(), ...old, ...op.row } as Todo
+    if (t.private || me.boss) return t.private && old && old.by_id !== me.id ? NOT_YOURS : undefined
+    if (!t.staff.length) return 'Choose who this task is for.'
+    const ids = below(all, me.id)
+    return t.staff.some((s) => s !== me.id && !ids.has(s) && !(old && !old.private && old.staff.includes(s))) ? NOT_BELOW : undefined
+  }
+  const was = all[op.t][op.key] as Done | Pass | undefined
+  const x = { ...was, ...(op.do === 'del' ? {} : op.row) } as Done & Pass
+  const t = all.todos[x.todo_id] as Todo | undefined
+  if (op.t === 'passes') return t && canSign(all, t, me.id) ? undefined : NOT_YOURS
+  if (!t || (t.private ? !isOpenTo(t, me) : !me.boss && (x.staff_id !== me.id || (op.do !== 'del' && !isFor(all, t, me.id))))) return NOT_YOURS
+  const back = passOf(all, x)
+  if (t.private && was && was.staff_id !== x.staff_id && (was as Done).said === 'done' && !(back && !back.passed && back.ticked_at >= (was as Done).said_at)) return `${all.staff[was.staff_id]?.name.trim().split(' ')[0] || 'An employee'} has already completed this task.`
+  if (!me.boss && back?.passed) return 'This task has been signed off, so it can no longer be changed.'
+  if (op.do === 'del') return me.boss ? undefined : x.staff_id !== me.id ? NOT_YOURS : back ? REPLIED : undefined
+  if (x.said !== 'done') return undefined
+  const shown = Object.values(all.files).some((f) => f.for_id === op.key && (t.private || f.staff_id === x.staff_id))
+  if (t.photo && !shown && !me.boss) return 'This task needs a photo before it can be sent as completed.'
+  return t.told && !shown && !x.note?.trim() && !isAlone(t) ? 'Say what was done, or add a photo, before this is sent as completed.' : undefined
+}
+
 /** Why something cannot be done, in the words that the database would use. The demo and the tests go by it: for real the database says so itself. */
 export function refusal(all: All, op: Op, me: Who): string | undefined {
   const old = all[op.t][op.key] as never as Record<string, never> | undefined
   if (op.do === 'del' && op.t === 'jobs' && all.jobs[op.key]?.status === 'closed') return 'This job is in the archive. Restore it before deleting it.'
   if (op.do === 'del' && op.t === 'clients' && (Object.values(all.jobs).some((j) => j.client_id === op.key) || Object.values(all.certs).some((c) => c.client_id === op.key))) return 'This client has jobs or certificates on record, so they cannot be deleted. Archive the client instead.'
+  if (op.do === 'del' && op.t === 'clients' && Object.values(all.quotes).some((q) => q.client_id === op.key)) return 'This client has quotes on record, so they cannot be deleted. Archive the client instead.'
+  if (op.t === 'todos' || op.t === 'dones' || op.t === 'passes') return taskRefusal(all, op as Parameters<typeof taskRefusal>[1], me)
+  if (op.t === 'files' && op.do === 'add' && op.row.todo_id) {
+    const t = all.todos[op.row.todo_id as ID] as Todo | undefined
+    if (!t || (!isFor(all, t, me.id) && !(me.boss && !t.private)) || (t.private && !String(op.row.path).startsWith(`tasks/${t.id}/`))) return 'You do not have permission to add that file.'
+  }
+  if (op.t === 'staff' && op.do !== 'del' && op.row.above && me.boss && (op.row.above === op.key || below(all, op.key).has(op.row.above as ID)) && !all.staff[op.key]?.boss) return 'Somebody cannot report to a person who is below them.'
   if (op.t === 'handovers' && op.do !== 'add') {
     const h = all.handovers[op.key]
     if (h?.signed_at) return op.do === 'del' ? 'A signed equipment list is kept as a record, so it cannot be deleted.' : 'This equipment list has been signed, so it can no longer be changed. Make a new version of it instead.'
@@ -173,7 +214,7 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
   // they are made, changed and taken away on the build: here they are ticked
   if (op.t === 'scenes' && (op.do !== 'set' || Object.keys(op.row).some((k) => k !== 'done_at' && k !== 'done_by'))) return NOT_YOURS
   if (me.boss) return undefined
-  if (op.t === 'rates' || op.t === 'client_notes' || op.t === 'withheld') return NOT_YOURS
+  if (op.t === 'rates' || op.t === 'client_notes' || op.t === 'withheld' || op.t === 'quotes') return NOT_YOURS
   const now = op.at ?? new Date().toISOString()
   const job = op.t === 'jobs' ? all.jobs[op.key] : undefined
   if (job && op.do === 'set' && op.row.status && op.row.status !== job.status) {
@@ -183,14 +224,7 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
   // gone already, on another device
   if (op.do === 'del' && !old) return undefined
   if (op.t === 'seen' && op.do === 'del' && ago(all.seen[op.key].updated_at, now) > 86400000 && (all.files[all.seen[op.key].what] ?? all.posts[all.seen[op.key].what])?.must_read) return 'You confirmed that you had read this, so that stays on record.'
-  if (op.t === 'todos' || op.t === 'passes' || (op.t === 'handovers' && (op.do !== 'set' || all.handovers[op.key]?.staff_id !== me.id))) return NOT_YOURS
-  if (op.t === 'dones') {
-    const d = { ...old, ...(op.do === 'del' ? {} : op.row) } as never as Tables['dones']
-    if (d.staff_id !== me.id || (op.do !== 'del' && !isTheirs(all.todos[d.todo_id], me.id))) return NOT_YOURS
-    if (isPassed(all, d)) return 'This task has been signed off, so it can no longer be changed.'
-    if (op.do === 'del') return Object.values(all.passes).some((p) => p.todo_id === d.todo_id && p.staff_id === d.staff_id && (p.due_on === d.due_on || all.todos[d.todo_id]?.every === 'once')) ? REPLIED : undefined
-    if (d.said === 'done' && all.todos[d.todo_id].photo && !Object.values(all.files).some((f) => f.for_id === op.key && f.staff_id === me.id)) return 'This task needs a photo before it can be sent as completed.'
-  }
+  if ((op.t === 'handovers' && (op.do !== 'set' || all.handovers[op.key]?.staff_id !== me.id))) return NOT_YOURS
   if (op.t === 'ticks' || op.t === 'payments' || op.t === 'charges' || op.t === 'links') return NOT_YOURS
   if (op.do !== 'add' && ['tasks', 'scenes', 'notes', 'files', 'materials', 'certs', 'bills'].includes(op.t) && old?.job_id && all.jobs[old.job_id]?.status === 'closed') return 'This job has been archived, so its records can no longer be changed. Speak to your manager if something needs correcting.'
   if (op.do !== 'add' && op.t === 'files' && (isTicked(all, old?.for_id ?? null) || isPassed(all, all.dones[old?.for_id ?? '']))) return 'This has been signed off, so its photos can no longer be changed.'
@@ -321,8 +355,22 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
 
   const todoCalled = (id: ID) => d.all.todos[id]?.title || 'A task'
   const todoWhen = (x: Todo) => (x.every === 'once' ? `Due ${short(x.starts_on)}` : `${howOften(x)}, next due ${short(x.starts_on)}`)
-  const didIt = (x: Done) => tellBoss('task', `${firstName(d, x.staff_id)} ${x.said === 'done' ? 'completed' : 'did not complete'}: ${todoCalled(x.todo_id)}`, x.note || (x.said === 'done' ? 'Ready for you to check and sign off' : 'No reason was given'), 'tasks', x.id)
-  const passed = (x: Pass) => tell(x.staff_id, 'task', `${x.passed ? 'Signed off' : 'Returned to you'}: ${todoCalled(x.todo_id)}`, x.reply, 'tasks', x.id)
+  const byBoss = (x: Todo | undefined) => !x?.by_id || !d.all.staff[x.by_id] || d.all.staff[x.by_id].boss
+  const sharedWith = (all: All, x: Todo) => peopleFor(all, x).filter((s) => !x.private || s.id !== x.by_id)
+  const newTask = (x: Todo) => (x.private ? `${firstName(d, x.by_id)} shared a task with you` : byBoss(x) ? 'New task' : `New task from ${firstName(d, x.by_id)}`)
+  const didIt = (x: Done) => {
+    const head = `${firstName(d, x.staff_id)} ${x.said === 'done' ? 'completed' : 'did not complete'}: ${todoCalled(x.todo_id)}`
+    const words = x.note || (x.said === 'done' ? 'Ready for you to check and sign off' : 'No reason was given')
+    // whoever asked for it is the one who is waiting
+    const t = d.all.todos[x.todo_id]
+    if (t && (t.private || (!byBoss(t) && isTheirsToSign(d.all, t, t.by_id!) && d.all.staff[t.by_id!].active))) tell(t.by_id, 'task', head, words, 'tasks', x.id)
+    else tellBoss('task', head, words, 'tasks', x.id)
+  }
+  const passed = (x: Pass) => {
+    const t = d.all.todos[x.todo_id] as Todo | undefined
+    tell(x.staff_id, 'task', `${x.passed ? 'Signed off' : 'Returned to you'}: ${todoCalled(x.todo_id)}`, x.reply, 'tasks', x.id)
+    if (t && t.by_id !== x.staff_id && !byBoss(t)) tell(t.by_id, 'task', `${x.passed ? 'Signed off' : 'Returned'} by ${firstName(d, me.id)}: ${t.title}`, x.reply, 'tasks', x.id)
+  }
   /** Not told of by itself where it is on the list that they are to sign. */
   const given = (k: Kit) => {
     if (k.staff_id && !d.list('handovers').some((h) => h.staff_id === k.staff_id && h.items.some((i) => i.kit_id === k.id))) tell(k.staff_id, 'kit', `Assigned to you: ${k.name}`, k.ident, 'kit', k.id)
@@ -350,7 +398,7 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'bonuses') for (const x of ['targets', 'counts', 'answers', 'ticks', 'withheld'] as const) for (const r of d.list(x)) if (r.bonus_id === op.key) drop(x, r.id)
     if (t === 'bonuses') for (const r of d.list('todos')) if (r.bonus_id === op.key) d.change('todos', r.id, { bonus_id: null })
     // what they have been awarded for it stays theirs
-    if (t === 'todos') for (const x of ['dones', 'passes'] as const) for (const r of d.list(x)) if (r.todo_id === op.key) drop(x, r.id)
+    if (t === 'todos') for (const x of ['dones', 'passes', 'files'] as const) for (const r of d.list(x)) if (r.todo_id === op.key) drop(x, r.id)
   } else if (op.do === 'add') {
     const row = { ...BLANK[t](), id: op.key, created_at: now, ...op.row, updated_at: now } as Record<string, unknown>
     if (SIGNED.has(t) && (!row.by_id || !me.boss)) row.by_id = me.id
@@ -371,7 +419,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'answers') row.said_at = now
     if (t === 'ticks' || t === 'passes') row.ticked_at = now
     if (t === 'dones') row.said_at = now
-    if (t === 'todos') row.since = {}
+    if (t === 'todos') Object.assign(row, { since: {} }, row.private ? { staff: (row.staff as ID[]).filter((s) => s !== row.by_id) } : {}, me.boss ? {} : { pence: 0, bonus_id: null })
+    if (t === 'quotes' && !row.number) row.number = quoteNumber(d.list('quotes'), dayOf(now))
     if (t === 'handovers') Object.assign(row, { rev: 1, query: '', signed_name: '', signed_rev: null, signed_at: null, signed_by: null, sign_id: null })
     d.put(t, row as unknown as Tables[Table])
   } else {
@@ -389,9 +438,18 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'answers') patch = { ...patch, said_at: now }
     if (t === 'ticks' || t === 'passes') patch = { ...patch, ticked_at: now }
     if (t === 'dones') patch = { ...patch, said_at: now }
-    if (t === 'todos' && patch.staff) {
+    if (t === 'staff' && 'above' in patch) {
+      const { above, ...rest } = patch
+      patch = me.boss ? { ...rest, above: (old as Tables['staff']).boss || d.all.staff[above as ID]?.boss ? null : above } : rest
+    }
+    if (t === 'todos') {
+      const is = { ...(old as Todo), ...patch } as Todo
+      if (!byBoss(is)) patch = { ...patch, pence: 0, bonus_id: null }
+      if (is.private) patch = { ...patch, staff: is.staff.filter((s) => s !== is.by_id) }
+    }
+    if (t === 'todos' && patch.staff && !(patch.private ?? (old as Todo).private) && !(old as Todo).private) {
       const was = peopleFor(from, old as Todo).map((s) => s.id)
-      const more = peopleFor(from, { staff: patch.staff as ID[] }).filter((s) => !was.includes(s.id))
+      const more = peopleFor(from, { ...(old as Todo), staff: patch.staff as ID[] }).filter((s) => !was.includes(s.id))
       patch = { ...patch, since: { ...(old as Todo).since, ...Object.fromEntries(more.map((s) => [s.id, today()])) } }
     }
     if (t === 'handovers') {
@@ -474,6 +532,12 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
       const on = paidInFull(paid, owed(m))
       if (m.paid_on !== on) d.change('money', job, { paid_on: on })
     }
+  }
+  // a private one is signed off for whoever did it
+  if (t === 'passes' && op.do !== 'del') {
+    const x = d.all.passes[op.key]
+    const did = d.all.todos[x.todo_id]?.private && d.list('dones').filter((y) => y.todo_id === x.todo_id && (y.due_on === x.due_on || d.all.todos[x.todo_id].every === 'once')).sort((a, b) => ago(a.said_at, b.said_at))[0]
+    if (did && did.staff_id !== x.staff_id) d.change('passes', x.id, { staff_id: did.staff_id })
   }
   // a task that pays something by itself: that is given as it is signed off, and taken back with it unless it has been paid
   if (t === 'passes') {
@@ -570,8 +634,8 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'bills' && !me.boss) tellBoss('bill', `${by} added ${r.card ? 'a company card receipt' : 'a supplier invoice'}`, `${r.supplier} · ${pounds(Number(r.net_pence) + Number(r.vat_pence))}`, 'bills', op.key)
     if (t === 'answers' && !me.boss) answered(d.all.answers[op.key])
     if (t === 'ticks') ticked(d.all.ticks[op.key])
-    if (t === 'todos') for (const s of peopleFor(d.all, d.all.todos[op.key])) tell(s.id, 'task', `New task: ${todoCalled(op.key)}`, todoWhen(d.all.todos[op.key]), 'tasks', op.key)
-    if (t === 'dones' && !me.boss) didIt(d.all.dones[op.key])
+    if (t === 'todos') for (const s of sharedWith(d.all, d.all.todos[op.key])) tell(s.id, 'task', `${newTask(d.all.todos[op.key])}: ${todoCalled(op.key)}`, todoWhen(d.all.todos[op.key]), 'tasks', op.key)
+    if (t === 'dones') didIt(d.all.dones[op.key])
     if (t === 'passes') passed(d.all.passes[op.key])
     if (t === 'handovers') tell(r.staff_id, 'handover', 'Equipment list to check and sign', held(d.all.handovers[op.key]), 'kit', r.staff_id)
     if (t === 'kit' && r.staff_id) given(d.all.kit[op.key])
@@ -596,14 +660,17 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     if (t === 'ticks' && (r.passed !== o.passed || r.reply !== o.reply)) ticked(d.all.ticks[op.key])
     if (t === 'todos') {
       const [is, was] = [d.all.todos[op.key], old as Todo]
-      const before = peopleFor(from, was).map((s) => s.id)
+      const before = sharedWith(from, was).map((s) => s.id)
       const other = (['title', 'about', 'every', 'days', 'starts_on', 'photo'] as const).some((k) => JSON.stringify(is[k]) !== JSON.stringify(was[k]))
-      for (const s of peopleFor(d.all, is)) {
-        if (!before.includes(s.id)) tell(s.id, 'task', `New task: ${is.title}`, todoWhen(is), 'tasks', is.id)
+      for (const s of sharedWith(d.all, is)) {
+        if (!before.includes(s.id)) tell(s.id, 'task', `${newTask(is)}: ${is.title}`, todoWhen(is), 'tasks', is.id)
         else if (other) tell(s.id, 'task', `Task updated: ${is.title}`, todoWhen(is), 'tasks', is.id)
       }
+      // somebody it is not shared with any more is left with nothing that says what it was
+      const about = (a: Alert) => a.kind === 'task' && !!a.ref && (a.ref === is.id || d.all.dones[a.ref]?.todo_id === is.id || d.all.passes[a.ref]?.todo_id === is.id)
+      if (is.private) for (const a of d.list('alerts')) if (about(a) && !isFor(d.all, is, a.to_id)) d.drop('alerts', a.id)
     }
-    if (t === 'dones' && !me.boss && (r.said !== o.said || r.note !== o.note)) didIt(d.all.dones[op.key])
+    if (t === 'dones' && (r.said !== o.said || r.note !== o.note || r.staff_id !== o.staff_id)) didIt(d.all.dones[op.key])
     if (t === 'passes' && (r.passed !== o.passed || r.reply !== o.reply)) passed(d.all.passes[op.key])
     if (t === 'handovers') {
       const [is, was] = [d.all.handovers[op.key], old as Handover]
@@ -621,14 +688,21 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
   return d.all
 }
 
-/** What somebody can see of it all: the same as the rules in the database. The creator sees everything but what others have been told. */
+/** What somebody can see of it all: the same as the rules in the database. The creator sees everything but what others have been told, and what is private between them. */
 export function visibleTo(all: All, me: Who): All {
   const out = { ...all }
   const keep = <T extends Table>(t: T, ok: (r: Tables[T]) => boolean) => {
     out[t] = Object.fromEntries(Object.entries(all[t]).filter(([, r]) => ok(r as Tables[T]))) as All[T]
   }
   keep('alerts', (r) => r.to_id === me.id)
-  if (me.boss) return out
+  /** Whether they see all that is said and shown of a task. */
+  const openTask = (id: ID | null) => isOpenTo(all.todos[id ?? ''], me)
+  if (me.boss) {
+    keep('todos', (r) => !r.private || openTask(r.id))
+    for (const t of ['dones', 'passes'] as const) keep(t, ((r: Done) => r.staff_id === me.id || openTask(r.todo_id)) as never)
+    keep('files', (r) => !r.todo_id || r.staff_id === me.id || openTask(r.todo_id))
+    return out
+  }
   const mine = new Set(Object.values(all.jobs).filter((j) => j.staff.includes(me.id)).map((j) => j.id))
   const clients = new Set([...mine].map((j) => all.jobs[j].client_id))
   const own = (r: { staff_id: ID | null }) => r.staff_id === me.id
@@ -643,7 +717,7 @@ export function visibleTo(all: All, me: Who): All {
   // one from a day that is still to come is the creator’s to tell them of
   keep('rates', (r) => r.staff_id === me.id && !!all.pay[me.id]?.shown && r.from_on <= today())
   for (const t of ['pay', 'rates'] as const) without(t, () => ['cost_pence'])
-  for (const t of ['money', 'payments', 'charges', 'links', 'client_notes', 'withheld'] as const) keep(t, () => false)
+  for (const t of ['money', 'payments', 'charges', 'links', 'client_notes', 'withheld', 'quotes'] as const) keep(t, () => false)
   out.settings = Object.fromEntries(Object.entries(all.settings).map(([id, s]) => [id, { ...s, data: Object.fromEntries(Object.entries(s.data).filter(([k]) => k !== 'left')) }]))
   const shared = new Set(Object.values(all.bonuses).filter((b) => b.active && b.who === 'team' && forMe(b)).map((b) => b.id))
   for (const t of ['answers', 'ticks'] as const) keep(t, ((r: { staff_id: ID; bonus_id: ID }) => own(r) || shared.has(r.bonus_id)) as never)
@@ -651,17 +725,18 @@ export function visibleTo(all: All, me: Who): All {
   keep('clients', (r) => clients.has(r.id))
   for (const t of ['tasks', 'scenes', 'materials', 'certs', 'log'] as const) keep(t, onJob as never)
   keep('visits', (r) => r.staff.includes(me.id))
-  for (const t of ['times', 'leave', 'targets', 'counts', 'awards', 'seen', 'quals', 'costs', 'dones', 'passes', 'handovers'] as const) keep(t, own as never)
+  for (const t of ['times', 'leave', 'targets', 'counts', 'awards', 'seen', 'quals', 'costs', 'handovers'] as const) keep(t, own as never)
+  for (const t of ['dones', 'passes'] as const) keep(t, ((r: Done) => own(r) || openTask(r.todo_id)) as never)
   keep('notes', (r) => !r.hidden && onJob(r))
   const told = Object.values(all.settings).some((s) => s.data.costs_seen)
   // a scan of an invoice or a receipt says what things cost as plainly as the figures do
   const scans = new Set([...Object.values(all.bills).filter((b) => b.by_id === me.id), ...Object.values(all.costs).filter(own)].flatMap((x) => [x.file_id, ...x.pages]))
-  keep('files', (r) => !r.hidden && ((onJob(r) && (told || (r.kind !== 'invoice' && r.kind !== 'receipt') || r.by_id === me.id || scans.has(r.id))) || own(r) || (!r.job_id && !r.staff_id)))
+  keep('files', (r) => !r.hidden && ((onJob(r) && (told || (r.kind !== 'invoice' && r.kind !== 'receipt') || r.by_id === me.id || scans.has(r.id))) || own(r) || openTask(r.todo_id) || (!r.job_id && !r.staff_id)))
   keep('bills', (r) => r.by_id === me.id || onJob(r))
   if (!told) for (const t of ['bills', 'materials'] as const) without(t, (r) => (r.by_id === me.id ? [] : PRICED[t]!.filter((k) => (r as unknown as Record<string, unknown>)[k] !== null)))
   keep('bonuses', (r) => r.active && forMe(r))
   keep('reviews', (r) => r.staff.includes(me.id))
-  keep('todos', forMe)
+  keep('todos', (r) => r.by_id === me.id || isFor(all, r, me.id))
   keep('posts', forMe)
   keep('kit', (r) => !r.retired)
   return out

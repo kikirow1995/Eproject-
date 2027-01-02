@@ -177,6 +177,8 @@ describe('what somebody who works there may do', () => {
       .join('\n')
     const DOES = { insert: 'add', update: 'set', delete: 'del' } as const
     const theirs = [...sql.matchAll(/create policy "[^"]+" on public\.cp_(\w+) for (insert|update|delete) to authenticated/g)].map((m) => `${m[1]} ${DOES[m[2] as 'insert']}`)
+    // whoever asked for a task signs it off, or thinks better of it, under the one rule
+    if (/create policy "sign off what you asked for" on public\.cp_passes for all/.test(sql)) theirs.push('passes add', 'passes set', 'passes del')
     // a fault is reported through a function of its own
     expect([...new Set([...theirs, 'kit set'])].sort()).toEqual(Object.entries(CREW).flatMap(([t, how]) => Object.keys(how).map((d) => `${t} ${d}`)).sort())
     expect(theirs.length).toBeGreaterThan(35)

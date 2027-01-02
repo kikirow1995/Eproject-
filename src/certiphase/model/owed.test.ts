@@ -6,7 +6,7 @@ import { at } from './when'
 
 // Thursday 4 February 2027. A scheme that was made on Wednesday 6 January pays £20 for three jobs in a week.
 const DAY = '2027-02-04'
-const staff = (id: string, x: Partial<Staff> = {}): Staff => ({ id, created_at: at('2026-11-02', '09:00'), updated_at: '', name: id, title: '', phone: '', colour: 0, photo: null, boss: false, active: true, ...x })
+const staff = (id: string, x: Partial<Staff> = {}): Staff => ({ id, created_at: at('2026-11-02', '09:00'), updated_at: '', name: id, title: '', above: null, phone: '', colour: 0, photo: null, boss: false, active: true, ...x })
 const scheme = (x: Partial<Bonus> = {}): Bonus => ({ id: 'b', created_at: at('2027-01-06', '10:00'), updated_at: at('2027-01-06', '10:00'), name: 'Jobs completed', metric: 'jobs', period: 'week', who: 'each', staff: [], steps: [{ at: 3, pence: 2000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, off_on: null, sort: 0, checks: [], ...x })
 /** So many jobs that somebody finished on a day. */
 const done = (who: string, day: string, n: number): Job[] => Array.from({ length: n }, (_, i) => ({ id: `${who} ${day} ${i}`, status: 'finished', finished_at: at(day, '15:00'), finished_by: who, staff: [who], returns: 0, due_on: null }) as unknown as Job)

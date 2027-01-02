@@ -127,7 +127,7 @@ export function company(now = new Date()): World {
     [JESS, 'Jess Byrne', 'Apprentice, third year', 4, 1180, 1500, 820, { kin_name: 'Maura Byrne', kin_phone: '01632 960 323', kin_is: 'Mum' }],
   ]
   for (const [i, [id, name, title, colour, hour, cost, here, more]] of people.entries()) {
-    put('staff', { id, name, title, phone: `01632 960 11${i}`, colour, boss: id === ALEX }, back(here))
+    put('staff', { id, name, title, phone: `01632 960 11${i}`, colour, boss: id === ALEX, above: id === JESS ? SAM : null }, back(here))
     put('people', { id, email: `${name.split(' ')[0].toLowerCase()}@carter.example`, started_on: addDays(day0, -here), days: [1, 2, 3, 4, 5], day_start: '08:00:00', day_end: '16:30:00', break_mins: 30, leave_days: 28, ...more }, back(here))
     put('pay', { id, hour_pence: hour, cost_pence: cost, shown: id !== JESS }, back(here))
     // what they are paid now is from their last rise, and what they had before it from when they began. Jess went up a year of her apprenticeship in the middle of a month
@@ -438,6 +438,13 @@ export function company(now = new Date()): World {
   const todo = (x: Partial<Todo>) => put('todos', { by_id: ALEX, ...x }, back(30))
   const van = todo({ title: 'Clean and restock the van', about: 'Photograph the load area and the cab.', staff: [SAM, TOM], every: 'week', starts_on: addDays(day0, -14) })
   todo({ title: 'Book the ladder inspection', about: '', staff: [PRIYA], photo: false, starts_on: addDays(day0, 9) })
+  // what nobody else sees, unless it has been shared with them
+  todo({ title: 'Quotes for a bigger store', about: 'Two or three to look at, with the rent and the rates.', staff: [PRIYA], private: true, photo: false, told: true, starts_on: addDays(day0, 6) })
+  todo({ title: 'Renew the van insurance', private: true, photo: false, starts_on: addDays(day0, 3) })
+  todo({ title: 'Book the 18th Edition course', private: true, photo: false, starts_on: addDays(day0, 4), by_id: SAM })
+  // and one that somebody has sent to the person below them
+  const label = todo({ title: 'Label the test leads', about: 'Each of them, with the date.', staff: [JESS], photo: false, told: true, starts_on: addDays(day0, -1), by_id: SAM })
+  put('dones', { id: turnId('done', all.todos[label], JESS, addDays(day0, -1)), todo_id: label, staff_id: JESS, due_on: addDays(day0, -1), said: 'done', note: 'All eight done, and two new crocodile clips fitted', said_at: back(1, '15:20') }, back(1, '15:20'))
   const did_ = (who: ID, ago: number, note: string) => {
     const due_on = addDays(day0, -ago)
     const id = turnId('done', all.todos[van], who, due_on)

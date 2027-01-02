@@ -164,10 +164,10 @@ function Waiting() {
         key: 'marks', icon: ListChecks, words: `${n(marks.length, 'measure', 'measures')} to sign off`, under: `${marks[0].s.check.name}${marks.length === 1 ? `, ${firstName(all.staff[marks[0].who])}` : ` and ${marks.length - 1} more`}`,
         act: () => (marks.length === 1 ? open(<MeasureSheet bonus={marks[0].b.id} check={marks[0].s.check.id} who={marks[0].who} p={spanOf(marks[0].b, marks[0].s.check.id, marks[0].from)} />) : go('bonus', { tab: 'now' })),
       })
-    const tasks = toSignOff(all, day)
+    const tasks = toSignOff(all, me, day)
     if (tasks.length) out.push({ key: 'tasks', icon: ListTodo, words: `${n(tasks.length, 'task', 'tasks')} to sign off`, under: `${tasks[0].todo.title}${tasks.length === 1 ? `, ${firstName(all.staff[tasks[0].who])}` : ` and ${tasks.length - 1} more`}`, act: () => (tasks.length === 1 ? open(<TurnSheet todo={tasks[0].todo.id} who={tasks[0].who} due={tasks[0].due} />) : go('tasks')) })
     // the creator's own are in a list of their own
-    const late = overdue(all, day).filter((t) => t.who !== me)
+    const late = overdue(all, me, day).filter((t) => t.who !== me)
     if (late.length) out.push({ key: 'late', icon: ListTodo, look: 'var(--bad)', words: `${n(late.length, 'task is', 'tasks are')} overdue`, under: `${late[0].todo.title}, ${firstName(all.staff[late[0].who])}${late.length > 1 ? ` and ${late.length - 1} more` : ''}`, act: () => (late.length === 1 ? open(<TodoSheet id={late[0].todo.id} />) : go('tasks')) })
     const lists = listOf(all, 'staff').filter((s) => s.active).map((s) => ({ s, is: handedOf(all, s.id) }))
     for (const { s, is } of lists) if (is.state === 'query') out.push({ key: is.now!.id, icon: ClipboardCheck, look: 'var(--bad)', words: `${firstName(s)} has a query about their equipment list`, under: is.now!.query, act: () => go('person', { id: s.id, tab: 'kit' }) })

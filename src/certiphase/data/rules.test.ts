@@ -7,7 +7,7 @@ import { arrived, carry, type Op, refusal, visibleTo, type Who } from './rules'
 const boss: Who = { id: 'boss', boss: true }
 const sam: Who = { id: 'sam', boss: false }
 const at = '2027-01-04T09:00:00.000Z'
-const company = (): All => ({ ...nothing(), staff: Object.fromEntries([['boss', 'Alex Morgan'], ['sam', 'Sam Carter']].map(([id, name]) => [id, { id, name, boss: id === 'boss', active: true, title: '', phone: '', colour: 0, photo: null, created_at: at, updated_at: at }])) })
+const company = (): All => ({ ...nothing(), staff: Object.fromEntries([['boss', 'Alex Morgan'], ['sam', 'Sam Carter']].map(([id, name]) => [id, { id, name, boss: id === 'boss', active: true, title: '', above: null, phone: '', colour: 0, photo: null, created_at: at, updated_at: at }])) })
 /** One after another, and what each of the two has been told by the end of it, latest words only. */
 function after(...ops: [Who, Op['do'], Table, string, Record<string, unknown>?][]) {
   let all = company()

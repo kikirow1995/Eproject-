@@ -58,7 +58,7 @@ function judge(x: Bag, d: Doing, right: boolean): Did {
   const on_ = day(x.day, 'day')
   const words = text(x.note) ?? ''
   if (!right && !words) no('Say what is not right, with note: they are told.')
-  const some = toSignOff(all).filter((y) => y.todo.id === t.id && (!who.length || who.includes(y.who)) && (!on_ || y.due === on_))
+  const some = [...toSignOff(all, me().id), ...toSignOff(all, me().id, today(), true)].filter((y) => y.todo.id === t.id && (!who.length || who.includes(y.who)) && (!on_ || y.due === on_))
   if (!some.length) no(`Nobody${who.length ? ` of ${namesOf(all, who)}` : ''} is waiting for ${t.title} to be signed off${on_ ? ` for ${on(on_)}` : ''}.`)
   if (some.length > 1 && !who.length) no(`More than one is waiting: ${some.map((y) => `${nameOf(all, y.who)}, ${on(y.due)}`).join('; ')}. Say whose, with who.`)
   for (const y of some) {

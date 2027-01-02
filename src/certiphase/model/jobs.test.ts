@@ -196,7 +196,7 @@ describe('what is due again', () => {
 
 describe('putting a job back to how it stood', () => {
   const boss: Who = { id: 'boss', boss: true }
-  const sam = { id: 'sam', name: 'Sam Carter', active: true, boss: false, colour: 0, title: '', phone: '', photo: null, created_at: '2020-01-01T09:00:00.000Z', updated_at: '' }
+  const sam = { id: 'sam', name: 'Sam Carter', active: true, boss: false, colour: 0, title: '', above: null, phone: '', photo: null, created_at: '2020-01-01T09:00:00.000Z', updated_at: '' }
   let all: All
   let now = Date.parse('2027-03-02T09:00:00.000Z')
   // some while after the last time: what is set back within ten minutes counts for nothing, and is tried further down

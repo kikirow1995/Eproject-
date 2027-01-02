@@ -49,8 +49,8 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     jobs: boss ? listOf(all, 'jobs').filter((j) => j.status === 'new' || j.status === 'unfinished').length : 0,
     // for the creator, measures to sign off; for the rest, theirs that have been sent back. For both, their own to do today
     bonus: (boss ? waitingFor(all).length : sentBack(all, me)) + daily(all, me, boss),
-    // for the creator, what there is to sign off as well as their own
-    tasks: (boss ? toSignOff(all).length : 0) + tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
+    // what there is for them to sign off, as well as their own
+    tasks: toSignOff(all, me).length + tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
     feedback: listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).length,
     // lessons for the creator to approve are kept by the app around the section, and are put in below
     training: 0,
