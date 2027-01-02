@@ -153,7 +153,7 @@ export function putThing(at: Spot, key = oneGo()): ID | undefined {
   const looks = st.ui.placeLooks?.[t.id]
   const { w, d: deep, ht } = { ...body, ...to.size }
   const faced = looks?.faced ?? (t.id === 'wall-section' ? otherThan(p, home) : undefined)
-  const more: Partial<Asset> = body.built ? { w, d: deep, ht, ...(t.id === 'wall-frame' && { frame: BRICK }), ...wearing({ ...looks, faced }) } : {}
+  const more: Partial<Asset> = body.built ? { w, d: deep, ht, ...(t.id === 'wall-frame' && { frame: BRICK }), ...wearing({ ...looks, faced }) } : to.fixed ? { fixed: to.fixed } : {}
   st.mutate((d) => {
     const x = faced ? finishOf(d, faced) : undefined
     if (x) addLib(d, x, madeNow())
@@ -199,7 +199,7 @@ export function spotIn3D({ on, hit, site, high }: Pointed): Spot | undefined {
     const q = fromSite(b, site)
     return { buildingId: a.buildingId, levelId: a.levelId, x: q.x, y: q.y, on: a.id, up: high === undefined ? undefined : high - (b.levels.find((x) => x.id === a.levelId)?.elevation ?? 0) }
   }
-  return on ? { buildingId: on.buildingId, levelId: on.levelId, x: on.x, y: on.y, up: on.up, surface: on.surface, out: on.out } : undefined
+  return on ? { buildingId: on.buildingId, levelId: on.levelId, x: on.x, y: on.y, up: on.up, surface: on.surface, out: on.out, ...(on.fixed && { fixed: on.fixed }) } : undefined
 }
 
 /** Put the thing in hand in where it was tapped in 3D. `goTo` has that storey as the one being worked on. */
@@ -230,13 +230,14 @@ function thereIs(p: Project | null | undefined, id: ID): Asset | undefined {
 }
 
 /** Where a thing and all that is stood on it go: worked out before, and only written down here. */
-function settle(d: Project, was: Asset, to: { x: number; y: number; h: number; angle: number }, on: readonly Asset[]) {
-  const put = (a: Asset, q: { x: number; y: number; h: number; angle: number }) => {
+function settle(d: Project, was: Asset, to: { x: number; y: number; h: number; angle: number; fixed?: ID }, on: readonly Asset[]) {
+  const put = (a: Asset, q: { x: number; y: number; h: number; angle: number; fixed?: ID }) => {
     const x = d.assets.find((o) => o.id === a.id)
     if (!x) return
     shiftItem(d, 'asset', x, q)
     x.h = q.h
     x.angle = q.angle
+    if (q.fixed) x.fixed = q.fixed
     if (a.front && !a.lib) Object.assign(x, { w: a.w, d: a.d, front: true })
   }
   put(was, to)
@@ -290,7 +291,7 @@ export function dragThing(id: ID, key: string, { at, grab = { x: 0, y: 0 }, on }
     if (on.surface === 'wall' && out) {
       // as far along the wall from the finger as it was when it was taken hold of
       const s0 = grab.x * Math.cos(was.angle) + grab.y * Math.sin(was.angle)
-      Object.assign(spot, { x: on.x - out.y * s0, y: on.y + out.x * s0, surface: on.surface, out })
+      Object.assign(spot, { x: on.x - out.y * s0, y: on.y + out.x * s0, surface: on.surface, out, ...(on.fixed && { fixed: on.fixed }) })
     }
     // up and down the wall as well, once it is clear that that is meant
     drag.up ??= on.up

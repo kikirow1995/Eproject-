@@ -67,8 +67,8 @@ const UNLIT = rgb(0xb9b6ab)
 export function facing(p: Project, it: Placed): { dir: Vec3; turn: number; half: number } {
   const loc = findLevel(p, it.buildingId, it.levelId)
   const a = it.angle + ((loc?.b.rotation ?? 0) * Math.PI) / 180
-  let half = 0.11
-  if (loc) {
+  let half = it.proud ?? 0.11
+  if (loc && it.proud === undefined) {
     const nw = nearestWall(levelWalls(loc.l), v(it.x, it.y), 0.2)
     half = nw ? nw.wall.thickness / 2 : 0
   }

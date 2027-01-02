@@ -20,7 +20,7 @@ const BuiltItem = memo(function BuiltItem({ a, tone, selected, k }: { a: Asset; 
   // a strip two centimetres deep is got hold of by what is either side of it
   const wide = (Math.max(0, 22 / k - Math.min(a.w, a.d)))
   return (
-    <g data-hit={`asset:${a.id}`} className={`plan-built ${selected ? 'sel' : ''}`} transform={`translate(${a.x} ${a.y}) rotate(${deg(a.angle)})`}>
+    <g data-hit={`asset:${a.id}`} data-holds={isBuilt(a, 'pillar') || undefined} className={`plan-built ${selected ? 'sel' : ''}`} transform={`translate(${a.x} ${a.y}) rotate(${deg(a.angle)})`}>
       {builtLines(a).map((x, i) => <path key={i} d={d(x.pts, x.open)} className={x.as} style={x.as === 'face' && tone && !selected ? { stroke: tone } : undefined} />)}
       <rect x={-a.w / 2 - wide / 2} y={-a.d / 2 - wide / 2} width={a.w + wide} height={a.d + wide} className="grab" style={isBuilt(a, 'open') ? { pointerEvents: 'stroke' } : undefined} />
     </g>

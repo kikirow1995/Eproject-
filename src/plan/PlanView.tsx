@@ -272,6 +272,8 @@ export function PlanView() {
       for (const q of levelPoints(lv, b)) pts.push(toSite(b, q))
       // a door that opens outwards is part of the drawing too, and so is a bay
       for (const o of lv.openings) for (const q of marksOver(o, 0.13, sideOut(levelWalls(lv), o)) ?? (o.kind === 'door' ? doorOpen(o) : [])) pts.push(toSite(b, q))
+      // and what holds up the storey over it, which may stand outside of the walls
+      for (const a of now.assets) if (a.levelId === lv.id && fabricOf(a)) pts.push(...footprint(a).map((q) => toSite(b, q)))
     }
     if (wide) {
       for (const r of now.roads ?? []) pts.push(...r.pts)

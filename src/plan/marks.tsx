@@ -551,7 +551,9 @@ export function standOff(kind: string, angle: number): number {
 
 const faces = new WeakMap<object, { level: Level; out: number }>()
 /** From where an item is held, inside its wall, out to the face of that wall: metres. Kept until the item or the walls change. */
-export function faceOut(level: Level, it: Vec2): number {
+export function faceOut(level: Level, it: Vec2 & { proud?: number }): number {
+  // on a pillar, or on what stands out from a wall, it is known already
+  if (it.proud !== undefined) return it.proud
   const was = faces.get(it)
   if (was?.level === level) return was.out
   let out = 0

@@ -11,6 +11,7 @@ import { POST } from '../geom/oneroof'
 import { floorArea } from '../geom/regions'
 import { roofForm } from '../geom/roof'
 import { stepsIn, wellOf } from '../geom/stairs'
+import { fabricOf } from '../model/fabric'
 import { inOneLine, isOnlyWhere } from '../model/address'
 import { BOARD_KIND_LABEL, FAN_SWEEP, POINT_GROUPS, POINT_KINDS, pointKind } from '../model/catalog'
 import { GROUND_KIND, isLine, slopes } from '../model/ground'
@@ -25,6 +26,7 @@ import { isLinked } from '../model/site'
 import { footprint } from '../model/stand'
 import { climbOf, gardenNames, risers, roomy } from '../plan/garden'
 import { anyLaid, tintsOf } from '../plan/tints'
+import { builtLines } from '../plan/built'
 import { boardOff, boardWords, faceOut, letterAt, offWall, turnOf } from '../plan/marks'
 import { around, blotsOf, letterSides, onOrBy, placeName, roomNames, rowsOf, type Beside, type Blot, type Lettering, type NameAt } from '../plan/names'
 import { EDGES, outlines } from '../plan/outlines'
@@ -230,7 +232,9 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
 
     // what goes on the sheet, in the building's own directions so that its walls are square to the paper
     const says = (quote?.says ?? []).filter((x) => x.levelId === l.id)
-    const extent: Vec2[] = [...levelPoints(l, b), ...mine.points, ...mine.boards, ...[...things.map((x) => x.a), ...kit].flatMap(reach), ...says, ...l.openings.flatMap((x) => marksOver(x, 0.13, sideOut(levelWalls(l), x)) ?? (x.kind === 'door' ? doorOpen(x) : []))]
+    // pillars, beams and sections of a wall are parts of the building, and are there whether or not the furniture is
+    const parts = p.assets.filter((a) => a.levelId === l.id && fabricOf(a))
+    const extent: Vec2[] = [...levelPoints(l, b), ...parts.flatMap(reach), ...mine.points, ...mine.boards, ...[...things.map((x) => x.a), ...kit].flatMap(reach), ...says, ...l.openings.flatMap((x) => marksOver(x, 0.13, sideOut(levelWalls(l), x)) ?? (x.kind === 'door' ? doorOpen(x) : []))]
     if (grounds) {
       for (const r of p.roads ?? []) for (const q of r.pts) extent.push(fromSite(b, q))
       for (const g of p.ground ?? []) for (const q of g.pts) extent.push(fromSite(b, q))
@@ -434,6 +438,14 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
     doc.setLineCap('butt')
     const up = overheadOf(b, l)
     for (const pts of up?.lines ?? []) draw.poly(all(pts), { stroke: FAINT, width: 0.2, dash: [1.4, 1] })
+    for (const a of [...parts].sort((x, y) => x.h - y.h)) {
+      const [c, s] = [Math.cos(a.angle), Math.sin(a.angle)]
+      for (const x of builtLines(a)) {
+        const pen =
+          x.as === 'solid' ? { fill: WALL } : x.as === 'block' ? { stroke: WALL, width: 0.2, fill: [255, 255, 255] as [number, number, number] } : x.as === 'face' ? { stroke: WALL, width: 0.5 } : x.as === 'over' ? { stroke: FAINT, width: 0.2, dash: [1.4, 1] } : { stroke: FAINT, width: 0.12 }
+        draw.poly(x.pts.map(([i, j]) => at({ x: a.x + i * c - j * s, y: a.y + i * s + j * c })), pen, !x.open)
+      }
+    }
     for (const q of up?.posts ?? []) draw.poly(all([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({ x: q.x + (i * POST) / 2, y: q.y + (j * POST) / 2 }))), { fill: WALL })
     for (const op of l.openings) {
       const dir = { x: Math.cos(op.angle), y: Math.sin(op.angle) }

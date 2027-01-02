@@ -392,6 +392,8 @@ export interface Placed {
   angle: number
   /** The pillar, the section of wall that stands out or whatever else it is fixed to, where that is no wall: it goes where that goes. Its place is on the middle of that, as the place of what is on a wall is on the middle of the wall. */
   fixed?: ID
+  /** How far out from its place the face is that it is on, where that is not the face of a plain wall: the side of a pillar, or the front of a section that stands out. */
+  proud?: number
 }
 
 // ───────────────────────── Electrical ─────────────────────────

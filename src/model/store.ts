@@ -19,7 +19,7 @@ import type { FinishOn } from './finishing'
 import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './filing'
 import {
   addBuilding, addLevel, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, ensureGrounds, finishPictures, followFacings, followNotes, isOpen, jobLines, keepIssued, keepNotes, keepPhotos, keepPrices, keepRegister,
-  linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, ROAD_KIND, settleAttics, settleTicks, sharedBy, shortList, stairRise, stillStands, stillTheirs, stillWished, sweepLib, untied, upgradeStair, usesOf,
+  linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, ROAD_KIND, settleAttics, settleFixed, settleTicks, sharedBy, shortList, stairRise, stillStands, stillTheirs, stillWished, sweepLib, untied, upgradeStair, usesOf,
   whereFor, withFurniture, withJob,
 } from './job'
 import type { ConservatoryPart } from './library'
@@ -1715,7 +1715,7 @@ export const useStore = create<State>((set, get) => ({
     // things are dragged from one mark to the next, a few centimetres apart: until it gets there nothing is new
     if (merge && over && lastMove?.job === at && unchanged(changed, lastMove.made)) return
     // the attic goes up and down with the roof, and certificates still being written go with who, where and the supply
-    const settled = draftsFollow(settleAttics(changed, cur), cur)
+    const settled = draftsFollow(settleAttics(settleFixed(changed, cur), cur), cur)
     const next = produce(settled, (d) => {
       sweepLib(d, settled)
       d.updated = nowIso()

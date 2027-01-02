@@ -18,6 +18,7 @@ import { CABLE_TYPE } from './bs7671'
 import { cableSize } from './cables'
 import { pointKind } from '../model/catalog'
 import { isAway } from '../model/away'
+import { downInside } from '../model/fabric'
 import { groundHeight } from '../model/ground'
 import { acrossOpening, besideIt, levelWay, upWall, wayOut } from '../model/openings'
 import { roadsCrossed } from '../model/site'
@@ -173,6 +174,8 @@ interface End {
   W: Vec3
   indoor: boolean
   piece: number
+  /** It is on a pillar that goes right up: its cable comes down the inside of that. */
+  held?: boolean
 }
 
 function endOf(p: Project, it: Item): End | undefined {
@@ -182,7 +185,7 @@ function endOf(p: Project, it: Item): End | undefined {
   const area = indoorArea(loc.l)
   // the open ground of a site is out of doors everywhere
   const piece = loc.b.grounds ? -1 : area.length ? pieceAt(area, at) : 0
-  return { it, b: loc.b, l: loc.l, at, W: worldPos(p, it), indoor: piece >= 0, piece }
+  return { it, b: loc.b, l: loc.l, at, W: worldPos(p, it), indoor: piece >= 0, piece, ...(it.fixed && downInside(p, loc.l, it) && { held: true }) }
 }
 
 interface Zone {
@@ -384,7 +387,7 @@ const inOpening = (e: End, z: Zone) => mountOf(e.it) === 'wall' && inVoid(z) && 
  * stands in the middle of a kitchen. A cable straight down to one from overhead would hang in the room.
  */
 function outOnFloor(e: End, z: Zone): boolean {
-  if (z.mode !== 'ceiling' || e.l.attic || isBoard(e.it)) return false
+  if (z.mode !== 'ceiling' || e.l.attic || isBoard(e.it) || e.held) return false
   const mount = mountOf(e.it)
   if (mount === 'floor') return e.it.h < 0.05
   const walls = mount === 'wall' && e.it.h < 1.3 ? levelWalls(e.l) : []

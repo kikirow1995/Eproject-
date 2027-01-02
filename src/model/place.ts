@@ -6,6 +6,7 @@ import { dist, levelWalls, nearestWall, pointInPoly, round, snapV, v } from '../
 import { OTHER, kindName, pointKind } from './catalog'
 import { headAt } from '../geom/attic'
 import { holding } from '../geom/glass'
+import { sidePlace } from './fixings'
 import { retypeRecord } from './site'
 import type { Building, ID, Level, Placed, Point, Project, Vec2 } from './types'
 
@@ -75,6 +76,16 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Pla
   if (loc.b.grounds) {
     const at = { ...base, ...snapV(local, 0.05), h: board ? 0.6 : k.mount === 'ceiling' ? headOver(loc.b, loc.l, local) : k.h, angle: !board && k.mount === 'wall' ? Math.PI / 2 : 0 }
     return high && !board && k.mount === 'wall' ? { ...at, h: high(at) } : at
+  }
+  const pillar = hit.fixed && (board || k.mount === 'wall') ? p.assets.find((a) => a.id === hit.fixed) : undefined
+  if (pillar) {
+    const at = sidePlace(pillar, local, board ? 1.6 : k.h, hit.out)
+    if (high) at.h = high(at)
+    const up = round(hit.up, 0.05)
+    if (Math.abs(up - at.h) > near) at.h = up
+    // on what it is fixed to, and no higher than that goes
+    at.h = Math.max(pillar.h + 0.05, Math.min(pillar.h + pillar.ht - 0.05, at.h))
+    return at
   }
   if (board || k.mount === 'wall') {
     const walls = levelWalls(loc.l)

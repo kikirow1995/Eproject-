@@ -8,7 +8,7 @@ type Work = typeof import('./withjob')
 
 export let {
   addBuilding, addLevel, allNotes, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, emptyPages, ensureGrounds, equipmentOf, finishPictures, followFacings, followNotes, isOpen, jobLines, jobsToDo, keepIssued, keepNotes,
-  keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, setDone, setStage, settleAttics, settleTicks, sharedBy, shortList,
+  keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, setDone, setStage, settleAttics, settleFixed, settleTicks, sharedBy, shortList,
   stairRise, startAgain, stillStands, stillTheirs, stillWished, sweepLib, typeName, upgradeStair, untied, usesOf, whereFor, withFurniture,
 } = {} as Work
 
@@ -16,7 +16,7 @@ let here = false
 function take(m: Work) {
   ;({
     addBuilding, addLevel, allNotes, certLines, clientCopy, copyPaper, deriveSwitching, draftsFollow, draftsForCopy, emptyPages, ensureGrounds, equipmentOf, finishPictures, followFacings, followNotes, isOpen, jobLines, jobsToDo, keepIssued,
-    keepNotes, keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, setDone, setStage, settleAttics, settleTicks, sharedBy,
+    keepNotes, keepPhotos, keepPrices, keepRegister, linesOf, loadShelf, newProject, offersOf, openCount, OTHER, overall, paperId, papersOf, pictureIds, placeOfNote, putBack, ROAD_KIND, setDone, setStage, settleAttics, settleFixed, settleTicks, sharedBy,
     shortList, stairRise, startAgain, stillStands, stillTheirs, stillWished, sweepLib, typeName, upgradeStair, untied, usesOf, whereFor, withFurniture,
   } = m)
   here = true

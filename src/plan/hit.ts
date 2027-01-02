@@ -6,10 +6,13 @@ const ITEM = /^(point|board):/
  * The `data-hit` of whatever is under the pointer. Where the symbols of several
  * items crowd together — a light over a socket in the ceiling view, two sockets
  * back to back — the one whose middle is nearest the pointer is taken, rather
- * than whichever happens to be drawn on top.
+ * than whichever happens to be drawn on top. What has `data-holds` is taken
+ * before the cables that are inside it.
  */
 export function hitUnder(e: { target: EventTarget | null; clientX: number; clientY: number }): string | null {
   const hit = (e.target as Element | null)?.closest?.('[data-hit]')?.getAttribute('data-hit') ?? null
+  // a cable comes down inside a pillar, over most of it: what is pressed there is the pillar. The cable is got hold of where it comes out
+  if (hit?.startsWith('cable:') && typeof document !== 'undefined') return document.elementsFromPoint?.(e.clientX, e.clientY).map((el) => el.closest?.('[data-holds]')?.getAttribute('data-hit')).find((h) => !!h) ?? hit
   if (!hit || !ITEM.test(hit) || typeof document === 'undefined' || !document.elementsFromPoint) return hit
   let best = hit
   let bestD = Infinity

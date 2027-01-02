@@ -19,7 +19,7 @@ import { openingAt } from './openings'
 import { isGarageDoor } from './openstyles'
 import { addBoard, addBuilding, addLevel, connect, duplicateCircuit, findRoom, roundRing, syncSpaces, uid, uniqueRoomName } from './ops'
 import { isLinked, numbersFor, typeCode } from './site'
-import type { Asset, Building, Cable, Circuit, ID, Level, NodeRef, Opening, Project, Roof, Room, Vec2, WallMake } from './types'
+import type { Asset, Board, Building, Cable, Circuit, ID, Level, NodeRef, Opening, Point, Project, Roof, Room, Vec2, WallMake } from './types'
 
 /** What is done about the electrics: put on the circuits they came from, given circuits of their own, or left out. */
 export type CopyWiring = 'same' | 'new' | 'none'
@@ -124,6 +124,18 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
   const here = (x: { levelId: ID }) => ({ buildingId: to.get(x.levelId)!.b.id, levelId: to.get(x.levelId)!.l.id })
   const on = <T extends { levelId: ID }>(list: T[], levelId: ID) => list.filter((x) => x.levelId === levelId)
   const next = numbersFor(p)
+  /** What was made here, and what each of them is a copy of: what is fixed to a pillar is fixed to the copy of that, and to nothing where it did not come. */
+  const twins: { of: ID; c: Asset | Board | Point }[] = []
+  const refix = () => {
+    for (const { c } of twins) {
+      const on = c.fixed && twins.find((x) => x.of === c.fixed)?.c.id
+      if (on) c.fixed = on
+      else if (c.fixed) {
+        delete c.fixed
+        delete c.proud
+      }
+    }
+  }
   const another = (a: Asset, more: Partial<Asset> = {}): Asset => {
     const q = s.at(v(a.x, a.y))
     const at = here(a)
@@ -135,10 +147,11 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
     delete c.missed
     if (c.elec) c.elec = unread(c.elec)
     p.assets.push(c)
+    twins.push({ of: a.id, c: p.assets[p.assets.length - 1] })
     return c
   }
   for (const a of p.assets.filter((x) => ids.has(x.id) && !isLinked(x))) another(a, s.mirror ? otherHand(p, a) : {})
-  if (wiring === 'none') return
+  if (wiring === 'none') return refix()
 
   const now = new Map<ID, ID>()
   if (wiring === 'new')
@@ -148,6 +161,7 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
       const { id: _id, zdb: _zdb, ipf: _ipf, name: _name, spdOk: _spd, phaseSeq: _seq, polarity: _polarity, notes: _notes, ...rest } = b
       // supplied from the same place: put right below where that is a circuit of its own
       now.set(b.id, addBoard(p, at, { ...rest, ...at, fedBy: 'origin' }).id)
+      twins.push({ of: b.id, c: p.boards[p.boards.length - 1] })
     }
   const points = p.points.filter((x) => ids.has(x.id))
   for (const x of points) {
@@ -157,7 +171,9 @@ function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: Cop
     delete c.joins
     now.set(x.id, c.id)
     p.points.push(c)
+    twins.push({ of: x.id, c: p.points[p.points.length - 1] })
   }
+  refix()
   const live = (id: ID) => p.points.find((x) => x.id === now.get(id))!
   // an oven that is wired in is on the register as one with a plug on it is, and so is its copy
   for (const a of p.assets.filter((x) => now.has(x.pointId ?? x.boardId ?? ''))) {

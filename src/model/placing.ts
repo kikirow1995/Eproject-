@@ -9,6 +9,7 @@ import { onRegister } from './actions'
 import { putting } from './atHand'
 import { assignCircuit, loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './auto'
 import { kindName, pointKind } from './catalog'
+import { onSide } from './fabric'
 import { faceOf, frame } from './faces'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
@@ -192,7 +193,9 @@ export function nudge(dx: number, dy: number, step: number): boolean {
       const onWall = !b.grounds && (kind ? pointKind(kind).mount === 'wall' : t === 'board' && it.kind !== 'feeder-pillar')
       // what is on the ceiling is not moved from here
       if (f && kind && !onWall) return false
-      const to = onWall ? (way.x || way.y ? alongWall(l, it, way, step, kind) : it) : moved(it)
+      const pillar = it.fixed && t !== 'asset' ? p.assets.find((x) => x.id === it.fixed) : undefined
+      // on the side of a pillar it goes along that side, and no further
+      const to = pillar ? onSide(pillar, moved(it), v(Math.cos(it.angle), Math.sin(it.angle))) : onWall ? (way.x || way.y ? alongWall(l, it, way, step, kind) : it) : moved(it)
       const h = raised(it.h, headAt(b, l, it) - (t === 'asset' ? (it as Asset).ht : 0.05), t === 'asset' ? 0 : 0.05)
       if (!to) return true
       const own = t === 'asset' ? putting() : undefined

@@ -63,7 +63,8 @@ const openingOf = (s: Storey, x: Item): Opening | undefined =>
   })
 
 function onItsWall(t: Things, s: Storey, x: Item): Look[] {
-  const o = openingOf(s, x)
+  // what is on a pillar in a doorway is on the pillar
+  const o = x.fixed ? undefined : openingOf(s, x)
   if (o) {
     const there = { ...x, ...clearOfOpenings(s.l, x, x.h, x.kind) }
     // further along the wall it may be in the next room, or out in the garden, where it is no use
@@ -80,7 +81,7 @@ function onItsWall(t: Things, s: Storey, x: Item): Look[] {
   }
   if (!ON_GLASS.has(x.kind) && onGlass(s.l, x, x.h)) return [look('io', x.id, { level: 'warn', ...ofItem(t, x), text: `This is on glass, ${metres(x.h)} up, where there is nothing to fix it to.` })]
   // what is down on the floor is on that
-  if (x.h <= 0.06 || !s.walls.length || NEEDS_NO_WALL.has(x.kind) || wallBy(s.walls, x, 0.3)) return []
+  if (x.fixed || x.h <= 0.06 || !s.walls.length || NEEDS_NO_WALL.has(x.kind) || wallBy(s.walls, x, 0.3)) return []
   const room = t.room(x)
   const outside = !room || !!room.open
   // out of doors it is on a post or a fence, unless it is so near a wall that it was meant for that

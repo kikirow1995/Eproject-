@@ -59,6 +59,8 @@ import { addCableCorners, cancelCable, dropBlankNote, finishCable, joinTail, nex
 import { ASSET_TYPE, addRoad } from '../model/site'
 import { getPutting, justPut, putting, type Putting } from '../model/atHand'
 import type { Pointed } from '../model/putting'
+import { onSide } from '../model/fabric'
+import { backedTo, pillarAt, pillarBy } from '../model/fixings'
 import { restsAt, under } from '../model/stand'
 import { readOnly, useProject, useStore, useUi, type Tool } from '../model/store'
 import type { About, Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Project, Road, Room, RoomType, Stair, Vec2 } from '../model/types'
@@ -386,6 +388,8 @@ export function usePlanTools(surface: Surface) {
 
   const wallPlace = (local: Vec2, high: number, max = 0.9, kind?: string): Placed => {
     const near = nearestWall(walls, local, max)
+    const pillar = pillarBy(p, level, local, high, near ? Math.max(0, near.d - near.wall.thickness / 2) : undefined, Math.max(0.25, 14 / k()))
+    if (pillar) return pillar
     // nothing is fixed to glass: it goes on the low wall under that, or on the nearest wall there is
     const { on: nw, h } = near?.wall.make ? holding(walls, near, local, high, level.height) : { on: near, h: high }
     if (nw) {
@@ -410,7 +414,10 @@ export function usePlanTools(surface: Surface) {
     return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: kd.mount === 'ceiling' ? headOver(building, level, g) : kd.h, angle: 0 }
   }
   /** Where the equipment in hand would stand for a tap at a place: with its back to the wall that is beside it, if there is one, and not in a doorway. `out`: the side of the wall that was tapped, and `h` how high up it goes. */
-  const standFor = (at: Vec2, l: Level | undefined = level, near?: number, out?: Vec2, h?: number): { x: number; y: number; angle: number } => {
+  const standFor = (at: Vec2, l: Level | undefined = level, near?: number, out?: Vec2, h?: number): { x: number; y: number; angle: number; fixed?: ID } => {
+    const wall = l && !out ? nearestWall(l === level ? walls : levelWalls(l), at, 2) : undefined
+    const pillar = l && !out ? pillarAt(p, l, at, wall ? Math.max(0, wall.d - wall.wall.thickness / 2) : Infinity) : undefined
+    if (pillar) return backedTo(pillar, at, (ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other).d)
     const { x, y, angle } = l ? restsAt(l, at, ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other, { near, out, h: h ?? (OVERHEAD.has(ui.placeAsset) ? 9 : 0) }) : { ...snapV(at, 0.05), angle: 0 }
     return { x, y, angle }
   }
@@ -568,8 +575,10 @@ export function usePlanTools(surface: Surface) {
     else placeItem(kind, to)
   }
   /** Where the equipment in hand goes that is pointed at a place on the building: on the floor, or against a wall. Higher up a wall than it is tall it is hung there. */
-  const kitSpot = ({ buildingId, levelId, up, x, y, surface: at, out }: Hit3D) => {
-    const { ht } = ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other
+  const kitSpot = ({ buildingId, levelId, up, x, y, surface: at, out, fixed }: Hit3D) => {
+    const { ht, d } = ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other
+    const pillar = fixed && at === 'wall' ? p.assets.find((a) => a.id === fixed) : undefined
+    if (pillar) return { buildingId, levelId, ...backedTo(pillar, v(x, y), d, out), h: up > ht ? round(up - ht / 2, 0.05) : Math.max(0, pillar.h) }
     const wall = at === 'wall'
     const h = at === 'ceiling' ? round(up - ht, 0.01) : wall && up > ht ? round(up - ht / 2, 0.05) : 0
     return { buildingId, levelId, ...standFor(v(x, y), getLevel(p, buildingId, levelId), wall ? 0.7 : undefined, wall ? out : undefined, h), h: Math.max(0, h) }
@@ -604,7 +613,8 @@ export function usePlanTools(surface: Surface) {
       return
     }
     const z = round(on.up, 0.05)
-    const q = nearestWall(walls, at, 0.6)?.pt ?? at
+    const pillar = on.fixed ? p.assets.find((a) => a.id === on.fixed) : undefined
+    const q = pillar ? onSide(pillar, at, on.out) : (nearestWall(walls, at, 0.6)?.pt ?? at)
     const way = tip && (!pen || pen.in === 'wall') ? wallBetween(fromSite(building, tip), q) : undefined
     const leg: Leg = { in: 'wall', levelId: on.levelId, h: z }
     if (way) addCableCorners([...(way.round ? [way.round] : []), q].map(site), leg)
@@ -1380,7 +1390,7 @@ export function usePlanTools(surface: Surface) {
             const to = !onWall ? placeFor(pt.kind, local) : surface.solid && !onGrounds ? slid(pt.kind, pt.h, at.on) : wallPlace(local, h, undefined, pt.kind)
             if (!to) return
             shiftItem(d, 'point', pt, to)
-            if (onWall) Object.assign(pt, { angle: to.angle, h: to.h })
+            if (onWall) Object.assign(pt, { angle: to.angle, h: to.h, fixed: to.fixed, proud: to.proud })
             pt.buildingId = building.id
             pt.levelId = level.id
           } else if (g.t === 'board') {
@@ -1390,7 +1400,7 @@ export function usePlanTools(surface: Surface) {
             const to = free ? { ...snapV(local, 0.05), angle: b.angle, h: b.h } : surface.solid ? slid('board', b.h, at.on) : wallPlace(local, b.h, 1.2, b.kind)
             if (!to) return
             shiftItem(d, 'board', b, to)
-            Object.assign(b, { angle: to.angle, h: to.h })
+            Object.assign(b, { angle: to.angle, h: to.h, fixed: 'fixed' in to ? to.fixed : undefined, proud: 'proud' in to ? to.proud : undefined })
           } else if (g.t === 'asset') {
             const a = d.assets.find((q) => q.id === g.id)
             if (a) shiftItem(d, 'asset', a, snapV(sub(local, g.grab ?? v(0, 0)), 0.05))

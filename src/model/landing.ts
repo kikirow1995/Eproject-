@@ -7,7 +7,7 @@
 
 import { findLevel } from '../elec/routes'
 import { headAt } from '../geom/attic'
-import { bbox, closestOnSeg, dist, fromSite, lerp, levelBelow, levelWalls, pointInPoly, polyArea, round, stairCount, stairLayout, stairRise, toSite, v, type StairTread } from '../geom/geom'
+import { bbox, closestOnSeg, dist, fromSite, lerp, levelBelow, levelWalls, nearestWall, pointInPoly, polyArea, round, stairCount, stairLayout, stairRise, toSite, v, type StairTread } from '../geom/geom'
 import { wellOf } from '../geom/stairs'
 import { fabricOf, type Fabric } from './fabric'
 import { landFabric } from './fabricplace'
@@ -15,6 +15,7 @@ import { frame, fromFace, roomSides, toFace, type Frame } from './faces'
 import { libOf, type LibThing, type ModelSpec } from './library'
 import { tooLow, upTheSlope } from './lowroof'
 import { nook, type Held, type Want } from './nooks'
+import { backedTo, pillarAt } from './fixings'
 import { backing, footprint, onThing, standBy, under } from './stand'
 import { cornerOf, footOf, isRound, mouthsOf, perch, setOf, type Mouth } from './tops'
 import type { Asset, Building, ID, Level, Project, Vec2 } from './types'
@@ -51,6 +52,8 @@ export interface Spot {
   out?: Vec2
   /** The thing that was tapped, where it was one. */
   on?: ID
+  /** The pillar that was tapped, for what hangs on a wall. */
+  fixed?: ID
 }
 
 export interface How {
@@ -74,6 +77,8 @@ export interface Landed {
   /** What it is stood on, and what has a side of it against it. */
   on?: ID
   by?: 'wall' | 'table'
+  /** The pillar that it hangs on. */
+  fixed?: ID
   /** How big a part of the building has to be to fit there. */
   size?: Partial<Record<'w' | 'd' | 'ht', number>>
 }
@@ -844,6 +849,16 @@ function indoors(p: Project, b: Building, l: Level, me: Body, at: Spot, how: How
   return by ? { ...at, x: to.x + n.x * by, y: to.y + n.y * by, ...(at.out ? { out: v(-at.out.x, -at.out.y) } : {}) } : undefined
 }
 
+/** What hangs on a wall, on the side of the pillar that was tapped: at the height that it is hung at, or where it was tapped, where that is some way off. */
+function onPillar(p: Project, l: Level, me: Body, at: Spot): Landed | undefined {
+  const usual = me.h ?? 1
+  const wall = at.fixed ? undefined : nearestWall(levelWalls(l), at, 2.6)
+  const a = at.fixed ? p.assets.find((x) => x.id === at.fixed) : wall || at.surface ? pillarAt(p, l, at, wall ? Math.max(0, wall.d - wall.wall.thickness / 2) : Infinity) : undefined
+  if (!a) return undefined
+  const far = at.up !== undefined && (at.up < usual - 0.25 || at.up > usual + me.ht + 0.25)
+  return { ...backedTo(a, at, me.d, at.out), h: mm(Math.max(0, Math.min(a.h + a.ht - me.ht, far ? round(at.up! - me.ht / 2) : usual))), by: 'wall' }
+}
+
 /** Where something goes that a place has been tapped for, or that has been dragged there. Nothing: it goes on a wall and there is none, or there is no floor there for it. */
 export function landing(p: Project, me: Body, tapped: Spot, how: How = {}): Landed | undefined {
   if (me.built) return landFabric(p, me, tapped, how, me.built)
@@ -857,6 +872,8 @@ export function landing(p: Project, me: Body, tapped: Spot, how: How = {}): Land
   const clear = slope ? { buildingId: at.buildingId, levelId: at.levelId, ...slope.at } : at
   const out = slope && !how.held && !how.quarter ? { ...how, turn: tidy(Math.atan2(-slope.up.x, slope.up.y)) } : how
   if (me.stands === 'ceiling') return overhead(all, me, clear, how)
+  const pillar = me.stands === 'wall' && me.code !== 'CUR' ? onPillar(p, loc.l, me, tapped) : undefined
+  if (pillar) return pillar
   if (me.stands === 'wall') return hung(all, me, at, how) ?? (loc.b.grounds ? { ...open(all, me, at, how, me.h ?? 0) } : undefined)
   const small = me.stands === 'top'
   const loose = !SEATS.has(me.code) && me.code !== 'RUG'

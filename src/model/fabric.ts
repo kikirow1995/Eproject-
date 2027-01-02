@@ -69,12 +69,6 @@ export function halfOut(a: Pick<Asset, 'w' | 'd' | 'angle' | 'lib'>, way: number
 export function fixedTo(p: Pick<Project, 'assets'>, it: Pick<Placed, 'fixed' | 'levelId'>): Asset | undefined {
   return it.fixed ? p.assets.find((a) => a.id === it.fixed && a.levelId === it.levelId) : undefined
 }
-/** How far out from its place the face is that it is fixed to, or nothing where it is on a wall. */
-export function faceOn(p: Pick<Project, 'assets'>, it: Pick<Placed, 'fixed' | 'levelId' | 'angle'>): number | undefined {
-  const a = fixedTo(p, it)
-  return a && halfOut(a, it.angle)
-}
-
 /** Whether things can be fixed to the sides of something: it is there for good, and there is enough of it. */
 export function takesFixings(a: Pick<Asset, 'lib' | 'w' | 'd' | 'ht' | 'pointId' | 'boardId'>): boolean {
   const f = fabricOf(a)
@@ -111,11 +105,18 @@ export function onSide(a: Pick<Asset, 'x' | 'y' | 'w' | 'd' | 'angle' | 'lib'>, 
 }
 const tidy = (a: number) => {
   const t = a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI
-  return Math.abs(t) < 1e-9 ? 0 : t
+  return Math.abs(t) < 1e-9 ? 0 : t <= -Math.PI + 1e-9 ? Math.PI : t
 }
 
-/** All that is fixed to something: wired items, boards, and what hangs on it. */
-export function fixedOn(p: Pick<Project, 'points' | 'boards' | 'assets'>, id: ID) {
-  const on = <T extends Placed>(list: readonly T[] | undefined) => (list ?? []).filter((x) => x.fixed === id)
-  return { points: on(p.points), boards: on(p.boards), assets: on(p.assets) }
+/** How far a place is from the ground that something takes up: nothing, where it is on that. */
+export function offThing(a: Pick<Asset, 'x' | 'y' | 'w' | 'd' | 'angle' | 'lib'>, q: Vec2): number {
+  const [c, s, x, y] = [Math.cos(a.angle), Math.sin(a.angle), q.x - a.x, q.y - a.y]
+  const at = { x: Math.abs(x * c + y * s), y: Math.abs(y * c - x * s) }
+  if (fabricOf(a)?.form === 'round') return Math.max(0, Math.hypot(at.x, at.y) - a.w / 2)
+  return Math.hypot(Math.max(0, at.x - a.w / 2), Math.max(0, at.y - a.d / 2))
+}
+/** Whether something is fixed to what goes right up to the ceiling over it, or near enough: its cable comes down the inside of that. */
+export function downInside(p: Pick<Project, 'assets'>, l: Pick<Level, 'height'>, it: Pick<Placed, 'fixed' | 'levelId'>): boolean {
+  const a = fixedTo(p, it)
+  return !!a && a.h + a.ht > l.height - 0.3
 }
