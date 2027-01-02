@@ -411,11 +411,11 @@ describe('a job that was done already, and a quote', () => {
     expect(told.text).toMatch(/NOT invoiced/)
     expect((await a.run('cp_job', { ...done(), day: day(3) })).text).toMatch(/has not come yet/)
   })
-  const lamps = { do: 'new', title: 'Garden lighting', client: 'Patel', lines: [{ words: 'Spike lights, fitted', qty: 6, pounds: 45 }, { words: 'Discount', pounds: -20 }], vat_rate: 20 }
+  const lamps = { do: 'new', title: 'Path lighting', client: 'Patel', lines: [{ words: 'Spike lights, fitted', qty: 6, pounds: 45 }, { words: 'Discount', pounds: -20 }], vat_rate: 20 }
   it('is written for a client, put right, and becomes a job once it is accepted', async () => {
     const told = await a.run('cp_quote', lamps)
     expect(told.wrong, told.text).toBeFalsy()
-    const q = () => Object.values(a.all().quotes).find((x) => x.title === 'Garden lighting')!
+    const q = () => Object.values(a.all().quotes).find((x) => x.title === 'Path lighting')!
     expect(q()).toMatchObject({ state: 'draft', vat_rate: 20, lines: [{ qty: 6, pence: 4500 }, { qty: 1, pence: -2000 }] })
     expect(told.text).toMatch(/£250 before VAT, £300 with it/)
     expect(told.text).toMatch(/Nothing has been sent/)
@@ -430,7 +430,7 @@ describe('a job that was done already, and a quote', () => {
     const yes = await a.run('cp_quote', { do: 'accepted', id: number })
     expect(yes.wrong, yes.text).toBeFalsy()
     const j = a.all().jobs[q().job_id!]
-    expect(j).toMatchObject({ title: 'Garden lighting', client_id: q().client_id, status: 'new' })
+    expect(j).toMatchObject({ title: 'Path lighting', client_id: q().client_id, status: 'new' })
     expect(a.all().money[j.id].quote_pence).toBe(36000)
     expect(yes.text).toContain(j.number)
     await a.undo()
