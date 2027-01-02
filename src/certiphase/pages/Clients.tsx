@@ -157,7 +157,7 @@ export function ClientPage() {
           <div className="cp-kpis three">
             <Figure name="Jobs" value={theirs.length} than={live.length ? `${live.length} open` : 'None open'} />
             <Figure name="Total value" value={poundsShort(worth)} than={theirs.length ? `Client since ${theirs.at(-1)!.created_at.slice(0, 4)}` : undefined} />
-            <Figure name="Outstanding" value={pounds(owed)} than={owed ? 'Awaiting payment' : 'No unpaid invoices'} />
+            <Figure name="Outstanding" value={pounds(owed)} than={owed ? 'Invoiced and not yet paid' : 'No unpaid invoices'} />
           </div>
           {live.length > 0 && <Card className="none" title="Open jobs"><Rows list={live} /></Card>}
           <Card className="none" title="Job history">

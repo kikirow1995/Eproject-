@@ -19,7 +19,7 @@ const WHAT: Record<Step, string> = {
   owed: 'Invoiced and not yet paid.',
 }
 /** The list on the Jobs page that has the same ones in it. */
-const LIST: Partial<Record<Step, string>> = { ready: 'finished', owed: 'owed' }
+const LIST: Partial<Record<Step, string>> = { going: 'owed', ready: 'owed', owed: 'owed' }
 
 export function IncomeSheet({ step }: { step?: Step }) {
   const all = useCp((s) => s.all)

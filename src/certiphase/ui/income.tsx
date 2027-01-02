@@ -4,12 +4,15 @@ import { useMemo } from 'react'
 import { theHost, useCp } from '../data/store'
 import { comingIn, type Step, STEPS } from '../model/charge'
 import { pounds } from '../model/money'
+import type { ID } from '../model/types'
+import { type Unpaid, unpaidJobs } from '../model/unpaid'
 import { IncomeSheet } from '../pages/later'
+import { useDay } from './kit'
 import { open } from './nav'
-import { useOverdue } from './owing'
+import { useOverdue, usePaying } from './owing'
 
 /** The steps in words, from the first to the last. */
-export const STEP: Record<Step, string> = { agreed: 'Not started', going: 'In progress', ready: 'Ready to invoice', owed: 'Awaiting payment' }
+export const STEP: Record<Step, string> = { agreed: 'Not started', going: 'In progress', ready: 'Ready to invoice', owed: 'Invoiced, unpaid' }
 const round = (pence: number) => `£${Math.round(pence / 100).toLocaleString('en-GB')}`
 export const jobsSaid = (n: number): string => `${n} ${n === 1 ? 'job' : 'jobs'}`
 /** The VAT that an agreed price is expected to have on it once it is invoiced: what the creator has set for that in EProject, if they have. */
@@ -21,6 +24,16 @@ export function useComing() {
   const all = useCp((s) => s.all)
   const vat = usualVat()
   return useMemo(() => comingIn(all, vat), [all, vat])
+}
+
+/** Every job that money is still to come for, by the job, in the order that it is to be asked for. */
+export function useUnpaid(): ReadonlyMap<ID, Unpaid> {
+  const all = useCp((s) => s.all)
+  const vat = usualVat()
+  const { days } = usePaying()
+  const on = useDay()
+  const is = useComing()
+  return useMemo(() => new Map(unpaidJobs(all, vat, days, on, is).map((x) => [x.job, x])), [all, vat, days, on, is])
 }
 
 export function Income() {

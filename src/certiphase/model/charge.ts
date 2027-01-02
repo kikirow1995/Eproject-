@@ -4,7 +4,7 @@
 import { bitsOf, isPutAway } from './archive'
 import { isLive } from './jobs'
 import { balance, owed, received } from './money'
-import type { All, Charge, Cost, Day, ID, Material, Money, Payment, Time } from './types'
+import type { All, Charge, Cost, Day, ID, Job, Material, Money, Payment, Time } from './types'
 import { dayOf } from './when'
 
 /** What is charged for the time and added to the materials. In pence, and out of a hundred. */
@@ -202,6 +202,8 @@ export interface Coming {
   sum: Record<Step, Due>
   all: Due
 }
+/** Somebody has been there: it is under way, or there is time or something that was used on it already. */
+export const hasBegun = (all: All, j: Job): boolean => j.status === 'going' || j.status === 'unfinished' || !!bitsOf(all).times.get(j.id)?.length || !!bitsOf(all).materials.get(j.id)?.some((m) => m.state === 'used')
 /**
  * All the money that is still to come from customers. A job by the hour counts for what has been put down on it up to now, and one at an agreed price for the
  * whole of it, less what has been paid already. `usual`: the VAT that goes on an agreed price, which has none of its own until it is invoiced. One that was put
@@ -225,8 +227,7 @@ export function comingIn(all: All, usual: number | null): Coming {
     const ahead = Math.max(0, received(paid) - (m.invoiced_on ? whole : 0))
     const more = net > 0 && (is || !m.paid_on) ? net + vat - ahead : 0
     if (more <= 0) continue
-    const begun = j.status === 'going' || j.status === 'unfinished' || !!bits.times.get(j.id)?.length
-    at[j.status === 'finished' ? 'ready' : begun ? 'going' : 'agreed'].push({ job: j.id, pence: more, vat: round((vat * more) / (net + vat)) })
+    at[j.status === 'finished' ? 'ready' : hasBegun(all, j) ? 'going' : 'agreed'].push({ job: j.id, pence: more, vat: round((vat * more) / (net + vat)) })
   }
   const add = (list: Due[]): Due => ({ pence: list.reduce((n, x) => n + x.pence, 0), vat: list.reduce((n, x) => n + x.vat, 0) })
   for (const s of STEPS) at[s].sort((a, b) => b.pence - a.pence)

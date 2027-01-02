@@ -14,6 +14,7 @@ import { lateSaid } from '../model/invoice'
 import { balance, owed, pounds, rateOf, VAT_RATES, vatAt } from '../model/money'
 import { NONE, profits } from '../model/profit'
 import type { Filed, ID, Job, Status } from '../model/types'
+import { isFree } from '../model/unpaid'
 import { ago, dated, dayOf, daysBetween, full, long, near, short, span, timeOf, timesSaid, today } from '../model/when'
 import { Tag } from '../ui/brand'
 import { Btn, Card, Choose, cls, Empty, Face, Faces, Field, Item, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Tick, useDay, useNow, useSome } from '../ui/kit'
@@ -624,6 +625,7 @@ function MoneyFor({ job }: { job: Job }) {
           <Card title="Pricing">
             <div className="cp-col">
               <Pricing headed value={priced} set={(x) => reprice(job.id, x)} />
+              <div><NoCharge job={job.id} /></div>
               <Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />
               <Saved area label="Financial notes" value={m?.notes ?? ''} save={(notes) => put({ notes })} />
             </div>
@@ -633,6 +635,17 @@ function MoneyFor({ job }: { job: Job }) {
       </div>
     </>
   )
+}
+/** Nobody is to pay for it, as for work under a guarantee. It is then not among those that are awaiting payment. */
+function NoCharge({ job }: { job: ID }) {
+  const all = useCp((s) => s.all)
+  if (all.money[job]?.invoiced_on || all.money[job]?.paid_on) return null
+  if (isFree(all, job)) return <Pill>No charge</Pill>
+  const put = () => {
+    const undo = reprice(job, { basis: 'price', quote_pence: 0 })
+    if (undo) say('Marked as no charge', { name: 'Undo', act: undo })
+  }
+  return <Btn onClick={put}>No charge</Btn>
 }
 /** For one at an agreed price. */
 function Fixed({ job }: { job: Job }) {
@@ -648,6 +661,7 @@ function Fixed({ job }: { job: Job }) {
   const net = Number(m?.invoice_pence ?? 0)
   const has = useHas('invoices')
   const bill = useInvoices(job.id)[0]
+  const free = useCp((s) => isFree(s.all, job.id))
   const put = (x: Parameters<typeof set<'money'>>[2]) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
   const invoice = () => {
     const { row, rate: vat } = firstInvoice(job)
@@ -673,7 +687,8 @@ function Fixed({ job }: { job: Job }) {
           </div>
           {full_ && owed(m) > 0 && <div className="cp-row far cp-sum"><span className="cp-2">Invoice total</span><b className="cp-b cp-num">{pounds(owed(m))}</b></div>}
           <div className="cp-btns">
-            {!m?.invoiced_on && <Btn as="lead" onClick={invoice}>Mark as invoiced</Btn>}
+            {!m?.invoiced_on && !free && <Btn as="lead" onClick={invoice}>Mark as invoiced</Btn>}
+            <NoCharge job={job.id} />
             {m?.invoiced_on && !m.paid_on && <Btn as="lead" onClick={() => open(<TakePayment job={job.id} />)}>{!had.length ? 'Mark as paid' : balance(m, had) ? `Record payment of ${pounds(balance(m, had))}` : 'Record payment'}</Btn>}
             {m?.paid_on && <Pill look="good">Paid {full(m.paid_on)}</Pill>}
             {m?.paid_on && !had.length && <Btn small as="plain" onClick={() => put({ paid_on: null })}>Not paid</Btn>}
