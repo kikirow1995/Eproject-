@@ -36,6 +36,17 @@ describe('what is fixed to a pillar', () => {
     expect(pillarBy(p, l, v(4.3, 3), 0.45, 0.05)).toBeUndefined()
   })
 
+  it('hangs from the underside of a beam, where it is a ceiling light that goes on one', () => {
+    const { p, b, l, at } = house()
+    const beam = addAsset(p, { ...at, x: 4, y: 1.5, h: 2.15 }, 'Steel beam', 'other', { lib: 'beam-steel', w: 6, d: 0.2, ht: 0.25 })
+    const hit = { buildingId: b.id, levelId: l.id, x: 3, y: 1.5, up: 0, surface: 'floor' as const }
+    expect(placedIn3D(p, 'light', hit)).toMatchObject({ x: 3, y: 1.5, h: 2.15 })
+    expect(placedIn3D(p, 'light', { ...hit, y: 4 })).toMatchObject({ h: l.height })
+    // the side of the beam, pressed in 3D
+    expect(placedIn3D(p, 'light', { ...hit, x: 2.5, y: 1.6, up: 2.3, surface: 'wall', fixed: beam.id })).toMatchObject({ x: 2.5, y: 1.5, h: 2.15 })
+    expect(placedIn3D(p, 'light', { ...hit, x: 3.9, y: 3.1, up: 1.2, surface: 'wall' })).toHaveProperty('error')
+  })
+
   it('goes where it was tapped in 3D, at the usual height unless that is far off', () => {
     const { p, b, l, a } = house()
     const hit = { buildingId: b.id, levelId: l.id, x: 3.8, y: 3.05, up: 0.5, surface: 'wall' as const, out: v(-1, 0), fixed: a.id }

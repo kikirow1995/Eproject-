@@ -60,7 +60,7 @@ import { ASSET_TYPE, addRoad } from '../model/site'
 import { getPutting, justPut, putting, type Putting } from '../model/atHand'
 import type { Pointed } from '../model/putting'
 import { onSide } from '../model/fabric'
-import { backedTo, pillarAt, pillarBy } from '../model/fixings'
+import { backedTo, pillarAt, pillarBy, underBeam } from '../model/fixings'
 import { restsAt, under } from '../model/stand'
 import { readOnly, useProject, useStore, useUi, type Tool } from '../model/store'
 import type { About, Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Project, Road, Room, RoomType, Stair, Vec2 } from '../model/types'
@@ -411,7 +411,7 @@ export function usePlanTools(surface: Surface) {
       return h === at.h ? at : wallPlace(local, h, undefined, kind)
     }
     const g = snapV(local, 0.05)
-    return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: kd.mount === 'ceiling' ? headOver(building, level, g) : kd.h, angle: 0 }
+    return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: kd.mount === 'ceiling' ? underBeam(p, level, g, headOver(building, level, g)) : kd.h, angle: 0 }
   }
   /** Where the equipment in hand would stand for a tap at a place: with its back to the wall that is beside it, if there is one, and not in a doorway. `out`: the side of the wall that was tapped, and `h` how high up it goes. */
   const standFor = (at: Vec2, l: Level | undefined = level, near?: number, out?: Vec2, h?: number): { x: number; y: number; angle: number; fixed?: ID } => {

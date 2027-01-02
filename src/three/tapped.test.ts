@@ -5,6 +5,7 @@ import { addAttic } from '../model/attic'
 import { buildDemo } from '../model/demo'
 import { addGround } from '../model/ground'
 import type { Project } from '../model/types'
+import { addAsset } from '../model/ops'
 import { surfaceTapped } from './tapped'
 import type { Found } from './viewer'
 
@@ -62,6 +63,15 @@ describe('what is meant by pressing the building itself', () => {
     for (const hit of [`point:${p.points[0].id}`, `board:${p.boards[0].id}`, `opening:${ground.openings[0].id}`]) expect(surfaceTapped(p, { ...wallHit(b, ground, 2, 0, [0, -1]), hit, wall: undefined })).toBeUndefined()
     // the wall that a window is in will do, once it is a finish that is being looked for
     expect(surfaceTapped(p, { ...wallHit(b, ground, 2, 0, [0, -1], `opening:${ground.openings[0].id}`), wall: undefined }, true)).toMatchObject({ t: 'side', levelId: ground.id })
+  })
+
+  it('is a pillar, or a section of a wall, where a finish is being looked for, and no chair', () => {
+    const { p, b, ground } = home()
+    const at = { buildingId: b.id, levelId: ground.id, x: 2, y: 2, h: 0, angle: 0 }
+    const a = addAsset(p, at, 'Square pillar', 'other', { lib: 'pillar-square', w: 0.3, d: 0.3, ht: 2.4 })
+    const chair = addAsset(p, at, 'Chair', 'other', { w: 0.5, d: 0.5, ht: 0.9, plain: true })
+    expect(surfaceTapped(p, { hit: `asset:${a.id}`, on: null }, true)).toEqual({ t: 'asset', id: a.id })
+    expect(surfaceTapped(p, { hit: `asset:${chair.id}`, on: null }, true)).toBeUndefined()
   })
 
   it('is nothing once what was there has gone, and nothing for the sky', () => {

@@ -13,6 +13,7 @@ import { useScene } from '../features/scene'
 import { useLights } from '../features/spotlight'
 import { groupsOfSwitch } from '../model/lighting'
 import { asItStands, tapDoor, useDoors } from '../model/doorway'
+import { takesFinish } from '../model/fabric'
 import { type FinishOn, keyOf } from '../model/finishing'
 import { usesOf } from '../model/library'
 import { isPressed, operateAt, setOperate, workingOf } from '../model/operate'
@@ -118,7 +119,8 @@ export function View3D() {
           const st = useStore.getState()
           // with the finishes open it is the wall behind a switch that is meant, and the one that a window is in
           const choosing = st.ui.panel === 'finishes'
-          const f = choosing ? vw.find(x, y, { bare: true, solid: true }) : met
+          const built = choosing && met.hit?.startsWith('asset:') && takesFinish(st.project?.assets.find((a) => `asset:${a.id}` === met.hit))
+          const f = choosing && !built ? vw.find(x, y, { bare: true, solid: true }) : met
           const on = st.project && !readOnly(st) && !st.ui.operate && st.ui.tool === 'select' ? surfaceTapped(st.project, f, choosing) : undefined
           setSurface(on && { on, at: f.at })
           if (on && choosing) dress(on)

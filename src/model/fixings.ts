@@ -44,6 +44,19 @@ export function pillarAt(p: Pick<Project, 'assets'>, l: Pick<Level, 'id'>, at: V
   return to && p.assets.find((a) => a.id === to.fixed)
 }
 
+/** How high what goes on the ceiling is, at a place: as high as the ceiling is there, or the underside of a beam that goes across it. */
+export function underBeam(p: Pick<Project, 'assets'>, l: Pick<Level, 'id'>, at: Vec2, ceiling: number): number {
+  const over = p.assets.filter((a) => a.levelId === l.id && isBuilt(a, 'beam') && a.h > 1.5 && a.h < ceiling && offThing(a, at) === 0)
+  return Math.min(ceiling, ...over.map((a) => mm(a.h)))
+}
+
+/** The middle of the underside of a beam, as far along it as a place is. */
+export function underOf(a: Asset, at: Vec2): Vec2 {
+  const [c, s] = [Math.cos(a.angle), Math.sin(a.angle)]
+  const along = Math.max(-a.w / 2, Math.min(a.w / 2, (at.x - a.x) * c + (at.y - a.y) * s))
+  return { x: mm(a.x + c * along), y: mm(a.y + s * along) }
+}
+
 /** Equipment or a picture with its back to the side of a pillar: where its middle is, and how it is turned. */
 export function backedTo(a: Asset, at: Vec2, d: number, out?: Vec2): { x: number; y: number; angle: number; fixed: ID } {
   const to = onSide(a, at, out)

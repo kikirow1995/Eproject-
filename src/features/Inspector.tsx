@@ -1380,6 +1380,20 @@ function RoadEditor({ id }: { id: ID }) {
         <Text label="Code" value={r.code ?? ''} onChange={(v) => set((x) => void (x.code = v.toUpperCase().slice(0, 6)), `rc${id}`)} />
         {!area && <Size label="Width" value={r.width} min={0.5} onChange={(v, visit) => set((x) => void (x.width = v), `rw${id}:${visit}`)} />}
       </div>
+      <Field label="Height" hint="It lies on the ground as that is. Given a height or a slope it is a piece of the ground itself, with a box for how high each end of it is. A minus is below ground.">
+        <div className="row wrap" role="group" aria-label="Height">
+          <button className="chip on">Ground level</button>
+          <button className="chip" onClick={() => lift({ level: -0.2 })}>
+            Lower, −200 mm
+          </button>
+          <button className="chip" onClick={() => lift({ level: 0.2 })}>
+            Higher, +200 mm
+          </button>
+          <button className="chip" onClick={() => lift({ level: 0, to: 0.2, dir: 0 })}>
+            Slopes
+          </button>
+        </div>
+      </Field>
       <dl className="kv">
         <dt>{area ? 'Area' : 'Length'}</dt>
         <dd>{area ? `${Math.abs(polyArea(r.pts)).toFixed(0)} m²` : fmtM(len)}</dd>
@@ -1387,21 +1401,6 @@ function RoadEditor({ id }: { id: ID }) {
         <dd>{r.pts.length}</dd>
       </dl>
       <FinishRow on={{ t: 'road', id }} label="Finish" />
-      <Field label="Height" hint="It lies on the ground as that is. Given a height or a slope it is a piece of the ground itself, with a box for how high each end of it is. A minus is below ground.">
-        <div className="row wrap" role="group" aria-label="Height">
-          <button className="chip on">Ground level</button>
-          <button className="chip" onClick={() => lift({ level: -0.2 })}>
-            −200 mm
-          </button>
-          <button className="chip" onClick={() => lift({ level: 0.2 })}>
-            +200 mm
-          </button>
-          <button className="chip" onClick={() => lift({ level: 0, to: 0.2, dir: 0 })}>
-            Slopes
-          </button>
-        </div>
-      </Field>
-
       <NotesOn on={{ t: 'road', id }} />
       <div className="tiny faint">Drag a corner to move it. Drag a hollow handle half-way along to make a new corner.{area ? '' : ' A cable under a road needs to be at least 600 mm down, in a duct.'}</div>
       <div className="row" style={{ marginTop: 4 }}>

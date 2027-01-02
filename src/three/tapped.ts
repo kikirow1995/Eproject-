@@ -3,6 +3,7 @@
 
 import { roomsAt, v } from '../geom/geom'
 import { roofForm } from '../geom/roof'
+import { takesFinish } from '../model/fabric'
 import { isThere, sideAt, type FinishOn } from '../model/finishing'
 import { findLevel } from '../elec/routes'
 import type { Building, Level, Project, Room, Vec2 } from '../model/types'
@@ -24,6 +25,11 @@ export function surfaceTapped(p: Project, f: Found, through = false): FinishOn |
   const [t, id, part] = f.hit?.split(':') ?? []
   if (t === 'ground' || t === 'road') return there({ t, id })
   if (t === 'building' && !f.at) return there({ t, id })
+  // a pillar, a beam or a section of a wall is finished as the rest of the house is, and is what is meant where it was pressed
+  if (through && t === 'asset') {
+    const a = p.assets.find((x) => x.id === id)
+    return takesFinish(a) ? { t, id } : undefined
+  }
   const { on } = f
   if (through && t === 'opening' && on?.surface === 'wall') {
     const loc = findLevel(p, on.buildingId, on.levelId)

@@ -6,7 +6,8 @@ import { dist, levelWalls, nearestWall, pointInPoly, round, snapV, v } from '../
 import { OTHER, kindName, pointKind } from './catalog'
 import { headAt } from '../geom/attic'
 import { holding } from '../geom/glass'
-import { sidePlace } from './fixings'
+import { isBuilt } from './fabric'
+import { sidePlace, underBeam, underOf } from './fixings'
 import { retypeRecord } from './site'
 import type { Building, ID, Level, Placed, Point, Project, Vec2 } from './types'
 
@@ -35,7 +36,7 @@ export const headOver = (b: Building, l: Level, q: { x: number; y: number }) => 
  */
 export function swapKind(p: Project, pt: Point, kind: string) {
   const loc = findLevel(p, pt.buildingId, pt.levelId)
-  const usual = (k: ReturnType<typeof pointKind>) => (k.mount === 'ceiling' && loc && !loc.b.grounds ? headOver(loc.b, loc.l, pt) : k.h)
+  const usual = (k: ReturnType<typeof pointKind>) => (k.mount === 'ceiling' && loc && !loc.b.grounds ? underBeam(p, loc.l, pt, headOver(loc.b, loc.l, pt)) : k.h)
   const [was, now] = [pointKind(pt.kind), pointKind(kind)]
   if (was.mount !== now.mount || Math.abs(pt.h - usual(was)) < 0.005) pt.h = usual(now)
   // nor does it look any more like what it was in the library
@@ -108,9 +109,12 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Pla
     if (nw.wall.make) at.h = holding(walls, nw, local, at.h, loc.l.height).h
     return at
   }
+  // the side of a beam is as good as the underside of it, for what hangs from there
+  const beam = k.mount === 'ceiling' ? p.assets.find((a) => a.id === hit.fixed && isBuilt(a, 'beam')) : undefined
+  if (beam) return { ...base, ...underOf(beam, local), h: beam.h, angle: 0 }
   if (hit.surface === 'wall') return { error: k.mount === 'ceiling' ? 'That goes on the ceiling — tap the floor underneath where you want it.' : 'That stands on the floor — tap the floor where you want it.' }
   const g = snapV(local, 0.05)
-  return { ...base, x: g.x, y: g.y, h: k.mount === 'ceiling' ? headOver(loc.b, loc.l, g) : k.h, angle: 0 }
+  return { ...base, x: g.x, y: g.y, h: k.mount === 'ceiling' ? underBeam(p, loc.l, g, headOver(loc.b, loc.l, g)) : k.h, angle: 0 }
 }
 
 /** What to tell someone holding an item, in a line. `up`: how high it goes, where that is not as usual. */
