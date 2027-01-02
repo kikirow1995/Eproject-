@@ -14,8 +14,9 @@ import { type Feedback, placed } from '../../certiphase/model/feedback'
 import { daysOff } from '../../certiphase/model/holidays'
 import { nextNumber } from '../../certiphase/model/jobs'
 import { measure } from '../../certiphase/model/measure'
+import { holdsTo, quoteNumber } from '../../certiphase/model/quote'
 import { turnId } from '../../certiphase/model/todos'
-import { type Client, type Day, type FileKind, type HandedItem, type ID, type Leave, nothing, type Row, type Status, type Table, type Tables, type Todo, type Visit } from '../../certiphase/model/types'
+import { type Client, type Day, type FileKind, type HandedItem, type ID, type Leave, nothing, type Quote, type Row, type Status, type Table, type Tables, type Todo, type Visit } from '../../certiphase/model/types'
 import { addDays, addMonths, at, brief, dayOf, daysBetween, firstOf, lastOf, monday, month, timeOf, weekday } from '../../certiphase/model/when'
 import type { World } from './backend'
 import { ALEX, JESS, no, PRIYA, SAM, TOM } from './now'
@@ -509,5 +510,15 @@ export function company(now = new Date()): World {
     [MORGAN, { name: 'Morgan Price', email: 'morgan@price.example', kind: 'customer', ours: false, company: '', open: true }],
     [NINA, { name: 'Nina Spark', email: 'nina@spark.example', kind: 'engineer', ours: false, company: 'Spark & Co', open: true }],
   ])
+
+  // ── quotes: one that waits for an answer, one that is still being written, and one that came to nothing ──
+  const line = (words: string, qty: number, pence: number) => ({ id: next(), words, qty, pence })
+  const quoted = (client: number, ago: number, x: Partial<Quote>) => {
+    const made_on = addDays(day0, -ago)
+    put('quotes', { number: quoteNumber(rows(all.quotes), made_on), client_id: clients[client], vat_rate: 20, made_on, until_on: holdsTo(made_on), by_id: ALEX, ...x }, back(ago, '18:10'))
+  }
+  quoted(3, 41, { title: 'Two more sockets in the store', lines: [line('Double sockets in metal boxes, fitted', 2, 9500)], state: 'declined', sent_on: addDays(day0, -41), decided_on: addDays(day0, -30) })
+  quoted(0, 6, { title: 'Garden lighting', about: 'Along the path and round the patio, switched from the kitchen.', lines: [line('Spike lights, fitted', 8, 4500), line('Armoured cable, laid and connected', 30, 850), line('Discount for both areas at once', 1, -4000)], terms: 'The ground is to be clear on the day that we start.', state: 'sent', sent_on: addDays(day0, -5) })
+  quoted(1, 1, { title: 'Consumer unit replacement', lines: [line('New consumer unit with RCBOs, fitted and tested', 1, 64000)], state: 'draft' })
   return { all, there, waiting: new Set(), files: new Map(), feedback }
 }

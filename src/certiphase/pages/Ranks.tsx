@@ -21,7 +21,7 @@ function Twigs({ of: list }: { of: Branch[] }) {
             <Face who={s.id} />
             <span className="cp-grow">
               <span className="cp-b cp-cut" style={{ display: 'block' }}>{s.name || 'Name not entered'}</span>
-              <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{[s.active ? s.title : 'Former employee', under.length > 0 && count(under.length, 'person reports to them', 'people report to them')].filter(Boolean).join(' · ')}</span>
+              <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[s.active ? s.title : 'Former employee', under.length > 0 && count(under.length, 'person reports to them', 'people report to them')].filter(Boolean).join(' · ')}</span>
             </span>
             <ChevronRight size={16} />
           </button>

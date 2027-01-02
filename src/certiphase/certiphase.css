@@ -414,6 +414,17 @@
   font-size: 17px;
   letter-spacing: -0.012em;
 }
+/* the name of a page that does not fit beside the buttons goes over two lines, and is not cut short */
+@media (max-width: 480px) {
+  .cp-top h1 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    line-height: 1.15;
+  }
+}
 /* what has not been uploaded yet. Where there is no room for the words as well, the button for feedback about the app makes way for it, which is on the More page too */
 .cp-to-go {
   flex: none;

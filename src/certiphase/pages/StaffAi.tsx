@@ -51,14 +51,7 @@ export function StaffAi() {
   }
   return (
     <div className="cp-page cp-narrow">
-      <Head title="AI for employees" under="Choose who has the AI in Certiphase. It can only see and do what that employee can already see and do themselves. You pay for what they use, up to the limit that you set.">
-        {people && !old && (
-          <Btn onClick={() => open(<ForEverybody done={again} />)}>
-            <SlidersHorizontal size={17} />
-            Limits and settings
-          </Btn>
-        )}
-      </Head>
+      <Head title="AI for employees" under="Choose who has the AI in Certiphase. It only does what they could do themselves, and you pay for what they use." />
       {wrong && <Note as="bad" more={<Btn small onClick={again}>Try again</Btn>}>{got ? 'This list could not be updated. It shows who had the AI when it was last received.' : wrong}</Note>}
       {old && <Note>Your account system needs one update before this can be changed here. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”.</Note>}
       {!got && !wrong && <p className="cp-2">Loading…</p>}
@@ -85,7 +78,18 @@ export function StaffAi() {
           </div>
         </Card>
       )}
-      <div className="cp-btns"><Btn small as="plain" onClick={() => go('access')}><AppWindow size={16} />Who can use EProject, and the AI in it</Btn></div>
+      <div className="cp-btns">
+        {people && !old && (
+          <Btn onClick={() => open(<ForEverybody done={again} />)}>
+            <SlidersHorizontal size={17} />
+            Limits and settings
+          </Btn>
+        )}
+        <Btn onClick={() => go('access')}>
+          <AppWindow size={17} />
+          App access
+        </Btn>
+      </div>
     </div>
   )
 }
